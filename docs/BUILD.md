@@ -623,7 +623,7 @@ resources.
    python3 scripts/prepare-wacli-source.py win32-arm64
    ```
 
-   Use a GitHub CLI configuration with read access to the pinned releases. The archives are staged under `release/wacli-sources/`. You can
+   Use a GitHub CLI configuration with read access to `mmarco/brief-wacli`. Each binary release also carries its original source input. The preparation script verifies that input against the release lock before vendoring dependencies. The archives are staged under `release/wacli-sources/`. You can
    copy a staged archive to the same path on the package machine.
 3. Run the package command. The output directory contains the installer, a
    versioned source archive, and an installer-specific `.source.md` file.
