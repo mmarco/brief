@@ -1,0 +1,182 @@
+/* A Contact's reply box (add-contact-ask-and-reply D148, D150): type from the six roles, colour and space from tokens.
+   The composers keep their own controls; the box only frames them: a bordered writing area with the channel picker
+   and Attach files at the bottom-left, the saved state and the one primary Send at the right, the note below. */
+.contact-reply {
+  margin-top: var(--brief-space-4);
+}
+.contact-reply__frame {
+  position: relative;
+  padding: var(--brief-space-3);
+  border: 1px solid var(--brief-input);
+  border-radius: 8px;
+  background: var(--brief-surface);
+}
+.contact-reply__frame:focus-within {
+  border-color: var(--brief-focus);
+}
+/* The same mounted chat field uses two Contact-only frames. Status and recovery rows remain outside these minimums. */
+.contact-reply__frame:has(.chat-composer--contact-compact[data-presentation='compact']) {
+  box-sizing: border-box;
+  min-height: 88px;
+  border-radius: 0;
+}
+.contact-reply__frame:has(.chat-composer--contact-compact[data-presentation='expanded']) {
+  box-sizing: border-box;
+  min-height: 174px;
+}
+/* A native field-trigger (component-control-exceptions.json). The element selector outranks the global button
+   hover and disabled rules, whose :hover / :disabled sit outside :where(). */
+button.contact-reply__opener {
+  display: block;
+  width: 100%;
+  min-height: 64px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--brief-muted);
+  font: var(--brief-type-body-line);
+  text-align: left;
+  cursor: text;
+}
+.contact-reply__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--brief-space-3);
+  margin-top: var(--brief-space-3);
+}
+.contact-reply__note {
+  margin: var(--brief-space-2) 0 0;
+  color: var(--brief-muted);
+  font: var(--brief-type-small);
+}
+.contact-reply__step {
+  margin: 0 0 var(--brief-space-2);
+  color: var(--brief-ink-soft);
+  font: var(--brief-type-small);
+}
+
+/* Chat composer inside the frame: the frame is its border, and its own note sits below the frame. */
+.contact-reply .chat-composer {
+  padding: 0;
+  border-top: 0;
+  background: transparent;
+}
+.contact-reply .chat-composer textarea {
+  min-height: 64px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.contact-reply .chat-composer textarea:focus {
+  outline: none;
+}
+.contact-reply .chat-composer--contact-compact[data-presentation='compact'] textarea {
+  min-height: 32px;
+  resize: none;
+}
+.contact-reply .chat-composer--contact-compact[data-presentation='compact'] .chat-composer__actions {
+  margin-top: 0;
+}
+.contact-reply .chat-composer--contact-compact[data-presentation='compact'] :is(.contact-reply-picker, .chat-send) {
+  min-height: 30px;
+}
+.contact-reply .chat-composer--contact-compact[data-presentation='compact'] .chat-send:disabled {
+  border: 1px dashed var(--brief-outline);
+  background: transparent;
+  color: var(--brief-muted);
+}
+.contact-reply .chat-composer--contact-compact [hidden] {
+  display: none !important;
+}
+.contact-reply .chat-composer .chat-local-note {
+  position: absolute;
+  top: 100%;
+  left: 0;
+}
+.contact-reply__channel:has(.chat-local-note) {
+  padding-bottom: var(--brief-space-5);
+}
+.contact-reply__channel:has(.chat-composer--contact-compact[data-presentation='compact']) {
+  padding-bottom: 0;
+}
+.contact-reply .chat-composer--contact-compact[data-presentation='compact'] .chat-local-note {
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.contact-reply .chat-send,
+.contact-reply .mail-composer__send {
+  margin-left: auto;
+  border-color: var(--brief-control);
+  background: var(--brief-control);
+  color: var(--brief-control-ink);
+  font: var(--brief-type-label);
+}
+
+/* Mail composer inside the frame: inline placement without its own border. */
+.contact-reply .mail-composer--inline {
+  margin-top: 0;
+  padding: 0;
+  border: 0;
+}
+
+/* The picker (align-contact-page-with-mocks #10, #11): a bordered chip naming the channel; its menu is portalled, so it
+   is styled at the top level. */
+.contact-reply-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--brief-space-2);
+  border: 1px solid var(--brief-input);
+  background: var(--brief-paper);
+  color: var(--brief-ink);
+  font: var(--brief-type-small);
+  font-weight: 700;
+}
+.contact-reply-picker[data-state='open'] {
+  border-color: var(--brief-ink);
+}
+.contact-reply-menu {
+  width: 380px;
+  max-width: calc(100vw - 32px);
+  padding: 0;
+}
+.contact-reply-menu__heading {
+  padding: var(--brief-space-2) var(--brief-space-4);
+  border-bottom: 1px solid var(--brief-outline);
+  color: var(--brief-muted);
+  font: var(--brief-type-small);
+  font-weight: 700;
+}
+.contact-reply-menu__row {
+  display: flex;
+  align-items: center;
+  gap: var(--brief-space-3);
+  padding: 10px var(--brief-space-4);
+  border-bottom: 1px solid var(--brief-outline);
+}
+.contact-reply-menu__row:last-child {
+  border-bottom: 0;
+}
+.contact-reply-menu__row[data-state='checked'] {
+  background: var(--brief-hover);
+  color: var(--brief-voice);
+}
+.contact-reply-menu__source {
+  flex: 1;
+  color: var(--brief-voice);
+  font: var(--brief-type-body-line);
+}
+.contact-reply-menu__address {
+  margin-left: auto;
+  color: var(--brief-muted);
+  font: var(--brief-type-mono);
+}
+/* Send is the box's one primary control (contact-reply); Attach files is a secondary one, as in the mock. */
+.contact-reply .chat-composer__attach {
+  border: 1px solid var(--brief-outline);
+  background: var(--brief-surface);
+  color: var(--brief-ink);
+  font: var(--brief-type-small);
+}

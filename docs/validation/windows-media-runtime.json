@@ -1,0 +1,100 @@
+{
+  "schema": 1,
+  "target": "win32-arm64",
+  "baseHead": "a7d5aba07d778332e4502be716f0fef3b7672c6a",
+  "recordedAt": "2026-10-20T16:55:13.279Z",
+  "outputs": {
+    "ffmpeg": "2e7bfad76b2c8d327d0fbb5b5fc630e104d0b212147a5381b05102bbc4c5efb7",
+    "ffprobe": "c13ff932678805f9839a8f93afbed43778ae7e308f012956761bc84be5948729"
+  },
+  "archive": {
+    "archive": "zip",
+    "archiveSha256": "6647242be5428af8ca68863365671b635f284c71453f631b00f71d180fae8650",
+    "cacheRelativeArchivePath": "cache/helpers/reader-media/2e7bfad76b2c8d327d0fbb5b5fc630e104d0b212147a5381b05102bbc4c5efb7/win32-arm64/reader-media_windows_arm64_25b39959ee0a.zip",
+    "payloadFiles": 423,
+    "size": 27125170,
+    "published": false
+  },
+  "sources": {
+    "ffmpeg": {
+      "version": "9.0.2",
+      "url": "https://ffmpeg.org/releases/ffmpeg-9.0.2.tar.xz",
+      "sha256": "8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e",
+      "archive": "tar.xz",
+      "directory": "ffmpeg-9.0.2"
+    },
+    "vpx": {
+      "version": "1.16.0",
+      "url": "https://codeload.github.com/webmproject/libvpx/tar.gz/refs/tags/v1.16.0",
+      "sha256": "7a479a3c66b9f5d5542a4c6a1b7d3768a983b1e5c14c60a9396edc9b649e015c",
+      "archive": "tar.gz",
+      "directory": "libvpx-1.16.0"
+    },
+    "opus": {
+      "version": "1.6.1",
+      "url": "https://downloads.xiph.org/releases/opus/opus-1.6.1.tar.gz",
+      "sha256": "6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1",
+      "archive": "tar.gz",
+      "directory": "opus-1.6.1"
+    },
+    "pkgconf": {
+      "version": "3.0.6",
+      "url": "https://distfiles.ariadne.space/pkgconf/pkgconf-3.0.6.tar.xz",
+      "sha256": "c88a653fbabfa2a5857a30f6b6ad6c40dbacc3b7c72cc066e5c7dc4571cbddaa",
+      "archive": "tar.xz",
+      "directory": "pkgconf-3.0.6"
+    },
+    "pdfjs": {
+      "version": "6.3.289",
+      "url": "https://github.com/mozilla/pdf.js/releases/download/v6.3.289/pdfjs-6.3.289-dist.zip",
+      "sha256": "98c5832ffe7af4edd59853476a478c0d4d4d76dd49c1701f4c86f7182725cdf9",
+      "archive": "zip",
+      "directory": "pdfjs"
+    }
+  },
+  "toolchainLock": "resources/windows-media-toolchain.lock.json",
+  "reproduction": {
+    "exactExecutables": true,
+    "normalizedCoffLibraries": true,
+    "normalization": "Only ARM64 COFF object TimeDateStamp fields; executables remain unmodified."
+  },
+  "focusedTests": {
+    "passed": 59,
+    "failed": 0,
+    "skipped": 1
+  },
+  "systemOnlyPath": {
+    "passed": 39,
+    "failed": 0,
+    "skipped": 0
+  },
+  "formats": 16,
+  "pdfjsFiles": 409,
+  "verification": {
+    "nodeTypes": true,
+    "webTypes": true,
+    "eslint": true,
+    "actualInstalledResources": true,
+    "warmReadiness": true,
+    "corruptManifestRejected": true,
+    "realProcessRecovery": true,
+    "concurrentSetupProcesses": true,
+    "x64ReplacementRefused": true
+  },
+  "remaining": [
+    "Tasks22/23 authenticated immutable hosted releases.",
+    "Actual cold/warm two-owned-worktree verification.",
+    "Final deferred Mac gates.",
+    "Task31 Mac conversion validation.",
+    "Full application, packaged, live-account/model and final platform acceptance."
+  ],
+  "riskReview": {
+    "criticalBuildSelectorComplexity": "resolved-by-narrow-build-and-validation-functions",
+    "remainingMetrics": [
+      "mediaArtifact checks all required schema fields before installation.",
+      "installWindowsPayload retains explicit cache, journal, promotion and rollback branches."
+    ],
+    "focusedEvidence": "59 pass; real interruption, wrong architecture, corruption and concurrency exercised.",
+    "fullSuite": "Required final37 gate remains open; known baseline failures are recorded separately."
+  }
+}

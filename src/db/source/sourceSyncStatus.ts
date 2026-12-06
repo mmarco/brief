@@ -1,0 +1,114 @@
+import { mailBodyOrInlineSql } from './mailAttachmentPolicy';
+import type { Db } from '../index';
+import type { SourceSyncSnapshot } from '../../shared/web/sourceSyncStatus';
+import { stmt } from '../statements';
+import { hasRetainedVersionStore } from './sourceLifecycle';
+import { acquisitionRetiredSql } from './sourceRecordFiles';
+import { oldestInWindow } from './accountWindow';
+import { MESSAGE_ATTACHMENT_AUTO_LIMIT } from '../../shared/web/messageAttachmentSize';
+
+type BaseRow = Omit<
+  SourceSyncSnapshot,
+  'status' | 'filePending' | 'fileFailed' | 'projectionPending' | 'projectionFailed'
+> & {
+  phase: string;
+  blockedReason: SourceSyncSnapshot['status'] | null;
+  failureCount: number;
+};
+
+/** Small account/schedule rows, safe for main to compose with worker-owned counts. */
+export function sourceSyncBase(
+  db: Db,
+  now: number,
+  accountId?: string,
+): Omit<SourceSyncSnapshot, 'filePending' | 'fileFailed' | 'projectionPending' | 'projectionFailed'>[] {
+  const rows = stmt(
+    db,
+    `SELECT a.id accountId,a.source,a.label,c.enabled,c.phase,
+    s.last_attempt_at lastAttemptAt,s.last_success_at lastSuccessAt,
+    s.next_eligible_at nextEligibleAt,s.error_code errorCode,
+    s.blocked_reason blockedReason,COALESCE(s.failure_count,0) failureCount
+    FROM source_accounts a JOIN source_connections c ON c.account_id=a.id
+    LEFT JOIN source_sync_schedule s ON s.account_id=a.id
+    ${accountId === undefined ? '' : 'WHERE a.id=?'} ORDER BY a.source,a.label,a.id`,
+  ).all(...(accountId === undefined ? [] : [accountId])) as BaseRow[];
+  return rows.map((row) => {
+    const status: SourceSyncSnapshot['status'] = !row.enabled
+      ? 'disconnected'
+      : row.phase !== 'idle'
+        ? 'queued'
+        : (row.blockedReason ??
+          (row.nextEligibleAt !== null && row.nextEligibleAt > now && row.failureCount > 0
+            ? 'waiting-to-retry'
+            : 'idle'));
+    return {
+      accountId: row.accountId,
+      source: row.source,
+      label: row.label,
+      enabled: Boolean(row.enabled),
+      status,
+      lastAttemptAt: row.lastAttemptAt,
+      lastSuccessAt: row.lastSuccessAt,
+      nextEligibleAt: row.nextEligibleAt,
+      errorCode: row.errorCode,
+    };
+  });
+}
+
+/** The file-job tables the counts read (Outlook reports its own, `outlookMailRemainingFiles`), in binding order. */
+const FILE_JOBS: ReadonlyArray<{ jobs: string; attachments: string; active: string; sizeGated?: true }> = [
+  { jobs: 'gmail_attachment_downloads', attachments: 'gmail_attachments', active: 'downloading', sizeGated: true },
+  {
+    jobs: 'apple_mail_attachment_downloads',
+    attachments: 'apple_mail_attachments',
+    active: 'downloading',
+    sizeGated: true,
+  },
+  { jobs: 'imessage_attachment_copies', attachments: 'imessage_attachments', active: 'copying', sizeGated: true },
+  { jobs: 'whatsapp_attachment_downloads', attachments: 'whatsapp_attachments', active: 'downloading' },
+  { jobs: 'slack_attachment_downloads', attachments: 'slack_attachments', active: 'downloading' },
+];
+/**
+ * A file of a record that acquires nothing more (Deleted at source or Deleted from Brief) is never waiting or failed:
+ * nothing will download it (retain-deleted-source-records).
+ */
+const retiredFilter = (db: Db, attachments: string): string =>
+  hasRetainedVersionStore(db) ? ` AND NOT ${acquisitionRetiredSql(attachments, 'j.attachment_id')}` : '';
+
+/** Read-only account freshness; source, file and projection work never share a success flag. */
+export function listSourceSyncSnapshots(db: Db, now: number, accountId?: string): SourceSyncSnapshot[] {
+  const rows = sourceSyncBase(db, now, accountId);
+  const pending = FILE_JOBS.map(
+    (t) =>
+      `(SELECT count(*) FROM ${t.jobs} j WHERE j.account_id=? AND j.state IN ('pending','${t.active}') AND
+       (j.state<>'pending' OR (j.state='pending'${
+         t.sizeGated
+           ? ` AND (j.requested_at IS NOT NULL OR EXISTS(
+         SELECT 1 FROM ${t.attachments} a WHERE a.id=j.attachment_id AND
+         (${t.jobs === 'imessage_attachment_copies' ? '' : `${mailBodyOrInlineSql} OR `}
+         (a.declared_size IS NOT NULL AND a.declared_size>=0 AND a.declared_size<${MESSAGE_ATTACHMENT_AUTO_LIMIT}))))`
+           : ''
+       }))${retiredFilter(db, t.attachments)})`,
+  ).join('+');
+  const failed = FILE_JOBS.map(
+    (t) =>
+      `(SELECT count(*) FROM ${t.jobs} j WHERE j.account_id=? AND j.state='failed' AND coalesce(j.error_code,'')<>'attachment-auto-size-limit'${retiredFilter(db, t.attachments)})`,
+  ).join('+');
+  const counts = stmt(
+    db,
+    `SELECT ${pending} filePending, ${failed} fileFailed,
+    (SELECT count(*) FROM source_projection_work w JOIN source_records r ON r.id=w.record_id
+      WHERE r.account_id=? AND w.state='pending') projectionPending,
+    (SELECT count(*) FROM source_projection_work w JOIN source_records r ON r.id=w.record_id
+      WHERE r.account_id=? AND w.state='error') projectionFailed`,
+  );
+  return rows.map((row) => {
+    const c = counts.get(...Array(12).fill(row.accountId)) as Pick<
+      SourceSyncSnapshot,
+      'filePending' | 'fileFailed' | 'projectionPending' | 'projectionFailed'
+    >;
+    // The oldest date held inside the import window, for the folded "back to {date}" (show-import-progress D4).
+    const oldest = oldestInWindow(db, row.source, row.accountId);
+    return { ...row, ...c, ...(oldest === undefined ? {} : { oldestInWindow: oldest }) };
+  });
+}

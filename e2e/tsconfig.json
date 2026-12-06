@@ -1,0 +1,19 @@
+{
+  "extends": "../tsconfig.node.json",
+  "include": ["**/*.ts"],
+  "exclude": [
+    "helpers/projects.ts",
+    "helpers/scriptedModel.ts",
+    "helpers/launchServices.ts",
+    "helpers/platformLaunch.ts",
+    "helpers/profileOwnership.ts",
+    "helpers/launchPlan.ts",
+    "helpers/windowsLaunch.ts",
+    "helpers/readonlySql.ts",
+    "helpers/profileBuilders.ts"
+  ],
+  "compilerOptions": {
+    "composite": false,
+    "noEmit": true
+  }
+}

@@ -1,0 +1,151 @@
+{
+  "schema": 1,
+  "at": "2026-10-23T17:35:07.384Z",
+  "sourceHead": "27c4b4ca78376785f13fba31e5fafde9a4495547",
+  "integratedMain": "ae231a94c9bb64624f66f4ff88bad85a94f4956e",
+  "workingTreeSourceIncluded": true,
+  "sourceInputs": 460,
+  "sourceInputDigest": "4cce9acd7daae118b65960d646c7ffb4719a28a2aa6fb26bfca5e56c0951d762",
+  "fullParity": false,
+  "normalProfileTouched": false,
+  "gates": {
+    "check": {
+      "exitCode": 0,
+      "errors": 0,
+      "warnings": 54
+    },
+    "unit": {
+      "exitCode": 0,
+      "passed": 9103,
+      "skipped": 31,
+      "failed": 0,
+      "filesPassed": 974,
+      "filesSkipped": 4
+    },
+    "e2e": {
+      "exitCode": 0,
+      "passed": 193,
+      "skipped": 94,
+      "failed": 0,
+      "windowsWorkers": 1,
+      "macWorkers": 3
+    }
+  },
+  "packaging": {
+    "target": "win32-arm64",
+    "signed": false,
+    "published": false,
+    "installer": "release/windows-arm64/Brief-1.86.1-windows-arm64-unsigned-setup.exe",
+    "sha256": "0b575f49e00ec35b3505aca1164e007e3ffcf7c1afbdaf76771302f23d4e3334",
+    "packagedSmoke": {
+      "passed": 2,
+      "failed": 0
+    },
+    "verifiedResourceFiles": 435,
+    "currentInstall": {
+      "schema": 1,
+      "target": "win32-arm64",
+      "installerSha256": "0b575f49e00ec35b3505aca1164e007e3ffcf7c1afbdaf76771302f23d4e3334",
+      "previousInstallerSha256": "",
+      "signed": false,
+      "normalProfileTouched": false,
+      "existingInstallation": false,
+      "steps": [
+        {
+          "qaPreviousRegistrationFixture": false,
+          "exitCode": 0,
+          "at": "2026-10-23T08:47:31.0899527Z",
+          "version": "1.86.1",
+          "operation": "install"
+        },
+        {
+          "exitCode": 0,
+          "at": "2026-10-23T08:48:19.5007691Z",
+          "operation": "installed-native-and-reader-smoke"
+        },
+        {
+          "profileBytesUnchanged": true,
+          "toVersion": "1.86.1",
+          "exitCode": 0,
+          "fromVersion": "1.86.1",
+          "operation": "install-over-same-version",
+          "at": "2026-10-23T08:48:58.5444786Z"
+        },
+        {
+          "exitCode": 0,
+          "at": "2026-10-23T08:49:41.8105346Z",
+          "operation": "reinstalled-native-and-reader-smoke"
+        },
+        {
+          "profileBytesUnchanged": true,
+          "exitCode": 0,
+          "at": "2026-10-23T08:49:49.8974525Z",
+          "registrationRemoved": true,
+          "operation": "uninstall"
+        }
+      ],
+      "complete": true,
+      "installedVerifiedResourceFiles": 435,
+      "profileCoverage": "Owned custom profile sentinel; normal profile untouched. Previous fixture changes installer registration using the current app payload; schema migration is not tested."
+    },
+    "registrationUpgrade": {
+      "schema": 1,
+      "target": "win32-arm64",
+      "installerSha256": "0b575f49e00ec35b3505aca1164e007e3ffcf7c1afbdaf76771302f23d4e3334",
+      "previousInstallerSha256": "896fa095fa59c98bc661c26a28b128bd0c2ca11ed185687f26ccb261c69c59b7",
+      "signed": false,
+      "normalProfileTouched": false,
+      "existingInstallation": false,
+      "steps": [
+        {
+          "qaPreviousRegistrationFixture": true,
+          "exitCode": 0,
+          "at": "2026-10-23T08:50:39.3564531Z",
+          "version": "1.85.999",
+          "operation": "install"
+        },
+        {
+          "exitCode": 0,
+          "at": "2026-10-23T08:51:12.8327714Z",
+          "operation": "installed-native-and-reader-smoke"
+        },
+        {
+          "profileBytesUnchanged": true,
+          "toVersion": "1.86.1",
+          "exitCode": 0,
+          "fromVersion": "1.85.999",
+          "operation": "version-upgrade",
+          "at": "2026-10-23T08:51:51.4057697Z"
+        },
+        {
+          "exitCode": 0,
+          "at": "2026-10-23T08:52:15.7396927Z",
+          "operation": "reinstalled-native-and-reader-smoke"
+        },
+        {
+          "profileBytesUnchanged": true,
+          "exitCode": 0,
+          "at": "2026-10-23T08:52:23.6557793Z",
+          "registrationRemoved": true,
+          "operation": "uninstall"
+        }
+      ],
+      "complete": true,
+      "installedVerifiedResourceFiles": 435,
+      "profileCoverage": "Owned custom profile sentinel; normal profile untouched. Previous fixture changes installer registration using the current app payload; schema migration is not tested."
+    },
+    "installedSmokeCases": 8,
+    "upgradeLimitation": "Previous1.85.999 registration fixture uses current payload; historical schema migration is not tested."
+  },
+  "specSync": {
+    "newCapabilities": 2,
+    "modifiedRequirements": 9,
+    "modifiedCapabilities": 4,
+    "allSixDeltasMatch": true,
+    "noScenariosRemoved": true,
+    "mainValidationExitCode": 0
+  },
+  "remainingParityTaskIds": 54,
+  "whatsappProgressProposal": "Separate change; not included",
+  "mcpSurface": "No change to tool read/match/return rules, handlers or prompts; platform availability and local file handling only."
+}

@@ -1,0 +1,70 @@
+{
+  "schema": 1,
+  "target": "win32-arm64",
+  "baseHead": "dbc67a4326008977f46dfb4b3b6218e001008f27",
+  "recordedAt": "2026-10-20T22:41:29.973Z",
+  "normalProfileTouched": false,
+  "nativeFocused": {
+    "passed": 58,
+    "failed": 0,
+    "skipped": 0
+  },
+  "rendererFocused": {
+    "passed": 125,
+    "failed": 0,
+    "skipped": 0
+  },
+  "hostBuildTests": 2,
+  "exitStatusRegression": {
+    "passed": 3,
+    "initialReproduction": "successful root0 and root23 both returned127; genuine127 preserved",
+    "fix": "settle exact held root handle after job drains"
+  },
+  "e2e": {
+    "passed": 1,
+    "imageFormats": 4,
+    "multipage": [
+      "HEIF",
+      "TIFF"
+    ],
+    "audioCases": 6,
+    "videoCases": 8,
+    "pdf": "render/find/page/range/sandbox/foreign-frame denial/Delete closure",
+    "misleadingHeaderFallback": true,
+    "installed": false
+  },
+  "nativeHost": {
+    "target": "win32-arm64",
+    "sourceSha256": "15f1a284cc7348f19c1572ece5a687cc999918b0111f23b2d4885e8afdb8e2a5",
+    "outputSha256": "f8bfef39135e52a8dcff1980714542b2c753b93ccd8e9ba6fa8efcdb34d6396b",
+    "compiler": {
+      "msvc": "14.44.35207",
+      "sdk": "10.0.26100.0",
+      "host": "arm64",
+      "target": "arm64",
+      "flags": [
+        "/LD",
+        "/O2",
+        "/MT",
+        "/std:c11",
+        "/D_CRT_SECURE_NO_WARNINGS",
+        "/DNOMINMAX"
+      ],
+      "linkFlags": [
+        "/MACHINE:ARM64",
+        "/Brepro",
+        "/INCREMENTAL:NO"
+      ],
+      "fileVersion": "19.44.35229.0",
+      "sha256": "47b1e067b8f81a52eddd5a623675bd50126567b1dd1118cde4d52b9e550eb149"
+    },
+    "workingSets": "owned root descendants, deduplicated; no process contents read",
+    "budget": "real 64 MiB child terminated at a 32 MiB test limit"
+  },
+  "macNativeValidation": "deferred to task37",
+  "remaining": [
+    "Full app, installed package and real-source acceptance.",
+    "Mac native regression and final clean-worktree gates."
+  ],
+  "fullParity": false
+}

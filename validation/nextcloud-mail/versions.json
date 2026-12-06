@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "nextcloud": {
+    "version": "35.0.0-apache",
+    "image": "nextcloud@sha256:23c101539e295aaf83888c9c1cae7df3fb6ce80b9ea9310248dad46af8c89936",
+    "stableVerification": {
+      "date": "2026-09-19",
+      "latestChecksumUrl": "https://download.nextcloud.com/server/releases/latest.tar.bz2.sha256",
+      "versionChecksumUrl": "https://download.nextcloud.com/server/releases/nextcloud-35.0.0.tar.bz2.sha256",
+      "archiveSha256": "d8c165e764a7a4de82eb3dec510d66e19f2d82218572604af9c15d99a98a29a0"
+    }
+  },
+  "mail": {
+    "version": "5.10.14",
+    "sourceCommit": "a3eb48dd565a5a557c0401c4143ca668b7115827",
+    "url": "https://github.com/nextcloud-releases/mail/releases/download/v5.10.14/mail-v5.10.14.tar.gz",
+    "sha256": "05afb28353929ccf03dddaa982a6f539c0490c4098484ab3d5998da394afacee",
+    "serverRange": "32\u201335 (appinfo/info.xml)"
+  },
+  "imap": {
+    "version": "greenmail-2.1.3",
+    "image": "greenmail/standalone@sha256:d6db42a4fc258fec0948b1ae7b579fd06947cc92087c162ec0597972a6c36850"
+  }
+}

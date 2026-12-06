@@ -1,0 +1,96 @@
+{
+  "schema": 1,
+  "at": "2026-10-21T00:15:08.482Z",
+  "target": "win32-arm64",
+  "baseHead": "4116a8c8bc6cdcd6cc8d116b755758b02599385b",
+  "fullParity": false,
+  "normalProfileTouched": false,
+  "readerRetention": {
+    "passed": 61,
+    "failed": 0,
+    "skipped": 0
+  },
+  "appleFixtureParser": {
+    "passed": 54,
+    "failed": 0,
+    "skipped": 0
+  },
+  "probeRefusals": {
+    "passed": 57,
+    "failed": 0,
+    "skipped": 0
+  },
+  "guardBatch": {
+    "passed": 173,
+    "failed": 0,
+    "skipped": 0,
+    "packagingExcluded": true
+  },
+  "nativeE2e": {
+    "passed": 2,
+    "failed": 0,
+    "coverage": [
+      "independent foreground/background worker crashes and recovery",
+      "record Back/Forward and editing/shortcut fence"
+    ]
+  },
+  "earlierDiagnosticFullGate": {
+    "passed": 8695,
+    "failed": 147,
+    "pending": 8,
+    "total": 8850,
+    "finalCandidate": false
+  },
+  "remaining": [
+    "Repair remaining native helper launchers and Windows test assumptions.",
+    "Complete the full app-wide matrix and rerun all three gates.",
+    "Mac native and real-source acceptance."
+  ],
+  "checkoutLF": {
+    "refreshedFiles": 2058,
+    "indexBlobHashesUnchanged": true,
+    "trackedAndStagedDiffsUnchanged": true
+  },
+  "check": {
+    "command": "npm run check",
+    "exitCode": 0,
+    "errors": 0,
+    "warnings": 54,
+    "lintHeapMiB": 8192
+  },
+  "latestNativeCheckpoint": {
+    "baseHead": "b697cfeabcb336f7891649f0a2ee6e93767e70f7",
+    "fullParity": false,
+    "normalProfileTouched": false,
+    "check": {
+      "command": "npm run check",
+      "exitCode": 0,
+      "errors": 0,
+      "warnings": 54,
+      "latestMacBoundaryTypecheckAndScopedLintExitCode": 0
+    },
+    "diagnosticUnit": {
+      "passed": 8789,
+      "failed": 75,
+      "pending": 8,
+      "total": 8872,
+      "finalCandidate": false,
+      "repairsFollowed": true
+    },
+    "focused": {
+      "gmailOwnedCrashesProcessesBenchmarks": 15,
+      "gmailCompose": 98,
+      "physicalPathsBeforeDirectoryFix": 98,
+      "nativeValidationAndDirectoryDiscovery": 21,
+      "guards": 59,
+      "documentationRegistryPresentationEvidence": 87,
+      "readiness": 12,
+      "windowsAndPureAppleBoundary": 4,
+      "macOnlyBoundarySkipped": 17
+    },
+    "fileLinkPrivilegeSkips": 1,
+    "gitPdfByteRoundTrip": true,
+    "mediaPinnedBytesVerified": true,
+    "requiredRealAcceptanceChecksOutstanding": 138
+  }
+}

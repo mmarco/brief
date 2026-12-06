@@ -1,0 +1,346 @@
+{
+  "schema": 1,
+  "target": "win32-arm64",
+  "date": "2026-10-19",
+  "baseHead": "0d6a2384e621d0c7c4d74a3bf3791f1da9c4a40f",
+  "scope": "Native dependencies only; no Brief launch or packaged-app acceptance.",
+  "sourceLock": "resources/sqlite-vec.lock.json",
+  "sourceLockSha256": "b6c33f8ab94b54990f2252105162079d1b286147fea0e9047561bdfd35ae7e91",
+  "provenance": {
+    "version": "0.1.9",
+    "revision": "e9f598abfa0c06b328d8fe5da9c3760cce74be10",
+    "target": "win32-arm64",
+    "recipe": "b84b90b53193dd2ccec0aa0731664a5aaab0568147e198e1c8547ed7a31f7f64",
+    "source": {
+      "archiveSha256": "b87cdda12112657ba5ab8842f0088a4090982eaf41f22b2bd6d495b81765a8c9",
+      "cSha256": "ba081a47fa02eadc3cf6b16c314b695b84081269349aac722b4efa338fe8fd85",
+      "hSha256": "8e4d7bfcd779c89bd19a6b2959fce24ee391b2eaf79a85a979377a36627cb060"
+    },
+    "headers": {
+      "package": "better-sqlite3",
+      "version": "13.0.3",
+      "files": {
+        "sqlite3.h": "919e7f2e8ed1d8f56ac17b412b8971c76aa5d1a879752cc6058f75e7d5910e1d",
+        "sqlite3ext.h": "ac9645e5c9ff0cf176efdd6e75cb5e98f46295d38e02db5c4d208826a39ab4be"
+      }
+    },
+    "compiler": {
+      "path": "<MSVC>/bin/HostARM64/ARM64/cl.exe",
+      "sha256": "47b1e067b8f81a52eddd5a623675bd50126567b1dd1118cde4d52b9e550eb149",
+      "fileVersion": "19.44.35229.0",
+      "msvc": "14.44.35207",
+      "sdk": "10.0.26100.0",
+      "host": "arm64",
+      "target": "arm64",
+      "flags": [
+        "/LD",
+        "/O2",
+        "/MT",
+        "/std:c11",
+        "/D_CRT_SECURE_NO_WARNINGS",
+        "/DNOMINMAX",
+        "/Fovec0.obj",
+        "/Fevec0.dll",
+        "sqlite-vec.c",
+        "/link",
+        "/MACHINE:ARM64",
+        "/Brepro",
+        "/INCREMENTAL:NO"
+      ]
+    },
+    "output": {
+      "arch": "arm64",
+      "sha256": "bf29ebc25181d08c1ba78700d828e69a0fa18287f1bba4c0636b4b6023b12c92"
+    }
+  },
+  "reproducibility": {
+    "identical": true,
+    "first": "BF29EBC25181D08C1BA78700D828E69A0FA18287F1BBA4C0636B4B6023B12C92",
+    "exitCode": 0,
+    "second": "BF29EBC25181D08C1BA78700D828E69A0FA18287F1BBA4C0636B4B6023B12C92",
+    "finalRecipeRebuild": "pass; identical output hash after package-link guard"
+  },
+  "install": {
+    "command": "npm ci",
+    "exitCode": 0,
+    "scriptsEnabled": true,
+    "generatedDllAbsentAtStart": true,
+    "sourceArchiveCache": "verified pinned archive retained",
+    "compiler": "native ARM64 MSVC; no PowerShell script or execution-policy override",
+    "finalRequiredBuilderAfterLinkGuard": "pass"
+  },
+  "existingPackageVersionDrift": [],
+  "runtimes": [
+    {
+      "packages": {
+        "better-sqlite3": "13.0.3",
+        "sqlite-vec": "0.1.9",
+        "brief-sqlite-vec-win32-arm64": "0.1.9",
+        "sharp": "0.35.5",
+        "@resvg/resvg-js": "2.6.2",
+        "esbuild": "0.28.2",
+        "rollup": "4.60.3",
+        "@tailwindcss/oxide": "4.3.3",
+        "lightningcss": "1.32.0"
+      },
+      "environmentPath": "<ARM64 Node directory>;<Windows System32>;<Windows>",
+      "ok": true,
+      "runtime": "node",
+      "arch": "arm64",
+      "versions": {
+        "node": "24.22.0",
+        "acorn": "8.18.0",
+        "ada": "4.0.0",
+        "amaro": "1.1.11",
+        "ares": "1.34.8",
+        "brotli": "1.2.0",
+        "cldr": "48.0",
+        "icu": "78.3",
+        "llhttp": "9.4.3",
+        "merve": "1.2.2",
+        "modules": "137",
+        "napi": "10",
+        "nbytes": "0.1.4",
+        "ncrypto": "0.0.1",
+        "nghttp2": "1.70.0",
+        "nghttp3": "",
+        "ngtcp2": "",
+        "openssl": "3.5.8",
+        "simdjson": "4.6.11",
+        "simdutf": "6.4.0",
+        "sqlite": "3.53.4",
+        "tz": "2026c",
+        "undici": "7.29.1",
+        "unicode": "17.0",
+        "uv": "1.52.1",
+        "uvwasi": "0.0.23",
+        "v8": "13.6.233.17-node.57",
+        "zlib": "1.3.2.1-motley-285e94b",
+        "zstd": "1.5.7"
+      },
+      "sqlite": {
+        "wal": true,
+        "fts": true,
+        "vectorQuery": true,
+        "version": "3.53.4",
+        "vectorVersion": "v0.1.9"
+      },
+      "images": {
+        "sharp": true,
+        "resvg": true
+      },
+      "build": {
+        "esbuild": true,
+        "rollup": true,
+        "oxide": true,
+        "lightningcss": true
+      },
+      "missingLibraries": [],
+      "artifacts": [
+        {
+          "component": "better-sqlite3",
+          "arch": "arm64",
+          "sha256": "a47870d114b98baecaff0baa51cfb93d6280d43f064280adaadefafb6949f1bf",
+          "file": "node_modules/better-sqlite3/prebuilds/win32-arm64.node"
+        },
+        {
+          "component": "sqlite-vec",
+          "arch": "arm64",
+          "sha256": "bf29ebc25181d08c1ba78700d828e69a0fa18287f1bba4c0636b4b6023b12c92",
+          "file": "src/native/sqlite-vec-win32-arm64/build/vec0.dll"
+        },
+        {
+          "component": "esbuild",
+          "arch": "arm64",
+          "sha256": "530fb3933af14eefe85dfd06502f826e6ef60fdf4e75228ea67c696db312ecb1",
+          "file": "node_modules/@esbuild/win32-arm64/esbuild.exe"
+        },
+        {
+          "component": "lib",
+          "arch": "arm64",
+          "sha256": "a08a7d8162cc041c67dc8fa2a1f6122fc412dd3d3d0a90ec2efed1ebfb7a071b",
+          "file": "node_modules/@img/sharp-win32-arm64/lib/sharp-win32-arm64-0.35.5.node"
+        },
+        {
+          "component": "libvips-42.dll",
+          "arch": "arm64",
+          "sha256": "c3ff47e1546127d60ca0964dcbe27541c0bf35517b97aca10dc6a82fb9c540b7",
+          "file": "node_modules/@img/sharp-win32-arm64/lib/libvips-42.dll"
+        },
+        {
+          "component": "libvips-cpp-8.18.7.dll",
+          "arch": "arm64",
+          "sha256": "966d3df5a7c8ab55d44d32f4bd7ed64d27b1a3a39fac5ccaf6a78c28e769e676",
+          "file": "node_modules/@img/sharp-win32-arm64/lib/libvips-cpp-8.18.7.dll"
+        },
+        {
+          "component": "resvg-js-win32-arm64-msvc",
+          "arch": "arm64",
+          "sha256": "d11881fd12f25a81761fd46f59fdf56d34693673f40caca2145cf66d16ac85ae",
+          "file": "node_modules/@resvg/resvg-js-win32-arm64-msvc/resvgjs.win32-arm64-msvc.node"
+        },
+        {
+          "component": "rollup-win32-arm64-msvc",
+          "arch": "arm64",
+          "sha256": "635008aa818e1935bf486fa4b2434cc30d1197f1e4a5e12bab5234880492bf0f",
+          "file": "node_modules/@rollup/rollup-win32-arm64-msvc/rollup.win32-arm64-msvc.node"
+        },
+        {
+          "component": "oxide-win32-arm64-msvc",
+          "arch": "arm64",
+          "sha256": "13362bc8895fdfb4eb495580d87c3a28a06f83f1c91751f85b3a559b705fd380",
+          "file": "node_modules/@tailwindcss/oxide-win32-arm64-msvc/tailwindcss-oxide.win32-arm64-msvc.node"
+        },
+        {
+          "component": "lightningcss-win32-arm64-msvc",
+          "arch": "arm64",
+          "sha256": "471d900379517bae034df0a240d329131a342bbc4ae0f4c62bf461dc23b1819e",
+          "file": "node_modules/lightningcss-win32-arm64-msvc/lightningcss.win32-arm64-msvc.node"
+        }
+      ],
+      "diagnostics": []
+    },
+    {
+      "packages": {
+        "better-sqlite3": "13.0.3",
+        "sqlite-vec": "0.1.9",
+        "brief-sqlite-vec-win32-arm64": "0.1.9",
+        "sharp": "0.35.5",
+        "@resvg/resvg-js": "2.6.2",
+        "esbuild": "0.28.2",
+        "rollup": "4.60.3",
+        "@tailwindcss/oxide": "4.3.3",
+        "lightningcss": "1.32.0"
+      },
+      "environmentPath": "<Electron directory>;<Windows System32>;<Windows>",
+      "ok": true,
+      "runtime": "electron",
+      "arch": "arm64",
+      "versions": {
+        "node": "24.20.0",
+        "acorn": "8.18.0",
+        "ada": "4.0.0",
+        "amaro": "1.1.11",
+        "ares": "1.34.8",
+        "brotli": "1.2.0",
+        "cldr": "48.0",
+        "icu": "78.2",
+        "llhttp": "9.4.3",
+        "merve": "1.2.2",
+        "modules": "149",
+        "napi": "10",
+        "nbytes": "0.1.4",
+        "ncrypto": "0.0.1",
+        "nghttp2": "1.70.0",
+        "nghttp3": "",
+        "ngtcp2": "",
+        "openssl": "0.0.0",
+        "simdjson": "4.6.6",
+        "simdutf": "7.7.0",
+        "sqlite": "3.53.4",
+        "tz": "2025c",
+        "undici": "7.29.0",
+        "unicode": "17.0",
+        "uv": "1.52.1",
+        "uvwasi": "0.0.23",
+        "v8": "15.2.124.19-electron.0",
+        "zlib": "1.3.2.1-motley",
+        "zstd": "1.6.0",
+        "electron": "44.3.0",
+        "chrome": "152.0.7977.78"
+      },
+      "sqlite": {
+        "wal": true,
+        "fts": true,
+        "vectorQuery": true,
+        "version": "3.53.4",
+        "vectorVersion": "v0.1.9"
+      },
+      "images": {
+        "sharp": true,
+        "resvg": true
+      },
+      "build": {
+        "esbuild": true,
+        "rollup": true,
+        "oxide": true,
+        "lightningcss": true
+      },
+      "missingLibraries": [],
+      "artifacts": [
+        {
+          "component": "better-sqlite3",
+          "arch": "arm64",
+          "sha256": "a47870d114b98baecaff0baa51cfb93d6280d43f064280adaadefafb6949f1bf",
+          "file": "node_modules/better-sqlite3/prebuilds/win32-arm64.node"
+        },
+        {
+          "component": "sqlite-vec",
+          "arch": "arm64",
+          "sha256": "bf29ebc25181d08c1ba78700d828e69a0fa18287f1bba4c0636b4b6023b12c92",
+          "file": "src/native/sqlite-vec-win32-arm64/build/vec0.dll"
+        },
+        {
+          "component": "esbuild",
+          "arch": "arm64",
+          "sha256": "530fb3933af14eefe85dfd06502f826e6ef60fdf4e75228ea67c696db312ecb1",
+          "file": "node_modules/@esbuild/win32-arm64/esbuild.exe"
+        },
+        {
+          "component": "lib",
+          "arch": "arm64",
+          "sha256": "a08a7d8162cc041c67dc8fa2a1f6122fc412dd3d3d0a90ec2efed1ebfb7a071b",
+          "file": "node_modules/@img/sharp-win32-arm64/lib/sharp-win32-arm64-0.35.5.node"
+        },
+        {
+          "component": "libvips-42.dll",
+          "arch": "arm64",
+          "sha256": "c3ff47e1546127d60ca0964dcbe27541c0bf35517b97aca10dc6a82fb9c540b7",
+          "file": "node_modules/@img/sharp-win32-arm64/lib/libvips-42.dll"
+        },
+        {
+          "component": "libvips-cpp-8.18.7.dll",
+          "arch": "arm64",
+          "sha256": "966d3df5a7c8ab55d44d32f4bd7ed64d27b1a3a39fac5ccaf6a78c28e769e676",
+          "file": "node_modules/@img/sharp-win32-arm64/lib/libvips-cpp-8.18.7.dll"
+        },
+        {
+          "component": "resvg-js-win32-arm64-msvc",
+          "arch": "arm64",
+          "sha256": "d11881fd12f25a81761fd46f59fdf56d34693673f40caca2145cf66d16ac85ae",
+          "file": "node_modules/@resvg/resvg-js-win32-arm64-msvc/resvgjs.win32-arm64-msvc.node"
+        },
+        {
+          "component": "rollup-win32-arm64-msvc",
+          "arch": "arm64",
+          "sha256": "635008aa818e1935bf486fa4b2434cc30d1197f1e4a5e12bab5234880492bf0f",
+          "file": "node_modules/@rollup/rollup-win32-arm64-msvc/rollup.win32-arm64-msvc.node"
+        },
+        {
+          "component": "oxide-win32-arm64-msvc",
+          "arch": "arm64",
+          "sha256": "13362bc8895fdfb4eb495580d87c3a28a06f83f1c91751f85b3a559b705fd380",
+          "file": "node_modules/@tailwindcss/oxide-win32-arm64-msvc/tailwindcss-oxide.win32-arm64-msvc.node"
+        },
+        {
+          "component": "lightningcss-win32-arm64-msvc",
+          "arch": "arm64",
+          "sha256": "471d900379517bae034df0a240d329131a342bbc4ae0f4c62bf461dc23b1819e",
+          "file": "node_modules/lightningcss-win32-arm64-msvc/lightningcss.win32-arm64-msvc.node"
+        }
+      ],
+      "diagnostics": []
+    }
+  ],
+  "macNativeAcceptance": "Explicitly deferred by user on 2026-10-19; not performed, no Mac pass inferred.",
+  "fullUnit": {
+    "passed": 8306,
+    "failed": 322,
+    "pending": 8,
+    "total": 8636,
+    "failedFiles": 97,
+    "exitCode": 1,
+    "inventory": "docs/validation/windows-native-failures.md",
+    "newFailureNames": []
+  }
+}

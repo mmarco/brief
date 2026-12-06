@@ -1,0 +1,246 @@
+{
+  "schema": 1,
+  "target": "win32-arm64",
+  "baseHead": "400f782a30cabc65bd1e4156500fab8aeb3495fb",
+  "recordedAt": "2026-10-20T03:16:56.256Z",
+  "osRelease": "10.0.26200",
+  "filesystem": "NTFS",
+  "scope": "Task19 implementation checkpoint; full product, helper22, packaged-app, real-account and Mac-native acceptance remain open.",
+  "provenance": {
+    "recipe": "d4a6bb26b0395ae376f4343fadc272b33eacd39172e85f04d9b2fe4ba683eeb1",
+    "target": "win32-arm64",
+    "packageVersion": "1.0.0",
+    "sourceSha256": "b1401ba8ec2dcc1153430075435aeff8e89f8146abf16f2a8bcad8aa78579618",
+    "headers": {
+      "version": "24.22.0",
+      "baseUrl": "https://raw.githubusercontent.com/nodejs/node/v24.22.0/src/",
+      "files": {
+        "node_api.h": "2d4560831e525b47b060ec8a0864ab73993df9e20215ce9f0fe7b24cd31af32a",
+        "node_api_types.h": "a25356630d3058f0a0c8937d9f297e9471e037fda58c2696d8a505c2bd99cb00",
+        "js_native_api.h": "82d3708ce120f8000ec34d72e1aa70b0d7d8a43027986293681374a71b2cb840",
+        "js_native_api_types.h": "4f19cb90d240765cc0961d92a1ee20f65fdc50db7de1ab0a5cb6bc227224e1a0"
+      }
+    },
+    "compiler": {
+      "msvc": "14.44.35207",
+      "sdk": "10.0.26100.0",
+      "host": "arm64",
+      "target": "arm64",
+      "flags": [
+        "/nologo",
+        "/LD",
+        "/MT",
+        "/O2",
+        "/W4",
+        "/EHsc",
+        "/std:c++20"
+      ],
+      "linkFlags": [
+        "/MACHINE:ARM64",
+        "/Brepro",
+        "/INCREMENTAL:NO"
+      ],
+      "fileVersion": "19.44.35229.0",
+      "sha256": "47b1e067b8f81a52eddd5a623675bd50126567b1dd1118cde4d52b9e550eb149"
+    },
+    "output": {
+      "arch": "arm64",
+      "sha256": "63518e8a27628d41f03d2c9b6800942923fbac16ca77a5eac4ab77a8e5ab618a",
+      "file": "build/file-facts.node"
+    }
+  },
+  "verification": {
+    "requiredNativeRebuild": "pass",
+    "typecheck": "node and renderer pass",
+    "focused": {
+      "passed": 213,
+      "failed": 0,
+      "pending": 0,
+      "testFiles": 21,
+      "tests": [
+        "src/connectors/whatsapp/whatsappSendProtocol.test.ts",
+        "src/db/whatsapp/whatsappSendFiles.test.ts",
+        "src/main/media/contentMedia.test.ts",
+        "src/main/media/media-cache.test.ts",
+        "src/main/media/media-pipeline.test.ts",
+        "src/main/storage/chatDraftFileStore.test.ts",
+        "src/main/storage/sourceFileExport.test.ts",
+        "src/main/storage/sourceFileNaming.test.ts",
+        "src/main/storage/sourceFileNamingFences.test.ts",
+        "src/main/storage/sourceFileNamingFormats.test.ts",
+        "src/main/storage/sourceFileSafety.test.ts",
+        "src/main/workers/chatDraftFileWorker.test.ts",
+        "src/main/workers/whatsappSendCrash.test.ts",
+        "src/main/workers/whatsappWorkOwnership.test.ts",
+        "src/shared/node/fileIdentity.test.ts",
+        "src/shared/node/fileNodeId.test.ts",
+        "src/shared/node/fileReplace.test.ts",
+        "src/shared/node/fileStat.test.ts",
+        "src/shared/node/sourceFileType.test.ts",
+        "tests/windowsFileWire.test.ts",
+        "tests/windowsNativeSmoke.test.ts"
+      ]
+    },
+    "tooling": {
+      "passed": 17,
+      "failed": 0
+    },
+    "nativeE2E": {
+      "passed": 5,
+      "failed": 0
+    },
+    "fullUnit": {
+      "passed": 8471,
+      "failed": 241,
+      "pending": 8,
+      "total": 8720,
+      "failedFiles": 78,
+      "exitCode": 1,
+      "inventory": "docs/validation/windows-file-identity-failures.md",
+      "postRun": "Full suite precedes the ENOENT recovery repair and legal Windows selection/junction fixture corrections; all213 affected focused assertions pass afterward. No post-repair full gate is claimed."
+    },
+    "macNative": "deferred, final37 open"
+  },
+  "riskReview": {
+    "source": "repowise get_change_risk after last production edit",
+    "findings": [
+      {
+        "id": "chf_3698d0182eebd450",
+        "path": "src/shared/node/fileIdentity.ts",
+        "reason": "openContainedFile has cyclomatic complexity 27"
+      },
+      {
+        "id": "chf_041086e4822ff36e",
+        "path": "src/shared/node/fileReplace.ts",
+        "reason": "if condition combines 5 boolean operators"
+      },
+      {
+        "id": "chf_f7a28ee2471f868e",
+        "path": "src/native/windows-file-facts/facts.cc",
+        "reason": "inspectPath has cyclomatic complexity 17"
+      },
+      {
+        "id": "chf_1e86458f18412729",
+        "path": "scripts/windows/file-facts-build.cjs",
+        "reason": "buildFileFacts has cyclomatic complexity 18"
+      },
+      {
+        "id": "chf_c777b57f57bec6c2",
+        "path": "src/main/storage/sourceFileSafety.ts",
+        "reason": "Brain Method: openCheckedPath is 70 lines, CCN 29, in a file imported by 12 others"
+      },
+      {
+        "id": "chf_90a822976c317eac",
+        "path": "src/native/windows-file-facts/facts.cc",
+        "reason": "if condition combines 4 boolean operators"
+      },
+      {
+        "id": "chf_ece612a16dc81ded",
+        "path": "src/native/windows-file-facts/facts.cc",
+        "reason": "if condition combines 4 boolean operators"
+      },
+      {
+        "id": "chf_2513a46220f805ba",
+        "path": "src/shared/node/fileReplace.ts",
+        "reason": "replaceOwnedFile has cyclomatic complexity 12"
+      },
+      {
+        "id": "chf_5855002dd0ac85dd",
+        "path": "scripts/windows/file-facts-build.cjs",
+        "reason": "buildFileFacts is 90 lines long"
+      },
+      {
+        "id": "chf_42eeb64ba9d4a8b5",
+        "path": "src/native/windows-file-facts/facts.cc",
+        "reason": "facts has cyclomatic complexity 14"
+      },
+      {
+        "id": "chf_7f742bc21b5071cc",
+        "path": "src/connectors/whatsapp/fixture-core.mjs",
+        "reason": "briefInput has cyclomatic complexity 12"
+      },
+      {
+        "id": "chf_24ca97971615373c",
+        "path": "src/shared/node/fileIdentity.ts",
+        "reason": "a filesystem call runs once per loop iteration (I/O call inside a loop)"
+      },
+      {
+        "id": "chf_6aa354ec3d026a14",
+        "path": "src/shared/node/fileIdentity.ts",
+        "reason": "a filesystem call runs once per loop iteration (I/O call inside a loop)"
+      },
+      {
+        "id": "chf_addfb04df97d3606",
+        "path": "scripts/windows/file-facts-build.cjs",
+        "reason": "a network call runs once per loop iteration (I/O call inside a loop)"
+      },
+      {
+        "id": "chf_c5668954cabb69a6",
+        "path": "src/shared/node/fileReplace.ts",
+        "reason": "a filesystem call runs once per loop iteration (I/O call inside a loop)"
+      },
+      {
+        "id": "chf_72219c2983a6abb1",
+        "path": "scripts/windows/file-facts-build.cjs",
+        "reason": "a filesystem call runs once per loop iteration (I/O call inside a loop)"
+      },
+      {
+        "id": "chf_df48c3c50569df7b",
+        "path": "scripts/windows/file-facts-build.cjs",
+        "reason": "a filesystem call runs once per loop iteration (I/O call inside a loop)"
+      },
+      {
+        "id": "chf_034a51acce04ad66",
+        "path": "src/native/windows-file-facts/facts.cc",
+        "reason": "if condition combines 3 boolean operators"
+      },
+      {
+        "id": "chf_966c6ebb954cdf79",
+        "path": "src/main/storage/sourceFileSafety.ts",
+        "reason": "openCheckedPath is 70 lines long"
+      },
+      {
+        "id": "chf_9a2a2742bdcbc57f",
+        "path": "src/shared/node/fileIdentity.ts",
+        "reason": "openContainedFile is 67 lines long"
+      },
+      {
+        "id": "chf_9d86ffe8ef289ec1",
+        "path": "scripts/windows/file-facts-build.cjs",
+        "reason": "caught exception is swallowed without any handling"
+      },
+      {
+        "id": "chf_76a675c5e5e5ef7b",
+        "path": "src/main/storage/sourceFileSafety.ts",
+        "reason": "openCheckedPath has cyclomatic complexity 29"
+      },
+      {
+        "id": "chf_5ae6df220a82ca2f",
+        "path": "src/main/media/media-cache.ts",
+        "reason": "load has cyclomatic complexity 25"
+      },
+      {
+        "id": "chf_19a05b1e43f650bf",
+        "path": "src/connectors/whatsapp/fixture-core.mjs",
+        "reason": "if condition combines 6 boolean operators"
+      },
+      {
+        "id": "chf_c2c6ee32e628f928",
+        "path": "tests/fixtures/native-smoke-electron.cjs",
+        "reason": "if condition combines 5 boolean operators"
+      },
+      {
+        "id": "chf_76183040c2013314",
+        "path": "src/db/whatsapp/whatsappSendFiles.test.ts",
+        "reason": "it callback is 76 lines long"
+      },
+      {
+        "id": "chf_e52da2bb2076f67f",
+        "path": "tests/fixtures/native-smoke-electron.cjs",
+        "reason": "probe has cyclomatic complexity 30"
+      }
+    ],
+    "decision": "Inspected all25 findings. Keep contiguous fail-closed path/handle proofs, bounded sharing retries, exact four-header download and explicit native call checks. Cache-validation catch intentionally rebuilds. Original Mac syscall branches retained. Final38 branch review remains required."
+  },
+  "profileSafety": "Only owned isolated test profiles and files. No real profile, provider account/send or model runtime."
+}

@@ -1,0 +1,118 @@
+/* A mail composer's To, Cc and Bcc (edit-email-recipients D1): chips and the input wrap together in the row's value
+   column. Chips are tokens you pick, so they are pills (DESIGN.md "Shape"); colour and space from tokens only. */
+.recipient-field {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--brief-space-1);
+  min-width: 0;
+  min-height: 36px;
+  padding: var(--brief-space-1) 0;
+  box-sizing: border-box;
+}
+.recipient-field__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  max-width: 100%;
+  min-height: 26px;
+  padding: 0 2px 0 var(--brief-space-2);
+  box-sizing: border-box;
+  border: 1px solid var(--brief-outline);
+  border-radius: 999px;
+  color: var(--brief-ink);
+  background: var(--brief-paper);
+  font: var(--brief-type-body-line);
+}
+.recipient-field__chip-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Invalid stays visible and blocks Send: an Error dashed border and text; the reason is in the accessible name. */
+.recipient-field__chip--invalid {
+  border-style: dashed;
+  border-color: var(--error);
+  color: var(--error);
+}
+/* The Remove control is IconButton size="inline" (20x36, every pointer); the chip only keeps it from shrinking. */
+.recipient-field .recipient-field__remove {
+  flex: none;
+}
+.recipient-field__remove:focus-visible {
+  outline: 2px solid var(--brief-focus);
+  outline-offset: 1px;
+}
+.recipient-field__remove:disabled {
+  visibility: hidden;
+}
+.recipient-field__input {
+  flex: 1 1 120px;
+  min-width: 120px;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  font: var(--brief-type-body-line);
+}
+/* While the reply preview is read, the input says so and takes no edits (edit-email-recipients D4). */
+.recipient-field__input::placeholder {
+  color: var(--brief-muted);
+}
+.recipient-field__input:focus-visible {
+  outline: 2px solid var(--brief-focus);
+  outline-offset: 2px;
+}
+/* The suggestion list floats under the field like a menu (Float shadow). It stays inside the composer, so the reply
+   box's scrolling frame can cut it off; the list is short and the highlighted row scrolls into view. */
+.recipient-field__list {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: 20;
+  width: min(100%, 420px);
+  max-height: 200px;
+  margin: 0;
+  padding: var(--brief-space-1);
+  overflow-y: auto;
+  box-sizing: border-box;
+  border: 1px solid var(--brief-outline);
+  list-style: none;
+  color: var(--brief-ink);
+  background: var(--brief-surface);
+  box-shadow: var(--brief-shadow);
+}
+.recipient-field__option {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+  min-height: 32px;
+  padding: 6px 9px;
+  box-sizing: border-box;
+  cursor: default;
+  font: var(--brief-type-body-line);
+  white-space: nowrap;
+}
+.recipient-field__option:hover,
+.recipient-field__option[aria-selected='true'] {
+  color: var(--brief-action-hover-ink);
+  background: var(--brief-action-hover);
+}
+.recipient-field__option-name {
+  flex: none;
+  font-weight: 700;
+}
+.recipient-field__option-address {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+  color: var(--brief-ink-soft);
+}
+.recipient-field__option:hover .recipient-field__option-address,
+.recipient-field__option[aria-selected='true'] .recipient-field__option-address {
+  color: inherit;
+}

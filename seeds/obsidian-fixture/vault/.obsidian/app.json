@@ -1,0 +1,7 @@
+{
+  "userIgnoreFilters": [
+    "Templates/",
+    "/\\.excalidraw\\.md$/"
+  ],
+  "alwaysUpdateLinks": true
+}

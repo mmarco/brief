@@ -1,0 +1,273 @@
+.brief-theme .source-reader--mail {
+  max-width: 860px;
+  margin-inline: auto;
+}
+
+.brief-theme .source-reader--mail .mail-reader__envelope {
+  position: relative;
+  display: grid;
+  gap: 4px;
+  margin-top: 16px;
+  padding-bottom: 24px;
+  border-bottom: 1px solid var(--brief-outline);
+}
+
+.brief-theme .source-reader--mail .mail-reader__sender {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  min-width: 0;
+}
+
+.brief-theme .source-reader--mail .mail-reader__avatar,
+.brief-theme .inbox-email-toggle__avatar {
+  display: inline-grid;
+  flex: 0 0 38px;
+  width: 38px;
+  height: 38px;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--brief-ink);
+  color: var(--brief-surface);
+  font: var(--brief-type-body);
+  font-weight: 700;
+}
+
+.brief-theme .source-reader--mail .mail-reader__sender .content-inspector__participants {
+  margin: 0;
+  min-width: 0;
+}
+
+.brief-theme .source-reader--mail .mail-reader__sender .content-inspector__participants dd {
+  font-weight: 700;
+}
+
+.brief-theme .source-reader--mail .content-inspector__participants > div {
+  grid-template-columns: 28px minmax(0, 1fr);
+  gap: 8px;
+  margin: 4px 0;
+}
+
+.brief-theme .source-reader--mail .mail-reader__sender .content-inspector__participants > div {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.brief-theme .source-reader--mail .mail-reader__sender dt {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.brief-theme .source-reader--mail .content-detail__header--embedded:empty {
+  display: none;
+}
+
+.brief-theme .mail-compose-placeholder {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.brief-theme .mail-compose-placeholder .reader-placeholder-help {
+  flex-basis: 100%;
+  text-align: right;
+  color: var(--brief-muted);
+  font: var(--brief-type-small);
+}
+
+.brief-theme .source-reader--mail .mail-reader__receivers {
+  padding-left: 52px;
+  min-width: 0;
+}
+
+.brief-theme .source-reader--mail .mail-reader__receivers .content-inspector__participants {
+  margin: 0;
+}
+
+.brief-theme .source-reader--mail .mail-reader__body {
+  padding-block: 28px 24px;
+  font: var(--brief-type-body);
+}
+
+/* A plain-text body keeps a 640px measure in the split reader; the expanded reader keeps its 760px column and the
+   original HTML view keeps its own frame (compact-inbox-density-and-controls D9). */
+.brief-theme
+  .brief-inbox__reader-pane:not(.reader-pane--expanded)
+  .source-reader--mail
+  .mail-reader__body
+  > .content-detail__body {
+  max-width: 640px;
+}
+
+.brief-theme .source-reader--mail .mail-reader__files {
+  padding-block: 14px 24px;
+}
+
+.brief-theme .source-reader--mail .mail-reader__files .content-inspector__attachments {
+  border-top: 1px solid var(--brief-outline);
+  padding-top: 18px;
+}
+
+.brief-theme .source-reader--mail .mail-reader__files .content-inspector__attachments li {
+  padding-block: 10px;
+}
+
+/* Mail attachments: one wrapping row of 28px chips (unify-inbox-reader-headers D4; Subframe "Mail attachments —
+   compact treatment", option B). A ready chip has an Outline border and an Ink filename; a file that is not ready has
+   a dashed border and a Muted name. */
+.brief-theme .mail-attachment-chips {
+  padding-top: 12px;
+  border-top: 1px solid var(--brief-outline);
+}
+.brief-theme .mail-attachment-chips > ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.brief-theme .mail-attachment-chip {
+  display: inline-flex;
+  box-sizing: border-box;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--brief-outline);
+  color: var(--brief-muted);
+  font: var(--brief-type-small);
+}
+.brief-theme .mail-attachment-chip:hover,
+.brief-theme .mail-attachment-chip:focus-within {
+  background: var(--brief-hover);
+}
+.brief-theme .mail-attachment-chip:focus-visible {
+  outline: 2px solid var(--brief-focus);
+  outline-offset: 2px;
+}
+.brief-theme .mail-attachment-chip--pending {
+  border: 1px dashed var(--brief-input);
+}
+.brief-theme .mail-attachment-chip--pending:hover {
+  background: transparent;
+}
+.brief-theme .mail-attachment-chip .mail-attachment-chip__name,
+.brief-theme .mail-attachment-chip button.reader-attachment.mail-attachment-chip__name {
+  display: block;
+  min-width: 0;
+  max-width: 240px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  background: transparent;
+  color: var(--brief-ink);
+  font: var(--brief-type-small);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.brief-theme .mail-attachment-chip button.reader-attachment.mail-attachment-chip__name {
+  cursor: pointer;
+}
+.brief-theme .mail-attachment-chip button.reader-attachment.mail-attachment-chip__name:hover:not(:disabled) {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.brief-theme .mail-attachment-chip--pending .mail-attachment-chip__name,
+.brief-theme .mail-attachment-chip button.reader-attachment.mail-attachment-chip__name:disabled {
+  color: var(--brief-muted);
+}
+.brief-theme .mail-attachment-chip__size {
+  flex: none;
+  color: var(--brief-muted);
+}
+/* The shared inline icon button is 36px tall. Its wrapper takes 26px of the chip's line and does not clip it, so the
+   focus ring and the whole target stay; the button has no override of its own. */
+.brief-theme .mail-attachment-chip__action {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: 26px;
+}
+@media (pointer: coarse) {
+  .brief-theme .mail-attachment-chip {
+    height: 44px;
+  }
+  .brief-theme .mail-attachment-chip__action {
+    height: 42px;
+  }
+}
+
+.brief-theme .inbox-email-history__heading {
+  margin: 22px 0 8px;
+  font: var(--brief-type-heading);
+  color: var(--brief-ink);
+}
+
+.brief-theme .inbox-conversation-reader .inbox-email {
+  padding-block: 14px;
+}
+
+.brief-theme .inbox-conversation-reader .inbox-email-toggle {
+  gap: 5px 14px;
+  padding: 10px 164px 10px 0;
+  min-height: 56px;
+}
+
+@media (max-width: 700px), (hover: none), (pointer: coarse) {
+  .brief-theme .inbox-email__header .mail-message-actions {
+    position: static;
+    width: fit-content;
+    margin-left: auto;
+  }
+  .brief-theme .inbox-conversation-reader .inbox-email-toggle {
+    padding-right: 0;
+  }
+}
+
+.brief-theme .inbox-email-toggle__sender {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  font: var(--brief-type-body);
+  font-weight: 700;
+}
+
+.brief-theme .inbox-email-toggle__sender > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.brief-theme .inbox-email-toggle__avatar {
+  flex-basis: 30px;
+  width: 30px;
+  height: 30px;
+  font: var(--brief-type-small);
+}
+
+.brief-theme .inbox-email-toggle strong {
+  font: var(--brief-type-body);
+  font-weight: 700;
+}
+
+@media (max-width: 640px) {
+  .brief-theme .source-reader--mail .mail-reader__envelope {
+    margin-top: 18px;
+  }
+
+  .brief-theme .source-reader--mail .mail-reader__receivers {
+    padding-left: 0;
+  }
+
+  .brief-theme .inbox-email-toggle__sender {
+    gap: 8px;
+  }
+}

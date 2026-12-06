@@ -1,0 +1,468 @@
+/* Search and the Assistant dock: two-line result rows,
+   the dropdown footer and the Search page header,
+   plus the source tabs and the People cards and chips (add-search-source-filters).
+   Manuscript tokens only (tokens.css); light and dark come from them. */
+
+/* ─── Groups ─────────────────────────────────────────────────────────── */
+.brief-theme .search-group__header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 8px;
+}
+.brief-theme .search-group__title {
+  padding: 0;
+  color: var(--brief-muted);
+  font: 700 10pt var(--brief-font-body);
+  letter-spacing: var(--brief-tracking-label);
+}
+.brief-theme .search-group__count {
+  color: var(--brief-muted);
+  font: var(--brief-type-mono);
+  letter-spacing: 0;
+}
+.brief-theme .search-group__note,
+.brief-theme .search-panel__drive-line {
+  color: var(--brief-muted);
+  font-size: 10pt;
+}
+.brief-theme .search-panel__drive-line {
+  margin: 4px 0 0;
+  padding: 4px 8px;
+}
+
+/* ─── Two-line rows ──────────────────────────────────────────────────── */
+.brief-theme .search-row {
+  border-radius: 0;
+}
+.brief-theme .search-row--content {
+  align-items: flex-start;
+  gap: 14px;
+  padding: 11px 8px;
+  border-top: 1px solid var(--brief-outline);
+  color: var(--brief-ink);
+}
+.brief-theme .search-row--dense {
+  gap: 12px;
+  padding: 8px;
+  border-top: 0;
+}
+.brief-theme .search-row:hover,
+.brief-theme .search-row--highlighted {
+  background: var(--brief-hover);
+}
+.brief-theme .search-row:focus-visible {
+  outline: 2px solid var(--brief-focus);
+  outline-offset: -2px;
+}
+/* Record Row (docs/DESIGN.md): the same two lines in Inbox and Content. Only
+   the open record carries a side rule: 2px Rubric, "you are here". */
+.brief-theme .record-row {
+  display: flex;
+  width: 100%;
+  text-align: left;
+  text-decoration: none;
+  border-left: 2px solid transparent;
+}
+.brief-theme .record-row--selected,
+.brief-theme .record-row--selected:hover {
+  background: var(--brief-hover);
+  border-left-color: var(--brief-brand);
+}
+/* An online match is a button that must read exactly like a link row. */
+.brief-theme button.search-row {
+  width: 100%;
+  border-left: 0;
+  border-right: 0;
+  border-bottom: 0;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.brief-theme button.search-row:hover,
+.brief-theme button.search-row.search-row--highlighted {
+  background: var(--brief-hover);
+}
+.brief-theme button.search-row:disabled {
+  cursor: progress;
+  opacity: 0.7;
+}
+.brief-theme .search-row__logo {
+  flex: 0 0 auto;
+  display: flex;
+  padding-top: 2px;
+}
+.brief-theme .search-row__body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.brief-theme .search-row__line1 {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 15px;
+  line-height: 1.4;
+}
+.brief-theme .search-row--dense .search-row__line1 {
+  font-size: 15px;
+}
+.brief-theme .search-row__lead {
+  color: var(--brief-ink);
+  font-weight: 700;
+}
+.brief-theme .search-row__excerpt {
+  color: var(--brief-ink-soft);
+}
+.brief-theme .search-row__excerpt--note {
+  color: var(--brief-muted);
+  font-style: italic;
+}
+.brief-theme .search-row__excerpt mark {
+  padding: 0;
+  border-radius: 0;
+  background: color-mix(in srgb, var(--brief-brand) 14%, transparent);
+  color: var(--brief-ink);
+  font-weight: 700;
+}
+.brief-theme .search-row__line2 {
+  display: flex;
+  align-items: baseline;
+  gap: 0;
+  min-width: 0;
+  color: var(--brief-muted);
+  font-size: 10pt;
+  line-height: 1.35;
+  white-space: nowrap;
+  overflow: hidden;
+}
+/* The source and the date never shorten; people shorten first (a thousand times faster), and a place
+   only once the people are gone and it still does not fit. */
+.brief-theme .search-row__source,
+.brief-theme .search-row__chevron,
+.brief-theme .search-row__ts,
+.brief-theme .search-row__line2 .search-row__badge {
+  flex: 0 0 auto;
+}
+.brief-theme .search-row__where {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.brief-theme .search-row__source {
+  min-width: 0;
+  color: var(--brief-ink-soft);
+  font-size: 10pt;
+  font-weight: 700;
+}
+.brief-theme .search-row__chevron {
+  padding: 0 5px;
+  color: var(--brief-muted);
+}
+.brief-theme .search-row__dot {
+  flex: 0 0 auto;
+  padding: 0 6px;
+}
+.brief-theme .search-row__where {
+  color: var(--brief-ink-soft);
+}
+.brief-theme .search-row__people {
+  flex: 0 1000 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.brief-theme .search-row__line2 .search-row__badge {
+  margin-left: 8px;
+  border-radius: 999px;
+}
+.brief-theme .search-row__ts {
+  margin-left: auto;
+  padding-left: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.brief-theme .search-row__with-action {
+  display: flex;
+  align-items: stretch;
+  border-top: 1px solid var(--brief-outline);
+}
+.brief-theme .search-row__with-action .search-row {
+  border-top: 0;
+}
+.brief-theme .search-row__action {
+  flex: 0 0 auto;
+  align-self: center;
+  margin: 0 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--brief-outline);
+  background: transparent;
+  color: var(--brief-ink);
+  font: 700 10pt var(--brief-font-body);
+  cursor: pointer;
+}
+.brief-theme .search-row__action:hover {
+  border-color: var(--brief-action-hover);
+  color: var(--brief-action-hover);
+}
+
+/* ─── The dropdown's footer ──────────────────────────────────────────── */
+.brief-theme .search-bar__footer {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 18px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--brief-outline);
+  background: var(--brief-paper);
+  color: var(--brief-ink-soft);
+  font-size: 10pt;
+}
+.brief-theme .search-bar__action {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--brief-ink);
+  font: 700 10pt var(--brief-font-body);
+  cursor: pointer;
+}
+.brief-theme .search-bar__action:not(:disabled):hover {
+  background: transparent;
+  color: var(--brief-action-hover);
+}
+@media (max-width: 700px) {
+  .brief-theme .search-bar__footer .search-bar__action {
+    min-inline-size: 120px;
+    min-block-size: 36px;
+  }
+}
+.brief-theme .search-bar__hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.brief-theme .search-bar__footer kbd {
+  padding: 1px 6px;
+  border: 1px solid var(--brief-input);
+  background: var(--brief-surface);
+  color: var(--brief-ink);
+  font: var(--brief-type-mono);
+}
+.brief-theme .search-bar__error {
+  flex-basis: 100%;
+  color: var(--error);
+}
+.brief-theme .search-bar--page > .search-bar__error {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 2;
+  max-width: 100%;
+  padding: 8px 12px;
+  border: 1px solid var(--brief-outline);
+  background: var(--brief-surface);
+}
+
+/* ─── The Search page header ─────────────────────────────────────────── */
+.brief-theme .page--search {
+  max-width: none;
+  padding: 0;
+  background: var(--brief-surface);
+}
+.brief-theme .search-page__header {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 28px 40px 18px;
+  border-bottom: 1px solid var(--brief-outline);
+}
+.brief-theme .search-page__tabs-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: 980px;
+}
+.brief-theme .search-page__tabs-row .search-tabs {
+  flex: 1;
+  min-width: 0;
+}
+.brief-theme .search-page__clear {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0 14px;
+  border: 0;
+  background: transparent;
+  color: var(--brief-muted);
+  cursor: pointer;
+}
+.brief-theme .search-page__clear:not(:disabled):hover {
+  background: transparent;
+  color: var(--brief-ink);
+}
+.brief-theme .page--search .search-panel__status {
+  padding: 8px 40px 0;
+}
+/* The results run the field's 980px: the panel's own 40px sides sit outside that width. */
+.brief-theme .page--search .search-panel--full {
+  max-width: calc(980px + 80px);
+  padding: 22px 40px 40px;
+}
+
+/* ─── Source tabs (add-search-source-filters) ───────────────────────── */
+.brief-theme .search-tabs {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: 980px;
+}
+/* The tabs themselves are ui/scope-tabs.tsx; only the page's spacing lives here. */
+.brief-theme .search-tabs__note {
+  margin: 0;
+  color: var(--brief-muted);
+  font-size: 10pt;
+}
+.brief-theme .search-page__results--updating {
+  opacity: 0.55;
+  transition: opacity 0.12s ease;
+}
+
+/* ─── People: cards on /search, chips in the dropdown ───────────────── */
+.brief-theme .search-people-cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  padding: 6px 8px 14px;
+}
+.brief-theme .search-people-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 4px 8px 8px;
+}
+.brief-theme .search-person {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  box-sizing: border-box;
+  border: 1px solid var(--brief-outline);
+  background: var(--brief-surface);
+  color: var(--brief-ink);
+  text-decoration: none;
+}
+.brief-theme .search-person--card {
+  padding: 12px;
+}
+.brief-theme .search-person--chip {
+  max-width: min(100%, 280px);
+  padding: 5px 10px 5px 6px;
+  border-radius: 999px;
+}
+/* The name wins: the match line gives way first. */
+.brief-theme .search-person--chip .search-person__name {
+  flex: 0 0 auto;
+  max-width: 100%;
+}
+.brief-theme .search-person--chip .search-person__line {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.brief-theme .search-person:hover,
+.brief-theme .search-person--highlighted {
+  border-color: var(--brief-control);
+  background: var(--brief-hover);
+}
+.brief-theme .search-person:focus-visible {
+  outline: 2px solid var(--brief-focus);
+  outline-offset: 2px;
+}
+.brief-theme .search-person__body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.brief-theme .search-person__name,
+.brief-theme .search-person__line {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.brief-theme .search-person__name {
+  font-weight: 700;
+  font-size: 15px;
+}
+.brief-theme .search-person__line {
+  color: var(--brief-muted);
+  font-size: 10pt;
+}
+.brief-theme .search-person--chip .search-person__body {
+  flex-direction: row;
+  align-items: baseline;
+  gap: 6px;
+}
+.brief-theme .search-person--chip .search-person__name {
+  font-size: 15px;
+}
+.brief-theme .search-person--chip .search-person__line {
+  font-size: 10pt;
+}
+.brief-theme .search-person--chip .avatar {
+  width: 24px;
+  height: 24px;
+}
+.brief-theme .search-person--more {
+  justify-content: center;
+  min-width: 44px;
+  padding: 5px 12px;
+  color: var(--brief-ink-soft);
+  font: var(--brief-type-mono);
+  cursor: pointer;
+}
+
+@media (max-width: 700px) {
+  .brief-theme .search-page__header {
+    padding: 20px 16px 14px;
+  }
+  .brief-theme .page--search .search-panel__status {
+    padding: 8px 16px 0;
+  }
+  .brief-theme .page--search .search-panel--full {
+    padding: 16px;
+  }
+  .brief-theme .search-row__line2 .search-row__badge {
+    display: none;
+  }
+  .brief-theme .search-people-cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* The query's Favorite: a 36px star beside the source tabs. Its colors are the shared star
+   states (`.brief-star-button`, ui.css; unify-inbox-stars D7): no box. */
+.brief-theme .search-page__tabs-row .chat-favorite-button--compact {
+  flex: none;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+}
+.brief-theme .search-row__settings {
+  color: var(--brief-brand-text);
+  font-weight: 700;
+}

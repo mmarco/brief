@@ -1,0 +1,34 @@
+# Review people and understand Inbox attention
+
+When an unfamiliar sender appears, Brief lets you decide who they are and how their messages should reach you. **People → Review** handles identity decisions. **People → Attention** shows the rules. **Inbox → Prioritized** shows the resulting conversations.
+
+## Review a new sender
+
+Open **People → Review**. **New senders** includes undecided unknown people with a held incoming Direct message in the last 30 days. A suggested name that matches exactly one known Contact goes to **Possibly the same person**. **Suggested group** holds group proposals for review.
+
+Check the identifier, the source of the suggested name and the latest held message. You can open the conversation before deciding.
+
+| If you recognize… | Choose | Result in Brief |
+| --- | --- | --- |
+| A person you want to add | **A person I know** | Confirm the name, optionally choose a group, check the displayed attention level, then choose **Add to People**. |
+| Another address or handle for an existing Contact | **Someone I already have** | Select and confirm the Contact. Brief merges the identity into that person. |
+| An automated sender | **A service, not a person** | Brief classifies the sender as a service. |
+| A sender you want to keep quiet | **Nobody I need to hear from** | **Keep muted** saves a personal Never choice. |
+
+**Skip for now** advances without changing the Contact or the queue count. **Undo the last decision** is available for supported decisions during the same visit. The source address book and messages stay unchanged.
+
+## Trace a conversation in Prioritized Inbox
+
+A Contact can inherit attention from Favorites, a group, or the Services or Everyone else default. A personal Contact override takes precedence. Unknown senders default to **Never**. Check the effective setting before changing a whole group. Inbox also considers the conversation and applicable message-type rules.
+
+<DiagramFigure name="inbox-attention" title="Where an incoming message appears" :height="348" />
+
+| What you see | Why it can appear there |
+| --- | --- |
+| **Muted by rule** | An effective Never on the sender, conversation or applicable type vetoes promotion, even if another rule says Always. |
+| **Needs your attention** | An eligible incoming message is waiting. It may have an unanswered Always reason, or it may match an active priority while matching is enabled. A covering Done mark clears that wait. |
+| **For your information** | An eligible, unmuted message has no current wait. **By priority** alone creates no wait. |
+
+For example, a reply later in the same conversation can settle an Always wait. If the incoming message also matches an active priority, the priority wait can continue after the reply. Choose **Done for now** when you have handled the conversation. A newer incoming message can qualify again. These sections group messages by conversation. Standard Inbox, source read state and message retention follow their own rules.
+
+For Today marks and model matching, see [Define priorities](./technical/priorities). The detailed rules are in `docs/contacts.md`, `docs/inbox.md` and `openspec/specs/people-review/spec.md` in the checkout.

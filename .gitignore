@@ -1,0 +1,94 @@
+# Dependencies
+node_modules/
+
+# Build output
+out/
+dist/
+dist-dev/
+*.tsbuildinfo
+
+# Electron-builder output
+release/
+
+# Native modules
+*.node
+src/connectors/apple-contacts/native/build/
+src/native/mac-web-auth/build/
+src/connectors/apple-calendar/native/build/
+
+# Helper binaries. Downloaded by scripts/install-helper.cjs during npm
+# install; sha256 pinned in <name>.lock.json so the binaries themselves
+# don't belong in git.
+#   imsg (Inc 9)  — iMessage connector
+#   gog  (gogcli) — Gmail connector fetch + MIME parse layer
+resources/imsg/
+resources/gog/
+resources/wacli/
+resources/slacrawl/
+resources/ollama/
+resources/llama-prism/
+resources/reader-media/
+resources/reader-media.previous/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Editor
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# Env
+.env
+.env.local
+.env.*.local
+# Slack development credentials (add-slack-source); never committed.
+slack.env
+
+# gstack artifacts + Playwright output. The whole directory, not just
+# qa-reports/: skills also write deploy-reports/ here, and each new one
+# that picks a fresh subdirectory would otherwise show up as untracked.
+.gstack/
+test-results/
+playwright-report/
+
+# Logs
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+*.log
+
+.claude/*
+# Inc 12: raw Gmail API probe captures (personal mail metadata, tokens stripped)
+seeds/gmail-fixture/probe/
+# Google Calendar API probe captures (event metadata from a real account, tokens stripped)
+seeds/google-calendar-fixture/probe/
+# iMessage probe shape captures (field shapes and counts from the real store; never message text)
+seeds/imsg-fixture/probe/
+
+# Throwaway measurement scripts. Reviews here measure rather than assert, so
+# these get written often and swept up by `git add -A` if unignored.
+_probe*
+.tmp-probe/
+/.codex/*
+!/.codex/environments/
+/.codex/environments/*
+!/.codex/environments/environment.toml
+
+# Ask benchmark output (scripts/bench-ask-*.ts): per-question traces hold real record text
+bench-out/
+
+# Code-intelligence index (repowise init; rebuilt locally, never committed)
+.repowise/
+
+# Checkout-owned development preparation coordination (outside replaceable node_modules).
+/.brief-dev-prepare.lock*
+
+# Native Windows sqlite-vec is built from pinned sources per worktree.
+src/native/sqlite-vec-win32-arm64/build/
+src/native/windows-process-host/build/
+
+src/native/windows-file-facts/build/
+
+/storybook-static/

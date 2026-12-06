@@ -1,0 +1,568 @@
+.brief-theme.shell {
+  grid-template-columns: 256px minmax(0, 1fr);
+  height: 100vh;
+  height: 100dvh;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--brief-paper);
+  color: var(--brief-ink);
+  font-family: var(--brief-font-body);
+}
+
+.brief-theme .shell__main {
+  min-height: 0;
+  min-width: 0;
+}
+
+.brief-theme .shell__content {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.brief-theme .sidebar {
+  min-width: 0;
+  min-height: 0;
+  padding: 26px 16px 16px;
+  gap: 18px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  background: var(--brief-sidebar);
+  border-color: var(--brief-outline);
+}
+
+.brief-theme .sidebar__header {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 0 14px 18px;
+  border-bottom: 1px solid var(--brief-outline);
+}
+
+.brief-theme .sidebar__wordmark-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+}
+
+/* The italic wordmark at Title size. */
+.brief-theme .sidebar__brand {
+  display: block;
+  color: var(--brief-brand-text);
+  font: var(--brief-type-title);
+  font-style: italic;
+  line-height: 1;
+  text-decoration: none;
+}
+/* The context control: one sentence-case line, never wrapped. */
+.brief-theme .sidebar__context {
+  display: flex;
+  align-items: center;
+  gap: var(--brief-space-2);
+  min-height: 36px;
+  padding: 0 var(--brief-space-3);
+  /* A menu trigger on the Paper sidebar: no border and no fill of its own, Hover Wash under the pointer. */
+  border: 0;
+  background: transparent;
+  color: var(--brief-ink);
+  font: var(--brief-type-body-line);
+  text-align: start;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.brief-theme .sidebar__context:hover,
+.brief-theme .sidebar__context[data-state='open'] {
+  background: var(--brief-hover);
+}
+.brief-theme .sidebar__section {
+  padding: 0 14px;
+}
+
+/* Links are sentence-case Body: Ink Soft at rest, Ink 700 with the 2px rule where you are. */
+.brief-theme .sidebar__nav {
+  gap: 2px;
+}
+.brief-theme .sidebar__link {
+  display: flex;
+  align-items: center;
+  gap: var(--brief-space-3);
+  min-height: 40px;
+  padding: var(--brief-space-2) 14px;
+  border-radius: 0;
+  border-left: 2px solid transparent;
+  color: var(--brief-ink-soft);
+  font: var(--brief-type-body-line);
+  overflow-wrap: anywhere;
+}
+.brief-theme .sidebar__link .brief-icon {
+  flex: 0 0 20px;
+}
+.brief-theme .sidebar__link:hover,
+.brief-theme .sidebar__link:focus-visible {
+  background: var(--brief-hover);
+  text-decoration: none;
+}
+.brief-theme .sidebar__link.active {
+  color: var(--brief-ink);
+  font-weight: 700;
+  background: transparent;
+  border-left-color: var(--brief-brand);
+}
+.brief-theme .sidebar__nav-divider {
+  margin: var(--brief-space-2) 0;
+  border-top: 1px solid var(--brief-outline);
+}
+.brief-theme .sidebar__link--muted {
+  color: var(--brief-muted);
+}
+.brief-theme .top-bar__menu {
+  display: none;
+}
+
+.brief-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.brief-theme .top-bar {
+  flex-basis: 64px;
+  min-height: 64px;
+  gap: 14px;
+  padding-inline: 16px;
+  background: var(--brief-surface);
+  border-color: var(--brief-outline);
+}
+.brief-theme .search-bar {
+  max-width: 680px;
+}
+/* The lead (navigation toggle, Back and Forward) and the trail (Assistant) are plain children of the bar's row at
+   compact widths. */
+.brief-theme .top-bar__lead,
+.brief-theme .top-bar__trail {
+  display: contents;
+}
+/* At desktop widths the search field is centered in the top row and is at most as wide as the Inbox list pane. The
+   top bar and the Inbox workspace have the same width, so the maximum repeats the list column of the Inbox split
+   (inbox.css: minmax(min(444px, 50%), 3fr) of 8 parts). The lead and the trail take equal shares of the row, which
+   centers the field between them. */
+@media (min-width: 901px) {
+  .brief-theme .top-bar {
+    --top-bar-inset: 16px;
+    --top-bar-width: calc(100cqi + 2 * var(--top-bar-inset));
+    container-type: inline-size;
+  }
+  .brief-theme .top-bar__lead,
+  .brief-theme .top-bar__trail {
+    display: flex;
+    flex: 1 1 0;
+    align-items: center;
+    gap: inherit;
+    min-width: max-content;
+  }
+  .brief-theme .top-bar__trail {
+    justify-content: flex-end;
+  }
+  .brief-theme.shell .top-bar:has(.top-bar__lead) .search-bar {
+    flex: 0 1 max(min(444px, var(--top-bar-width) / 2), var(--top-bar-width) * 3 / 8);
+    width: auto;
+    max-width: none;
+    min-width: 0;
+  }
+  /* The open Assistant header has the dock's fixed width and the bar has no right inset then. The Inbox workspace is
+     narrower by the dock, so the maximum uses that width, and the field is centered in the space that stays. */
+  .brief-theme .top-bar:has(.assistant-dock-title) {
+    --top-bar-width: calc(100cqi + var(--top-bar-inset) - min(var(--assistant-dock-width, 336px), 55vw));
+  }
+  .brief-theme .top-bar:has(.assistant-dock-title) .top-bar__lead {
+    flex: none;
+  }
+  .brief-theme.shell .top-bar:has(.assistant-dock-title) .search-bar {
+    margin-inline: auto;
+  }
+}
+.brief-theme .search-bar__control {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 34px;
+  box-sizing: border-box;
+  padding: 0 12px;
+  border: 1px solid var(--brief-outline);
+  border-radius: 0;
+  /* Surface, not Paper: the field reads as editable on the top bar and on Search (manuscript-design-system). */
+  background: var(--brief-surface);
+  color: var(--brief-muted);
+}
+.brief-theme .search-bar__control:focus-within {
+  outline: 2px solid var(--brief-focus);
+  outline-offset: 2px;
+}
+.brief-theme .search-bar__ghost {
+  flex: 0 0 auto;
+  pointer-events: none;
+}
+.brief-theme .search-bar__input:not(:placeholder-shown) + .search-bar__ghost {
+  display: none;
+}
+.brief-theme .search-bar__control .search-bar__input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--brief-ink);
+}
+.brief-theme .search-bar__shortcut {
+  white-space: nowrap;
+  padding: 3px 6px;
+  /* No box: the hint is plain Mono text in the field (the owner's 2026-12-04 choice). */
+  background: var(--brief-surface);
+  color: var(--brief-muted);
+  font: var(--brief-type-mono);
+}
+.brief-theme .search-bar__input::placeholder {
+  color: var(--brief-muted);
+}
+.brief-theme.shell--compact .search-bar__control {
+  height: 36px;
+}
+.brief-theme.shell--compact .top-bar {
+  flex-basis: 48px;
+  min-height: 48px;
+}
+.brief-theme .search-bar__dropdown {
+  background: var(--brief-surface);
+  border-color: var(--brief-outline);
+  box-shadow: var(--brief-shadow);
+}
+.brief-theme .page__title {
+  font: var(--brief-type-display);
+}
+.brief-theme .page {
+  max-width: none;
+  min-width: 0;
+}
+.brief-theme .contact-header {
+  grid-template-columns: 64px minmax(0, 1fr) auto;
+}
+.brief-theme .contact-header__meta {
+  min-width: 0;
+}
+.brief-theme
+  :where(
+    .page__title,
+    .contact-header__name,
+    .content-detail__title,
+    .content-inspector__attachments li,
+    .content-row__title
+  ) {
+  overflow-wrap: anywhere;
+}
+.brief-theme .chats {
+  flex: 0 0 auto;
+  min-height: 0;
+  margin-top: 0;
+  padding-top: 14px;
+}
+.brief-theme .chats__header {
+  padding: 0 14px 5px;
+}
+.brief-theme .chats__heading {
+  font-weight: 700;
+  letter-spacing: var(--brief-tracking-label);
+}
+.brief-theme .chats__list {
+  min-height: 0;
+  overflow: visible;
+}
+.brief-theme .chats__row {
+  position: relative;
+  min-width: 0;
+  width: 100%;
+}
+.brief-theme .chats__link {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 34px;
+  padding: 7px 32px 7px 14px;
+  border-radius: 0;
+}
+.brief-theme .chats__text {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+}
+.brief-theme .chats__title {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 15px;
+  font-weight: 400;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* The Contact a chat was asked from, under its title. */
+.brief-theme .chats__contact {
+  min-width: 0;
+  color: var(--brief-muted);
+  font: var(--brief-type-small);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.brief-theme .chats__meta {
+  flex: 0 0 auto;
+  font-size: 10pt;
+  white-space: nowrap;
+}
+.brief-theme .chats__delete {
+  position: absolute;
+  top: 50%;
+  right: 3px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: var(--brief-sidebar);
+  color: var(--brief-muted);
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-50%);
+}
+.brief-theme .chats__row:hover .chats__delete,
+.brief-theme .chats__row:focus-within .chats__delete,
+.brief-theme .chats__delete:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+.brief-theme .chats__row:hover .chats__meta,
+.brief-theme .chats__row:focus-within .chats__meta {
+  opacity: 0;
+}
+.brief-theme .chats__delete:hover {
+  color: var(--brief-brand-text);
+  background: var(--brief-hover);
+}
+@media (hover: none) {
+  .brief-theme .chats__delete {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .brief-theme .chats__meta {
+    opacity: 0;
+  }
+}
+
+.brief-theme
+  :where(a, button:not(.brief-ui-button, .linklike), input, textarea, select, [role='button']):focus-visible {
+  outline: 2px solid var(--brief-focus);
+  outline-offset: 2px;
+}
+
+/* Shared contract for the later Inbox, People and Ask split surfaces. Each
+   direct pane owns its scroll at the reference size. Compact widths use one
+   ordered scroll so neither reader nor close controls are clipped. */
+.brief-theme .brief-pane-layout {
+  --brief-pane-rail-width: 400px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--brief-pane-rail-width);
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+}
+.brief-theme .brief-pane-layout--sources {
+  --brief-pane-rail-width: 256px;
+}
+.brief-theme .brief-pane-layout--equal {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.brief-theme .brief-pane-layout__primary,
+.brief-theme .brief-pane-layout__rail {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.brief-theme .brief-pane-layout__rail {
+  border-left: 1px solid var(--brief-outline);
+}
+
+@media (max-width: 1280px) {
+  .brief-theme .brief-pane-layout,
+  .brief-theme .brief-pane-layout--equal {
+    display: block;
+    overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior: contain;
+  }
+  .brief-theme .brief-pane-layout__primary,
+  .brief-theme .brief-pane-layout__rail {
+    height: auto;
+    overflow: visible;
+  }
+  .brief-theme .brief-pane-layout__rail {
+    border-left: 0;
+    border-top: 1px solid var(--brief-outline);
+  }
+}
+
+.brief-theme.shell--compact {
+  grid-template-columns: minmax(0, 1fr);
+}
+.brief-theme.shell--compact .sidebar {
+  position: fixed;
+  inset: 0 auto 0 0;
+  z-index: 81;
+  width: min(320px, calc(100vw - 48px));
+  max-width: 100%;
+  visibility: hidden;
+  transform: translateX(-100%);
+  transition:
+    transform 160ms ease,
+    visibility 160ms;
+  box-shadow: var(--brief-shadow);
+}
+.brief-theme.shell--compact .sidebar[data-open='true'] {
+  visibility: visible;
+  transform: translateX(0);
+}
+.brief-theme.shell--compact .top-bar__menu {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 36px;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 1px solid var(--brief-outline);
+  border-radius: 0;
+  color: var(--brief-ink);
+  background: transparent;
+  font-size: 15pt;
+}
+.brief-theme.shell--compact .top-bar {
+  padding-inline: 16px;
+}
+.brief-theme.shell--compact .page {
+  padding-inline: clamp(16px, 3vw, 32px);
+}
+.brief-theme.shell--compact .brief-pane-layout,
+.brief-theme.shell--compact .brief-pane-layout--equal {
+  display: block;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+.brief-theme.shell--compact .brief-pane-layout__primary,
+.brief-theme.shell--compact .brief-pane-layout__rail {
+  height: auto;
+  overflow: visible;
+}
+.brief-theme.shell--compact .brief-pane-layout__rail {
+  border-left: 0;
+  border-top: 1px solid var(--brief-outline);
+}
+.brief-theme.shell--compact .contact-header {
+  grid-template-columns: 48px minmax(0, 1fr);
+  gap: 12px;
+}
+.brief-theme.shell--compact .contact-header .avatar--xl,
+.brief-theme.shell--compact .contact-header .avatar--xxl {
+  width: 48px;
+  height: 48px;
+}
+.brief-theme.shell--compact .contact-header .avatar--xxl {
+  font: var(--brief-type-title);
+}
+.brief-theme.shell--compact .contact-header__back {
+  grid-column: 1 / -1;
+}
+@media (max-width: 1100px) {
+  .brief-theme.shell {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 700px) {
+  .brief-theme .top-bar {
+    padding-inline: 12px;
+  }
+  .brief-theme .search-bar {
+    min-width: 0;
+  }
+  .brief-theme .search-bar__input {
+    font-size: 15px;
+  }
+  .brief-theme .page {
+    padding: 20px 16px;
+  }
+  .brief-theme .contact-header {
+    grid-template-columns: 48px minmax(0, 1fr);
+    gap: 12px;
+  }
+  .brief-theme .contact-header .avatar--xl,
+  .brief-theme .contact-header .avatar--xxl {
+    width: 48px;
+    height: 48px;
+  }
+  .brief-theme .contact-header .avatar--xxl {
+    font: var(--brief-type-title);
+  }
+  .brief-theme .contact-header__back {
+    grid-column: 1 / -1;
+  }
+  .brief-theme .content-row {
+    grid-template-columns: 20px minmax(0, 1fr) auto;
+    gap: 8px;
+  }
+  .brief-theme .content-row__title,
+  .brief-theme .content-row__preview {
+    white-space: normal;
+  }
+  .brief-theme .content-row__preview {
+    grid-column: 2 / -1;
+  }
+  .brief-theme .content-inspector__participants > div,
+  .brief-theme .content-inspector__metadata dl > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .brief-theme .sidebar {
+    transition: none;
+  }
+  .brief-theme .chats__streaming {
+    animation: none;
+  }
+}
+.sidebar__unavailable {
+  margin: 10px 12px;
+  color: var(--brief-muted);
+  font-size: 10pt;
+  line-height: 1.35;
+}

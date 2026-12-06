@@ -1,0 +1,244 @@
+/* The Gmail composer (add-gmail-compose D8): type from the six roles, colour and space from tokens only. */
+.mail-composer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brief-space-2);
+  box-sizing: border-box;
+  color: var(--brief-ink);
+  background: var(--brief-surface);
+  font: var(--brief-type-body);
+}
+.mail-composer:focus {
+  outline: none;
+}
+.mail-composer--inline {
+  margin-top: var(--brief-space-4);
+  padding: var(--brief-space-4);
+  border: 1px solid var(--brief-outline);
+}
+.mail-composer--pane {
+  min-height: 100%;
+  padding: var(--brief-space-5);
+}
+.mail-composer--message {
+  min-height: 0;
+  padding: 0;
+  gap: 0;
+}
+.mail-composer--message .mail-composer__row {
+  grid-template-columns: 96px minmax(0, 1fr) auto;
+  column-gap: 8px;
+  min-height: 52px;
+  padding: 0 20px;
+}
+.mail-composer--message .mail-composer__disclosures {
+  align-self: center;
+}
+.mail-composer--message .email-body-editor {
+  padding: 0 20px;
+}
+.mail-composer--message[data-untouched] .email-body-editor:not(:focus-within) [role='toolbar'] {
+  display: none;
+}
+.mail-composer--message .email-body-editor__mdx .email-body-editor__content {
+  min-height: 148px;
+  padding-inline: 0;
+}
+.mail-composer--message .email-body-editor__surface {
+  min-height: 148px;
+  border: 0;
+}
+.mail-composer--message .email-body-editor__label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.mail-composer--message .mail-composer__footer {
+  padding: 8px 20px 16px;
+}
+@media (max-width: 900px) {
+  .mail-composer--message .mail-composer__row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding-block: 6px;
+  }
+  .mail-composer--message .mail-composer__label {
+    grid-column: 1 / -1;
+  }
+}
+/* The reader's reply box (improve-inbox-reply-composers D4): no frame of its own (the box draws it). Its From and
+   address rows use the compact 28 px height, so the bounded box keeps room for the message (edit-email-recipients D3). */
+.mail-composer--box {
+  padding: 0;
+}
+.mail-composer--box .mail-composer__value,
+.mail-composer--box .mail-composer__input,
+.mail-composer--box .recipient-field {
+  min-height: 28px;
+}
+.mail-composer--box .recipient-field {
+  padding: 1px 0;
+}
+.mail-composer--box .recipient-field__chip {
+  min-height: 24px;
+}
+/* The box's message field starts at about three lines and grows to a bounded height, then scrolls; the reader's history
+   keeps the rest of the pane (inbox-conversations "a message field that grows to a bounded height"). The surface's
+   aria-label keeps the field's accessible name, so its visible label goes. */
+.mail-composer--box .email-body-editor__label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.mail-composer--box .email-body-editor__surface {
+  min-height: 0;
+}
+.mail-composer--box .email-body-editor__mdx .email-body-editor__content,
+.mail-composer--box .email-body-editor__mdx textarea {
+  min-height: calc(3 * 1.55em);
+  max-height: min(20vh, 160px);
+  overflow-y: auto;
+}
+.mail-composer__row {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: var(--brief-space-3);
+  border-bottom: 1px solid var(--brief-outline);
+}
+.mail-composer__label {
+  color: var(--brief-muted);
+  font: var(--brief-type-label);
+  letter-spacing: var(--brief-tracking-label);
+  text-transform: uppercase;
+}
+.mail-composer__value {
+  min-height: 36px;
+  display: flex;
+  align-items: center;
+  font: var(--brief-type-body-line);
+}
+.mail-composer__from-menu {
+  justify-self: start;
+}
+.mail-composer__input {
+  min-width: 0;
+  min-height: 36px;
+  padding: 0;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  font: var(--brief-type-body-line);
+}
+.mail-composer__input:focus-visible,
+.mail-composer__body:focus-visible {
+  outline: 2px solid var(--brief-focus);
+  outline-offset: 2px;
+}
+/* Cc, Bcc and Edit subject sit at the end of the To row, as small text controls (edit-email-recipients D2, D3). */
+.mail-composer__disclosures {
+  display: flex;
+  align-self: start;
+  gap: var(--brief-space-1);
+}
+.mail-composer__body {
+  min-height: 160px;
+  padding: var(--brief-space-2) 0;
+  border: 0;
+  resize: vertical;
+  color: inherit;
+  background: transparent;
+  font: var(--brief-type-body);
+}
+.mail-composer--pane .mail-composer__body {
+  flex: 1;
+  min-height: 280px;
+}
+.mail-composer__notice {
+  margin: 0;
+  color: var(--brief-ink-soft);
+  font: var(--brief-type-small);
+}
+.mail-composer__import {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brief-space-2);
+}
+.mail-composer__import p {
+  margin: 0;
+}
+.mail-composer__choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--brief-space-2);
+}
+.mail-composer__files {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brief-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.mail-composer__file {
+  display: flex;
+  align-items: center;
+  gap: var(--brief-space-3);
+}
+.mail-composer__file-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: var(--brief-type-body-line);
+}
+.mail-composer__file-size {
+  color: var(--brief-muted);
+  font: var(--brief-type-small);
+}
+.mail-composer__footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--brief-space-2);
+  padding-top: var(--brief-space-2);
+}
+.mail-composer__status {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--brief-space-2);
+  min-width: 0;
+  color: var(--brief-muted);
+  font: var(--brief-type-small);
+}
+.mail-composer__reason {
+  color: var(--brief-ink-soft);
+}
+/* The leave prompt and the compose-grant dialog share one layout. */
+.mail-composer__leave-title,
+.mail-composer__prompt-title {
+  margin: 0 0 var(--brief-space-2);
+  font: var(--brief-type-title);
+}
+.mail-composer__leave-lede,
+.mail-composer__prompt-lede {
+  margin: 0 0 var(--brief-space-5);
+  color: var(--brief-ink-soft);
+  font: var(--brief-type-body);
+}
+.mail-composer__grant-notice {
+  margin: 0 0 var(--brief-space-5);
+  font: var(--brief-type-small);
+}
+.mail-composer__leave-actions,
+.mail-composer__prompt-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--brief-space-2);
+}

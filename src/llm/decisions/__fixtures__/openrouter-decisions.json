@@ -1,0 +1,11 @@
+{
+  "_note": "The response shape of POST https://openrouter.ai/api/alpha/decisions as observed on 2026-12-05 (unify-ai-provider design table). Synthetic ids and values; no account data.",
+  "id": "dec-fixture-1",
+  "model": "~typesafe/jev-latest",
+  "answers": {
+    "p1": { "type": "noul", "noul": 0.91 },
+    "p2": { "type": "noul", "noul": 0.04 },
+    "p3": { "type": "refusal" }
+  },
+  "usage": { "input_tokens": 812, "output_tokens": 3 }
+}

@@ -1,0 +1,153 @@
+.brief-theme .brief-attention-setting {
+  min-width: 0;
+}
+.brief-theme .brief-attention-setting .brief-segmented {
+  flex-wrap: wrap;
+}
+.brief-theme .brief-attention-setting__meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--brief-space-2);
+  margin-top: var(--brief-space-2);
+  color: var(--brief-muted);
+  font: var(--brief-type-small);
+}
+.brief-theme .brief-attention__row {
+  border-bottom: 1px solid var(--brief-outline);
+  padding: var(--brief-space-4) 0;
+}
+.brief-theme .brief-attention__row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--brief-space-4);
+}
+.brief-theme .brief-attention__row h2 {
+  margin: 0;
+  font: var(--brief-type-title);
+}
+.brief-theme .brief-attention__description {
+  color: var(--brief-ink-soft);
+  font: var(--brief-type-body);
+  margin: var(--brief-space-2) 0 0;
+}
+.brief-theme .brief-attention__summary {
+  display: flex;
+  min-height: 0;
+  align-items: center;
+  gap: var(--brief-space-3);
+  background: none;
+  border: 0;
+  padding: 0;
+  text-align: left;
+  color: var(--brief-ink);
+  font: inherit;
+}
+.brief-theme .brief-attention__summary:hover {
+  background: var(--brief-hover);
+}
+.brief-theme .brief-attention__members {
+  margin-top: var(--brief-space-4);
+  padding-left: var(--brief-space-5);
+  border-left: 1px solid var(--brief-outline);
+}
+.brief-theme .brief-attention__person {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--brief-space-3);
+  padding: var(--brief-space-3) 0;
+  border-bottom: 1px solid var(--brief-outline);
+  flex-wrap: wrap;
+}
+.brief-theme .brief-attention__person-name {
+  flex: 1 1 150px;
+  min-width: 0;
+}
+.brief-theme .brief-attention__person-name > a {
+  color: var(--brief-ink);
+  font: var(--brief-type-title);
+  text-decoration: none;
+}
+.brief-theme .brief-attention__person-name > a:hover {
+  text-decoration: underline;
+}
+.brief-theme .brief-attention__search {
+  margin: var(--brief-space-4) 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--brief-space-3);
+}
+.brief-theme .brief-attention__search input {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+.brief-theme .brief-attention__filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--brief-space-2);
+  margin-bottom: var(--brief-space-4);
+}
+.brief-theme .brief-attention__rail p {
+  color: var(--brief-ink-soft);
+  font: var(--brief-type-body);
+}
+.brief-theme .brief-attention__rail h2 {
+  font: var(--brief-type-title);
+}
+.brief-theme .brief-attention__exception {
+  margin-top: var(--brief-space-3);
+}
+.brief-theme .brief-attention__source {
+  padding: var(--brief-space-3) 0;
+  border-bottom: 1px solid var(--brief-outline);
+}
+.brief-theme .brief-attention__source-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--brief-space-3);
+}
+.brief-theme .brief-attention__empty {
+  padding: var(--brief-space-5) 0;
+  color: var(--brief-muted);
+  font: var(--brief-type-body);
+}
+@media (max-width: 700px) {
+  .brief-theme .brief-attention__row-head {
+    align-items: flex-start;
+  }
+  .brief-theme .brief-attention-setting {
+    width: 100%;
+  }
+  .brief-theme .brief-attention__members {
+    padding-left: var(--brief-space-3);
+  }
+}
+/* The sender card's opt-in layout (AttentionSetting `fullWidth`; docs/DESIGN.md "Prioritized rows"): three segments
+   across the card in sentence case and Small type, the middle one 1.2 times as wide, so "By priority" keeps
+   one line in the 364 px card. A long label wraps inside its segment. */
+.brief-theme .brief-attention-setting--full .brief-segmented {
+  display: flex;
+  flex-wrap: nowrap;
+  width: 100%;
+}
+.brief-theme .brief-attention-setting--full .brief-segmented > .brief-segmented__option {
+  flex: 1 1 0;
+  justify-content: center;
+  min-width: 0;
+  height: auto;
+  min-height: 32px;
+  padding: 0 6px;
+  font: var(--brief-type-small);
+  letter-spacing: normal;
+  text-align: center;
+  text-transform: none;
+  white-space: normal;
+}
+.brief-theme .brief-attention-setting--full .brief-segmented > .brief-segmented__option:nth-child(2) {
+  flex-grow: 1.2;
+}

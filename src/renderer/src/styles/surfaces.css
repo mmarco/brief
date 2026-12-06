@@ -1,0 +1,102 @@
+.brief-theme .brief-draft {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 20px;
+  border: 1px solid var(--brief-outline);
+  border-radius: 0;
+  background: var(--brief-surface);
+}
+.brief-theme .brief-draft label {
+  font-family: var(--brief-font-display);
+  font-size: 15pt;
+}
+.brief-theme .brief-draft p {
+  margin: 0;
+}
+.brief-theme .brief-draft textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  resize: vertical;
+  background: var(--brief-surface);
+  color: var(--brief-ink);
+  border: 1px solid var(--brief-input);
+  padding: 12px;
+  border-radius: 0;
+  font: inherit;
+}
+.brief-theme .brief-draft__suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.brief-theme .brief-draft__suggestions button {
+  white-space: normal;
+  text-align: left;
+}
+.brief-theme :where(.search-row__badge, .chats__dot) {
+  font-size: 10pt;
+}
+.brief-theme :where(.chats__meta, .chats__dot, .chats__empty, .chats__heading, .chats__action) {
+  color: var(--brief-muted);
+}
+.brief-theme .saved-source__body {
+  overflow-wrap: anywhere;
+}
+.brief-theme .saved-source__attachments {
+  overflow-wrap: anywhere;
+}
+.brief-theme .brief-sources {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.brief-theme .brief-sources h2 {
+  font: var(--brief-type-title);
+  margin-top: 0;
+}
+.brief-theme .brief-sources ol {
+  padding-left: 22px;
+}
+.brief-theme .brief-sources li {
+  padding-block: 14px;
+  border-bottom: 1px solid var(--brief-outline);
+}
+.brief-theme .brief-sources li a {
+  color: var(--brief-ink);
+  font-weight: 700;
+}
+.brief-theme .brief-sources li p {
+  font-size: 10pt;
+  color: var(--brief-muted);
+  margin-block: 6px;
+}
+.brief-theme .brief-sources__paging {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* The launch-time updating window (pages/UpdatingPage.tsx): static text, centred. */
+.brief-theme.brief-updating {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: var(--brief-space-2);
+  min-height: 100vh;
+  padding: var(--brief-space-6);
+  background: var(--brief-paper);
+  color: var(--brief-ink);
+  text-align: center;
+}
+.brief-theme.brief-updating h1 {
+  margin: 0 0 var(--brief-space-2);
+  font: var(--brief-type-title);
+}
+.brief-theme.brief-updating p {
+  margin: 0;
+  max-width: 34em;
+  font: var(--brief-type-body);
+  color: var(--brief-ink-soft);
+}

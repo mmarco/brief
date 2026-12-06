@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>How Ask answers</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&family=Noto+Serif:ital@0;1&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:   #f5f5f5;
+      --color-ink:     #2d3142;
+      --color-muted:   #4f5d75;
+      --color-accent:  #eb6c36;
+      --color-link:    #2e5aa8;
+      --font-sans:     'Geist', system-ui, sans-serif;
+      --font-serif:    'Instrument Serif', 'Noto Serif', serif;
+      --font-mono:     'Geist Mono', ui-monospace, monospace;
+    }
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      padding: 3rem 2rem;
+      display: flex;
+      justify-content: center;
+    }
+    .frame { max-width: 1240px; width: 100%; }
+    .eyebrow {
+      font-family: var(--font-mono);
+      font-size: 0.66rem;
+      font-weight: 500;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+    h1 {
+      font-family: var(--font-serif);
+      font-size: clamp(1.6rem, 2.4vw + 0.75rem, 2.1rem);
+      font-weight: 400;
+      letter-spacing: -0.02em;
+      line-height: 1.15;
+      margin-bottom: 0.75rem;
+    }
+    .standfirst {
+      font-size: 0.95rem;
+      line-height: 1.55;
+      color: var(--color-muted);
+      max-width: 62ch;
+      margin-bottom: 2.5rem;
+    }
+    h2 {
+      font-family: var(--font-serif);
+      font-size: 1.35rem;
+      font-weight: 400;
+      letter-spacing: -0.01em;
+      margin-bottom: 1.25rem;
+    }
+    section { margin-bottom: 3.5rem; }
+    svg { width: 100%; min-width: 900px; display: block; }
+    .cards {
+      display: grid;
+      grid-template-columns: 1.15fr 1fr 0.95fr;
+      gap: 1rem;
+      margin-bottom: 2.5rem;
+    }
+    .card {
+      background: #ffffff;
+      border: 1px solid rgba(45,49,66,0.12);
+      border-radius: 6px;
+      padding: 1.25rem;
+    }
+    .card-header { display: flex; align-items: center; gap: 0.5rem; margin: 0.35rem 0 0.6rem; }
+    .card-dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+    .card-dot.coral { background: var(--color-accent); }
+    .card-dot.ink   { background: var(--color-ink); }
+    .card-dot.muted { background: var(--color-muted); }
+    .card h3 { font-size: 0.92rem; font-weight: 600; }
+    .card ul { list-style: none; display: grid; gap: 0.4rem; }
+    .card li {
+      font-size: 0.82rem;
+      line-height: 1.45;
+      color: var(--color-muted);
+      padding-left: 0.85rem;
+      position: relative;
+    }
+    .card li::before {
+      content: "";
+      position: absolute;
+      left: 0; top: 0.55em;
+      width: 4px; height: 1px;
+      background: rgba(45,49,66,0.35);
+    }
+    .card code { font-family: var(--font-mono); font-size: 0.76rem; color: var(--color-ink); }
+    .aside {
+      font-family: var(--font-serif);
+      font-style: italic;
+      font-size: 1rem;
+      line-height: 1.5;
+      color: var(--color-ink);
+      border-left: 2px solid var(--color-accent);
+      padding-left: 1rem;
+      max-width: 60ch;
+      margin-bottom: 2.5rem;
+    }
+    footer {
+      border-top: 1px solid rgba(45,49,66,0.12);
+      padding-top: 1rem;
+      font-family: var(--font-mono);
+      font-size: 0.7rem;
+      letter-spacing: 0.06em;
+      color: var(--color-muted);
+    }
+  </style>
+</head>
+<body>
+<aside aria-label="Version note">Historical design. Current Brief diagram: <a href="../../website/pages/public/diagrams/ask.html">From a question to a citation</a>.</aside>
+  <div class="frame">
+    <p class="eyebrow">Architecture + Sequence · Brief v1.20.0.0</p>
+    <h1>How Ask answers: the question goes to Claude, Claude reads Brief through tools</h1>
+    <p class="standfirst">Brief never sends your records up front any more. It sends the question and a list of nine read-only
+      tools. Claude decides what to look at, calls those tools, and Brief answers them from its own database. Everything
+      the tools hand over is frozen on the answer, which is what the citations point at.</p>
+
+    <section>
+      <h2>Where the pieces live</h2>
+      <svg viewBox="0 0 1280 760" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="ask-architecture-title ask-architecture-desc">
+        <title id="ask-architecture-title">Where Ask runs inside Brief</title>
+        <desc id="ask-architecture-desc">Architecture map: the Ask page in the renderer sends a question to the Ask service in Brief's main process, which prompts Claude in the cloud; Claude's tool calls go to Brief's MCP server, which reads the local SQLite database and the retrieval worker, and the answer streams back to the page.</desc>
+        <defs>
+          <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+          <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#eb6c36"/></marker>
+          <marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#2e5aa8"/></marker>
+        </defs>
+
+        <rect width="100%" height="100%" fill="#f5f5f5"/>
+
+        <!-- Zones (painted before arrows and nodes) -->
+        <rect x="32" y="210" width="240" height="180" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+        <rect x="76" y="214" width="76" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="114" y="223" fill="rgba(45,49,66,0.40)" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">RENDERER</text>
+
+        <rect x="304" y="210" width="440" height="330" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+        <rect x="620" y="214" width="104" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="672" y="223" fill="rgba(45,49,66,0.40)" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">MAIN PROCESS</text>
+
+        <rect x="776" y="210" width="472" height="420" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+        <rect x="948" y="214" width="128" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="1012" y="223" fill="rgba(45,49,66,0.40)" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">WORKER AND STORE</text>
+
+        <!-- Arrows (before boxes) -->
+        <!-- A1 Ask UI -> Ask service -->
+        <line x1="240" y1="294" x2="332" y2="294" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <rect x="264" y="274" width="48" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="288" y="283" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">ASKSEND</text>
+
+        <!-- A2 Ask service -> Claude -->
+        <path d="M420,250 V176 Q420,168 428,168 H548 Q556,168 556,160 V132" fill="none" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#arrow-link)"/>
+        <rect x="454" y="148" width="76" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="492" y="157" fill="#2e5aa8" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">QUESTION+TOOLS</text>
+
+        <!-- A3 Claude -> Ask service (returns tool calls and text) -->
+        <path d="M620,124 V184 Q620,192 612,192 H478 Q470,192 470,200 V242" fill="none" stroke="#2e5aa8" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#arrow-link)"/>
+        <rect x="508" y="172" width="74" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="545" y="181" fill="#2e5aa8" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">TOOL CALLS</text>
+
+        <!-- A4 Ask service -> MCP server -->
+        <line x1="440" y1="338" x2="440" y2="392" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <rect x="450" y="358" width="72" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="456" y="367" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.06em">TOOLS/CALL</text>
+
+        <!-- A5 MCP server -> retrieval worker -->
+        <path d="M540,428 H894 Q902,428 902,420 V346" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <rect x="694" y="408" width="46" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="717" y="417" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">SEARCH</text>
+
+        <!-- A6 MCP server -> brief.db -->
+        <path d="M540,456 H882 Q890,456 890,464 V536 Q890,544 898,544 H932" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <rect x="654" y="436" width="116" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="712" y="445" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">READ ELIGIBLE ONLY</text>
+
+        <!-- A7 retrieval worker -> brief.db (index) -->
+        <path d="M960,338 V468 Q960,476 968,476 H1032 Q1040,476 1040,484 V492" fill="none" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arrow)"/>
+        <rect x="968" y="392" width="44" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="974" y="401" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.06em">INDEX</text>
+
+        <!-- A8 Ask service -> brief.db (saves the answer and the copies) -->
+        <path d="M520,250 V212 Q520,204 528,204 H1092 Q1100,204 1100,212 V492" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <rect x="748" y="184" width="124" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="810" y="193" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">SAVE ANSWER+COPIES</text>
+
+        <!-- A9 Ask service -> Ask UI (the streamed answer) -->
+        <path d="M380,338 V364 Q380,372 372,372 H160 Q152,372 152,364 V346" fill="none" stroke="#eb6c36" stroke-width="1.4" stroke-dasharray="5,4" marker-end="url(#arrow-accent)"/>
+        <rect x="198" y="380" width="136" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="266" y="389" fill="#eb6c36" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">STREAM TEXT + TOOL STEPS</text>
+
+        <!-- A10 Ollama, the on-device alternative -->
+        <line x1="370" y1="250" x2="370" y2="132" stroke="rgba(45,49,66,0.35)" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arrow)"/>
+        <rect x="288" y="180" width="76" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="326" y="189" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">OR ON DEVICE</text>
+
+        <!-- Nodes -->
+        <!-- Ollama (optional backend) -->
+        <rect x="250" y="48" width="180" height="76" rx="6" fill="#f5f5f5"/>
+        <rect x="250" y="48" width="180" height="76" rx="6" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.20)" stroke-width="1" stroke-dasharray="4,3"/>
+        <rect x="258" y="54" width="42" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.30)" stroke-width="0.8"/>
+        <text x="279" y="63" fill="rgba(45,49,66,0.55)" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">LOCAL</text>
+        <text x="340" y="90" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Ollama</text>
+        <text x="340" y="106" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">127.0.0.1:11434</text>
+
+        <!-- Claude (external) -->
+        <rect x="480" y="48" width="220" height="76" rx="6" fill="#f5f5f5"/>
+        <rect x="480" y="48" width="220" height="76" rx="6" fill="rgba(45,49,66,0.03)" stroke="rgba(45,49,66,0.30)" stroke-width="1"/>
+        <rect x="488" y="54" width="46" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.30)" stroke-width="0.8"/>
+        <text x="511" y="63" fill="rgba(45,49,66,0.55)" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">CLOUD</text>
+        <text x="590" y="90" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Claude</text>
+        <text x="590" y="106" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">api.anthropic.com</text>
+
+        <!-- Ask UI -->
+        <rect x="64" y="250" width="176" height="88" rx="6" fill="#f5f5f5"/>
+        <rect x="64" y="250" width="176" height="88" rx="6" fill="rgba(79,93,117,0.10)" stroke="#7a8399" stroke-width="1"/>
+        <rect x="72" y="256" width="34" height="12" rx="2" fill="transparent" stroke="rgba(122,131,153,0.60)" stroke-width="0.8"/>
+        <text x="89" y="265" fill="#4f5d75" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">UI</text>
+        <text x="152" y="298" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Ask page</text>
+        <text x="152" y="316" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">/ask</text>
+
+        <!-- Ask service -->
+        <rect x="340" y="250" width="200" height="88" rx="6" fill="#f5f5f5"/>
+        <rect x="340" y="250" width="200" height="88" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="348" y="256" width="52" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="374" y="265" fill="rgba(45,49,66,0.80)" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">SERVICE</text>
+        <text x="440" y="298" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Ask + tool loop</text>
+        <text x="440" y="316" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">ipc/ask.ts · runner.ts</text>
+
+        <!-- Brief MCP server (focal) -->
+        <rect x="340" y="400" width="200" height="88" rx="6" fill="#f5f5f5"/>
+        <rect x="340" y="400" width="200" height="88" rx="6" fill="rgba(235,108,54,0.10)" stroke="#eb6c36" stroke-width="1"/>
+        <rect x="348" y="406" width="34" height="12" rx="2" fill="transparent" stroke="rgba(235,108,54,0.50)" stroke-width="0.8"/>
+        <text x="365" y="415" fill="#c9581f" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">MCP</text>
+        <text x="440" y="448" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Brief tools</text>
+        <text x="440" y="466" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">7 read-only tools</text>
+
+        <!-- Retrieval worker -->
+        <rect x="812" y="250" width="180" height="88" rx="6" fill="#f5f5f5"/>
+        <rect x="812" y="250" width="180" height="88" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="820" y="256" width="52" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="846" y="265" fill="rgba(45,49,66,0.80)" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">PROCESS</text>
+        <text x="902" y="298" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Retrieval worker</text>
+        <text x="902" y="316" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">FTS5 + vectors</text>
+
+        <!-- brief.db -->
+        <rect x="940" y="500" width="200" height="88" rx="6" fill="#f5f5f5"/>
+        <rect x="940" y="500" width="200" height="88" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+        <rect x="948" y="506" width="42" height="12" rx="2" fill="transparent" stroke="rgba(79,93,117,0.50)" stroke-width="0.8"/>
+        <text x="969" y="515" fill="#4f5d75" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">STORE</text>
+        <text x="1040" y="548" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Your records and chats</text>
+        <text x="1040" y="566" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">brief.db</text>
+
+        <!-- Legend -->
+        <line x1="30" y1="672" x2="1250" y2="672" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+        <text x="30" y="690" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.14em">LEGEND</text>
+        <rect x="120" y="681" width="14" height="10" rx="2" fill="rgba(235,108,54,0.10)" stroke="#eb6c36" stroke-width="1"/>
+        <text x="142" y="690" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace">NEW IN 1.20</text>
+        <rect x="290" y="681" width="14" height="10" rx="2" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="312" y="690" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace">BRIEF PROCESS</text>
+        <rect x="470" y="681" width="14" height="10" rx="2" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+        <text x="492" y="690" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace">LOCAL STORE</text>
+        <rect x="640" y="681" width="14" height="10" rx="2" fill="rgba(45,49,66,0.03)" stroke="rgba(45,49,66,0.30)" stroke-width="1"/>
+        <text x="662" y="690" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace">CLOUD</text>
+        <line x1="790" y1="686" x2="818" y2="686" stroke="rgba(45,49,66,0.35)" stroke-width="1" stroke-dasharray="4,3"/>
+        <text x="826" y="690" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace">OPTIONAL BACKEND</text>
+        <line x1="1010" y1="686" x2="1038" y2="686" stroke="#eb6c36" stroke-width="1.4" stroke-dasharray="5,4"/>
+        <text x="1046" y="690" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace">ANSWER STREAM</text>
+      </svg>
+    </section>
+
+    <section>
+      <h2>One round trip, in order</h2>
+      <svg viewBox="0 0 1280 760" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="ask-sequence-title ask-sequence-desc">
+        <title id="ask-sequence-title">One Ask round trip with Claude</title>
+        <desc id="ask-sequence-desc">Sequence: the Ask page sends a question to the Ask service, which sends the transcript and nine tool definitions to Claude; Claude asks for a tool, the Brief tools read the local database, the result is frozen as a saved copy and returned to Claude, and the answer streams back to the page.</desc>
+        <defs>
+          <marker id="seq-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+          <marker id="seq-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#eb6c36"/></marker>
+          <marker id="seq-arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#2e5aa8"/></marker>
+        </defs>
+
+        <rect width="100%" height="100%" fill="#f5f5f5"/>
+
+        <!-- Lifelines -->
+        <line x1="140" y1="112" x2="140" y2="656" stroke="rgba(45,49,66,0.20)" stroke-width="1" stroke-dasharray="3,3"/>
+        <line x1="400" y1="112" x2="400" y2="656" stroke="rgba(45,49,66,0.20)" stroke-width="1" stroke-dasharray="3,3"/>
+        <line x1="660" y1="112" x2="660" y2="656" stroke="rgba(45,49,66,0.20)" stroke-width="1" stroke-dasharray="3,3"/>
+        <line x1="920" y1="112" x2="920" y2="656" stroke="rgba(45,49,66,0.20)" stroke-width="1" stroke-dasharray="3,3"/>
+        <line x1="1160" y1="112" x2="1160" y2="656" stroke="rgba(45,49,66,0.20)" stroke-width="1" stroke-dasharray="3,3"/>
+
+        <!-- Loop fragment -->
+        <rect x="384" y="248" width="792" height="288" rx="4" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.22)" stroke-width="1"/>
+        <rect x="384" y="248" width="44" height="16" rx="2" fill="#f5f5f5" stroke="rgba(45,49,66,0.22)" stroke-width="1"/>
+        <text x="406" y="260" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.12em">LOOP</text>
+        <text x="440" y="260" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.04em">[until the model answers · at most 20 tool calls]</text>
+
+        <!-- Activation bars -->
+        <rect x="396" y="160" width="8" height="464" fill="rgba(45,49,66,0.06)" stroke="#4f5d75" stroke-width="0.8"/>
+        <rect x="656" y="214" width="8" height="366" fill="rgba(45,49,66,0.06)" stroke="#4f5d75" stroke-width="0.8"/>
+
+        <!-- m1 -->
+        <line x1="146" y1="170" x2="390" y2="170" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#seq-arrow)"/>
+        <rect x="222" y="150" width="92" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="268" y="159" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">ASKSEND(QUESTION)</text>
+        <!-- m2 -->
+        <line x1="410" y1="214" x2="650" y2="214" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#seq-arrow-link)"/>
+        <rect x="474" y="194" width="112" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="530" y="203" fill="#2e5aa8" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">TRANSCRIPT + 7 TOOLS</text>
+        <!-- m3 -->
+        <line x1="650" y1="312" x2="410" y2="312" stroke="#2e5aa8" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#seq-arrow-link)"/>
+        <rect x="484" y="292" width="92" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="530" y="301" fill="#2e5aa8" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">TOOL_USE SEARCH</text>
+        <!-- m4 -->
+        <line x1="410" y1="344" x2="910" y2="344" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#seq-arrow)"/>
+        <rect x="738" y="324" width="60" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="768" y="333" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">TOOLS/CALL</text>
+        <!-- m5 -->
+        <line x1="930" y1="376" x2="1150" y2="376" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#seq-arrow)"/>
+        <rect x="994" y="356" width="92" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="1040" y="365" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">ELIGIBLE ROWS ONLY</text>
+        <!-- m6 -->
+        <line x1="1150" y1="408" x2="930" y2="408" stroke="#4f5d75" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#seq-arrow)"/>
+        <rect x="1004" y="388" width="72" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="1040" y="397" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">SANITIZED</text>
+        <!-- m7 -->
+        <line x1="910" y1="440" x2="410" y2="440" stroke="#4f5d75" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#seq-arrow)"/>
+        <rect x="712" y="420" width="112" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="768" y="429" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">SNIPPETS + CITE IDS</text>
+        <!-- m8 -->
+        <line x1="410" y1="472" x2="1150" y2="472" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#seq-arrow)"/>
+        <rect x="716" y="452" width="104" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="768" y="461" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">FREEZE THE COPIES</text>
+        <!-- m9 -->
+        <line x1="410" y1="504" x2="650" y2="504" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#seq-arrow-link)"/>
+        <rect x="492" y="484" width="76" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="530" y="493" fill="#2e5aa8" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">TOOL_RESULT</text>
+        <!-- m10 headline -->
+        <line x1="650" y1="572" x2="410" y2="572" stroke="#eb6c36" stroke-width="1.4" marker-end="url(#seq-arrow-accent)"/>
+        <rect x="466" y="552" width="128" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="530" y="561" fill="#eb6c36" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">ANSWER TEXT, STREAMED</text>
+        <!-- m11 -->
+        <line x1="390" y1="612" x2="150" y2="612" stroke="#eb6c36" stroke-width="1.4" stroke-dasharray="5,4" marker-end="url(#seq-arrow-accent)"/>
+        <rect x="204" y="592" width="128" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="268" y="601" fill="#eb6c36" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">CHAT-DELTA + CHAT-TOOL</text>
+
+        <!-- Actors -->
+        <rect x="50" y="40" width="180" height="72" rx="6" fill="#f5f5f5"/>
+        <rect x="50" y="40" width="180" height="72" rx="6" fill="rgba(79,93,117,0.10)" stroke="#7a8399" stroke-width="1"/>
+        <text x="140" y="76" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Ask page</text>
+        <text x="140" y="94" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">renderer</text>
+
+        <rect x="310" y="40" width="180" height="72" rx="6" fill="#f5f5f5"/>
+        <rect x="310" y="40" width="180" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="400" y="76" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Ask service</text>
+        <text x="400" y="94" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">main</text>
+
+        <rect x="570" y="40" width="180" height="72" rx="6" fill="#f5f5f5"/>
+        <rect x="570" y="40" width="180" height="72" rx="6" fill="rgba(45,49,66,0.03)" stroke="rgba(45,49,66,0.30)" stroke-width="1"/>
+        <text x="660" y="76" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Claude</text>
+        <text x="660" y="94" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">/v1/messages</text>
+
+        <rect x="830" y="40" width="180" height="72" rx="6" fill="#f5f5f5"/>
+        <rect x="830" y="40" width="180" height="72" rx="6" fill="rgba(235,108,54,0.10)" stroke="#eb6c36" stroke-width="1"/>
+        <text x="920" y="76" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Brief tools</text>
+        <text x="920" y="94" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">mcp · read-only</text>
+
+        <rect x="1070" y="40" width="180" height="72" rx="6" fill="#f5f5f5"/>
+        <rect x="1070" y="40" width="180" height="72" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+        <text x="1160" y="76" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Your records</text>
+        <text x="1160" y="94" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">brief.db + worker</text>
+
+        <!-- Legend -->
+        <line x1="30" y1="676" x2="1250" y2="676" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+        <text x="30" y="694" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.14em">LEGEND</text>
+        <line x1="120" y1="690" x2="148" y2="690" stroke="#4f5d75" stroke-width="1.2"/>
+        <text x="156" y="694" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace">CALL</text>
+        <line x1="260" y1="690" x2="288" y2="690" stroke="#4f5d75" stroke-width="1" stroke-dasharray="5,4"/>
+        <text x="296" y="694" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace">REPLY</text>
+        <line x1="400" y1="690" x2="428" y2="690" stroke="#2e5aa8" stroke-width="1.2"/>
+        <text x="436" y="694" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace">LEAVES THE MAC</text>
+        <line x1="620" y1="690" x2="648" y2="690" stroke="#eb6c36" stroke-width="1.4"/>
+        <text x="656" y="694" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace">THE ANSWER</text>
+      </svg>
+    </section>
+
+    <p class="aside">The model never gets a copy of your database. It gets a question, a tool list, and whatever those
+      tools choose to hand back — record by record, as it asks.</p>
+
+    <div class="cards">
+      <div class="card">
+        <p class="eyebrow">What Claude can reach</p>
+        <div class="card-header"><span class="card-dot coral"></span><h3>Nine read-only tools</h3></div>
+        <ul>
+          <li><code>brief_context</code> — today's date, the accounts, what is still indexing</li>
+          <li><code>search</code>, <code>list_records</code>, <code>get_record</code> — find and read your records</li>
+          <li><code>list_threads</code>, <code>count_records</code> — find a chat or mail thread, count records by person, chat or period</li>
+          <li><code>find_people</code>, <code>get_contact</code>, <code>calendar_range</code></li>
+          <li>No SQL, no file paths, no network: each tool returns live, eligible, sanitized records only</li>
+        </ul>
+      </div>
+      <div class="card">
+        <p class="eyebrow">What gets kept</p>
+        <div class="card-header"><span class="card-dot ink"></span><h3>Every record it received</h3></div>
+        <ul>
+          <li>Each tool result is frozen on the answer: a snippet from a search, the whole text from a read</li>
+          <li>Citations are checked against exactly those records; an invented one becomes plain text</li>
+          <li>The tool call itself is kept, so a later question replays what the model saw</li>
+        </ul>
+      </div>
+      <div class="card">
+        <p class="eyebrow">What leaves the Mac</p>
+        <div class="card-header"><span class="card-dot muted"></span><h3>Your choice of backend</h3></div>
+        <ul>
+          <li>Claude: the question and whatever the tools returned go to Anthropic, personal records included</li>
+          <li>Ollama: the same loop runs on this Mac and nothing leaves it</li>
+          <li>Without an Anthropic key, Ask falls back to Ollama and says so on the answer</li>
+        </ul>
+      </div>
+    </div>
+
+    <footer>Brief · tool-driven Ask (v1.20.0.0) · diagram: architecture + sequence</footer>
+  </div>
+</body>
+</html>

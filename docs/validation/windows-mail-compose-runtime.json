@@ -1,0 +1,62 @@
+{
+  "schema": 1,
+  "target": "win32-arm64",
+  "baseHead": "54ec99909fd6de7a7f6db6b3d7f586803e3c4782",
+  "recordedAt": "2026-10-20T20:19:58.335Z",
+  "normalProfileTouched": false,
+  "combinedFocused": {
+    "passed": 254,
+    "failed": 0,
+    "skipped": 2,
+    "skipReason": "Windows file-symlink creation privilege unavailable; other account/junction/tamper/rollback/ACL checks run"
+  },
+  "byteRegression": {
+    "passed": 23,
+    "failed": 0
+  },
+  "byteRed": {
+    "passed": 0,
+    "failed": 2,
+    "source": "Unmodified54ec9990 independent native worktree; exact256-byte-range and multi-chunk checksum oracles"
+  },
+  "gmail": {
+    "status": "pass",
+    "existingFixture": true,
+    "backfill": "production worker",
+    "formattedText": true,
+    "unicodeAttachment": true,
+    "undo": true,
+    "restart": true,
+    "confirmedAttempts": 1,
+    "sentRecords": 1,
+    "realProviderAcceptance": false
+  },
+  "outlook": {
+    "status": "pass",
+    "existingFixture": true,
+    "backfill": "in-process existing fixture setting",
+    "separateWriteConsent": true,
+    "formattedText": true,
+    "unicodeAttachment": true,
+    "exactReadback": true,
+    "undo": true,
+    "restart": "Process-local fixture loses remote draft; private recovery and explicit Keep as separate draft verified",
+    "confirmation": "Existing explicit read-only Check again",
+    "providerSendCalls": 1,
+    "confirmationExtraSendCalls": 0,
+    "confirmedAttempts": 1,
+    "sentRecords": 1,
+    "realProviderAcceptance": false
+  },
+  "fixtureBehavior": {
+    "seededCorpus": "unchanged",
+    "newModes": [],
+    "uploadedBytes": "exact direct and chunked binary bytes retained"
+  },
+  "remaining": [
+    "Real Gmail and Outlook sign-in/reads/compose with separately approved write recipients.",
+    "Normal real Outlook provider draft persistence and production-worker send confirmation.",
+    "Mac validation deferred to final37.",
+    "Full app gates and remaining Windows parity slices."
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "name": "brief-windows-file-facts",
+  "version": "1.0.0",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "os": [
+    "win32"
+  ],
+  "cpu": [
+    "arm64"
+  ],
+  "main": "index.cjs",
+  "files": [
+    "facts.cc",
+    "index.cjs",
+    "build/file-facts.node",
+    "build/provenance.json"
+  ],
+  "exports": {
+    ".": "./index.cjs",
+    "./package.json": "./package.json"
+  }
+}

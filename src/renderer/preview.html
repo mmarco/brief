@@ -1,0 +1,18 @@
+<!doctype html>
+<!--
+  Brief's browser preview: the renderer with made-up data, for UI work in a plain browser.
+  Dev server only (http://localhost:5173/preview.html); never part of the Electron build,
+  whose only renderer input is index.html. See preview/README.md.
+-->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'" />
+    <title>Brief (preview)</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="./preview/main.ts"></script>
+  </body>
+</html>

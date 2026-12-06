@@ -1,0 +1,299 @@
+{
+ "_note": "Trimmed from GET https://api.llmapi.ai/v1/models on 2026-09-25 (public list; pricing and descriptions removed).",
+ "data": [
+  {
+   "id": "gemini-3.8-flash",
+   "name": "Gemini 3.8 Flash",
+   "family": "gemini-flash",
+   "kind": "chat",
+   "architecture": {
+    "tokenizer": "GPT",
+    "input_modalities": [
+     "text",
+     "image"
+    ],
+    "output_modalities": [
+     "text"
+    ]
+   },
+   "providers": [
+    {
+     "providerId": "google-ai-studio",
+     "tools": true,
+     "streaming": true
+    },
+    {
+     "providerId": "google-vertex",
+     "tools": true,
+     "streaming": true
+    },
+    {
+     "providerId": "novita",
+     "tools": true,
+     "streaming": true
+    }
+   ]
+  },
+  {
+   "id": "gpt-6-sol",
+   "name": "GPT-6 Sol",
+   "family": "openai",
+   "kind": "chat",
+   "architecture": {
+    "tokenizer": "GPT",
+    "input_modalities": [
+     "text",
+     "image"
+    ],
+    "output_modalities": [
+     "text"
+    ]
+   },
+   "providers": [
+    {
+     "providerId": "azure",
+     "tools": true,
+     "streaming": true,
+     "responsesOnly": true
+    },
+    {
+     "providerId": "openai",
+     "tools": true,
+     "streaming": true
+    }
+   ]
+  },
+  {
+   "id": "claude-sonnet-5",
+   "name": "Claude Sonnet 5",
+   "family": "anthropic",
+   "architecture": {
+    "tokenizer": "GPT",
+    "input_modalities": [
+     "text",
+     "image"
+    ],
+    "output_modalities": [
+     "text"
+    ]
+   },
+   "providers": [
+    {
+     "providerId": "aws-bedrock",
+     "tools": true,
+     "streaming": true
+    },
+    {
+     "providerId": "anthropic",
+     "tools": true,
+     "streaming": true
+    },
+    {
+     "providerId": "aws-mantle",
+     "tools": true,
+     "streaming": true
+    }
+   ]
+  },
+  {
+   "id": "gpt-5.5",
+   "name": "GPT-5.5",
+   "family": "openai",
+   "architecture": {
+    "tokenizer": "GPT",
+    "input_modalities": [
+     "text",
+     "image"
+    ],
+    "output_modalities": [
+     "text"
+    ]
+   },
+   "providers": [
+    {
+     "providerId": "azure",
+     "tools": true,
+     "streaming": true,
+     "responsesOnly": true
+    },
+    {
+     "providerId": "openai",
+     "tools": true,
+     "streaming": true,
+     "responsesOnly": true
+    }
+   ]
+  },
+  {
+   "id": "deepseek/deepseek-v4.1-flash",
+   "name": "DeepSeek V4.1 Flash",
+   "family": "deepseek-flash",
+   "kind": "chat",
+   "architecture": {
+    "tokenizer": "GPT",
+    "input_modalities": [
+     "text",
+     "image"
+    ],
+    "output_modalities": [
+     "text"
+    ]
+   },
+   "providers": [
+    {
+     "providerId": "novita",
+     "tools": true,
+     "streaming": true
+    },
+    {
+     "providerId": "canopywave",
+     "tools": true,
+     "streaming": true
+    }
+   ]
+  },
+  {
+   "id": "cohere.embed-multilingual-v3",
+   "name": "Cohere Embed Multilingual v3 (Bedrock)",
+   "family": "cohere",
+   "kind": "embedding",
+   "architecture": {
+    "tokenizer": "GPT",
+    "input_modalities": [
+     "text"
+    ],
+    "output_modalities": [
+     "embedding"
+    ]
+   },
+   "providers": [
+    {
+     "providerId": "aws-bedrock",
+     "tools": false,
+     "streaming": false
+    }
+   ]
+  },
+  {
+   "id": "qwen-image-plus",
+   "name": "Qwen Image Plus",
+   "family": "image",
+   "kind": "image",
+   "architecture": {
+    "tokenizer": "",
+    "input_modalities": [
+     "text"
+    ],
+    "output_modalities": [
+     "image"
+    ]
+   },
+   "providers": [
+    {
+     "providerId": "alibaba",
+     "tools": true,
+     "streaming": false
+    }
+   ]
+  },
+  {
+   "id": "seedance-v1.5-pro-i2v",
+   "name": "Seedance V1.5 Pro Image-to-Video",
+   "family": "video",
+   "kind": "video",
+   "architecture": {
+    "tokenizer": "",
+    "input_modalities": [
+     "text",
+     "image"
+    ],
+    "output_modalities": [
+     "video"
+    ]
+   },
+   "providers": [
+    {
+     "providerId": "muapi",
+     "tools": false,
+     "streaming": false
+    }
+   ]
+  },
+  {
+   "id": "gpt-5.2-codex",
+   "name": "GPT-5.2 Codex",
+   "family": "openai",
+   "architecture": {
+    "tokenizer": "GPT",
+    "input_modalities": [
+     "text",
+     "image"
+    ],
+    "output_modalities": [
+     "text"
+    ]
+   },
+   "deprecated_at": "2026-07-23",
+   "providers": [
+    {
+     "providerId": "azure",
+     "tools": true,
+     "streaming": true,
+     "responsesOnly": true
+    },
+    {
+     "providerId": "openai",
+     "tools": true,
+     "streaming": true,
+     "responsesOnly": true
+    }
+   ]
+  },
+  {
+   "id": "o3",
+   "name": "o3",
+   "family": "openai",
+   "architecture": {
+    "tokenizer": "GPT",
+    "input_modalities": [
+     "text",
+     "image"
+    ],
+    "output_modalities": [
+     "text"
+    ]
+   },
+   "deactivated_at": "2026-12-10T00:00:00.000Z",
+   "providers": [
+    {
+     "providerId": "openai",
+     "tools": false,
+     "streaming": false
+    }
+   ]
+  },
+  {
+   "id": "gpt-4o-mini-search-preview",
+   "name": "GPT-4o Mini Search Preview",
+   "family": "openai",
+   "architecture": {
+    "tokenizer": "GPT",
+    "input_modalities": [
+     "text",
+     "image"
+    ],
+    "output_modalities": [
+     "text"
+    ]
+   },
+   "deprecated_at": "2026-07-23",
+   "providers": [
+    {
+     "providerId": "openai",
+     "tools": false,
+     "streaming": true
+    }
+   ]
+  }
+ ]
+}

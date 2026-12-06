@@ -1,0 +1,1452 @@
+/* Manuscript People List and Details. Keep the shared shell and real Contact
+   owners; prototype-only controls are local disclosures. */
+.brief-theme .brief-people,
+.brief-theme .page--contact.brief-contact {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: none;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  padding: 0;
+  overflow: hidden;
+  background: var(--brief-surface);
+}
+.brief-theme .brief-pane-layout.brief-people__layout {
+  --brief-pane-rail-width: 380px;
+}
+.brief-theme .brief-pane-layout.brief-contact__layout {
+  --brief-pane-rail-width: 40%;
+}
+.brief-theme .brief-people__primary,
+.brief-theme .brief-contact__primary {
+  box-sizing: border-box;
+  padding: 38px 40px 48px;
+  background: var(--brief-surface);
+}
+.brief-theme .brief-people__primary {
+  display: flex;
+  flex-direction: column;
+}
+.brief-theme .brief-people__rail,
+.brief-theme .brief-contact__rail {
+  box-sizing: border-box;
+  padding: 28px 30px 44px;
+  background: var(--brief-paper);
+}
+.brief-theme .brief-people__header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px 22px;
+}
+.brief-theme .brief-people .page__title {
+  margin: 0 0 5px;
+  color: var(--brief-ink);
+  font: var(--brief-type-list-title);
+}
+.brief-theme .brief-people__subhead,
+.brief-theme .brief-people__list-heading {
+  margin: 0;
+  color: var(--brief-muted);
+  font-size: 10pt;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.brief-theme .brief-people__filter-panel {
+  margin: var(--brief-space-5) 0 0;
+}
+.brief-theme .brief-people__list-heading {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 22px 0 11px;
+}
+.brief-theme .brief-people__list-heading strong {
+  color: var(--brief-ink);
+}
+.brief-theme .brief-people__list {
+  flex: 1;
+  min-height: 240px;
+  overflow: auto;
+}
+.brief-theme .brief-people__list:focus {
+  outline: none;
+}
+.brief-theme .brief-people__empty {
+  color: var(--brief-muted);
+  padding: 25px 10px;
+}
+.brief-theme .brief-people__notice,
+.brief-theme .brief-contact__notice {
+  margin: 10px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--brief-outline);
+  background: var(--brief-surface);
+  color: var(--brief-ink);
+}
+.brief-theme .brief-people__notice button {
+  margin-left: 8px;
+}
+.brief-theme .contact-list__item {
+  position: relative;
+  border-color: var(--brief-outline);
+}
+.brief-theme .contact-list__link {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) 140px 18px;
+  gap: 12px;
+  align-items: center;
+  min-height: 72px;
+  padding: var(--brief-space-3) var(--brief-space-3) var(--brief-space-3) 0;
+  color: var(--brief-ink);
+  text-decoration: none;
+}
+.brief-theme .contact-list__link:hover,
+.brief-theme .contact-list__link:focus-visible {
+  background: var(--brief-hover);
+}
+/* Apple and Google card rows are native row buttons (component-control-exceptions.json): no button fill or border. */
+.brief-theme button.contact-list__link {
+  border: 1px solid transparent;
+  background: transparent;
+}
+.brief-theme .contact-list__identity {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 3px;
+}
+.brief-theme .contact-list__name {
+  color: var(--brief-ink);
+  font: var(--brief-type-title);
+  overflow-wrap: anywhere;
+}
+.brief-theme .contact-list__metadata {
+  color: var(--brief-muted);
+  font: var(--brief-type-small);
+  overflow-wrap: anywhere;
+}
+.brief-theme .contact-list__activity {
+  color: var(--brief-muted);
+  font: var(--brief-type-small);
+}
+.brief-theme .contact-list__activity time {
+  display: block;
+  color: var(--brief-ink);
+  font-weight: 700;
+}
+.brief-theme .contact-list__arrow {
+  color: var(--brief-muted);
+}
+
+/* Person detail */
+.brief-theme .brief-contact__primary {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+.brief-theme .brief-contact__state {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 100%;
+  padding: 40px;
+  background: var(--brief-surface);
+  color: var(--brief-ink);
+}
+.brief-theme .brief-contact__state > .brief-icon {
+  color: var(--brief-brand-text);
+}
+.brief-theme .brief-contact__state h1 {
+  margin: 18px 0 9px;
+  font: var(--brief-type-display);
+}
+.brief-theme .brief-contact__state p {
+  max-width: 64ch;
+  color: var(--brief-ink-soft);
+  overflow-wrap: anywhere;
+}
+.brief-theme .brief-contact__state > a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 20px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: var(--brief-tracking-label);
+}
+.brief-theme .contact-header {
+  position: relative;
+  display: block;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.brief-theme .contact-header__back {
+  position: absolute;
+  top: 0;
+  right: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0;
+  /* A navigation link like the reader's "← Content": Rubric Red Text, sentence case (docs/DESIGN.md "Links").
+     Groups and Identities still use it; the Contact page itself has none (align-contact-page-with-mocks). */
+  color: var(--brief-brand-text);
+  font: var(--brief-type-body-line);
+}
+.brief-theme .contact-header__profile {
+  display: flex;
+  align-items: center;
+  gap: 28px;
+  min-width: 0;
+}
+.brief-theme .contact-header__meta {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.brief-theme .brief-contact__primary > .contact-header {
+  display: flex;
+  align-items: center;
+  min-height: 88px;
+}
+.brief-theme .brief-contact .contact-header__profile {
+  gap: var(--brief-space-3);
+}
+.brief-theme .contact-header__name-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--brief-space-2) var(--brief-space-3);
+  min-width: 0;
+}
+.brief-theme .contact-header__name-row > .contact-header__name {
+  margin: 0;
+}
+.brief-theme .contact-header__name {
+  margin: -5px 0 0;
+  color: var(--brief-ink);
+  font: var(--brief-type-display);
+  overflow-wrap: anywhere;
+}
+.brief-theme .contact-header__subtitle {
+  margin: 0;
+  color: var(--brief-muted);
+  font: var(--brief-type-label);
+  letter-spacing: var(--brief-tracking-label);
+  text-transform: uppercase;
+}
+/* Edit stays pressed while the rail shows Contact details (add-contact-ask-and-reply D150): sunken, as in the mock. */
+.brief-theme .contact-header__edit[aria-pressed='true'] {
+  border-color: var(--brief-ink);
+  background: var(--brief-outline);
+  box-shadow: inset 0 1px 2px rgb(28 28 26 / 18%);
+  color: var(--brief-ink);
+}
+/* The Contact details pane (add-contact-ask-and-reply D149): Profile, Groups, Needs your attention, Identities, footer. */
+.brief-theme .brief-contact__pane {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brief-space-3);
+  min-width: 0;
+}
+.brief-theme .brief-contact__pane-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--brief-space-3);
+}
+.brief-theme .brief-contact__pane-head > h2 {
+  margin: 0;
+  color: var(--brief-ink);
+  font: var(--brief-type-label);
+  letter-spacing: var(--brief-tracking-label);
+  text-transform: uppercase;
+}
+.brief-theme .brief-contact__pane-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brief-space-3);
+  padding: var(--brief-space-5) 0;
+  border-top: 1px solid var(--brief-outline);
+}
+.brief-theme .brief-contact__pane-title {
+  margin: 0;
+  color: var(--brief-muted);
+  font: var(--brief-type-label);
+  letter-spacing: var(--brief-tracking-label);
+  text-transform: uppercase;
+}
+.brief-theme .brief-contact__pane-footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--brief-space-2);
+  padding-top: var(--brief-space-4);
+  border-top: 1px solid var(--brief-outline);
+}
+/* Needs your attention: one even row of equal segments in sentence case, as in the reference; a label wraps
+   inside its own segment when the rail is narrow. The Attention rules page keeps the shared Segmented. */
+.brief-theme .brief-contact__pane .brief-attention-setting .brief-segmented {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  width: 100%;
+}
+.brief-theme .brief-contact__pane .brief-attention-setting .brief-segmented > .brief-segmented__option {
+  justify-content: center;
+  height: auto;
+  min-height: 36px;
+  padding: 0 var(--brief-space-2);
+  letter-spacing: normal;
+  text-align: center;
+  text-transform: none;
+  white-space: normal;
+}
+/* Person or Service, then what it means. */
+.brief-theme .brief-contact__pane .contact-identities__header {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--brief-space-2);
+}
+.brief-theme .brief-contact__pane .contact-identities__kind {
+  margin: 0;
+  color: var(--brief-muted);
+  font: var(--brief-type-small);
+}
+.brief-theme .brief-contact__rail .contact-identities {
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  background: transparent;
+  overflow-wrap: anywhere;
+}
+.brief-theme .brief-contact .contact-identities__header,
+.brief-theme .brief-contact .contact-identities__kind,
+.brief-theme .brief-contact .contact-identities__decisions li {
+  flex-wrap: wrap;
+}
+.brief-theme .brief-contact .contact-identities__value > span,
+.brief-theme .brief-contact .contact-identities__decisions li > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.brief-theme .brief-contact .contact-identities__fields {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+}
+.brief-theme .brief-contact .contact-identities__fields dt,
+.brief-theme .brief-contact .contact-identities__fields dd {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.brief-theme .brief-contact .contact-identities__merge input {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.brief-theme .contact-identities__slack-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.brief-theme .contact-identities__slack-primary {
+  display: block;
+  color: var(--brief-ink);
+  font: var(--brief-type-body-line);
+}
+.brief-theme .contact-identities__slack-secondary {
+  display: block;
+  margin-top: var(--brief-space-1);
+  color: var(--brief-muted);
+  font: var(--brief-type-small);
+}
+
+@media (max-width: 1280px) {
+  .brief-theme .brief-people__primary,
+  .brief-theme .brief-contact__primary,
+  .brief-theme .brief-people__rail,
+  .brief-theme .brief-contact__rail {
+    --rail-gutter: clamp(16px, 4vw, 32px);
+    padding-inline: clamp(16px, 4vw, 32px);
+  }
+  .brief-theme .brief-people__primary {
+    min-height: 0;
+  }
+  .brief-theme .brief-people__list {
+    flex: none;
+    height: min(68vh, 620px);
+  }
+}
+@media (max-width: 760px) {
+  .brief-theme .brief-people__header {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .brief-theme .contact-list__link {
+    grid-template-columns: 40px minmax(0, 1fr) 18px;
+    gap: 10px;
+    padding-right: var(--brief-space-3);
+  }
+  .brief-theme .contact-list__activity {
+    grid-column: 2;
+  }
+  .brief-theme .contact-list__arrow {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .brief-theme .contact-header__profile {
+    gap: 14px;
+  }
+  .brief-theme .contact-header__back {
+    position: static;
+    margin-bottom: 14px;
+  }
+  .brief-theme .avatar--xl,
+  .brief-theme .avatar--xxl {
+    width: 48px;
+    height: 48px;
+  }
+  /* At 48px the initials take the Title role, as xl's do (review finding). */
+  .brief-theme .avatar--xxl {
+    font: var(--brief-type-title);
+  }
+  .brief-theme .contact-header__name {
+    font-size: 30pt;
+  }
+  .brief-theme .brief-contact .contact-identities__fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Contact history, one page at a time (paged-list-views). */
+
+/* Contact page (redesign-contact-page): the main column is one viewport tall,
+   header, conversation (its own scroller) and the message box pinned below;
+   the rail scrolls on its own. Colors come from the tokens, so dark follows. */
+.brief-theme .brief-contact__primary {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+  padding-bottom: 0;
+}
+.brief-theme .brief-contact__primary > .contact-header,
+.brief-theme .brief-contact__primary > .brief-contact__notice {
+  flex: none;
+}
+/* The reply box is pinned below the conversation (contact-reply). */
+.brief-theme .brief-contact__primary > .contact-reply {
+  flex: none;
+  padding-bottom: var(--brief-space-5);
+}
+/* The rail shows one of two panes (D144); Ask fills the rail so its turns scroll and its question box stays at the
+   bottom, the details pane scrolls with the rail. */
+.brief-theme .brief-contact__rail-pane[hidden] {
+  display: none;
+}
+.brief-theme .brief-contact__rail-pane--ask {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.brief-theme .brief-contact__rail-pane--ask > .contact-ask {
+  flex: 1;
+}
+.brief-theme .contact-conversation {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  margin-top: 0;
+}
+.brief-theme .contact-conversation__header {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--brief-space-2);
+  border-block: 1px solid var(--brief-outline);
+  margin-inline: calc(-1 * var(--contact-gutter));
+  padding: 0 var(--contact-gutter);
+}
+.brief-theme .contact-conversation__header h2 {
+  margin: 0;
+  font: var(--brief-type-title);
+}
+.brief-theme .contact-upcoming {
+  flex: none;
+  min-width: 0;
+  max-height: min(30vh, 240px);
+  overflow: hidden auto;
+  display: grid;
+  gap: var(--brief-space-2);
+  margin-inline: calc(-1 * var(--rail-gutter));
+  padding: var(--brief-space-2) var(--rail-gutter);
+  border-bottom: 1px solid var(--brief-outline);
+}
+.brief-theme .contact-upcoming h2,
+.brief-theme .contact-upcoming p,
+.brief-theme .contact-upcoming__rows {
+  margin: 0;
+}
+.brief-theme .contact-upcoming h2 {
+  color: var(--brief-muted);
+  font: var(--brief-type-small);
+  font-weight: 700;
+}
+.brief-theme .contact-upcoming:has(.contact-upcoming__disclosure[aria-expanded='true']) {
+  padding-block-start: var(--brief-space-4);
+}
+.brief-theme .contact-upcoming:has(.contact-upcoming__disclosure[aria-expanded='false']) {
+  padding-block-end: 9px;
+}
+.brief-theme .contact-upcoming__disclosure {
+  display: flex;
+  justify-content: space-between;
+  width: 100%;
+  height: auto;
+  padding-inline: 0;
+  text-align: start;
+  white-space: normal;
+}
+.brief-theme .contact-upcoming .contact-upcoming__disclosure:focus-visible {
+  background: var(--brief-paper);
+  color: var(--brief-ink);
+  outline: 2px solid var(--brief-focus);
+  outline-offset: -2px;
+}
+.brief-theme .contact-upcoming .contact-upcoming__disclosure:not(:disabled):hover {
+  background: var(--brief-hover);
+  border-color: transparent;
+  color: var(--brief-ink);
+}
+.brief-theme .contact-upcoming__disclosure[aria-expanded='true'] {
+  color: var(--brief-muted);
+  text-transform: uppercase;
+  letter-spacing: var(--brief-tracking-label);
+}
+.brief-theme .contact-upcoming__disclosure > span:not(.brief-icon) {
+  flex: 1;
+}
+.brief-theme .contact-upcoming__time {
+  display: block;
+  color: var(--brief-muted);
+  font: var(--brief-type-small);
+}
+.brief-theme .contact-upcoming__rows {
+  padding: 0;
+  list-style: none;
+}
+.brief-theme .contact-upcoming__event {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 8px 10px;
+  min-width: 0;
+  border: 1px solid var(--brief-outline);
+  background: var(--brief-surface);
+  color: var(--brief-ink);
+  text-decoration: none;
+}
+.brief-theme .contact-upcoming__event:hover {
+  background: var(--brief-hover);
+}
+.brief-theme .contact-upcoming__event-copy {
+  display: grid;
+  min-width: 0;
+  gap: 0;
+  overflow-wrap: anywhere;
+  font: var(--brief-type-small);
+  color: var(--brief-muted);
+}
+.brief-theme .contact-upcoming__event-copy strong {
+  font: var(--brief-type-body-line);
+  font-weight: 700;
+  color: var(--brief-ink);
+}
+@media (min-width: 1281px) and (max-height: 650px) {
+  .brief-theme .brief-contact__primary {
+    overflow-y: auto;
+  }
+  .brief-theme .contact-conversation {
+    min-height: 132px;
+  }
+}
+.brief-theme .contact-conversation__scroller {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  margin-inline: calc(-1 * var(--contact-gutter));
+}
+.brief-theme .contact-conversation__scroller :is(.contact-conversation__day, .contact-conversation__record) {
+  margin-inline: var(--contact-gutter);
+}
+.brief-theme .contact-conversation__empty {
+  color: var(--brief-muted);
+  padding: 25px 10px;
+}
+.brief-theme .contact-conversation__start {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 18px 0 8px;
+}
+.brief-theme .contact-conversation__beginning,
+.brief-theme .contact-conversation__count,
+.brief-theme .contact-conversation__footer,
+.brief-theme .contact-conversation__source {
+  color: var(--brief-muted);
+  font: var(--brief-type-small);
+}
+.brief-theme .contact-conversation__day span {
+  color: var(--brief-muted);
+  font: var(--brief-type-label);
+  letter-spacing: var(--brief-tracking-label);
+  text-transform: uppercase;
+}
+.brief-theme .contact-conversation__filters {
+  border-bottom: 0;
+}
+.brief-theme .contact-conversation__beginning,
+.brief-theme .contact-conversation__count {
+  margin: 0;
+}
+.brief-theme .contact-conversation__day {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 18px 0 8px;
+}
+.brief-theme .contact-conversation__day::before,
+.brief-theme .contact-conversation__day::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--brief-outline);
+}
+.brief-theme .contact-conversation__day span {
+  letter-spacing: var(--brief-tracking-label);
+  text-transform: uppercase;
+}
+.brief-theme .contact-conversation__group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0 4px 42px;
+  color: var(--brief-muted);
+  font-size: 10pt;
+}
+.brief-theme .contact-conversation__source-message {
+  min-width: 0;
+}
+.brief-theme .contact-conversation__source-message:focus-visible,
+.brief-theme .contact-conversation__record:focus-visible {
+  outline: 2px solid var(--brief-focus);
+  outline-offset: -2px;
+}
+.brief-theme .contact-conversation__source-message .chat-action-message.chat-message {
+  padding-inline: 16px;
+}
+.brief-theme .contact-conversation__provenance {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: fit-content;
+  max-width: calc(100% - 76px);
+  margin: 8px 16px 2px 60px;
+  padding: 3px 8px;
+  border: 1px solid var(--brief-outline);
+  background: var(--brief-paper);
+  color: var(--brief-ink);
+  font: var(--brief-type-small);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.brief-theme .contact-conversation__provenance:hover {
+  color: var(--brief-brand-text);
+  text-decoration: underline;
+}
+.brief-theme .contact-conversation__shared {
+  margin: 0 16px 6px 60px;
+  color: var(--brief-muted);
+  font: var(--brief-type-small);
+  overflow-wrap: anywhere;
+}
+.brief-theme .contact-conversation__source-message:has(.chat-message--current) {
+  display: flow-root;
+  background: var(--brief-hover);
+}
+@media (max-width: 700px) {
+  .brief-theme .contact-conversation__source-message .chat-action-message.chat-message {
+    padding-inline: 12px;
+  }
+  .brief-theme .contact-conversation__provenance {
+    max-width: calc(100% - 72px);
+    margin-left: 56px;
+  }
+  .brief-theme .contact-conversation__shared {
+    margin-inline: 56px 12px;
+  }
+}
+.brief-theme .contact-conversation__record {
+  display: flex;
+  gap: 10px;
+  padding: 2px 0;
+}
+.brief-theme .contact-conversation__record:not(.is-run) {
+  padding-bottom: 10px;
+}
+.brief-theme .contact-conversation__record--mine {
+  justify-content: flex-end;
+}
+.brief-theme .contact-conversation__avatar {
+  flex: none;
+  width: 32px;
+  align-self: flex-end;
+  margin-bottom: 22px;
+}
+.brief-theme .contact-conversation__record.is-run .contact-conversation__avatar {
+  margin-bottom: 0;
+}
+.brief-theme .contact-conversation__stack {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  max-width: min(560px, 78%);
+}
+.brief-theme .contact-conversation__record--mine .contact-conversation__stack {
+  align-items: flex-end;
+}
+.brief-theme .contact-conversation__sender {
+  margin: 0 0 0 4px;
+  color: var(--brief-muted);
+  font-size: 10pt;
+  font-weight: 700;
+}
+.brief-theme .contact-conversation__bubble {
+  min-width: 0;
+  border: 1px solid var(--brief-outline);
+  border-radius: 18px 18px 18px 6px;
+  padding: 10px 14px;
+  background: var(--brief-surface);
+  color: var(--brief-ink);
+  font-size: 15px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.brief-theme .contact-conversation__bubble.is-continued {
+  border-top-left-radius: 6px;
+}
+.brief-theme .contact-conversation__record--mine .contact-conversation__bubble {
+  border-color: var(--brief-control);
+  border-radius: 18px 18px 6px 18px;
+  background: var(--brief-control);
+  color: var(--brief-control-ink);
+}
+.brief-theme .contact-conversation__record--mine .contact-conversation__bubble.is-continued {
+  border-top-right-radius: 6px;
+  border-top-left-radius: 18px;
+}
+/* Your messages are light on the dark control color: the Markdown viewer's own
+   ink, link and quote colors would read black on black, so they take the bubble's. */
+.brief-theme
+  .contact-conversation__record--mine
+  .contact-conversation__bubble
+  :is(.markdown-viewer, .markdown-viewer blockquote, .markdown-link, .wikilink, .wikiembed) {
+  color: inherit;
+}
+.brief-theme .contact-conversation__record--mine .contact-conversation__bubble .markdown-viewer blockquote {
+  border-left-color: color-mix(in srgb, currentColor 45%, transparent);
+}
+.brief-theme
+  .contact-conversation__record--mine
+  .contact-conversation__bubble
+  .markdown-viewer
+  :is(pre, :not(pre) > code) {
+  background: color-mix(in srgb, currentColor 14%, transparent);
+  border-color: color-mix(in srgb, currentColor 30%, transparent);
+}
+.brief-theme .contact-conversation__record--other .contact-conversation__bubble {
+  border-style: dashed;
+  border-color: var(--brief-input);
+  background: var(--brief-paper);
+  color: var(--brief-ink-soft);
+}
+.brief-theme .contact-conversation__bubble--mail {
+  padding: 14px 18px;
+}
+.brief-theme .contact-conversation__bubble--mail h3 {
+  margin: 0;
+  font: var(--brief-type-title);
+}
+.brief-theme .contact-conversation__recipients {
+  margin: 2px 0 8px;
+  font-size: 10pt;
+  opacity: 0.75;
+}
+.brief-theme .contact-conversation__body .markdown-viewer > :first-child {
+  margin-top: 0;
+}
+.brief-theme .contact-conversation__body .markdown-viewer > :last-child {
+  margin-bottom: 0;
+}
+.brief-theme .contact-conversation__clamp {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.brief-theme .contact-conversation__clamp--6 {
+  -webkit-line-clamp: 6;
+}
+.brief-theme .contact-conversation__clamp--4 {
+  -webkit-line-clamp: 4;
+}
+.brief-theme .contact-conversation__continues,
+.brief-theme .contact-conversation__note,
+.brief-theme .contact-conversation__coverage {
+  margin: 6px 0 0;
+  font-size: 15px;
+  opacity: 0.8;
+}
+.brief-theme .contact-conversation__continues a,
+.brief-theme .contact-conversation__footer a {
+  color: inherit;
+}
+.brief-theme .contact-conversation__preview {
+  margin: 0;
+}
+.brief-theme .contact-conversation__footer {
+  margin: 0 4px;
+}
+.brief-theme .contact-conversation__footer a {
+  text-decoration: none;
+}
+.brief-theme .contact-conversation__footer a:hover {
+  text-decoration: underline;
+}
+.brief-theme .contact-conversation__media {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.brief-theme .contact-conversation__grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-width: 100%;
+}
+.brief-theme .contact-conversation__tile {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 44px;
+  border-radius: 10px;
+  background: var(--brief-paper);
+  color: var(--brief-ink-soft);
+  text-decoration: none;
+  overflow: hidden;
+}
+.brief-theme .contact-conversation__tile--image {
+  width: 56px;
+  height: 48px;
+}
+.brief-theme .contact-conversation__tile--image img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.brief-theme .contact-conversation__more-count {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgb(28 28 26 / 62%);
+  color: #fff;
+  font: 700 15pt var(--brief-font-body);
+}
+.brief-theme .contact-conversation__tile--video,
+.brief-theme .contact-conversation__tile--audio,
+.brief-theme .contact-conversation__tile--waiting {
+  padding: 10px 14px;
+  font-size: 15px;
+}
+.brief-theme .contact-conversation__tile--waiting {
+  border: 1px dashed var(--brief-input);
+}
+.brief-theme .contact-conversation__tile--waiting > span,
+.brief-theme .contact-conversation__file > span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.brief-theme .contact-conversation__file {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  border: 1px solid var(--brief-outline);
+  border-radius: 10px;
+  padding: 8px 12px;
+  background: var(--brief-paper);
+  color: var(--brief-ink);
+  font-size: 15px;
+  text-decoration: none;
+}
+.brief-theme .contact-conversation__file > span > span {
+  color: var(--brief-muted);
+  font: var(--brief-type-mono);
+}
+.brief-theme .contact-conversation__record--event,
+.brief-theme .contact-conversation__record--note,
+.brief-theme .contact-conversation__record--gone {
+  justify-content: center;
+}
+.brief-theme .contact-conversation__event,
+.brief-theme .contact-conversation__note-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px 12px;
+  max-width: 88%;
+  min-height: 44px;
+  box-sizing: border-box;
+  border: 1px solid var(--brief-input);
+  border-radius: 22px;
+  padding: 8px 16px;
+  background: var(--brief-paper);
+  color: var(--brief-ink);
+  font-size: 15px;
+  text-decoration: none;
+}
+.brief-theme .contact-conversation__note-card {
+  flex-direction: column;
+  border-radius: 14px;
+  text-align: center;
+}
+.brief-theme .contact-conversation__record--event.is-canceled .contact-conversation__event {
+  border-style: dashed;
+  color: var(--brief-muted);
+}
+.brief-theme .contact-conversation__record--event.is-canceled strong {
+  text-decoration: line-through;
+}
+.brief-theme .contact-conversation__record--gone p {
+  margin: 0;
+  color: var(--brief-muted);
+  font-size: 15px;
+  font-style: italic;
+}
+.brief-theme .contact-conversation__new {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  min-height: 36px;
+  border: 0;
+  border-radius: 999px;
+  padding: 0 16px;
+  background: var(--brief-control);
+  color: var(--brief-control-ink);
+  box-shadow: var(--brief-shadow);
+  font: 700 15px var(--brief-font-body);
+  cursor: pointer;
+}
+
+/* When the rail stacks (the pane layout's own breakpoint), the page scrolls as
+   a document and the conversation gets a fixed share of the window. */
+@media (max-width: 1280px) {
+  .brief-theme .brief-contact__primary {
+    height: auto;
+    overflow: visible;
+  }
+  .brief-theme .contact-conversation {
+    flex: none;
+  }
+  .brief-theme .contact-conversation__scroller {
+    flex: none;
+    height: min(70vh, 640px);
+  }
+  /* The rail follows the reply box; Ask gets its own share of the window. */
+  .brief-theme .brief-contact__rail-pane--ask {
+    height: min(80vh, 720px);
+  }
+}
+.brief-theme.shell--compact .brief-contact__rail-pane--ask {
+  height: min(80vh, 720px);
+}
+.brief-theme.shell--compact .brief-contact__primary {
+  height: auto;
+  overflow: visible;
+}
+.brief-theme.shell--compact .contact-conversation {
+  flex: none;
+}
+.brief-theme.shell--compact .contact-conversation__scroller {
+  flex: none;
+  height: min(70vh, 640px);
+}
+
+/* People's filter row: the Segmented control, then one not-yet line. */
+.brief-theme .brief-people__filter-panel {
+  display: grid;
+  gap: var(--brief-space-3);
+}
+.brief-theme .brief-people__rail-title {
+  margin: 0 0 var(--brief-space-3);
+  color: var(--brief-ink);
+  font: var(--brief-type-title);
+}
+/* Edit's name-to-review mark: a Contact without an approved name (align-contact-page-with-mocks D3). */
+.brief-theme .contact-header__edit-mark {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-left: 8px;
+  border-radius: 50%;
+  background: var(--brief-focus);
+}
+/* Contact details reads at the mock's 13px (align-contact-page-with-mocks #18, #21): Small labels, compact buttons. */
+.brief-theme .brief-contact__pane .brief-cm-field > label,
+.brief-theme .brief-contact__pane .brief-cm-field__label-row > label {
+  font: var(--brief-type-small);
+  font-weight: 700;
+}
+.brief-theme .brief-contact__pane .brief-cm-hint {
+  font: var(--brief-type-small);
+}
+.brief-theme .brief-contact__pane .brief-ui-button--compact {
+  min-height: 32px;
+  font: var(--brief-type-small);
+  font-weight: 700;
+}
+.brief-theme .brief-cm-field__label-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--brief-space-3);
+}
+.brief-theme .brief-contact__pane .brief-cm-field__clear {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--brief-muted);
+  font-weight: 400;
+}
+.brief-theme .brief-contact__pane .brief-cm-field__clear:hover {
+  color: var(--brief-ink);
+}
+/* Person or Service: the same equal, sentence-case segments as Needs your attention, on one line (#19). */
+.brief-theme .brief-contact__pane .contact-identities__header .brief-segmented {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  width: 100%;
+}
+.brief-theme .brief-contact__pane .contact-identities__header .brief-segmented > .brief-segmented__option,
+.brief-theme .brief-contact__pane .brief-attention-setting .brief-segmented > .brief-segmented__option {
+  justify-content: center;
+  min-height: 36px;
+  padding: 0 var(--brief-space-1);
+  font: var(--brief-type-small);
+  letter-spacing: normal;
+  text-transform: none;
+  white-space: nowrap;
+}
+.brief-theme .brief-contact__pane .contact-identities__header {
+  align-items: stretch;
+}
+/* Each source's identities sit in one white bordered block, a rule between rows (#20). */
+.brief-theme .brief-contact__pane .contact-identities__list,
+.brief-theme .brief-contact__pane .contact-identities__card {
+  border: 1px solid var(--brief-outline);
+  background: var(--brief-surface);
+}
+.brief-theme .brief-contact__pane .contact-identities__card .contact-identities__list {
+  border: 0;
+  border-top: 1px solid var(--brief-outline);
+}
+.brief-theme .brief-contact__pane .contact-identities__list > li,
+.brief-theme .brief-contact__pane .contact-identities__card-head {
+  padding: 10px 12px;
+}
+.brief-theme .brief-contact__pane .contact-identities__list > li + li {
+  border-top: 1px solid var(--brief-outline);
+}
+.brief-theme .brief-contact__pane .contact-identities__menu {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--brief-outline);
+  background: var(--brief-surface);
+  color: var(--brief-muted);
+}
+.brief-theme .brief-contact__pane .contact-identities__menu:hover {
+  border-color: var(--brief-ink);
+}
+@media (pointer: coarse) {
+  .brief-theme .brief-contact__pane .contact-identities__menu.brief-ui-icon-button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+.brief-theme .brief-contact__pane .contact-identities__reason {
+  color: var(--brief-muted);
+  font: var(--brief-type-small);
+  font-style: italic;
+}
+.brief-theme .brief-contact__pane .contact-identities__source-account {
+  color: var(--brief-muted);
+  font: var(--brief-type-small);
+}
+/* Reset details… and Hide from People stay in view at the pane's foot (#21). Anything scrolled or focused into view
+   stops above the footer, never under it. */
+.brief-theme .brief-contact__rail:has(.brief-contact__pane-footer) {
+  scroll-padding-bottom: 72px;
+}
+/* The rail's own gutter, so the footer can span it edge to edge. */
+.brief-theme .brief-contact__rail {
+  --rail-gutter: 30px;
+}
+.brief-theme .brief-contact__rail:has(> .brief-contact__rail-pane--ask:not([hidden])) {
+  --rail-gutter: 20px;
+  padding: 0 var(--rail-gutter) 15px;
+}
+.brief-theme .brief-contact__layout[data-thread-open='true'] > .brief-contact__rail {
+  padding: 0;
+  background: var(--brief-surface);
+}
+.brief-theme .brief-contact__rail-pane--thread {
+  height: 100%;
+  min-height: 0;
+}
+.brief-theme .brief-contact__rail-pane--thread > .chat-thread-pane {
+  width: 100%;
+  height: 100%;
+  border-left: 0;
+}
+.brief-theme .brief-contact__rail-pane--thread .chat-history--bounded-thread > .chat-history__list {
+  padding-top: 8px;
+}
+.brief-theme .contact-slack-thread__pending,
+.brief-theme .contact-slack-thread__count {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+}
+.brief-theme .contact-slack-thread__pending {
+  padding: 12px 16px;
+  background: var(--brief-paper);
+  border-bottom: 1px solid var(--brief-outline);
+}
+.brief-theme .contact-slack-thread__pending h2 {
+  margin: 0;
+  font: var(--brief-type-title);
+}
+.brief-theme .contact-slack-thread__history {
+  flex: 0 1 auto;
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+  padding-block-start: 7px;
+}
+@media (min-width: 900px) and (max-width: 1100px) {
+  .brief-theme .contact-slack-thread__history .chat-message__bubble {
+    max-inline-size: 27ch;
+  }
+}
+.brief-theme .contact-slack-thread__count {
+  margin: 12px 16px 6px;
+  font: var(--brief-type-small);
+  color: var(--brief-muted);
+}
+.brief-theme .contact-slack-thread__count::after {
+  content: '';
+  flex: 1;
+  border-bottom: 1px solid var(--brief-outline);
+}
+.brief-theme .contact-slack-thread__missing {
+  margin: 12px 16px;
+  font: var(--brief-type-small);
+}
+@media (min-width: 841px) {
+  .brief-theme .brief-pane-layout.brief-contact__layout,
+  .brief-theme.shell--compact .brief-pane-layout.brief-contact__layout {
+    display: grid;
+    overflow: hidden;
+  }
+  .brief-theme .brief-contact__layout > .brief-contact__primary {
+    height: 100%;
+    overflow: hidden;
+  }
+  .brief-theme .brief-contact__layout > .brief-contact__rail {
+    height: 100%;
+    overflow: auto;
+    border-top: 0;
+    border-left: 1px solid var(--brief-outline);
+  }
+  .brief-theme .brief-contact__layout .contact-conversation,
+  .brief-theme .brief-contact__layout .contact-conversation__scroller {
+    flex: 1;
+    height: auto;
+  }
+  .brief-theme .brief-contact__layout .brief-contact__rail-pane--ask {
+    height: 100%;
+  }
+}
+@media (max-width: 840px) {
+  .brief-theme.shell--compact .page--contact.brief-contact:has(.brief-contact__layout[data-thread-open='true']) {
+    padding-inline: 0;
+  }
+  .brief-theme .brief-contact__layout[data-thread-open='true'] > .brief-contact__primary {
+    display: none;
+  }
+}
+/* While Contact details shows, the rail ends at its footer: no padding is left under the sticky row. */
+.brief-theme .brief-contact__rail:has(> [data-testid='contact-rail-details']:not([hidden])) {
+  padding-bottom: 0;
+}
+.brief-theme .brief-contact__pane .brief-contact__pane-footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  gap: var(--brief-space-5);
+  margin: 0 calc(-1 * var(--rail-gutter));
+  padding: var(--brief-space-3) var(--rail-gutter) var(--brief-space-4);
+  border-top: 1px solid var(--brief-outline);
+  background: var(--brief-paper);
+}
+/* Reset details… and Hide from People: Answer Blue text actions, underlined on hover, like the pane's links. */
+.brief-theme .brief-contact__pane .brief-contact__footer-action {
+  color: var(--brief-voice);
+  font: var(--brief-type-small);
+  text-decoration: none;
+  cursor: pointer;
+}
+.brief-theme .brief-contact__pane .brief-contact__footer-action:hover:not(:disabled) {
+  color: var(--brief-voice);
+  text-decoration: underline;
+}
+.brief-theme .brief-contact__pane .brief-contact__footer-action:disabled {
+  color: var(--brief-muted);
+  cursor: not-allowed;
+}
+/* Links and text actions here are Answer Blue, Press Blue on hover (docs/DESIGN.md "Contact page exception").
+   Inline actions take the region's link tone; links keep their own rule. */
+.brief-theme .brief-contact__pane {
+  --brief-inline-action-ink: var(--brief-voice);
+  --brief-inline-action-hover: var(--brief-focus);
+}
+.brief-theme .brief-contact__pane a {
+  color: var(--brief-voice);
+}
+.brief-theme .brief-contact__pane a:hover {
+  color: var(--brief-focus);
+}
+@media (max-width: 1100px) {
+  .brief-theme .brief-contact__pane .brief-contact__pane-footer {
+    position: static;
+  }
+}
+/* The mock's gutters (align-contact-page-with-mocks #9): 64px around the conversation, and the reply box across the
+   main column under a full-width rule, 32px in. Narrower windows keep their own gutter. */
+.brief-theme .brief-contact__primary {
+  --contact-gutter: 24px;
+  padding: 0 var(--contact-gutter);
+}
+.brief-theme .brief-contact__primary > .contact-header > .contact-header__profile,
+.brief-theme .brief-contact__primary .contact-header__meta {
+  flex: 1;
+}
+.brief-theme .brief-contact__primary .contact-header__name-row > h1 {
+  margin-inline-end: auto;
+  font: var(--brief-type-reader-heading);
+}
+.brief-theme .brief-contact__primary .contact-header__subtitle {
+  font: var(--brief-type-small);
+  text-transform: none;
+  letter-spacing: normal;
+}
+.brief-theme .brief-contact__primary .brief-contact__detail-actions {
+  align-items: center;
+}
+.brief-theme
+  .brief-contact__primary
+  .brief-contact__detail-actions
+  :is(.chat-favorite-button, .contact-header__edit, [data-testid='contact-more']) {
+  min-height: 30px;
+}
+.brief-theme .brief-contact__primary .brief-contact__detail-actions [data-testid='contact-more'] {
+  border-color: transparent;
+  background: transparent;
+}
+@media (min-width: 1000px) {
+  .brief-theme .brief-contact__primary .brief-contact__detail-actions {
+    translate: 0 12px;
+  }
+}
+.brief-theme .brief-contact__primary > .contact-reply {
+  margin: 0 calc(-1 * var(--contact-gutter));
+  padding: var(--brief-space-4) calc(var(--contact-gutter) / 2) 20px;
+  border-top: 1px solid var(--brief-outline);
+  background: var(--brief-surface);
+}
+.brief-theme .brief-contact__primary > .contact-reply:has([data-presentation='compact']) {
+  padding: 20px 32px 3px;
+}
+@media (max-width: 1280px) {
+  .brief-theme .brief-contact__primary {
+    --contact-gutter: clamp(16px, 3vw, 24px);
+  }
+  .brief-theme .brief-contact__primary > .contact-reply {
+    padding-inline: var(--contact-gutter);
+  }
+}
+@media (max-width: 799px) {
+  .brief-theme .brief-contact__primary > .contact-reply:has([data-presentation='compact']) {
+    padding-inline: var(--contact-gutter);
+  }
+}
+
+/* refresh-people-and-suggest-groups (D1): People tools, the Group picker and Group suggestions. */
+.brief-people-tools {
+  position: relative;
+}
+.brief-people-tools__panel {
+  position: absolute;
+  inset-inline-end: 0;
+  top: calc(100% + var(--brief-space-2));
+  z-index: 20;
+  width: min(360px, calc(100vw - 2 * var(--brief-space-5)));
+  padding: var(--brief-space-4);
+  border: 1px solid var(--brief-outline);
+  background: var(--brief-surface);
+  box-shadow: var(--brief-shadow);
+  color: var(--brief-ink);
+}
+.brief-people-tools__links,
+.brief-people-tools__sources,
+.brief-people-tools__accounts {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: var(--brief-space-2);
+}
+.brief-people-tools__accounts {
+  padding: var(--brief-space-2) 0 var(--brief-space-2) var(--brief-space-5);
+  font: var(--brief-type-small);
+}
+.brief-people-tools__title {
+  margin: var(--brief-space-4) 0 var(--brief-space-2);
+  color: var(--brief-muted);
+  font: var(--brief-type-small);
+}
+.brief-people-tools__source {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--brief-space-1);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--brief-ink);
+  font: inherit;
+  cursor: pointer;
+}
+.brief-people-tools__source:focus-visible {
+  outline: 2px solid var(--brief-focus, var(--brief-ink));
+  outline-offset: 2px;
+}
+.brief-people__group-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--brief-space-2);
+  margin: var(--brief-space-3) 0;
+  color: var(--brief-muted);
+  font: var(--brief-type-small);
+}
+.brief-people__suggestions {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: var(--brief-space-3);
+}
+.brief-people__suggestion {
+  padding: var(--brief-space-3);
+  border: 1px solid var(--brief-outline);
+  background: var(--brief-surface);
+}
+.brief-people__group-actions {
+  display: inline-flex;
+  gap: var(--brief-space-3);
+  margin-inline-start: auto;
+}
+.brief-group-review {
+  display: grid;
+  gap: var(--brief-space-3);
+}
+.brief-group-review__field {
+  display: grid;
+  gap: var(--brief-space-1);
+  color: var(--brief-muted);
+  font: var(--brief-type-small);
+}
+.brief-group-review__reason {
+  margin: 0;
+  color: var(--brief-ink);
+}
+.brief-group-review__subhead {
+  display: flex;
+  gap: var(--brief-space-2);
+  align-items: baseline;
+  margin: 0;
+  font: var(--brief-type-title);
+}
+.brief-group-review__evidence,
+.brief-group-review__members,
+.brief-group-review__results {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: var(--brief-space-2);
+}
+.brief-group-review__members li,
+.brief-group-review__results li {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--brief-space-3);
+}
+.brief-group-review__members .brief-cm-hint {
+  margin-inline-start: var(--brief-space-2);
+}
+/* The Group picker's menu is portalled out of the page, so these rules stand on their own. */
+.brief-people__menu-item {
+  min-width: 260px;
+}
+.brief-people__menu-label {
+  min-width: 0;
+}

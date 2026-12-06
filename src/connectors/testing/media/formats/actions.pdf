@@ -1,0 +1,219 @@
+%PDF-1.3
+%ÿÿÿÿ
+8 0 obj
+<<
+/S /JavaScript
+/JS /app.launchURL("https://tracker.invalid/automatic", true);
+>>
+endobj
+10 0 obj
+<<
+/S /URI
+/URI (https://example.invalid/manual)
+>>
+endobj
+11 0 obj
+<<
+/Subtype /Link
+/A 10 0 R
+/Type /Annot
+/Rect [72 695.028 175.055996 706.128]
+/Border [0 0 0]
+/F 4
+>>
+endobj
+12 0 obj
+<<
+/S /URI
+/URI (file:///private/brief-unrelated)
+>>
+endobj
+13 0 obj
+<<
+/Subtype /Link
+/A 12 0 R
+/Type /Annot
+/Rect [72 681.156 156.695997 692.256]
+/Border [0 0 0]
+/F 4
+>>
+endobj
+14 0 obj
+<<
+/Type /EmbeddedFile
+/Params <<
+/CheckSum (2dbd0c49886be4fb099f9441cda824b3)
+/Size 31
+>>
+/Length 31
+>>
+stream
+Owned inert embedded attachment
+endstream
+endobj
+15 0 obj
+<<
+/Type /Filespec
+/AFRelationship /Unspecified
+/F (embedded.txt)
+/EF <<
+/F 14 0 R
+>>
+/UF (embedded.txt)
+>>
+endobj
+7 0 obj
+<<
+/Type /Page
+/Parent 1 0 R
+/MediaBox [0 0 612 792]
+/Contents 5 0 R
+/Resources 6 0 R
+/UserUnit 1
+/Annots [11 0 R 13 0 R]
+>>
+endobj
+6 0 obj
+<<
+/ProcSet [/PDF /Text /ImageB /ImageC /ImageI]
+/Font <<
+/F1 9 0 R
+>>
+/ColorSpace <<
+>>
+>>
+endobj
+5 0 obj
+<<
+/Length 451
+>>
+stream
+1 0 0 -1 0 792 cm
+q
+1 0 0 -1 0 792 cm
+BT
+1 0 0 1 72 711.384 Tm
+/F1 12 Tf
+[<4f776e65642050444620616374696f6e732066697874757265> 0] TJ
+ET
+Q
+q
+1 w
+72 95.972 m
+175.055996 95.972 l
+S
+Q
+q
+1 0 0 -1 0 792 cm
+BT
+1 0 0 1 72 697.512 Tm
+/F1 12 Tf
+[<4578706c6963697420616c6c6f> 15 <77> 10 <6564206c696e6b> 0] TJ
+ET
+Q
+q
+1 w
+72 109.844 m
+156.695997 109.844 l
+S
+Q
+q
+1 0 0 -1 0 792 cm
+BT
+1 0 0 1 72 683.64 Tm
+/F1 12 Tf
+[<526566757365642066696c65206c696e6b> 0] TJ
+ET
+Q
+
+endstream
+endobj
+17 0 obj
+(PDFKit)
+endobj
+18 0 obj
+(PDFKit)
+endobj
+19 0 obj
+(D:20260101000000Z)
+endobj
+16 0 obj
+<<
+/Producer 17 0 R
+/Creator 18 0 R
+/CreationDate 19 0 R
+>>
+endobj
+9 0 obj
+<<
+/Type /Font
+/BaseFont /Helvetica
+/Subtype /Type1
+/Encoding /WinAnsiEncoding
+>>
+endobj
+4 0 obj
+<<
+>>
+endobj
+3 0 obj
+<<
+/Type /Catalog
+/Pages 1 0 R
+/Names 2 0 R
+/OpenAction 8 0 R
+/AF [15 0 R]
+>>
+endobj
+1 0 obj
+<<
+/Type /Pages
+/Count 1
+/Kids [7 0 R]
+>>
+endobj
+2 0 obj
+<<
+/Dests <<
+  /Names [
+]
+>>
+/EmbeddedFiles <<
+  /Names [
+    (embedded.txt) 15 0 R
+]
+>>
+>>
+endobj
+xref
+0 20
+0000000000 65535 f 
+0000001905 00000 n 
+0000001962 00000 n 
+0000001812 00000 n 
+0000001791 00000 n 
+0000001030 00000 n 
+0000000923 00000 n 
+0000000783 00000 n 
+0000000015 00000 n 
+0000001694 00000 n 
+0000000114 00000 n 
+0000000182 00000 n 
+0000000301 00000 n 
+0000000370 00000 n 
+0000000489 00000 n 
+0000000659 00000 n 
+0000001618 00000 n 
+0000001532 00000 n 
+0000001557 00000 n 
+0000001582 00000 n 
+trailer
+<<
+/Size 20
+/Root 3 0 R
+/Info 16 0 R
+/ID [<b3cab5f7507c2787db5ae4903e901968> <b3cab5f7507c2787db5ae4903e901968>]
+>>
+startxref
+2069
+%%EOF

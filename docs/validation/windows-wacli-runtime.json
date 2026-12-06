@@ -1,0 +1,92 @@
+{
+  "schema": 1,
+  "target": "win32-arm64",
+  "baseHead": "7f27c6adcea35e4a0bda8fc3827b54118f9ea658",
+  "recordedAt": "2026-10-20T13:45:49.517Z",
+  "source": {
+    "repository": "https://github.com/mmarco/wacli",
+    "commit": "3aeaf6ae1a55f8b58b340b6eb2f785b1333ac649",
+    "tree": "6733bb64a3b0556009b62456a19188d19939b88f",
+    "baseFiles": 397,
+    "patchedFiles": 411,
+    "patch": {
+      "path": "resources/windows-helpers/wacli-win32-arm64.patch",
+      "sha256": "70bbdb0eb27df473f36b79e284f52386950c853f688852e4c0923d6b1fe2b9fe"
+    }
+  },
+  "toolchain": {
+    "go": "1.27.3",
+    "sourceMinimum": "1.27.1",
+    "compiler": "LLVM/MinGW20261006 UCRT clang23.1.3",
+    "linkMode": "external",
+    "cgo": 1,
+    "fts5": true,
+    "manifest": "resources/windows-helper-toolchain.lock.json"
+  },
+  "executable": {
+    "path": "resources/wacli/wacli.exe",
+    "arch": "arm64",
+    "sha256": "ab6578a62ed3913fad964738782a5160e8d9452ac872856c419dd4551a5c3a9c"
+  },
+  "archive": {
+    "filename": "wacli_0.19.0-brief.5_windows_arm64_70bbdb0e.zip",
+    "sha256": "53532317c968c0646dec03b66b72b453cf48baeec9943400cfb4f53b73ec5e6a",
+    "size": 7922812,
+    "executableSha256": "ab6578a62ed3913fad964738782a5160e8d9452ac872856c419dd4551a5c3a9c",
+    "published": true,
+    "cacheRelativePath": "cache/helpers/wacli/ab6578a62ed3913fad964738782a5160e8d9452ac872856c419dd4551a5c3a9c/win32-arm64/wacli_0.19.0-brief.5_windows_arm64_70bbdb0e.zip"
+  },
+  "distribution": "Published private prerelease; authenticated upload/download SHA-256 verification and owned-cache installation passed.",
+  "verification": {
+    "fts": {
+      "passed": 1366,
+      "skipped": 12,
+      "failed": 0
+    },
+    "plain": {
+      "passed": 1338,
+      "skipped": 12,
+      "failed": 0
+    },
+    "appFocusedPassed": 54,
+    "appFocusedFailed": 0,
+    "actualCli": "Required acquisition and Brief command/flag matrix, read-only uncertain-operation lookup, physical-byte erasure and idempotent replay in owned stores with system-only PATH.",
+    "sourceReproduction": "397 original Git blobs; exact411-file patched tree; fresh source build matches executable hash.",
+    "privacy": "Real protected DACLs, broad-ACL repair, held-descriptor ACL binding without changing foreign replacement, real junction/ADS/path refusals, full uint64 request IDs.",
+    "coldVersionLaunches": 20,
+    "coldVersionFailures": 0,
+    "vet": "pass",
+    "productionReachability": "pass, no unreachable function",
+    "testReachability": "pass, no unreachable function",
+    "nodeTests": 26,
+    "docsSite": "pass",
+    "format": "Go format clean",
+    "cgoDisabled": "Required compile-time guard observed",
+    "typecheck": "both projects pass",
+    "macNative": "deferred; final37 remains open"
+  },
+  "knownLimits": [
+    "Initial Go1.27.1/1.27.3 native debug test launches had faults, including an untagged external-link run. Root cause is not established; no fixed claim. Subsequent full gates and actual candidate probes passed; final37 stress remains open.",
+    "Hosted immutable fork release remains pending; this candidate does not establish authenticated download or fresh-machine installation.",
+    "Full app, media/model, packaged, live-provider and final Mac gates remain open."
+  ],
+  "profileSafety": "Only owned isolated stores/homes. No real Brief profile, provider account, real send, model runtime or shared Mac bundle.",
+  "hostedRelease": {
+    "name": "wacli",
+    "repo": "mmarco/wacli",
+    "tag": "brief-v0.19.0.5-windows-arm64-70bbdb0e",
+    "releaseUrl": "https://github.com/mmarco/wacli/releases/tag/brief-v0.19.0.5-windows-arm64-70bbdb0e",
+    "version": "wacli 0.19.0-brief.5",
+    "downloads": 1,
+    "warmSameExecutable": true,
+    "executableSha256": "ab6578a62ed3913fad964738782a5160e8d9452ac872856c419dd4551a5c3a9c",
+    "archiveSha256": "53532317c968c0646dec03b66b72b453cf48baeec9943400cfb4f53b73ec5e6a",
+    "recordedAt": "2026-10-21T02:09:18.649Z",
+    "uploadedAssets": 9,
+    "allAssetUploadAndDownloadHashesVerified": true,
+    "prerelease": true,
+    "latest": false,
+    "trustAnchor": "SHA-256 pins; no asset replacement; server-side immutable releases are not claimed",
+    "macNativeValidation": "deferred"
+  }
+}

@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Choose a checkout setup · Brief</title>
+  <style>
+:root { color-scheme: light dark; --paper: #f5f5f5; --surface: #ececec; --ink: #2d3142; --muted: #4f5d75; --rule: #bfc0c0; --accent: #eb6c36; --tint: #f7eadd; }
+@media (prefers-color-scheme: dark) {
+  :root { --paper: #2d3142; --surface: #393e53; --ink: #f5f5f5; --muted: #bfc0c0; --rule: #74798a; --accent: #f08a59; --tint: #433c40; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--paper); color: var(--ink); }
+main { width: 100%; overflow-x: auto; }
+svg { display: block; width: 560px; min-width: 560px; margin: 0 auto; }
+text { fill: var(--ink); font-family: Geist, system-ui, sans-serif; }
+.head { font: 28px "Instrument Serif", Georgia, serif; }
+.label { font-size: 15px; font-weight: 600; }
+.sub, .foot { font-size: 12px; fill: var(--muted); }
+.axis { font: 600 12px Geist, system-ui, sans-serif; fill: var(--muted); }
+.card, .focus, .group { stroke: var(--rule); fill: var(--paper); }
+.focus { stroke: var(--accent); stroke-width: 2; fill: var(--tint); }
+.group { fill: var(--surface); }
+.edge, .rule { fill: none; stroke: var(--muted); stroke-width: 1.5; }
+.rule { stroke: var(--rule); stroke-width: 1; }
+.optional { stroke-dasharray: 5 4; }
+@media print { main { overflow: visible; } svg { min-width: 0; max-width: 100%; } }
+</style>
+</head>
+<body>
+<main aria-label="Diagram" tabindex="0">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 336" role="img" aria-labelledby="setup-title setup-desc">
+  <title id="setup-title">Choose a checkout setup</title>
+  <desc id="setup-desc">From a copy of the source, the docs site and a pure TypeScript unit test use public packages, while a fresh desktop setup needs the two pinned private helper releases.</desc>
+  <defs>
+    <marker id="tip" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L8 4L0 8Z" fill="var(--muted)"/></marker>
+  </defs>
+  <text x="32" y="44" class="head" text-anchor="start">Choose a checkout setup</text>
+  <text x="32" y="92" class="axis" text-anchor="start">What to run</text>
+<text x="260" y="92" class="axis" text-anchor="start">What the checkout needs</text>
+<path d="M216 130H250" class="edge" marker-end="url(#tip)"/>
+<path d="M216 194H250" class="edge" marker-end="url(#tip)"/>
+<path d="M216 258H250" class="edge" marker-end="url(#tip)"/>
+<text x="32" y="135" class="label" text-anchor="start">Documentation site</text>
+<text x="32" y="199" class="label" text-anchor="start">Pure TypeScript test</text>
+<text x="32" y="263" class="label" text-anchor="start">Desktop app</text>
+<rect x="252" y="100" width="276" height="60" rx="6" class="card"/>
+<text x="268" y="125" class="label" text-anchor="start">Public npm packages</text>
+<text x="268" y="146" class="sub" text-anchor="start">Install the website package</text>
+<rect x="252" y="164" width="276" height="60" rx="6" class="card"/>
+<text x="268" y="189" class="label" text-anchor="start">Public npm packages</text>
+<text x="268" y="210" class="sub" text-anchor="start">Install with lifecycle scripts disabled</text>
+<rect x="252" y="228" width="276" height="60" rx="6" class="focus"/>
+<text x="268" y="253" class="label" text-anchor="start">Pinned private releases</text>
+<text x="268" y="274" class="sub" text-anchor="start">wacli and slacrawl, plus native tools</text>
+<path d="M32 300H528" class="rule"/>
+<text x="32" y="324" class="foot" text-anchor="start">Provider sign-in is a separate step for each live source.</text>
+</svg>
+</main>
+</body>
+</html>

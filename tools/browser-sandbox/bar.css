@@ -1,0 +1,91 @@
+#sandbox-controls {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  min-height: 36px;
+  padding: 4px 14px;
+  background: var(--surface-2, #ede9df);
+  color: var(--text, #252821);
+  border-bottom: 1px solid var(--border, #a9a496);
+  font:
+    13px/1.4 system-ui,
+    sans-serif;
+  position: relative;
+  z-index: 10;
+}
+#sandbox-controls strong {
+  font-weight: 600;
+}
+#sandbox-controls .sandbox-spacer {
+  flex: 1;
+}
+#sandbox-controls button,
+#sandbox-controls select {
+  font: inherit;
+  color: inherit;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  background: transparent;
+  padding: 2px 7px;
+  cursor: pointer;
+}
+#sandbox-controls button:focus-visible,
+#sandbox-controls select:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+#sandbox-status {
+  position: fixed;
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: min(480px, 86vw);
+  background: #282824;
+  color: white;
+  padding: 9px 16px;
+  border-radius: 3px;
+  z-index: 10000;
+  font:
+    14px/1.4 system-ui,
+    sans-serif;
+}
+#sandbox-status:empty {
+  display: none;
+}
+html body #root {
+  height: calc(100dvh - var(--sandbox-controls-height, 36px));
+  min-height: 0;
+  overflow: hidden;
+}
+#sandbox-controls dialog {
+  background: var(--surface, #faf9f5);
+  color: var(--text, #272723);
+  max-width: min(420px, 88vw);
+  padding: 20px;
+  border: 1px solid var(--border, #8b897e);
+}
+#sandbox-controls dialog h2 {
+  font: 600 18px/1.4 system-ui;
+  margin: 0 0 12px;
+}
+#sandbox-controls dialog button {
+  display: block;
+  margin-top: 8px;
+  text-align: left;
+}
+@media (max-width: 590px) {
+  #sandbox-controls {
+    gap: 4px;
+    flex-wrap: wrap;
+    padding: 4px 6px;
+    font-size: 12px;
+  }
+  .sandbox-long {
+    display: none;
+  }
+}
+
+#root .brief-theme.shell {
+  height: 100%;
+}

@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "version": "0.1.9",
+  "revision": "e9f598abfa0c06b328d8fe5da9c3760cce74be10",
+  "target": "win32-arm64",
+  "source": {
+    "url": "https://github.com/asg017/sqlite-vec/releases/download/v0.1.9/sqlite-vec-0.1.9-amalgamation.zip",
+    "sha256": "b87cdda12112657ba5ab8842f0088a4090982eaf41f22b2bd6d495b81765a8c9",
+    "files": {
+      "sqlite-vec.c": "ba081a47fa02eadc3cf6b16c314b695b84081269349aac722b4efa338fe8fd85",
+      "sqlite-vec.h": "8e4d7bfcd779c89bd19a6b2959fce24ee391b2eaf79a85a979377a36627cb060"
+    }
+  },
+  "headers": {
+    "package": "better-sqlite3",
+    "version": "13.0.3",
+    "files": {
+      "sqlite3.h": "919e7f2e8ed1d8f56ac17b412b8971c76aa5d1a879752cc6058f75e7d5910e1d",
+      "sqlite3ext.h": "ac9645e5c9ff0cf176efdd6e75cb5e98f46295d38e02db5c4d208826a39ab4be"
+    }
+  },
+  "compiler": {
+    "msvc": "14.44.35207",
+    "sdk": "10.0.26100.0",
+    "host": "arm64",
+    "target": "arm64",
+    "flags": [
+      "/LD",
+      "/O2",
+      "/MT",
+      "/std:c11",
+      "/D_CRT_SECURE_NO_WARNINGS",
+      "/DNOMINMAX"
+    ],
+    "linkFlags": [
+      "/MACHINE:ARM64",
+      "/Brepro",
+      "/INCREMENTAL:NO"
+    ],
+    "fileVersion": "19.44.35229.0",
+    "sha256": "47b1e067b8f81a52eddd5a623675bd50126567b1dd1118cde4d52b9e550eb149"
+  },
+  "license": {
+    "spdx": "MIT OR Apache-2.0",
+    "url": "https://raw.githubusercontent.com/asg017/sqlite-vec/e9f598abfa0c06b328d8fe5da9c3760cce74be10/LICENSE-MIT"
+  }
+}

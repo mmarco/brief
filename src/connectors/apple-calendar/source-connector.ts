@@ -1,0 +1,258 @@
+/**
+ * Typed Apple Calendar acquisition. SQLite and acknowledgment ownership live
+ * in the injected driver (src/main/appleCalendarSourceDriver.ts); this class
+ * reads EventKit and yields envelopes whose checkpoints commit with the
+ * records they cover.
+ *
+ * Each run walks ONE account's calendars over a fixed window — the past 730
+ * days and the next 365 — in 30-day slices, oldest first, one scoped fetch per
+ * slice. EventKit expands recurrence, so each slice returns whole occurrences.
+ *
+ * Nothing is ever deleted: the connector emits no `delete` mutation. EventKit
+ * cannot report a deleted event at all, so an occurrence a complete walk no
+ * longer returns is marked by the driver's completion pass and kept (the
+ * user's policy). A cancelled occurrence is reported by EventKit and stored
+ * as cancelled with the time Brief learned it.
+ *
+ * Access: only `fullAccess` reads events. Anything else throws BEFORE any
+ * fetch, because an empty list is what a process without access is given.
+ */
+import { noteRunActivity } from '../../shared/node/runActivity';
+import { canonical } from '../../source/fingerprint';
+import type { Connector, ConnectorInitOptions } from '../types';
+import { requireSource, type JsonValue, type SourceEnvelope, type SourceMutation } from '../../source/contract';
+import type { NativeCalendar, RawCalendar } from './native/index.js';
+import { AppleCalendarSourceError } from './errors';
+import { appleCalendarAccountKey } from '../../source/accountKeys';
+import {
+  APPLE_CALENDAR_STREAM,
+  parseAppleCalendarCheckpoint,
+  type AppleCalendarCheckpoint,
+} from '../../source/checkpoints';
+export { APPLE_CALENDAR_STREAM, parseAppleCalendarCheckpoint, type AppleCalendarCheckpoint };
+import { calendarKind, mapRawSourceEvent, type AppleCalendarPayload } from './source-mapper';
+
+const DAY = 86_400_000;
+/** The first walk reaches this far back; every later walk uses the same span. */
+export const PAST_WINDOW_MS = 730 * DAY;
+/** The window's future edge, recomputed from the run's clock. */
+export const FUTURE_WINDOW_MS = 365 * DAY;
+/** One fetch covers this much time: a bounded unit of work with its own checkpoint. */
+export const SLICE_MS = 30 * DAY;
+/** Payloads per envelope. */
+export const BATCH_SIZE = 200;
+
+export interface ListedAppleCalendarEntry {
+  calendarId: string;
+  title: string;
+  kind: ReturnType<typeof calendarKind>;
+  immutable: boolean;
+  subscribed: boolean;
+}
+export interface AppleCalendarSourcePorts {
+  progress(): { checkpoint: JsonValue; sequence: number };
+  /** The stored payload of an imported occurrence, for the cancellation policy. */
+  storedOccurrence(externalId: string, occurrenceKey: string): AppleCalendarPayload | undefined;
+  /** Coverage: the calendars this run listed for this account (others become unlisted). */
+  recordCalendars(listed: readonly ListedAppleCalendarEntry[], now: number): void;
+  /** The walk this run stamps sightings with, committed before the first slice. */
+  beginWalk(walkId: string, lower: number, upper: number): void;
+}
+export interface AppleCalendarSourceOptions {
+  native: NativeCalendar;
+  accountId: string;
+  /** `calendar-account:<EKSource.sourceIdentifier>`; the run reads only this account's calendars. */
+  accountKey: string;
+  generation: number;
+  operationId: string;
+  ports: AppleCalendarSourcePorts;
+  workDomains?: readonly string[];
+  selfEmail?: string | null;
+  /** Every Google account address Brief holds, read once per run (src/db/contacts/ownAddresses.ts). */
+  ownAddresses?: readonly string[];
+  /** Apple Mail accounts' own addresses (src/db/contacts/ownAddresses.ts): never counterparts, never a work domain. */
+  personalAddresses?: readonly string[];
+  signal?: AbortSignal;
+  now?: () => number;
+  newWalkId?: () => string;
+  log?: (line: string) => void;
+}
+
+/** The window this run covers: fixed span, future edge from the run's clock. */
+export function appleCalendarWindow(now: number): { lower: number; upper: number } {
+  return { lower: now - PAST_WINDOW_MS, upper: now + FUTURE_WINDOW_MS };
+}
+
+export class AppleCalendarSourceConnector implements Connector<SourceEnvelope> {
+  readonly id = 'apple-calendar';
+  readonly source = 'apple-calendar' as const;
+  readonly defaultContext = 'work' as const;
+
+  private calendars: RawCalendar[] = [];
+
+  constructor(private readonly options: AppleCalendarSourceOptions) {}
+
+  private now(): number {
+    return (this.options.now ?? Date.now)();
+  }
+  private log(line: string): void {
+    (this.options.log ?? ((l) => console.log(l)))(line);
+  }
+
+  /**
+   * Refuse before reading. EventKit gives a process without access an empty
+   * list, so "no events" must never be mistaken for an empty calendar, and the
+   * account must still exist in this launch's store.
+   */
+  async initialize(_opts: ConnectorInitOptions): Promise<void> {
+    this.options.signal?.throwIfAborted();
+    const status = this.options.native.getAuthStatus();
+    if (status !== 'fullAccess') throw new AppleCalendarSourceError('apple-calendar-access-denied', status);
+    const all = this.options.native.listCalendars();
+    this.calendars = all.filter(
+      (c) => appleCalendarAccountKey(c.accountIdentifier || 'unknown') === this.options.accountKey,
+    );
+    if (this.calendars.length === 0) throw new AppleCalendarSourceError('apple-calendar-account-unavailable');
+    this.options.ports.recordCalendars(
+      this.calendars.map((c) => ({
+        calendarId: c.identifier,
+        title: c.title,
+        kind: calendarKind(c.type),
+        immutable: c.immutable,
+        subscribed: c.subscribed,
+      })),
+      this.now(),
+    );
+  }
+
+  private emit(cp: AppleCalendarCheckpoint, mutations: SourceMutation[], terminal: boolean): SourceEnvelope {
+    const { sequence } = this.options.ports.progress();
+    return {
+      contractVersion: 1,
+      source: 'apple-calendar',
+      accountId: this.options.accountId,
+      streamId: APPLE_CALENDAR_STREAM,
+      ingestionOperationId: this.options.operationId,
+      generation: this.options.generation,
+      batchId: `slice-${sequence + 1}`,
+      sequence: sequence + 1,
+      checkpoint: structuredClone(cp) as unknown as JsonValue,
+      type: 'batch',
+      terminal,
+      mutations,
+    };
+  }
+  /** The driver must accept each envelope before the next is produced. */
+  private assertCommitted(cp: AppleCalendarCheckpoint): void {
+    const saved = parseAppleCalendarCheckpoint(this.options.ports.progress().checkpoint);
+    requireSource(saved && canonical(saved) === canonical(cp), 'apple-calendar-uncommitted-delivery');
+  }
+
+  /**
+   * Resume this walk, or start a new one. A walk is resumed only while it is
+   * incomplete: its window is kept, so the sightings already committed under
+   * its id stay coherent with the completion pass. A finished walk starts a
+   * new one, which is also how the future edge moves forward.
+   */
+  private planWalk(now: number): AppleCalendarCheckpoint {
+    const stored = parseAppleCalendarCheckpoint(this.options.ports.progress().checkpoint);
+    if (stored && stored.sliceStart < stored.upper) return stored;
+    const { lower, upper } = appleCalendarWindow(now);
+    return {
+      version: 1,
+      walkId: (this.options.newWalkId ?? defaultWalkId)(),
+      lower,
+      upper,
+      sliceStart: lower,
+      slicesDone: 0,
+      sawEvents: false,
+      firstWalkCompletedAt: stored?.firstWalkCompletedAt ?? null,
+      lastSuccessAt: stored?.lastSuccessAt ?? null,
+    };
+  }
+
+  async *backfill(): AsyncIterable<SourceEnvelope> {
+    this.options.signal?.throwIfAborted();
+    const start = this.now();
+    const cp = this.planWalk(start);
+    const ids = this.calendars.map((c) => c.identifier);
+    this.options.ports.beginWalk(cp.walkId, cp.lower, cp.upper);
+
+    let raw = 0,
+      mapped = 0;
+    while (cp.sliceStart < cp.upper) {
+      this.options.signal?.throwIfAborted();
+      const sliceEnd = Math.min(cp.sliceStart + SLICE_MS, cp.upper);
+      let events;
+      try {
+        events = await this.options.native.fetchEventsInRange(cp.sliceStart, sliceEnd, ids);
+      } catch (err) {
+        throw new AppleCalendarSourceError('apple-calendar-read-failed', (err as Error).message);
+      }
+      this.options.signal?.throwIfAborted();
+      raw += events.length;
+
+      const learnedAt = this.now();
+      const mutations: SourceMutation[] = [];
+      for (const event of events) {
+        const payload = mapRawSourceEvent(event, {
+          accountKey: this.options.accountKey,
+          workDomains: this.options.workDomains ?? [],
+          selfEmail: this.options.selfEmail ?? null,
+          ownAddresses: this.options.ownAddresses ?? [],
+          personalAddresses: this.options.personalAddresses ?? [],
+          learnedAt,
+        });
+        if (!payload) continue;
+        // A cancellation Brief already learned keeps the time it first learned it.
+        const stored =
+          payload.status === 'canceled'
+            ? this.options.ports.storedOccurrence(payload.externalId, payload.occurrenceKey)
+            : undefined;
+        mutations.push({
+          type: 'upsert',
+          payload: stored?.cancelledAt != null ? { ...payload, cancelledAt: stored.cancelledAt } : payload,
+        });
+      }
+      mapped += mutations.length;
+
+      // The slice's checkpoint rides on its LAST envelope: a crash after an
+      // earlier page commits the PREVIOUS slice's checkpoint, so the resumed
+      // walk re-reads this slice instead of skipping it. Re-reading is
+      // idempotent — an unchanged occurrence produces no revision.
+      const before: AppleCalendarCheckpoint = { ...cp };
+      cp.sliceStart = sliceEnd;
+      cp.slicesDone += 1;
+      cp.sawEvents = cp.sawEvents || events.length > 0;
+      const terminal = cp.sliceStart >= cp.upper;
+      if (terminal) {
+        cp.lastSuccessAt = this.now();
+        cp.firstWalkCompletedAt ??= cp.lastSuccessAt;
+      }
+      const pages: SourceMutation[][] = [];
+      for (let i = 0; i < mutations.length; i += BATCH_SIZE) pages.push(mutations.slice(i, i + BATCH_SIZE));
+      if (pages.length === 0) pages.push([]);
+      for (let i = 0; i < pages.length; i++) {
+        const last = i === pages.length - 1;
+        yield this.emit(last ? cp : before, pages[i]!, last && terminal);
+        this.assertCommitted(last ? cp : before);
+      }
+      // The walk is oldest first: every slice up to this one is committed, so Settings can say how far it reached,
+      // never past today (show-import-progress D4).
+      noteRunActivity({
+        accountId: this.options.accountId,
+        span: { oldest: cp.lower, newest: Math.min(cp.sliceStart, this.now()) },
+      });
+    }
+    this.log(
+      `[calendar] walk account=${this.options.accountKey} slices=${cp.slicesDone} raw=${raw} mapped=${mapped} sawEvents=${cp.sawEvents}`,
+    );
+  }
+
+  /** The Connector contract's watch loop. Nothing drives it; increment 11 owns watching. */
+  async *watch(): AsyncIterable<SourceEnvelope> {
+    // Deliberately empty: changes arrive at launch, on Connect and on Reimport.
+  }
+}
+
+const defaultWalkId = (): string => `walk-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;

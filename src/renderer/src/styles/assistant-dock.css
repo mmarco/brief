@@ -1,0 +1,818 @@
+.shell__workspace {
+  display: flex;
+  flex: 1 1 0;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+.brief-theme .top-bar:has(.assistant-launch, .assistant-dock-title) .search-bar {
+  flex: 1 1 0;
+  max-width: none;
+}
+.assistant-launch,
+.assistant-dock-title,
+.assistant-dock button,
+.assistant-context-menu button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: inherit;
+  color: inherit;
+}
+.assistant-launch {
+  background: var(--brief-ink);
+  color: var(--brief-surface);
+  border: 1px solid var(--brief-ink);
+  font-weight: 700;
+  cursor: pointer;
+}
+.assistant-launch:hover {
+  background: var(--brief-action-hover);
+}
+/* The dock and its header share one width: the user's choice (lib/assistantDockWidth.ts), at most 55% of the window. */
+.assistant-dock-title {
+  align-self: stretch;
+  flex: 0 0 min(var(--assistant-dock-width, 336px), 55vw);
+  box-sizing: border-box;
+  border-left: 1px solid var(--brief-outline);
+  font-weight: 700;
+}
+.brief-theme .top-bar:has(.assistant-dock-title) {
+  padding-right: 0;
+}
+.assistant-dock {
+  position: relative;
+  display: flex;
+  flex: 0 0 min(var(--assistant-dock-width, 336px), 55vw);
+  flex-direction: column;
+  box-sizing: border-box;
+  min-height: 0;
+  border-left: 1px solid var(--brief-outline);
+  background: var(--brief-surface);
+  color: var(--brief-ink);
+}
+.assistant-dock [hidden],
+.assistant-dock[hidden] {
+  display: none;
+}
+/* The left border is the resize handle: an 8px target over the 1px rule, which shows Press Blue while it is used. */
+.assistant-dock-resizer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -4px;
+  z-index: 2;
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.assistant-dock-resizer::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 2px;
+  background: transparent;
+}
+.assistant-dock-resizer:is(:hover, :focus-visible, [data-dragging])::after {
+  background: var(--brief-action-hover);
+}
+.assistant-dock-resizer:focus-visible {
+  outline: none;
+}
+/* While the border moves, the host page selects no text. */
+.shell__workspace:has(.assistant-dock-resizer[data-dragging]) {
+  user-select: none;
+  cursor: col-resize;
+}
+.assistant-dock button,
+.assistant-context-menu button {
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+.assistant-dock button:hover,
+.assistant-context-menu button:hover {
+  background: var(--brief-paper);
+}
+.assistant-dock-tools {
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  border-bottom: 1px solid var(--brief-outline);
+}
+.assistant-dock-tools button {
+  font-weight: 700;
+}
+.assistant-dock-tools button:first-child {
+  margin-right: auto;
+}
+.assistant-dialog {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.assistant-transcript,
+.assistant-history {
+  min-height: 0;
+  overflow: auto;
+  padding: 16px;
+}
+.assistant-transcript {
+  flex: 1;
+}
+.assistant-dock textarea,
+.assistant-history input,
+.assistant-context-menu input {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+}
+.assistant-history input,
+.assistant-context-menu input {
+  width: 100%;
+  box-sizing: border-box;
+  border: 0;
+  border-bottom: 1px solid var(--brief-outline);
+  padding: 8px 2px;
+}
+.assistant-history button {
+  width: 100%;
+  border-bottom: 1px solid var(--brief-outline);
+}
+.assistant-history strong,
+.assistant-context-menu button span:not(.brief-icon) {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.assistant-history time,
+.assistant-context-menu small {
+  margin-left: auto;
+  flex-shrink: 0;
+  color: var(--brief-ink-soft);
+  font-size: 10pt;
+}
+.assistant-question {
+  padding: 12px 20px 20px;
+}
+.assistant-question form {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  border: 1px solid var(--brief-ink-soft);
+  padding: 6px;
+}
+.assistant-question textarea {
+  flex: 1;
+  min-width: 0;
+  resize: none;
+  field-sizing: content;
+  max-height: 10rem;
+  border: 0;
+  padding: 6px 0;
+}
+.assistant-question form > .contact-mention-picker {
+  position: absolute;
+  bottom: 100%;
+  left: var(--mention-anchor, 0);
+  width: min(18rem, 100%);
+  max-height: min(18rem, 40dvh);
+  overflow-y: auto;
+  z-index: 2;
+}
+.assistant-question form button {
+  padding: 4px;
+}
+.assistant-question form button:last-child {
+  background: var(--brief-ink);
+  color: var(--brief-surface);
+}
+.assistant-question .assistant-suggestion {
+  width: 100%;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--brief-outline);
+  justify-content: space-between;
+}
+.assistant-suggestion + form,
+.assistant-chip + form {
+  margin-top: 12px;
+}
+.assistant-chip {
+  display: table;
+  max-width: 100%;
+  background: var(--brief-paper);
+  margin: 4px 0;
+  overflow-wrap: anywhere;
+}
+.assistant-chip .brief-icon {
+  vertical-align: middle;
+}
+.assistant-chip button {
+  opacity: 0;
+}
+.assistant-chip:hover button,
+.assistant-chip:focus-within button {
+  opacity: 1;
+}
+.assistant-context-menu {
+  box-sizing: border-box;
+  width: min(296px, 90vw);
+  max-height: var(--radix-popover-content-available-height);
+  overflow: auto;
+  padding: 8px;
+}
+.assistant-context-menu button {
+  width: 100%;
+}
+@media (min-width: 1101px) {
+  .shell__workspace--open .brief-inbox__workspace:not(.brief-inbox__workspace--expanded) {
+    grid-template-columns: min(444px, 56%) minmax(0, 1fr);
+  }
+}
+@media (max-width: 900px) {
+  .shell__workspace--open > .shell__content {
+    display: none;
+  }
+  .shell__workspace--open .assistant-dock {
+    flex: 1;
+  }
+  /* The dock takes the available width here, so it has no handle. */
+  .assistant-dock-resizer {
+    display: none;
+  }
+  .assistant-dock-title {
+    flex: 0 1 auto;
+    gap: 6px;
+  }
+}
+.inline-mail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.brief-theme .inline-mail-reply .reader-reply-tray {
+  max-height: none;
+  border: 0;
+  padding: 10px 0 0;
+}
+.brief-theme .inline-mail-reply .reader-reply-tray--expanded {
+  border: 1px solid var(--brief-outline);
+}
+.inline-mail-reply .mail-composer--box .email-body-editor__mdx :is([contenteditable='true'], textarea) {
+  min-height: 3em;
+  max-height: var(--mail-body-space, 45dvh);
+  overflow-y: auto;
+}
+.conversation-source-reader--inline .inbox-chat-reader-host--thread {
+  display: block;
+}
+.conversation-source-reader--inline .inbox-chat-reader-host--thread > .inbox-chat-history {
+  visibility: hidden;
+}
+.conversation-source-reader--inline .inbox-chat-reader-host--thread > .chat-thread-pane {
+  position: absolute;
+  inset: 0;
+  border-left: 0;
+}
+.brief-theme
+  .mail-composer--inbox-inline:not([data-expanded-tools])
+  :is(.mail-composer__from, .email-body-editor [role='toolbar']) {
+  display: none;
+}
+.brief-theme .mail-composer--inbox-inline {
+  padding: 0;
+  border: 0;
+}
+.brief-theme .mail-composer--inbox-inline .mail-composer__footer {
+  flex-wrap: wrap;
+}
+.mail-compose-tools {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.conversation-source-reader--inline .chat-thread-pane__heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.brief-theme .top-bar:has(.assistant-launch, .assistant-dock-title) {
+  gap: 12px;
+}
+.assistant-launch {
+  box-sizing: border-box;
+  height: 36px;
+  min-width: 134px;
+  padding: 0 12px;
+  justify-content: center;
+  gap: 6px;
+  font: 700 15px/20px var(--brief-font-body);
+}
+.assistant-dock-title {
+  padding: 0 16px;
+  gap: 8px;
+  background: var(--brief-sidebar);
+}
+.assistant-dock-title__collapse {
+  flex: none;
+  margin-inline-start: auto;
+}
+.assistant-dock-tools {
+  padding: 8px 12px;
+}
+.assistant-dock-tools button {
+  min-height: 32px;
+  padding: 0 8px;
+}
+.brief-theme .source-reader--mail:has(.inline-mail-reply) .mail-reader__files:empty {
+  display: none;
+}
+.brief-theme .inline-mail-reply .reader-reply--mail {
+  max-height: none;
+}
+.brief-theme .inline-mail-reply .reader-reply__frame {
+  padding: 0;
+  border: 0;
+  overflow: visible;
+}
+.inline-mail-reply .reader-reply-tray--expanded {
+  position: relative;
+}
+.inline-mail-reply .reader-reply-tray__head {
+  position: absolute;
+  top: 7px;
+  right: 8px;
+  z-index: 1;
+}
+.inline-mail-reply .reader-reply-tray__head > span,
+.inline-mail-reply .reader-reply__label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.brief-theme .inline-mail-reply .reader-reply__target {
+  margin: 0;
+}
+.inline-mail-reply .reader-reply__choice {
+  font: var(--brief-type-small);
+}
+.brief-theme .mail-composer--inbox-inline .mail-composer__row {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 8px;
+  border: 0;
+}
+.brief-theme .mail-composer--inbox-inline .mail-composer__label {
+  text-transform: none;
+  letter-spacing: normal;
+  font: var(--brief-type-small);
+}
+.mail-composer--inbox-inline .recipient-field__input {
+  min-width: 18px;
+  flex-basis: 18px;
+}
+.mail-composer--inbox-inline .email-body-editor__surface {
+  border: 0;
+}
+.brief-theme .inline-mail-reply .email-body-editor__mdx .email-body-editor__content {
+  min-height: 40px;
+  padding: 0;
+  max-height: var(--mail-body-space, 45dvh);
+}
+.brief-theme .inline-mail-reply .mail-composer__footer {
+  gap: 6px;
+}
+.mail-composer--inbox-inline .mail-composer__send {
+  margin-left: auto;
+}
+.brief-theme .assistant-question form {
+  padding: 8px 12px 8px 4px;
+  gap: 4px;
+  align-items: center;
+}
+.assistant-question .assistant-suggestion + form {
+  margin-top: 16px;
+}
+.assistant-question textarea {
+  font: var(--brief-type-small);
+}
+.assistant-question textarea:focus {
+  outline: none;
+}
+.assistant-question form:focus-within {
+  border-color: var(--brief-ink);
+}
+.assistant-question form button {
+  min-width: 30px;
+  min-height: 30px;
+  justify-content: center;
+}
+.inbox-thread-count {
+  display: block;
+  margin: 10px 16px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--brief-outline);
+  font: var(--brief-type-small);
+}
+.assistant-history {
+  padding: 12px 16px;
+}
+.assistant-history-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  border-bottom: 1px solid var(--brief-outline);
+}
+.assistant-history-search input {
+  padding: 0;
+  border: 0;
+  font: var(--brief-type-small);
+}
+.assistant-history button {
+  min-height: 32px;
+  margin-top: 4px;
+  padding: 0;
+  font: var(--brief-type-small);
+}
+.assistant-history time {
+  font: var(--brief-type-small);
+}
+/* The top bar's bottom rule leaves an odd-height content box. Align its controls to the pixel grid. */
+.brief-theme
+  .top-bar:has(.assistant-launch, .assistant-dock-title)
+  :is(.search-bar, .navigation-history, .assistant-launch) {
+  position: relative;
+  top: 0.5px;
+}
+.brief-theme .assistant-launch {
+  height: 34px;
+  min-width: 132px;
+  margin-left: 2px;
+}
+.brief-theme .inbox-conversation-reader:has(.conversation-source-reader--inline .inbox-chat-reader-host) {
+  padding: 0;
+}
+.brief-theme .conversation-source-reader--inline .chat-thread-pane > header {
+  min-height: 48px;
+  padding: 6px 16px;
+  background: var(--brief-surface);
+  border-bottom: 1px solid var(--brief-outline);
+}
+.brief-theme .conversation-source-reader--inline .chat-thread-pane__heading {
+  justify-content: flex-start;
+  gap: 6px;
+}
+.brief-theme .conversation-source-reader--inline .chat-thread-pane__heading p {
+  margin: 0;
+}
+.brief-theme .conversation-source-reader--inline .chat-thread-pane__heading h2 {
+  margin: 0;
+  font: var(--brief-type-title);
+}
+.brief-theme .conversation-source-reader--inline .chat-thread-pane .chat-message {
+  padding: 8px 16px;
+}
+.brief-theme .conversation-source-reader--inline .chat-thread-pane .inbox-discussion {
+  padding: 8px 0;
+  border: 0;
+  margin: 0;
+}
+.brief-theme .conversation-source-reader--inline .reader-reply-tray:has(.chat-composer) {
+  border: 0;
+  padding: 8px 16px 16px;
+}
+.brief-theme .conversation-source-reader--inline .reader-reply__frame:has(.chat-composer) {
+  padding: 8px 12px;
+  border-radius: 0;
+  border-color: var(--brief-muted);
+}
+.brief-theme .conversation-source-reader--inline .reader-reply .chat-composer textarea {
+  min-height: 40px;
+}
+.brief-theme .conversation-source-reader--inline .chat-local-note {
+  font: var(--brief-type-small);
+  margin: 0;
+}
+.brief-theme .assistant-dock .assistant-transcript .ask-turn__meta {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.brief-theme .assistant-dock .assistant-transcript .ask-question {
+  width: fit-content;
+  max-width: 90%;
+  font-size: inherit;
+  line-height: inherit;
+  margin: 0 0 16px auto;
+  border-radius: 0;
+  background: var(--brief-paper);
+  padding: 8px 12px;
+}
+.brief-theme .assistant-dock .assistant-transcript .ask-thread {
+  gap: 16px;
+  margin: 0;
+  padding: 0;
+}
+/* The transcript is in the shared Ask scope (`brief-ask`) for its citation pills, tool activity and notes. The dock
+   keeps its own column: these rules outrank the Assistant page's sizes for the same parts. */
+.brief-theme .assistant-dock .assistant-transcript .ask-answer__text {
+  max-width: none;
+  font-size: inherit;
+  line-height: inherit;
+}
+.assistant-chip {
+  border: 1px solid var(--brief-outline);
+  font: var(--brief-type-small);
+  padding: 2px 4px;
+}
+.assistant-chip:hover,
+.assistant-chip:focus-within {
+  background: var(--brief-hover);
+}
+.assistant-history-row {
+  position: relative;
+}
+.assistant-history-row .assistant-history-delete {
+  position: absolute;
+  right: 0;
+  top: 0;
+  width: auto;
+  padding: 0 5px;
+  opacity: 0;
+  background: var(--brief-surface);
+}
+.assistant-history-row:hover .assistant-history-delete,
+.assistant-history-row:focus-within .assistant-history-delete {
+  opacity: 1;
+}
+.assistant-history-row:hover time,
+.assistant-history-row:focus-within time {
+  margin-right: 24px;
+}
+.brief-theme .brief-inbox__reader-pane:has(.inline-mail-reply) .mail-reader__body > .content-detail__body {
+  max-width: 68ch;
+}
+.brief-theme .inline-mail-reply .reader-reply__target {
+  position: absolute;
+  right: 40px;
+  top: 8px;
+  z-index: 1;
+}
+.brief-theme .inline-mail-reply .reader-reply__target button {
+  border: 0;
+  min-width: 28px;
+  padding: 0;
+  background: transparent;
+}
+.brief-theme .inline-mail-reply .mail-composer__recipients {
+  padding-right: 70px;
+}
+.brief-theme .inline-mail-reply .mail-composer__from ~ .mail-composer__row {
+  min-height: 24px;
+}
+.brief-theme .inline-mail-reply .recipient-field__chip:not(.recipient-field__chip--invalid) {
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+}
+.brief-theme .inline-mail-reply .recipient-field__remove:not(:focus-visible) {
+  opacity: 0;
+}
+.brief-theme .inline-mail-reply .recipient-field__chip:hover .recipient-field__remove {
+  opacity: 1;
+}
+.brief-theme .mail-composer--inbox-inline .mail-composer__disclosures {
+  gap: 0;
+}
+.brief-theme .mail-composer--inbox-inline .mail-composer__disclosures button {
+  padding: 0 2px;
+  min-width: 0;
+}
+.brief-theme .inbox-conversation-reader:has(.conversation-source-reader--inline .inbox-chat-reader-host) {
+  margin-inline: 0;
+}
+.brief-theme .assistant-history-search:focus-within {
+  border-color: var(--brief-outline);
+}
+.assistant-history-search input:focus {
+  outline: 0;
+}
+.assistant-dock-tools {
+  min-height: 49px;
+  gap: 0;
+}
+.assistant-question:has([aria-label='Add context'][aria-expanded='true']) .assistant-suggestion {
+  visibility: hidden;
+}
+.conversation-source-reader--inline .chat-thread-pane--embedded {
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  box-sizing: border-box;
+}
+.assistant-history-row > button:first-child {
+  display: flex;
+}
+.assistant-context-menu input:focus-visible {
+  outline: 0;
+  border-color: var(--brief-ink);
+}
+.brief-theme .conversation-source-reader--inline .chat-thread-pane__heading h2 {
+  flex: 0 0 auto;
+}
+.brief-theme
+  .assistant-dock
+  .assistant-transcript
+  .ask-answer[data-status='complete']:not(:focus-within, :hover)
+  :is(.ask-answer__read, .ask-answer__tools, .ask-answer__actions) {
+  opacity: 0;
+}
+.brief-theme .top-bar .assistant-launch {
+  min-height: 34px;
+  height: 34px;
+  margin-right: 1px;
+  box-shadow: none;
+}
+.assistant-launch > span:not(.brief-icon) {
+  transform: translateY(-1px);
+}
+/* At a narrow width or at high zoom the label gives its space to Search, so that the input and the shortcut fit in
+   the field (manuscript-design-system, "Full-screen Search matches the persistent Search control"). The button
+   keeps its accessible name. */
+@media (max-width: 520px) {
+  .brief-theme .top-bar .assistant-launch {
+    width: 34px;
+    min-width: 34px;
+    padding: 0;
+  }
+  .brief-theme .top-bar .assistant-launch > span:not(.brief-icon),
+  .brief-theme .top-bar .assistant-launch > .brief-icon:last-child {
+    display: none;
+  }
+}
+.brief-theme .assistant-history .assistant-history-search input {
+  height: 30px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+}
+.brief-theme .assistant-history .assistant-history-search {
+  height: 32px;
+  min-height: 0;
+  box-sizing: border-box;
+}
+.brief-theme .assistant-dock .assistant-transcript .ask-question {
+  margin-bottom: 0;
+}
+.brief-theme .assistant-chip {
+  height: auto;
+  min-height: 0;
+  padding: 3px 6px;
+  line-height: 19px;
+  box-sizing: border-box;
+}
+.brief-theme .assistant-chip button {
+  padding: 0;
+  min-height: 16px;
+  height: 16px;
+}
+.brief-theme .inline-mail-reply .reader-reply-tray--expanded {
+  padding: 12px;
+}
+.brief-theme .inline-mail-reply .recipient-field {
+  padding: 0;
+  min-height: 20px;
+}
+.brief-theme
+  .inline-mail-reply
+  :is(.recipient-field__chip, .recipient-field__input, .mail-composer__input, .recipient-field__remove) {
+  min-height: 20px;
+  height: 20px;
+  font: var(--brief-type-small);
+}
+.brief-theme .inline-mail-reply .mail-composer__row {
+  min-height: 20px;
+}
+.brief-theme .inline-mail-reply .mail-composer__disclosures {
+  align-self: center;
+}
+.brief-theme .inline-mail-reply .mail-composer__disclosures button {
+  min-height: 20px;
+  height: 20px;
+}
+.brief-theme .inline-mail-reply .mail-composer__status:empty {
+  display: none;
+}
+.brief-theme .inline-mail-reply .mail-composer__send {
+  margin-left: auto;
+}
+.brief-theme .brief-inbox__reader-pane:has(.inline-mail-reply) .mail-reader__body {
+  max-width: 68ch;
+  font: var(--brief-type-body);
+}
+.brief-theme .inbox-email--selected .source-reader--mail:has(.inline-mail-reply) .mail-reader__body {
+  padding-bottom: 12px;
+}
+.brief-theme .inline-mail-reply .reader-reply-tray:not(.reader-reply-tray--expanded) {
+  padding-top: 0;
+}
+.brief-theme .inline-mail-reply .email-body-editor__content > p {
+  margin: 0;
+}
+.brief-theme .inline-mail-reply .email-body-editor__content > p + p {
+  margin-top: 1.55em;
+}
+.brief-theme .inline-mail-reply .mail-composer__status {
+  flex: 1 0 auto;
+}
+.brief-theme .inline-mail-reply .mail-composer__footer {
+  column-gap: 8px;
+  row-gap: 8px;
+}
+.assistant-history-row :is(strong, time) {
+  transform: translateY(-1px);
+}
+.brief-theme .conversation-source-reader--inline .chat-composer .chat-send:disabled {
+  color: var(--brief-muted);
+  background: transparent;
+  border-color: transparent;
+}
+.assistant-history-search input::placeholder,
+.assistant-context-search input::placeholder {
+  color: var(--brief-muted);
+}
+.assistant-history-search:focus-within {
+  border-bottom-color: var(--brief-outline);
+}
+.assistant-dialog:has(.assistant-chip) .assistant-question {
+  padding: 12px 16px 16px;
+}
+.assistant-question:has(.assistant-chip) form {
+  margin-top: 16px;
+}
+.assistant-question .assistant-chip {
+  display: flex;
+  width: fit-content;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px 2px 8px;
+}
+.assistant-question .assistant-chip button {
+  height: 24px;
+  min-height: 24px;
+  width: 24px;
+  justify-content: center;
+}
+.assistant-dock .assistant-chip:focus-within,
+.assistant-dock .assistant-chip:hover {
+  background: var(--brief-hover);
+}
+.assistant-context-menu.brief-ui-popover {
+  padding: 0;
+}
+.assistant-context-search {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--brief-outline);
+}
+.assistant-context-menu .assistant-context-search input {
+  min-height: 0;
+  border: 0;
+  padding: 0;
+  font: var(--brief-type-small);
+}
+.assistant-context-menu button {
+  padding: 8px 12px;
+  gap: 8px;
+  justify-content: flex-start;
+  font: var(--brief-type-small);
+}
+.assistant-context-menu small {
+  font: var(--brief-type-small);
+}
+.assistant-transcript {
+  padding-top: 15px;
+  line-height: 1.55;
+}
+.brief-theme .assistant-dock .assistant-transcript .ask-answer__text p {
+  font: var(--brief-type-body);
+  margin: 0;
+}
+.brief-theme .inline-mail-reply .reader-reply-tray:not(.reader-reply-tray--expanded) .inline-mail-actions {
+  padding-top: 0;
+}
+.assistant-question .assistant-suggestion {
+  line-height: 23px;
+}

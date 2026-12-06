@@ -1,0 +1,130 @@
+@import '@mdxeditor/editor/style.css';
+
+.email-body-editor {
+  min-width: 0;
+  color: var(--brief-ink);
+  font: var(--brief-type-body);
+}
+
+.email-body-editor__label {
+  margin: 0 0 var(--brief-space-2);
+  color: var(--brief-muted);
+  font: var(--brief-type-label);
+  letter-spacing: var(--brief-tracking-label);
+  text-transform: uppercase;
+}
+
+.email-body-editor__surface {
+  min-height: 160px;
+  border: 1px solid var(--brief-outline);
+  background: var(--brief-surface);
+}
+
+.email-body-editor__surface:focus-within {
+  outline: 2px solid var(--brief-focus);
+  outline-offset: 2px;
+}
+
+.email-body-editor__mdx {
+  --basePageBg: var(--brief-surface);
+  --baseBase: var(--brief-surface);
+  --baseBgSubtle: var(--brief-surface);
+  --baseLine: var(--brief-outline);
+  --baseBorder: var(--brief-outline);
+  --baseText: var(--brief-muted);
+  --baseTextContrast: var(--brief-ink);
+  --accentText: var(--brief-brand-text);
+  --accentBorder: var(--brief-focus);
+
+  color: var(--brief-ink);
+  background: var(--brief-surface);
+  font: var(--brief-type-body);
+}
+
+.email-body-editor__mdx .email-body-editor__content {
+  min-height: 160px;
+  max-width: 75ch;
+  padding: var(--brief-space-3);
+  color: var(--brief-ink);
+  font: var(--brief-type-body);
+}
+
+.email-body-editor__mdx [role='toolbar'] {
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--brief-outline);
+  background: var(--brief-surface);
+}
+
+.email-body-editor__mdx [role='toolbar'] button:where(:not(.brief-ui-button, .linklike)):focus-visible,
+.email-body-editor__mdx [contenteditable='true']:focus-visible,
+.email-body-editor__mdx textarea:focus-visible {
+  outline: 2px solid var(--brief-focus);
+  outline-offset: 2px;
+}
+
+/* Bundled Material Symbols stand in for MDXEditor's SVGs and take the control's colour. */
+.email-body-editor__mdx .email-body-editor__icon {
+  color: inherit;
+  vertical-align: middle;
+}
+
+.email-body-editor__mdx textarea {
+  min-height: 160px;
+  color: var(--brief-ink);
+  background: var(--brief-surface);
+  font: var(--brief-type-body);
+}
+
+.email-body-editor__error {
+  margin: var(--brief-space-2) 0 0;
+  color: var(--brief-brand-text);
+  font: var(--brief-type-small);
+}
+
+.email-compose-conflict {
+  display: grid;
+  gap: var(--brief-space-2);
+  padding: var(--brief-space-3);
+  border: 1px solid var(--brief-outline);
+  color: var(--brief-ink);
+  background: var(--brief-surface);
+}
+
+.email-compose-conflict h3,
+.email-compose-conflict p {
+  margin: 0;
+}
+
+.email-compose-conflict h3 {
+  font: var(--brief-type-title);
+}
+
+.email-compose-conflict p {
+  color: var(--brief-ink-soft);
+  font: var(--brief-type-body);
+}
+
+.email-compose-conflict__confirm {
+  display: grid;
+  gap: var(--brief-space-2);
+}
+
+.email-compose-conflict__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--brief-space-2);
+}
+
+/* The formatting toolbar's own tooltips (MDXEditor draws them in its popup container on the body) take the app tooltip's look
+   (composer-controls "Composer icons show the app tooltip"; ui.css `.brief-ui-tooltip`). */
+.brief-theme .mdxeditor-popup-container [class*='_tooltipContent_'] {
+  z-index: 95;
+  max-width: 280px;
+  padding: 6px 9px;
+  border: 1px solid var(--brief-outline);
+  border-radius: 0;
+  background: var(--brief-surface);
+  box-shadow: var(--brief-shadow);
+  color: var(--brief-ink);
+  font: 400 10pt/1.45 var(--brief-font-body);
+}

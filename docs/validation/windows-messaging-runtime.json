@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "target": "win32-arm64",
+  "baseHead": "9fe8b030eaa575ef989aa9b1c438a9ea69721831",
+  "recordedAt": "2026-10-20T20:59:45.891Z",
+  "normalProfileTouched": false,
+  "focused": {
+    "passed": 118,
+    "failed": 0,
+    "skipped": 0
+  },
+  "helperExecutions": 4,
+  "e2e": {
+    "lifecycle": 2,
+    "slackSend": 2,
+    "whatsappSendRecovery": 12,
+    "failed": 0
+  },
+  "liveProviderAcceptance": false,
+  "installedAppAcceptance": false,
+  "remaining": [
+    "Real Slack sign-in and WhatsApp linking, with authorized exact recipient/file/group actions.",
+    "Hosted immutable helper publication after GitHub authentication.",
+    "Historical helper cold/stress regression and Mac/final gates."
+  ]
+}

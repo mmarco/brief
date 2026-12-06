@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "target": "win32-arm64",
+  "baseHead": "4a92ae0cc506d5578b94cd8dfe2fb29fb003e099",
+  "recordedAt": "2026-10-20T21:24:38.682Z",
+  "normalProfileTouched": false,
+  "combinedFocused": {
+    "passed": 245,
+    "failed": 0,
+    "skipped": 2,
+    "skipReason": "Windows file-symlink privilege; junction and traversal checks execute"
+  },
+  "boundary": {
+    "passed": 29,
+    "failed": 0
+  },
+  "e2ePassed": 2,
+  "fullParity": false,
+  "red": {
+    "nativeTestsFailed": 3,
+    "metadataRefusalFailed": 1,
+    "baselineFailures": 31,
+    "e2eDuplicateVault": "two accounts from lowercase alias before native realpath fix"
+  },
+  "nativePicker": "Unicode vault, case-only note rename identity, edit/Search, same-vault alias, Keep/Delete with vault bytes retained",
+  "placeholder": "native metadata flags and injected pre-open/refusal logic tested; actual cloud placeholder not performed",
+  "remaining": [
+    "Actual unhydrated cloud-provider placeholder and associated no-hydration evidence.",
+    "Mac and full final gates."
+  ]
+}

@@ -1,0 +1,1240 @@
+.brief-theme .message-media-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.brief-theme .message-media-strip:empty {
+  display: none;
+}
+.brief-theme .message-media-strip__preview {
+  display: inline-grid;
+  place-items: center;
+  width: 56px;
+  height: 48px;
+  padding: 2px;
+  border: 1px solid var(--brief-outline);
+  background: var(--brief-paper);
+  color: var(--brief-ink-soft);
+  cursor: pointer;
+}
+.brief-theme .message-media-strip__preview img {
+  max-width: 100%;
+  max-height: 42px;
+  object-fit: contain;
+}
+
+/* One line per child: source line, subject line, then for mail the history slot, a rule and the envelope (D9). */
+.brief-theme .reader-pane-header {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 6px;
+  padding: 16px 24px;
+  flex: none;
+}
+.brief-theme .reader-pane-source-line,
+.brief-theme .reader-pane-title-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  min-width: 0;
+}
+/* The first line is the same for every source (unify-inbox-reader-headers D2): the source and account shrink, and
+   the date, the "Open in …" link, the star, Expand and Close keep their size and order. */
+.brief-theme .reader-pane-source-line {
+  align-items: center;
+}
+.brief-theme .reader-pane-end {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+}
+.brief-theme .reader-source-link-slot:empty {
+  display: none;
+}
+/* The link is the shared inline action in this region's tone: Ink Soft, Ink on hover (docs/DESIGN.md "Buttons").
+   It is underlined at rest, the owner's 2026-12-04 choice for this link. */
+.brief-theme .reader-source-link-slot,
+.brief-theme .knowledge-file-preview__actions {
+  --brief-inline-action-ink: var(--brief-ink-soft);
+  --brief-inline-action-hover: var(--brief-ink);
+}
+.brief-theme .reader-source-link {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  white-space: nowrap;
+}
+/* Mail's sender line: the envelope, then the selected message's actions at its end (D3). */
+.brief-theme .reader-pane-envelope-line {
+  display: flex;
+  /* The envelope takes the line's height, so the body's 6px offset is from the line's end (inbox-conversations
+     "Envelope and body offset"), whatever the height of the actions. */
+  align-items: stretch;
+  gap: 8px;
+  min-width: 0;
+}
+.brief-theme .reader-pane-envelope-line > .reader-mail-envelope {
+  flex: 1 1 auto;
+}
+.brief-theme .reader-pane-envelope-line > .reader-pane-mail-actions {
+  display: flex;
+  align-items: center;
+  margin-left: auto;
+}
+.brief-theme .reader-pane-source-line > .reader-pane-meta,
+.brief-theme .reader-pane-title-line > .reader-pane-title {
+  flex: 1 1 auto;
+}
+.brief-theme .reader-pane-history:empty {
+  display: none;
+}
+.brief-theme .reader-pane-title {
+  min-width: 0;
+  margin: 0;
+  font: var(--brief-type-reader-heading);
+  color: var(--brief-ink);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  background: var(--brief-surface);
+  container-type: inline-size;
+}
+.brief-theme .reader-pane-header--messages {
+  --brief-type-reader-heading: var(--brief-type-title);
+  background: var(--brief-paper);
+}
+.brief-theme .reader-pane-header--messages .reader-pane-title {
+  background: transparent;
+}
+.brief-theme .reader-pane-mail-actions {
+  flex: none;
+  min-width: 0;
+}
+.brief-theme .reader-pane-mail-actions .mail-message-actions {
+  position: static;
+  opacity: 1;
+  pointer-events: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.brief-theme .reader-pane-mail-actions .chat-message-actions__feedback {
+  margin: 4px 0;
+  font: var(--brief-type-small);
+  max-width: 240px;
+}
+.brief-theme .reader-mail-history-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 32px;
+  font: var(--brief-type-small);
+  color: var(--brief-muted);
+}
+.brief-theme .reader-pane-rule {
+  flex: none;
+  height: 0;
+  border-top: 1px solid var(--brief-outline);
+}
+.brief-theme .inbox-email-history--compact .inbox-email--selected {
+  padding-top: 0;
+}
+.brief-theme .inbox-email--selected .source-reader--mail .mail-reader__body {
+  padding-top: 0;
+}
+.brief-theme .inbox-email-history--compact .inbox-history-boundary:empty {
+  display: none;
+}
+.brief-theme .brief-inbox__reader-pane.reader-pane--open {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+/* The history scrolls in its own Virtuoso list above the reply box (improve-inbox-reply-composers D4). */
+.brief-theme .reader-pane--open > .inbox-conversation-reader,
+.brief-theme .reader-pane--open > .inbox-conversation-reader > .conversation-source-reader,
+.brief-theme
+  .reader-pane--open
+  > .inbox-conversation-reader
+  > .conversation-source-reader
+  > :is(.inbox-email-history, .inbox-chat-history) {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.brief-theme
+  .reader-pane--open
+  > .inbox-conversation-reader
+  > .conversation-source-reader
+  > :is(.inbox-email-history, .inbox-chat-history)
+  > .inbox-history-list {
+  flex: 1;
+  min-height: 0;
+  height: auto !important;
+}
+.brief-theme .conversation-source-reader > .reader-reply {
+  flex: none;
+}
+/* The email box gives way before the history does: the history keeps a minimum, and the box's frame scrolls. */
+.brief-theme .conversation-source-reader > .reader-reply--mail {
+  flex: 0 1 auto;
+  min-height: 0;
+}
+.brief-theme .conversation-source-reader > .inbox-email-history,
+.brief-theme .reader-pane--open > .inbox-conversation-reader > .conversation-source-reader > .inbox-email-history {
+  min-height: min(160px, 25vh);
+}
+.brief-theme .reader-pane-header .brief-inbox__reader-source {
+  font: var(--brief-type-small);
+  color: var(--brief-muted);
+  min-width: 0;
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+.brief-theme .reader-pane-header .brief-inbox__reader-actions {
+  display: flex;
+  gap: 4px;
+  align-self: start;
+}
+.brief-theme .reader-pane-header .brief-inbox__reader-date {
+  flex: none;
+  margin: 0;
+  color: var(--brief-muted);
+  /* Small with tabular figures, never mono (docs/DESIGN.md "Dates"). */
+  font: var(--brief-type-small);
+  font-variant-numeric: tabular-nums;
+}
+.brief-theme .reader-pane-meta {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+.brief-theme .reader-pane-meta .brief-inbox__reader-account {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.brief-theme .chat-message__flags {
+  display: flex;
+  gap: 8px;
+  color: var(--brief-muted);
+  font: var(--brief-type-small);
+  margin-bottom: 2px;
+}
+.brief-theme .reader-pane-header .brief-inbox__reader-source strong {
+  font-weight: 400;
+}
+.brief-theme .content-detail__header h1 {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 900px) {
+  .brief-theme .reader-pane-header {
+    padding: 16px;
+  }
+}
+
+.brief-theme button.reader-attachment,
+.brief-theme .content-inspector__attachments button.reader-attachment {
+  display: inline-flex;
+  box-sizing: border-box;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  max-width: 100%;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1px solid var(--brief-focus);
+  border-radius: 0;
+  background: transparent;
+  color: var(--brief-focus);
+  font: var(--brief-type-body);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.brief-theme .reader-attachment > span {
+  min-width: 0;
+}
+.brief-theme button.reader-attachment:disabled,
+.brief-theme .content-inspector__attachments button.reader-attachment:disabled {
+  color: var(--brief-muted);
+  border-color: var(--brief-outline);
+}
+.reader-attachment__size {
+  white-space: nowrap;
+  font: var(--brief-type-small);
+}
+.reader-placeholder[aria-disabled='true'] {
+  cursor: default;
+  color: var(--brief-muted);
+}
+.source-reader-actions {
+  position: relative;
+  min-height: 48px;
+  padding-right: 176px;
+}
+.brief-theme .chat-action-message.chat-message {
+  gap: 10px;
+  padding: 6px 24px;
+}
+.chat-message__avatar,
+.chat-message__avatar-continuation {
+  flex: none;
+}
+.chat-message__avatar-continuation {
+  visibility: hidden;
+}
+.brief-theme .chat-action-message.chat-message .chat-message__content > header {
+  min-height: 22px;
+  margin-bottom: 2px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.brief-theme .chat-message--middle,
+.brief-theme .chat-message--last {
+  padding-top: 2px;
+}
+.brief-theme .chat-message .content-body p:last-child {
+  margin-bottom: 0;
+}
+.brief-theme .chat-message:is(.chat-message--imessage, .chat-message--whatsapp) {
+  align-items: flex-start;
+}
+.brief-theme
+  .chat-message:is(.chat-message--imessage, .chat-message--whatsapp):not(.chat-message--compact-reply)
+  .chat-message__content {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: min(560px, 80%);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.brief-theme
+  .chat-message:is(.chat-message--imessage, .chat-message--whatsapp).chat-message--outgoing:not(
+    .chat-message--compact-reply
+  ) {
+  flex-direction: row-reverse;
+}
+.brief-theme
+  .chat-message:is(.chat-message--imessage, .chat-message--whatsapp).chat-message--outgoing:not(
+    .chat-message--compact-reply
+  )
+  .chat-message__content {
+  border-radius: 0;
+  background: transparent;
+}
+.brief-theme .chat-message:is(.chat-message--imessage, .chat-message--whatsapp) .chat-message-actions {
+  right: 24px;
+  top: 4px;
+}
+.brief-theme .chat-message .content-inspector__attachments > li {
+  padding: 4px 0;
+}
+.brief-theme .chat-message .content-inspector__attachments > li > span {
+  display: block;
+}
+.brief-theme .chat-message .content-inspector__attachments > li > button:where(:not(.brief-ui-button, .linklike)) {
+  min-height: 28px;
+  padding-inline: 4px;
+  font: var(--brief-type-small);
+}
+.brief-theme .chat-message .content-inspector__attachments > li > :is(button, span) {
+  margin: 2px 4px 2px 0;
+}
+.reader-discussion {
+  margin-top: 6px;
+}
+.reader-discussion__body {
+  border-left: 1px solid var(--brief-outline);
+  padding: 8px 0 8px 12px;
+  margin-top: 6px;
+}
+.reader-discussion__body > .chat-history {
+  height: 380px;
+  max-height: 60vh;
+}
+.reader-discussion__body > a {
+  display: inline-block;
+  margin-top: 8px;
+}
+.brief-theme .source-reader--chat > .content-detail__body {
+  padding: 12px 16px;
+  border: 1px solid var(--brief-outline);
+  border-radius: 16px 16px 16px 6px;
+  background: var(--brief-surface);
+  max-width: 68ch;
+}
+.brief-theme .source-reader--outgoing > .content-detail__body {
+  margin-left: auto;
+  border-radius: 16px 16px 6px 16px;
+  background: var(--brief-control);
+  color: var(--brief-control-ink);
+}
+
+/* Reader sheets and conversation geometry follow the approved mock references. */
+.brief-theme .page--content,
+.brief-theme .content-inspector,
+.brief-theme .inbox-conversation-reader,
+.brief-theme .chat-history {
+  background: var(--brief-surface);
+}
+.brief-theme .inbox-conversation-reader .inbox-chat-record {
+  position: relative;
+  padding-block: 2px;
+}
+.brief-theme .inbox-chat-record .chat-action-message.chat-message {
+  padding-block: 6px;
+  padding-inline: var(--brief-space-3) 0;
+}
+.brief-theme .inbox-chat-record :is(.chat-message--middle, .chat-message--last) {
+  padding-top: 0;
+}
+.brief-theme .inbox-attention-marker {
+  position: absolute;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  border: 0;
+}
+.brief-theme .inbox-history-boundary:empty {
+  display: none;
+}
+.brief-theme .chat-action-message.chat-message .chat-message__content > header {
+  display: flex;
+  align-items: baseline;
+  justify-content: flex-start;
+  gap: 8px;
+  margin: 0 0 2px;
+  padding: 0;
+  min-height: 0;
+  border: 0;
+}
+.brief-theme .inbox-chat-record .chat-message.chat-message--compact-reply {
+  align-items: flex-start;
+  gap: var(--brief-space-2);
+  padding-block: var(--brief-space-1);
+  padding-inline-start: var(--brief-space-3);
+}
+.brief-theme .chat-message--compact-reply .chat-message__avatar .avatar {
+  display: flex;
+  width: 36px;
+  height: 36px;
+  border-radius: 6px;
+}
+.brief-theme .chat-message--compact-reply.chat-message--imessage .chat-message__avatar .avatar {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+}
+.brief-theme .chat-message.chat-message--compact-reply .chat-message__content > header {
+  margin-bottom: 0;
+  row-gap: 0;
+  line-height: 18px;
+}
+.brief-theme .chat-message--compact-reply header time {
+  white-space: nowrap;
+}
+.brief-theme .chat-message__content > header a {
+  text-decoration: none;
+}
+.brief-theme .chat-message__content > header a:hover {
+  text-decoration: underline;
+}
+.brief-theme .chat-message .content-detail__body {
+  border: 0;
+  padding: 0;
+}
+.brief-theme .chat-message .chat-reactions {
+  margin-bottom: 0;
+}
+.brief-theme .chat-message--slack.chat-message {
+  gap: 10px;
+  padding-block: 6px;
+}
+.brief-theme .chat-message--slack > :is(.chat-message__avatar, .chat-message__avatar-continuation) {
+  width: 36px;
+}
+.brief-theme .chat-message--slack .chat-message__avatar .avatar {
+  width: 36px;
+  height: 36px;
+  border-radius: 6px;
+}
+.brief-theme
+  .chat-action-message.chat-message.chat-message--slack:not(.chat-message--compact-reply)
+  .chat-message__content
+  > header {
+  min-height: 0;
+  margin-bottom: 2px;
+}
+.brief-theme .chat-thread-pane .chat-message--slack.chat-message {
+  padding-inline: 16px;
+}
+@media (hover: hover) and (pointer: fine) {
+  .brief-theme .chat-action-message.chat-message.chat-message--slack .chat-message-actions {
+    --chat-message-action-size: 24px;
+    top: 4px;
+  }
+  .brief-theme
+    .chat-action-message.chat-message.chat-message--slack:not(
+      .chat-message--compact-reply,
+      .chat-message--inline-actions,
+      .chat-message--actions-above
+    ):has(.chat-message-actions [aria-label='React'])
+    .chat-message__content
+    > header {
+    padding-right: 132px;
+  }
+  .brief-theme
+    .chat-action-message.chat-message.chat-message--slack:not(
+      .chat-message--compact-reply,
+      .chat-message--inline-actions,
+      .chat-message--actions-above
+    ):has(.message-star__origin, .message-star__retry):has(.chat-message-actions [aria-label='React'])
+    .chat-message__content
+    > header {
+    padding-right: 152px;
+  }
+}
+.brief-theme .chat-message--slack .chat-message__bubble .chat-reactions {
+  margin-top: 4px;
+}
+.brief-theme .chat-message--slack .chat-reactions .message-reaction-chip {
+  min-height: 32px;
+  border-radius: 999px;
+  background: var(--brief-paper);
+}
+.brief-theme
+  .chat-message--slack
+  .chat-reactions
+  .message-reaction-chip:is([data-self], :hover, [aria-expanded='true']) {
+  background: var(--brief-hover);
+}
+.brief-theme .chat-message--slack .chat-message__thread-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  max-width: 100%;
+  margin-top: 6px;
+  border: 0;
+  border-radius: 6px;
+  padding: 4px 6px;
+  background: transparent;
+  color: var(--brief-brand-text);
+  font: var(--brief-type-small);
+  text-align: left;
+  cursor: pointer;
+}
+.brief-theme .chat-message--slack .chat-message__thread-summary:hover,
+.brief-theme .chat-message--slack .chat-message__thread-summary:focus-visible {
+  background: var(--brief-hover);
+}
+.brief-theme .chat-message--slack .chat-message__thread-summary > :not(:first-child) {
+  color: var(--brief-muted);
+}
+.brief-theme
+  .chat-message:is(.chat-message--imessage, .chat-message--whatsapp).chat-message--outgoing:not(
+    .chat-message--compact-reply
+  )
+  .chat-message__bubble
+  .markdown-viewer,
+.brief-theme .source-reader--outgoing > .content-detail__body .markdown-viewer {
+  --brief-ink: var(--brief-control-ink);
+  --brief-ink-soft: var(--brief-control-ink);
+  --brief-muted: var(--brief-control-ink);
+  --brief-paper: var(--brief-control);
+  --brief-brand-text: var(--brief-control-ink);
+  color: var(--brief-control-ink);
+}
+.brief-theme .reader-chat-day {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 12px 0;
+  color: var(--brief-muted);
+  font: var(--brief-type-small);
+}
+.brief-theme .reader-chat-day::before,
+.brief-theme .reader-chat-day::after {
+  content: '';
+  flex: 1;
+  border-top: 1px solid var(--brief-outline);
+}
+.brief-theme .chat-history__day {
+  margin-inline: 24px;
+  font-weight: 700;
+  letter-spacing: var(--brief-tracking-label);
+  text-transform: uppercase;
+}
+
+.brief-theme .chat-conversation-header__source {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.brief-theme .chat-conversation-header__identity {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.brief-theme .chat-conversation-header__identity > p {
+  margin-block-start: 4px;
+}
+.brief-theme .chat-conversation-header__group {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--brief-hover);
+  color: var(--brief-muted);
+}
+.brief-theme .chat-conversation-header__controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.brief-theme .chat-conversation-header__coverage {
+  position: relative;
+}
+.brief-theme .chat-conversation-header__coverage > summary {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 6px;
+  color: var(--brief-muted);
+  cursor: pointer;
+}
+.brief-theme .chat-conversation-header__coverage > summary:hover {
+  background: var(--brief-hover);
+}
+.brief-theme .chat-conversation-header__coverage > summary::-webkit-details-marker {
+  display: none;
+}
+.brief-theme .chat-conversation-header__coverage > :not(summary) {
+  position: absolute;
+  z-index: 2;
+  inset-inline-end: 0;
+  width: min(320px, 80vw);
+  border: 1px solid var(--brief-outline);
+  border-radius: 8px;
+  padding: 12px;
+  background: var(--brief-surface);
+}
+.brief-theme .chat-conversation-header__controls .chat-favorite-button {
+  min-height: 30px;
+  padding-block: 0;
+  font: var(--brief-type-label);
+}
+
+.brief-theme .chat-conversation-page[data-source='whatsapp'] {
+  min-height: 0;
+  overflow: auto;
+  background: var(--brief-paper);
+}
+.brief-theme
+  .chat-conversation-page[data-source='whatsapp']
+  > :is(.chat-conversation-header, .chat-conversation-columns, .chat-source-notice, .chat-page-content) {
+  width: min(760px, 100%);
+  margin-inline: auto;
+  border-inline: 1px solid var(--brief-outline);
+  background: var(--brief-surface);
+}
+.brief-theme .chat-conversation-page[data-source='whatsapp'] > .chat-conversation-header {
+  min-height: 84px;
+  padding: 16px 24px;
+  background: var(--brief-paper);
+}
+.brief-theme .chat-conversation-page[data-source='whatsapp'] > .chat-conversation-columns {
+  flex: none;
+  border-block-end: 1px solid var(--brief-outline);
+}
+.brief-theme .chat-conversation-page[data-source='whatsapp'] .chat-history {
+  flex: none;
+  height: 420px;
+  min-height: 0;
+}
+.brief-theme .chat-conversation-page[data-source='whatsapp'] .chat-history__boundary:has(.chat-history__start-label) {
+  height: 0;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.brief-theme .chat-conversation-page[data-source='whatsapp'] .chat-history__day {
+  margin-block: 16px 4px;
+}
+.brief-theme .chat-conversation-page[data-source='whatsapp'] .chat-message--whatsapp {
+  padding: 8px 24px;
+}
+.brief-theme .chat-conversation-page[data-source='whatsapp'] .chat-message--whatsapp:has(.chat-message__quote) {
+  padding-block-start: 54px;
+}
+.brief-theme .chat-conversation-page[data-source='whatsapp'] .chat-message--whatsapp .chat-message-actions {
+  top: 6px;
+  inset-inline-end: 24px;
+}
+.brief-theme .chat-conversation-page[data-source='whatsapp'] .chat-message--whatsapp .chat-message__content > header {
+  min-height: 0;
+  margin-bottom: 4px;
+  padding-inline-end: 0;
+}
+.brief-theme :is(.chat-conversation-page[data-source='whatsapp'], .contact-conversation) .chat-message__quote {
+  margin: 0 0 8px;
+  border-radius: 4px;
+  padding: 6px 10px;
+  background: var(--brief-paper);
+  font: var(--brief-type-small);
+}
+.brief-theme :is(.chat-conversation-page[data-source='whatsapp'], .contact-conversation) .chat-message__quote > p {
+  margin: 0;
+  font-weight: 700;
+}
+.brief-theme
+  :is(.chat-conversation-page[data-source='whatsapp'], .contact-conversation)
+  .chat-message__quote
+  > .linklike {
+  color: inherit;
+}
+.brief-theme
+  :is(.chat-conversation-page[data-source='whatsapp'], .contact-conversation)
+  .chat-message--whatsapp
+  .chat-message__bubble {
+  width: fit-content;
+  max-width: 100%;
+}
+.brief-theme
+  .contact-conversation
+  .chat-message--whatsapp.chat-message--incoming.chat-message--actions-above
+  .chat-message__bubble {
+  width: auto;
+}
+.brief-theme
+  :is(.chat-conversation-page[data-source='whatsapp'], .contact-conversation)
+  .chat-message__bubble:has(.chat-message__quote)
+  .chat-reactions {
+  margin-block-start: 16px;
+}
+.brief-theme :is(.chat-conversation-page[data-source='whatsapp'], .contact-conversation) .chat-message__quote-prefix {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+@media (min-width: 800px) and (hover: hover) and (pointer: fine) {
+  .brief-theme
+    .contact-conversation
+    .chat-message--whatsapp.chat-message--incoming.chat-message--inline-actions
+    .chat-message__content
+    > .chat-message-actions {
+    position: absolute;
+    inset-block-start: 4px;
+    inset-inline-end: 16px;
+  }
+}
+.brief-theme
+  .chat-conversation-page[data-source='whatsapp'][data-quote-active]
+  .chat-message--whatsapp.chat-message--current {
+  background: transparent;
+}
+
+.brief-theme .chat-conversation-page[data-source='slack'] .chat-history__day {
+  margin-block: 6px 10px;
+  letter-spacing: normal;
+  text-transform: none;
+}
+.brief-theme .chat-conversation-page[data-source='slack'] .chat-history__boundary {
+  min-height: 50px;
+  padding-block: 8px;
+}
+.brief-theme .chat-conversation-page[data-source='slack'] .chat-conversation-main .chat-message--slack {
+  padding-inline: 16px;
+}
+.brief-theme .chat-conversation-page[data-source='slack'] .chat-history__day > span {
+  border: 1px solid var(--brief-outline);
+  border-radius: 999px;
+  padding: 4px 10px;
+}
+.brief-theme .chat-conversation-page .chat-thread-pane .chat-history {
+  padding-block: 16px 8px;
+}
+/* The reply toolbar overlays the header without resizing the virtualized row on hover. */
+@media (hover: hover) and (pointer: fine) {
+  .brief-theme
+    .chat-conversation-page
+    .chat-thread-pane
+    .chat-action-message.chat-message.chat-message--slack:not(.chat-message--compact-reply)
+    .chat-message__content
+    > header {
+    padding-right: 0;
+  }
+}
+.brief-theme .chat-conversation-main > .chat-composer {
+  padding-inline: 24px;
+}
+
+.brief-theme .chat-page .chat-composer--timeline {
+  padding-block: 12px 16px;
+}
+.brief-theme .chat-page .chat-thread-pane .chat-composer--timeline {
+  padding-inline: 16px;
+}
+.brief-theme .chat-page .chat-composer--timeline .composer-format-row {
+  margin-block-end: 16px;
+}
+.brief-theme .chat-page .chat-composer--timeline textarea {
+  min-height: 88px;
+  max-height: 160px;
+}
+.brief-theme .chat-page .chat-composer--timeline[data-idle] textarea {
+  resize: none;
+}
+.brief-theme .chat-page .chat-composer--timeline .chat-composer__actions {
+  gap: 4px;
+}
+.brief-theme .chat-page .chat-composer__timeline-note {
+  order: -1;
+  color: var(--brief-muted);
+  font: var(--brief-type-small);
+}
+.brief-theme .chat-page .chat-composer--timeline .chat-send:disabled {
+  min-height: 30px;
+  border: 1px dashed var(--brief-outline);
+  background: var(--brief-surface);
+  color: var(--brief-muted);
+}
+.brief-theme .chat-page .chat-thread-pane .chat-composer--timeline .chat-composer__actions {
+  margin-block-start: 3px;
+}
+.brief-theme .chat-page .chat-composer--timeline[data-source='whatsapp'] {
+  padding-block-start: 16px;
+}
+.brief-theme .chat-page .chat-composer--timeline[data-source='whatsapp'][data-idle] .chat-send {
+  margin-inline-start: auto;
+}
+
+.brief-theme .chat-conversation-main .chat-composer__quote {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 48px;
+  margin-block-end: 16px;
+  padding: 6px 12px;
+  border-inline-start: 2px solid var(--brief-outline);
+  background: var(--brief-paper);
+  font: var(--brief-type-small);
+}
+
+@media (max-width: 700px), (hover: none), (pointer: coarse) {
+  .brief-theme .chat-conversation-page[data-source='whatsapp'] .chat-message--whatsapp {
+    padding-inline: 16px;
+  }
+}
+@media (hover: none), (pointer: coarse) {
+  .brief-theme .chat-conversation-page[data-source='whatsapp'] .chat-message--whatsapp:has(.chat-message__quote) {
+    padding-block-start: 8px;
+  }
+}
+
+@media (max-width: 700px) and (hover: hover) and (pointer: fine) {
+  .brief-theme .chat-thread-pane .chat-message--slack.chat-message {
+    padding-inline: 12px;
+  }
+  .brief-theme
+    :is(.chat-thread-pane, .chat-conversation-page[data-source='whatsapp'])
+    :is(.chat-message--slack, .chat-message--whatsapp):not(.chat-message--compact-reply, .chat-message--inline-actions)
+    .chat-message-actions {
+    position: absolute;
+    inset-inline-end: 12px;
+    margin: 0;
+  }
+  .brief-theme
+    :is(.chat-thread-pane, .chat-conversation-page[data-source='whatsapp'])
+    :is(.chat-message--slack, .chat-message--whatsapp):not(
+      .chat-message--compact-reply,
+      .chat-message--inline-actions,
+      :hover,
+      :focus-within
+    )
+    .chat-message-actions:not([data-menu-open], [data-pending]):not(
+      :has(> .message-star--set, > .message-star__retry, > .message-star[aria-busy='true'])
+    ) {
+    opacity: 0;
+    pointer-events: none;
+  }
+  .brief-theme
+    .chat-thread-pane
+    .chat-action-message.chat-message.chat-message--slack:not(.chat-message--compact-reply)
+    .chat-message__content
+    > header {
+    padding-inline-end: 0;
+  }
+}
+@media (max-width: 700px) {
+  .brief-theme .chat-conversation-page[data-source='whatsapp'] > .chat-conversation-header,
+  .brief-theme .chat-conversation-main > .chat-composer--timeline {
+    padding-inline: 16px;
+  }
+  .brief-theme .chat-conversation-page[data-source='whatsapp'] > .chat-conversation-header {
+    gap: 8px;
+  }
+  .brief-theme .chat-conversation-page[data-source='whatsapp'] .chat-conversation-header__coverage > summary {
+    width: 24px;
+  }
+}
+.brief-theme .chat-message__bubble > section:has(> .content-inspector__attachments) > h2 {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.brief-theme .chat-message .content-inspector__attachments li {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+}
+.brief-theme .chat-message .content-inspector__attachments {
+  margin-block: 8px;
+}
+.brief-theme
+  .chat-message:is(.chat-message--imessage, .chat-message--whatsapp).chat-message--outgoing:not(
+    .chat-message--compact-reply
+  )
+  .content-inspector__attachments
+  li
+  > :is(span, p, button) {
+  color: var(--brief-control-ink);
+}
+.brief-theme
+  .chat-message:is(.chat-message--imessage, .chat-message--whatsapp).chat-message--outgoing:not(
+    .chat-message--compact-reply
+  )
+  .chat-message__bubble
+  :is(.content-detail__notice, blockquote) {
+  background: transparent;
+  color: inherit;
+}
+.brief-theme
+  .chat-message:is(.chat-message--imessage, .chat-message--whatsapp).chat-message--outgoing:not(
+    .chat-message--compact-reply
+  )
+  .chat-message__bubble
+  :is(a, button.linklike, .reader-attachment) {
+  color: var(--brief-control-ink);
+}
+.brief-theme
+  .chat-message:is(.chat-message--imessage, .chat-message--whatsapp).chat-message--outgoing:not(
+    .chat-message--compact-reply
+  )
+  .chat-message__bubble
+  .content-markdown,
+.brief-theme .source-reader--outgoing > .content-detail__body .content-markdown {
+  color: var(--brief-control-ink);
+}
+.brief-theme
+  .chat-message:is(.chat-message--imessage, .chat-message--whatsapp):not(.chat-message--compact-reply)
+  .chat-message__bubble {
+  padding: 8px 12px;
+  border: 1px solid var(--brief-outline);
+  border-radius: 16px 16px 16px 6px;
+  background: var(--brief-surface);
+  color: var(--brief-ink);
+}
+.brief-theme
+  .chat-message:is(.chat-message--imessage, .chat-message--whatsapp).chat-message--outgoing:not(
+    .chat-message--compact-reply
+  )
+  .chat-message__bubble {
+  border-color: var(--brief-control);
+  border-radius: 16px 16px 6px 16px;
+  background: var(--brief-control);
+  color: var(--brief-control-ink);
+}
+.brief-theme
+  .chat-message:is(.chat-message--imessage, .chat-message--whatsapp).chat-message--outgoing:is(
+    .chat-message--inline-actions,
+    .chat-message--actions-above
+  )
+  .chat-message__bubble {
+  width: fit-content;
+  max-width: 100%;
+  margin-inline-start: auto;
+}
+.brief-theme
+  .chat-message:is(.chat-message--imessage, .chat-message--whatsapp).chat-message--outgoing:not(
+    .chat-message--compact-reply
+  )
+  .chat-message__bubble
+  .content-body {
+  color: inherit;
+}
+.brief-theme
+  .chat-message:is(.chat-message--imessage, .chat-message--whatsapp).chat-message--outgoing:not(
+    .chat-message--compact-reply
+  )
+  > :is(.chat-message__avatar, .chat-message__avatar-continuation) {
+  display: none;
+}
+.brief-theme .chat-message__time {
+  display: block;
+  margin-top: 2px;
+  color: var(--brief-muted);
+  font: var(--brief-type-small);
+}
+.brief-theme .chat-message--outgoing .chat-message__time {
+  text-align: right;
+}
+.brief-theme
+  .chat-message:is(.chat-message--imessage, .chat-message--whatsapp):is(.chat-message--middle, .chat-message--last)
+  .chat-message__content
+  > header,
+.brief-theme
+  .chat-message:is(.chat-message--imessage, .chat-message--whatsapp).chat-message--outgoing:not(
+    .chat-message--compact-reply
+  )
+  .chat-message__content
+  > header {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  min-height: 0;
+  padding: 0;
+  inset-inline-end: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.brief-theme .inbox-email__header--expanded {
+  position: relative;
+  z-index: 2;
+  height: 0;
+  min-height: 0;
+}
+.brief-theme .inbox-conversation-reader .inbox-email__header--expanded .inbox-email-toggle {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: inline-flex;
+  width: 32px;
+  min-height: 32px;
+  padding: 0;
+  justify-content: center;
+}
+.brief-theme .inbox-email__header--expanded .mail-message-actions {
+  top: 8px;
+  right: 48px;
+}
+.brief-theme .source-reader--mail .mail-reader__sender {
+  padding-right: 40px;
+}
+.brief-theme .inbox-conversation-reader:has(.inbox-email-history) {
+  padding-block: 8px;
+}
+.brief-theme .inbox-conversation-reader .inbox-email {
+  padding-block: 8px;
+}
+.brief-theme .inbox-email .source-reader--mail .mail-reader__envelope {
+  margin-top: 8px;
+}
+.brief-theme .mail-reader__files > .content-media > .content-media__pdf-open {
+  /* The blue filename already delegates to the same mounted PDF owner. */
+  display: none;
+}
+.brief-theme .source-reader--mail .mail-reader__files {
+  padding-block: 8px 16px;
+}
+.brief-theme .mail-compose-placeholder {
+  justify-content: flex-start;
+}
+/* Gmail's working Reply, Reply all and Forward sit where the placeholders do; the composer opens below them. */
+.brief-theme .mail-compose-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.brief-theme .mail-compose-placeholder .reader-placeholder {
+  background: transparent;
+  border: 1px dashed var(--brief-outline);
+  color: var(--brief-ink);
+  box-shadow: none;
+}
+.brief-theme .mail-compose-placeholder .reader-placeholder-help {
+  flex-basis: auto;
+  text-align: left;
+}
+.brief-theme .mail-reader__files > section > h2 {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.brief-theme .source-reader--mail .mail-reader__files .content-inspector__attachments {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.brief-theme .source-reader--mail .mail-reader__files .content-inspector__attachments li {
+  gap: 4px 8px;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+}
+.brief-theme .mail-reader__files .content-inspector__attachments li > button:where(:not(.brief-ui-button, .linklike)) {
+  min-height: 28px;
+  padding-inline: 4px;
+  font: var(--brief-type-small);
+  color: var(--brief-muted);
+}
+.brief-theme .source-reader--mail .content-detail__body {
+  border: 0;
+  padding: 0;
+}
+.brief-theme .inbox-email__header--expanded + .content-inspector {
+  padding-top: 0;
+}
+.brief-theme .inbox-history-boundary:has(> span) {
+  height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.brief-theme .content-detail__header--embedded {
+  position: static;
+  padding: 0 0 8px;
+  margin: 0;
+  border: 0;
+}
+@media (max-width: 700px), (hover: none), (pointer: coarse) {
+  .brief-theme .chat-action-message.chat-message {
+    padding: 8px 12px;
+  }
+  .brief-theme .chat-action-message.chat-message .chat-message-actions {
+    position: static;
+    width: fit-content;
+    margin: 0 0 6px auto;
+  }
+  .brief-theme .chat-action-message.chat-message .chat-message__content > header {
+    padding-right: 0;
+  }
+  .brief-theme
+    .chat-message:is(.chat-message--imessage, .chat-message--whatsapp):not(.chat-message--compact-reply)
+    .chat-message__content {
+    max-width: calc(100% - 50px);
+  }
+}
+
+.reader-mail-envelope {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+  font: var(--brief-type-small);
+}
+.reader-mail-envelope strong {
+  color: var(--brief-ink);
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+/* Compact mail header (compact-inbox-density-and-controls D9): 12px top and 20px side insets, a 28/34 subject. */
+.brief-theme .reader-pane-header.reader-pane-header--mail {
+  --brief-type-reader-heading: 400 28px/34px var(--brief-font-display);
+  gap: 4px;
+  padding: 12px 20px;
+}
+/* Under the compact mail header the body keeps the header's 20px side inset, and the reply tray is the pane's footer:
+   its rule spans the pane and the closed opener sits 12px from each edge and from the bottom (handoff "Compact mail
+   reader"). */
+.brief-theme
+  .brief-inbox__reader-pane:has(.reader-pane-header--mail .reader-mail-envelope)
+  > .inbox-conversation-reader {
+  margin-inline: 0;
+  padding-bottom: 0;
+}
+.brief-theme
+  .brief-inbox__reader-pane:has(.reader-pane-header--mail .reader-mail-envelope)
+  .conversation-source-reader
+  > .inbox-email-history {
+  padding-inline: 20px;
+}
+/* With the envelope in the header, the rule above it divides the header, and the body starts 6px below it. */
+.brief-theme .reader-pane-header.reader-pane-header--mail:has(.reader-mail-envelope) {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+.brief-theme
+  .brief-inbox__reader-pane:has(.reader-pane-header--mail .reader-mail-envelope)
+  .inbox-conversation-reader:has(.inbox-email-history--compact) {
+  padding-top: 6px;
+}
+.brief-theme .inbox-email-history--compact .inbox-email--selected .content-inspector {
+  padding-top: 0;
+}
+/* The selected email's own top padding would push its body 8px further down (inbox-conversations "Envelope and body
+   offset"). */
+.brief-theme
+  .brief-inbox__reader-pane:has(.reader-pane-header--mail .reader-mail-envelope)
+  .inbox-email-history--compact
+  .inbox-email--selected {
+  padding-top: 0;
+}
+.reader-mail-envelope__summary {
+  color: var(--brief-muted);
+}
+.reader-mail-envelope__details {
+  width: min(480px, calc(100vw - 32px));
+  overflow-wrap: anywhere;
+}
+.reader-mail-envelope__details time {
+  display: block;
+  margin-top: 12px;
+  color: var(--brief-muted);
+}
+.brief-theme .reader-pane--expanded > .inbox-conversation-reader {
+  width: 100%;
+  max-width: 760px;
+  margin-inline: auto;
+}
+@media (max-width: 900px) {
+  .brief-theme .reader-pane-expand {
+    display: none;
+  }
+}
+
+/* A missing native parent has its own held-reply window. Keep both windows inside the history allocation. */
+.brief-theme .reader-pane--open .inbox-chat-history {
+  overflow: hidden;
+}
+.brief-theme .reader-pane--open .inbox-orphan,
+.brief-theme .reader-pane--open .inbox-orphan > .inbox-discussion {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.brief-theme .reader-pane--open .inbox-orphan > .inbox-discussion > .inbox-history-list {
+  flex: 1;
+  min-height: 0;
+  height: auto !important;
+}

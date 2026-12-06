@@ -1,0 +1,28 @@
+.brief-theme .navigation-history {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 4px;
+}
+
+.brief-theme .navigation-history__button {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  justify-content: center;
+  color: var(--brief-ink);
+}
+
+.brief-theme .navigation-history__button:disabled {
+  border-color: transparent;
+  background: transparent;
+  color: var(--brief-muted);
+}
+
+@media (pointer: coarse) {
+  .brief-theme .navigation-history__button {
+    width: 44px;
+    height: 44px;
+  }
+}

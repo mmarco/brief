@@ -1,0 +1,1251 @@
+{
+  "schemaVersion": 1,
+  "commit": "b697cfeabcb336f7891649f0a2ee6e93767e70f7",
+  "platform": "win32",
+  "arch": "arm64",
+  "acceptanceComplete": false,
+  "checks": [
+    {
+      "id": "gmail.identity-scopes",
+      "target": "development",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "gmail.multi-account",
+      "target": "development",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "gmail.refresh-reconnect",
+      "target": "development",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "gmail.read-mime-files",
+      "target": "development",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "gmail.draft-readback",
+      "target": "development",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "gmail.external-edit-undo",
+      "target": "development",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "gmail.send",
+      "target": "development",
+      "authorization": "explicit-send",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Exact live recipient/action authorization and execution pending"
+    },
+    {
+      "id": "gmail.uncertain-recovery",
+      "target": "development",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "gmail.keep-delete",
+      "target": "development",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "google-calendar.identity-scopes",
+      "target": "development",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "google-calendar.multi-account",
+      "target": "development",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "google-calendar.refresh-reconnect",
+      "target": "development",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "google-calendar.dates-timezones-today",
+      "target": "development",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "google-calendar.keep-delete",
+      "target": "development",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "google-contacts.identity-scopes",
+      "target": "development",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "google-contacts.multi-account",
+      "target": "development",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "google-contacts.cards-groups-attention",
+      "target": "development",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "google-contacts.keep-delete",
+      "target": "development",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "google-drive.identity-scopes",
+      "target": "development",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "google-drive.multi-account",
+      "target": "development",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "google-drive.metadata-search-preview",
+      "target": "development",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "google-drive.keep-delete",
+      "target": "development",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "outlook-mail.consumer-work-identity",
+      "target": "development",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "outlook-mail.consent-denial-account-fences",
+      "target": "development",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "outlook-mail.read-files",
+      "target": "development",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "outlook-mail.draft-readback",
+      "target": "development",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "outlook-mail.write-consent",
+      "target": "development",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "outlook-mail.send",
+      "target": "development",
+      "authorization": "explicit-send",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Exact live recipient/action authorization and execution pending"
+    },
+    {
+      "id": "outlook-mail.uncertain-recovery",
+      "target": "development",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "outlook-mail.keep-delete",
+      "target": "development",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "slack.sign-in",
+      "target": "development",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "slack.catalog-history-threads",
+      "target": "development",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "slack.files-native-facts",
+      "target": "development",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "slack.send",
+      "target": "development",
+      "authorization": "explicit-send",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Exact live recipient/action authorization and execution pending"
+    },
+    {
+      "id": "slack.uncertain-recovery",
+      "target": "development",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "slack.sign-out-keep-delete-erase",
+      "target": "development",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "whatsapp.link",
+      "target": "development",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "whatsapp.history-files",
+      "target": "development",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "whatsapp.quotes-mentions",
+      "target": "development",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "whatsapp.send",
+      "target": "development",
+      "authorization": "explicit-send",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Exact live recipient/action authorization and execution pending"
+    },
+    {
+      "id": "whatsapp.recipient-group-files",
+      "target": "development",
+      "authorization": "explicit-send",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Exact live recipient/action authorization and execution pending"
+    },
+    {
+      "id": "whatsapp.uncertain-recovery",
+      "target": "development",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "whatsapp.unlink-keep-delete-erase",
+      "target": "development",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "obsidian.vault-identity-exclusions",
+      "target": "development",
+      "authorization": "owned-local",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "obsidian.rename-move-replacement",
+      "target": "development",
+      "authorization": "owned-local",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "obsidian.links-native-media",
+      "target": "development",
+      "authorization": "owned-local",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "obsidian.unavailable-retention-no-writes",
+      "target": "development",
+      "authorization": "owned-local",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "search.fts",
+      "target": "development",
+      "authorization": "owned-local",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "search.vector-query",
+      "target": "development",
+      "authorization": "owned-local",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "contacts.identity-attention-groups",
+      "target": "development",
+      "authorization": "owned-local",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "navigation.paging-anchors",
+      "target": "development",
+      "authorization": "owned-local",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "navigation.favorites-unread-threads",
+      "target": "development",
+      "authorization": "owned-local",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "navigation.scope-fences",
+      "target": "development",
+      "authorization": "owned-local",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "media.image",
+      "target": "development",
+      "authorization": "owned-local",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "media.audio-video",
+      "target": "development",
+      "authorization": "owned-local",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "media.pdf",
+      "target": "development",
+      "authorization": "owned-local",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "media.retention-revocation",
+      "target": "development",
+      "authorization": "owned-local",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "embeddings.model-setup",
+      "target": "development",
+      "authorization": "local-model",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "User-run compatible Windows model runtime and real answers pending"
+    },
+    {
+      "id": "embeddings.index-query",
+      "target": "development",
+      "authorization": "local-model",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "User-run compatible Windows model runtime and real answers pending"
+    },
+    {
+      "id": "embeddings.unavailable-recovery",
+      "target": "development",
+      "authorization": "local-model",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "User-run compatible Windows model runtime and real answers pending"
+    },
+    {
+      "id": "ask.anthropic.answer",
+      "target": "development",
+      "authorization": "standing-cloud",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "ask.anthropic.stream-tools-cancel",
+      "target": "development",
+      "authorization": "standing-cloud",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "ask.anthropic.branch-citations-retention",
+      "target": "development",
+      "authorization": "standing-cloud",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "ask.llmapi.answer",
+      "target": "development",
+      "authorization": "standing-cloud",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "ask.llmapi.stream-tools-cancel",
+      "target": "development",
+      "authorization": "standing-cloud",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "ask.llmapi.branch-citations-retention",
+      "target": "development",
+      "authorization": "standing-cloud",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "ask.llamacpp.answer",
+      "target": "development",
+      "authorization": "local-model",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "User-run compatible Windows model runtime and real answers pending"
+    },
+    {
+      "id": "ask.llamacpp.stream-tools-cancel",
+      "target": "development",
+      "authorization": "local-model",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "User-run compatible Windows model runtime and real answers pending"
+    },
+    {
+      "id": "ask.llamacpp.branch-citations-retention",
+      "target": "development",
+      "authorization": "local-model",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "User-run compatible Windows model runtime and real answers pending"
+    },
+    {
+      "id": "gmail.identity-scopes",
+      "target": "installed",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "gmail.multi-account",
+      "target": "installed",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "gmail.refresh-reconnect",
+      "target": "installed",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "gmail.read-mime-files",
+      "target": "installed",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "gmail.draft-readback",
+      "target": "installed",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "gmail.external-edit-undo",
+      "target": "installed",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "gmail.send",
+      "target": "installed",
+      "authorization": "explicit-send",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Exact live recipient/action authorization and execution pending"
+    },
+    {
+      "id": "gmail.uncertain-recovery",
+      "target": "installed",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "gmail.keep-delete",
+      "target": "installed",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "google-calendar.identity-scopes",
+      "target": "installed",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "google-calendar.multi-account",
+      "target": "installed",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "google-calendar.refresh-reconnect",
+      "target": "installed",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "google-calendar.dates-timezones-today",
+      "target": "installed",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "google-calendar.keep-delete",
+      "target": "installed",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "google-contacts.identity-scopes",
+      "target": "installed",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "google-contacts.multi-account",
+      "target": "installed",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "google-contacts.cards-groups-attention",
+      "target": "installed",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "google-contacts.keep-delete",
+      "target": "installed",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "google-drive.identity-scopes",
+      "target": "installed",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "google-drive.multi-account",
+      "target": "installed",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "google-drive.metadata-search-preview",
+      "target": "installed",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "google-drive.keep-delete",
+      "target": "installed",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "outlook-mail.consumer-work-identity",
+      "target": "installed",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "outlook-mail.consent-denial-account-fences",
+      "target": "installed",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "outlook-mail.read-files",
+      "target": "installed",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "outlook-mail.draft-readback",
+      "target": "installed",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "outlook-mail.write-consent",
+      "target": "installed",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "outlook-mail.send",
+      "target": "installed",
+      "authorization": "explicit-send",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Exact live recipient/action authorization and execution pending"
+    },
+    {
+      "id": "outlook-mail.uncertain-recovery",
+      "target": "installed",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "outlook-mail.keep-delete",
+      "target": "installed",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "slack.sign-in",
+      "target": "installed",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "slack.catalog-history-threads",
+      "target": "installed",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "slack.files-native-facts",
+      "target": "installed",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "slack.send",
+      "target": "installed",
+      "authorization": "explicit-send",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Exact live recipient/action authorization and execution pending"
+    },
+    {
+      "id": "slack.uncertain-recovery",
+      "target": "installed",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "slack.sign-out-keep-delete-erase",
+      "target": "installed",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "whatsapp.link",
+      "target": "installed",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "whatsapp.history-files",
+      "target": "installed",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "whatsapp.quotes-mentions",
+      "target": "installed",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "whatsapp.send",
+      "target": "installed",
+      "authorization": "explicit-send",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Exact live recipient/action authorization and execution pending"
+    },
+    {
+      "id": "whatsapp.recipient-group-files",
+      "target": "installed",
+      "authorization": "explicit-send",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Exact live recipient/action authorization and execution pending"
+    },
+    {
+      "id": "whatsapp.uncertain-recovery",
+      "target": "installed",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "whatsapp.unlink-keep-delete-erase",
+      "target": "installed",
+      "authorization": "live-account",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "obsidian.vault-identity-exclusions",
+      "target": "installed",
+      "authorization": "owned-local",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "obsidian.rename-move-replacement",
+      "target": "installed",
+      "authorization": "owned-local",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "obsidian.links-native-media",
+      "target": "installed",
+      "authorization": "owned-local",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "obsidian.unavailable-retention-no-writes",
+      "target": "installed",
+      "authorization": "owned-local",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "search.fts",
+      "target": "installed",
+      "authorization": "owned-local",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "search.vector-query",
+      "target": "installed",
+      "authorization": "owned-local",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "contacts.identity-attention-groups",
+      "target": "installed",
+      "authorization": "owned-local",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "navigation.paging-anchors",
+      "target": "installed",
+      "authorization": "owned-local",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "navigation.favorites-unread-threads",
+      "target": "installed",
+      "authorization": "owned-local",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "navigation.scope-fences",
+      "target": "installed",
+      "authorization": "owned-local",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "media.image",
+      "target": "installed",
+      "authorization": "owned-local",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "media.audio-video",
+      "target": "installed",
+      "authorization": "owned-local",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "media.pdf",
+      "target": "installed",
+      "authorization": "owned-local",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "media.retention-revocation",
+      "target": "installed",
+      "authorization": "owned-local",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "embeddings.model-setup",
+      "target": "installed",
+      "authorization": "local-model",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "User-run compatible Windows model runtime and real answers pending"
+    },
+    {
+      "id": "embeddings.index-query",
+      "target": "installed",
+      "authorization": "local-model",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "User-run compatible Windows model runtime and real answers pending"
+    },
+    {
+      "id": "embeddings.unavailable-recovery",
+      "target": "installed",
+      "authorization": "local-model",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "User-run compatible Windows model runtime and real answers pending"
+    },
+    {
+      "id": "ask.anthropic.answer",
+      "target": "installed",
+      "authorization": "standing-cloud",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "ask.anthropic.stream-tools-cancel",
+      "target": "installed",
+      "authorization": "standing-cloud",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "ask.anthropic.branch-citations-retention",
+      "target": "installed",
+      "authorization": "standing-cloud",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "ask.llmapi.answer",
+      "target": "installed",
+      "authorization": "standing-cloud",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "ask.llmapi.stream-tools-cancel",
+      "target": "installed",
+      "authorization": "standing-cloud",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "ask.llmapi.branch-citations-retention",
+      "target": "installed",
+      "authorization": "standing-cloud",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "Live development/installed acceptance not yet performed"
+    },
+    {
+      "id": "ask.llamacpp.answer",
+      "target": "installed",
+      "authorization": "local-model",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "User-run compatible Windows model runtime and real answers pending"
+    },
+    {
+      "id": "ask.llamacpp.stream-tools-cancel",
+      "target": "installed",
+      "authorization": "local-model",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "User-run compatible Windows model runtime and real answers pending"
+    },
+    {
+      "id": "ask.llamacpp.branch-citations-retention",
+      "target": "installed",
+      "authorization": "local-model",
+      "status": "not-run",
+      "mode": "real",
+      "profile": "owned",
+      "reason": "User-run compatible Windows model runtime and real answers pending"
+    }
+  ]
+}

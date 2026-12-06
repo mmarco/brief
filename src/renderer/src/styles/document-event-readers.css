@@ -1,0 +1,109 @@
+.brief-theme .source-document-reader,
+.brief-theme .source-event-reader {
+  min-width: 0;
+}
+
+.brief-theme .source-document-reader__facts,
+.brief-theme .source-event-reader__facts {
+  display: grid;
+  gap: 0.35rem;
+  margin: 1.25rem 0;
+  color: var(--brief-ink-soft);
+  font: var(--brief-type-small);
+}
+
+.brief-theme .source-document-reader__facts > div,
+.brief-theme .source-event-reader__facts > div {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 0.75rem;
+}
+
+.brief-theme .source-document-reader__facts dt,
+.brief-theme .source-event-reader__facts dt {
+  color: var(--brief-muted);
+}
+
+.brief-theme .source-document-reader__facts dd,
+.brief-theme .source-event-reader__facts dd {
+  margin: 0;
+}
+
+.brief-theme .source-document-reader__participants {
+  margin-block: 1.5rem;
+}
+
+.brief-theme .source-document-reader__body {
+  margin-block: 1.5rem 2rem;
+  max-width: 75ch;
+}
+
+.brief-theme .source-document-reader__body table,
+.brief-theme .source-event-reader__description table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.brief-theme .source-document-reader__properties {
+  margin-block: 1.5rem;
+  border-bottom: 1px solid var(--brief-outline);
+}
+
+.brief-theme .source-document-reader__properties summary {
+  cursor: pointer;
+  padding-block: 0.75rem;
+}
+
+.brief-theme .source-document-reader__properties h2 {
+  display: inline;
+}
+
+.brief-theme .source-document-reader__links,
+.brief-theme .source-event-reader__section {
+  margin-block: 1.75rem;
+  border-top: 1px solid var(--brief-outline);
+  padding-top: 1rem;
+}
+
+.brief-theme .source-event-reader__when {
+  margin-block: 1.5rem 2rem;
+  border-bottom: 1px solid var(--brief-outline);
+  padding-bottom: 1.5rem;
+}
+
+.brief-theme .source-event-reader__when .content-inspector__when {
+  margin: 0;
+}
+
+.brief-theme .source-event-reader__row {
+  display: grid;
+  grid-template-columns: minmax(7rem, 10rem) minmax(0, 1fr);
+  gap: 1rem;
+  border-bottom: 1px solid var(--brief-outline);
+  padding-block: 0.85rem;
+}
+
+.brief-theme .source-event-reader__row-label {
+  color: var(--brief-ink-soft);
+}
+
+.brief-theme .source-event-reader__row-value {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.brief-theme .source-event-reader__description {
+  max-width: 75ch;
+}
+
+.brief-theme .source-event-reader__attendees .content-inspector__participants {
+  margin-top: 0.75rem;
+}
+
+@container reader (max-width: 36rem) {
+  .brief-theme .source-event-reader__row {
+    grid-template-columns: 1fr;
+    gap: 0.25rem;
+  }
+}

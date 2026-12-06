@@ -1,0 +1,104 @@
+[
+  {
+    "path": "src/renderer/src/styles/source-readers.css",
+    "selector": ".brief-theme .chat-message:is(.chat-message--imessage, .chat-message--whatsapp).chat-message--outgoing:not( .chat-message--compact-reply ) .content-inspector__attachments li > :is(span, p, button)",
+    "pattern": "inverse-surface",
+    "reason": "Outgoing iMessage and WhatsApp bubbles are Ink-filled, so text, links and attachment actions inside them use the inverse control ink for contrast (docs/DESIGN.md Chat exception). Reviewed exception, not backlog."
+  },
+  {
+    "path": "src/renderer/src/styles/assistant-dock.css",
+    "selector": ".assistant-launch, .assistant-dock-title, .assistant-dock button, .assistant-context-menu button",
+    "pattern": "region-skin",
+    "reason": "Backlog (#293, dock-assistant-beside-search): this rule skins every button in a part of the Assistant dock, so it also restyles the shared controls of an answer. Select a named class, or exclude shared controls."
+  },
+  {
+    "path": "src/renderer/src/styles/assistant-dock.css",
+    "selector": ".assistant-dock button, .assistant-context-menu button",
+    "pattern": "region-skin",
+    "reason": "Backlog (#293, dock-assistant-beside-search): this rule skins every button in a part of the Assistant dock, so it also restyles the shared controls of an answer. Select a named class, or exclude shared controls."
+  },
+  {
+    "path": "src/renderer/src/styles/assistant-dock.css",
+    "selector": ".assistant-dock button:hover, .assistant-context-menu button:hover",
+    "pattern": "region-skin",
+    "reason": "Backlog (#293, dock-assistant-beside-search): this rule skins every button in a part of the Assistant dock, so it also restyles the shared controls of an answer. Select a named class, or exclude shared controls."
+  },
+  {
+    "path": "src/renderer/src/styles/assistant-dock.css",
+    "selector": ".assistant-dock-tools button",
+    "pattern": "region-skin",
+    "reason": "Backlog (#293, dock-assistant-beside-search): this rule skins every button in a part of the Assistant dock, so it also restyles the shared controls of an answer. Select a named class, or exclude shared controls."
+  },
+  {
+    "path": "src/renderer/src/styles/assistant-dock.css",
+    "selector": ".assistant-history button",
+    "pattern": "region-skin",
+    "reason": "Backlog (#293, dock-assistant-beside-search): this rule skins every button in a part of the Assistant dock, so it also restyles the shared controls of an answer. Select a named class, or exclude shared controls."
+  },
+  {
+    "path": "src/renderer/src/styles/assistant-dock.css",
+    "selector": ".assistant-question form button",
+    "pattern": "region-skin",
+    "reason": "Backlog (#293, dock-assistant-beside-search): this rule skins every button in a part of the Assistant dock, so it also restyles the shared controls of an answer. Select a named class, or exclude shared controls."
+  },
+  {
+    "path": "src/renderer/src/styles/assistant-dock.css",
+    "selector": ".assistant-question form button:last-child",
+    "pattern": "region-skin",
+    "reason": "Backlog (#293, dock-assistant-beside-search): this rule skins every button in a part of the Assistant dock, so it also restyles the shared controls of an answer. Select a named class, or exclude shared controls."
+  },
+  {
+    "path": "src/renderer/src/styles/assistant-dock.css",
+    "selector": ".assistant-chip button",
+    "pattern": "region-skin",
+    "reason": "Backlog (#293, dock-assistant-beside-search): this rule skins every button in a part of the Assistant dock, so it also restyles the shared controls of an answer. Select a named class, or exclude shared controls."
+  },
+  {
+    "path": "src/renderer/src/styles/assistant-dock.css",
+    "selector": ".assistant-chip:hover button, .assistant-chip:focus-within button",
+    "pattern": "region-skin",
+    "reason": "Backlog (#293, dock-assistant-beside-search): this rule skins every button in a part of the Assistant dock, so it also restyles the shared controls of an answer. Select a named class, or exclude shared controls."
+  },
+  {
+    "path": "src/renderer/src/styles/assistant-dock.css",
+    "selector": ".assistant-context-menu button",
+    "pattern": "region-skin",
+    "reason": "Backlog (#293, dock-assistant-beside-search): this rule skins every button in a part of the Assistant dock, so it also restyles the shared controls of an answer. Select a named class, or exclude shared controls."
+  },
+  {
+    "path": "src/renderer/src/styles/assistant-dock.css",
+    "selector": ".brief-theme .inline-mail-reply .reader-reply__target button",
+    "pattern": "region-skin",
+    "reason": "Backlog (#293, Inbox reply refinement): this rule skins every button in a part of the inline Inbox reply, so it also reaches shared controls there. Select a named class, or exclude shared controls."
+  },
+  {
+    "path": "src/renderer/src/styles/assistant-dock.css",
+    "selector": ".brief-theme .mail-composer--inbox-inline .mail-composer__disclosures button",
+    "pattern": "region-skin",
+    "reason": "Backlog (#293, Inbox reply refinement): this rule skins every button in a part of the inline Inbox reply, so it also reaches shared controls there. Select a named class, or exclude shared controls."
+  },
+  {
+    "path": "src/renderer/src/styles/assistant-dock.css",
+    "selector": ".assistant-history-row > button:first-child",
+    "pattern": "region-skin",
+    "reason": "Backlog (#293, dock-assistant-beside-search): this rule skins every button in a part of the Assistant dock, so it also restyles the shared controls of an answer. Select a named class, or exclude shared controls."
+  },
+  {
+    "path": "src/renderer/src/styles/assistant-dock.css",
+    "selector": ".brief-theme .assistant-chip button",
+    "pattern": "region-skin",
+    "reason": "Backlog (#293, dock-assistant-beside-search): this rule skins every button in a part of the Assistant dock, so it also restyles the shared controls of an answer. Select a named class, or exclude shared controls."
+  },
+  {
+    "path": "src/renderer/src/styles/assistant-dock.css",
+    "selector": ".brief-theme .inline-mail-reply .mail-composer__disclosures button",
+    "pattern": "region-skin",
+    "reason": "Backlog (#293, Inbox reply refinement): this rule skins every button in a part of the inline Inbox reply, so it also reaches shared controls there. Select a named class, or exclude shared controls."
+  },
+  {
+    "path": "src/renderer/src/styles/assistant-dock.css",
+    "selector": ".assistant-question .assistant-chip button",
+    "pattern": "region-skin",
+    "reason": "Backlog (#293, dock-assistant-beside-search): this rule skins every button in a part of the Assistant dock, so it also restyles the shared controls of an answer. Select a named class, or exclude shared controls."
+  }
+]

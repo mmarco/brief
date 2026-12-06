@@ -1,0 +1,941 @@
+.brief-theme .page--ask.brief-ask {
+  display: block;
+  max-width: none;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+  background: var(--brief-surface);
+}
+.brief-theme .brief-ask__layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  height: 100%;
+}
+.brief-theme .brief-ask__primary {
+  padding: 32px 40px 24px;
+}
+.brief-theme .brief-ask__rail {
+  padding: 28px 20px;
+  background: var(--brief-paper);
+}
+.brief-theme .brief-ask__header {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 46px;
+}
+.brief-theme .brief-ask__heading {
+  min-width: 0;
+}
+.brief-theme .brief-ask__header h1 {
+  margin: 0;
+  color: var(--brief-ink);
+  font: var(--brief-type-display);
+  overflow-wrap: anywhere;
+}
+.brief-theme .brief-ask__header p {
+  margin: var(--brief-space-2) 0 0;
+  color: var(--brief-ink-soft);
+  font: var(--brief-type-body);
+  overflow-wrap: anywhere;
+}
+.brief-theme .brief-ask__header nav {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+.brief-theme .brief-ask__scope,
+.brief-theme .brief-ask .ask-empty {
+  max-width: 650px;
+  margin: 0 0 26px;
+  color: var(--brief-muted);
+}
+.brief-theme .brief-ask .ask-thread {
+  flex: none;
+  gap: 54px;
+  margin: 0;
+  padding: 0;
+  overflow: visible;
+}
+.brief-theme .brief-ask .ask-turn--user {
+  align-items: flex-end;
+}
+.brief-theme .brief-ask .ask-question {
+  box-sizing: border-box;
+  max-width: min(70%, 440px);
+  margin: 0;
+  padding: 15px 19px;
+  border: 0;
+  border-radius: 0;
+  background: var(--brief-paper);
+  color: var(--brief-ink);
+  font-size: 15px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.brief-theme .brief-ask .ask-answer {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--brief-ink);
+}
+.brief-theme .brief-ask .ask-answer__text {
+  max-width: 840px;
+  font-size: 15px;
+  line-height: 1.6;
+}
+.brief-theme .brief-ask .ask-answer__text > :first-child {
+  margin-top: 0;
+}
+.brief-theme .brief-ask .ask-answer__text > :last-child {
+  margin-bottom: 0;
+}
+.brief-theme .brief-ask .ask-answer :where(.ask-answer__note, .ask-answer__route, .ask-tool__args, .ask-tool__result) {
+  color: var(--brief-muted);
+  opacity: 1;
+}
+.brief-theme
+  .brief-ask
+  .ask-answer
+  :where(a, button:where(:not(.brief-ui-button, .linklike, .ask-answer__tools-toggle))):not(.markdown-link) {
+  color: var(--brief-ink);
+}
+.brief-theme
+  .brief-ask
+  .ask-answer
+  button:where(:not(.brief-ui-button, .linklike, .ask-answer__tools-toggle)):not(.markdown-link) {
+  border: 1px solid var(--brief-outline);
+  border-radius: 0;
+  background: transparent;
+}
+.brief-theme .brief-ask .ask-answer button:where(:not(.brief-ui-button, .linklike, .ask-answer__tools-toggle)):hover {
+  color: var(--brief-action-hover);
+  border-color: var(--brief-action-hover);
+}
+.brief-theme .brief-ask .ask-answer__error {
+  padding-left: 10px;
+  border-left: 3px solid var(--error);
+  color: var(--error);
+}
+.brief-theme .brief-ask .citation-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin: 0 2px;
+  padding: 1px 7px;
+  border: 1px solid var(--brief-outline);
+  border-radius: 999px;
+  background: var(--brief-paper);
+  color: var(--brief-ink);
+  font: 700 10pt var(--brief-font-mono);
+  text-decoration: none;
+  white-space: nowrap;
+  vertical-align: baseline;
+}
+.brief-theme .brief-ask a.citation-chip:hover {
+  border-color: var(--brief-action-hover);
+  color: var(--brief-action-hover);
+}
+.brief-theme .brief-ask a.citation-chip:is(:hover, :focus-visible, [aria-expanded='true']) {
+  border-color: var(--brief-action-hover);
+  color: var(--brief-action-hover);
+  background: var(--brief-hover);
+}
+
+/* Portalled, text-only saved evidence; body.brief-theme owns its appearance. */
+.brief-theme .citation-preview {
+  width: min(360px, var(--radix-popover-content-available-width, 360px));
+  max-width: calc(100vw - 32px);
+  max-height: min(420px, var(--radix-popover-content-available-height, calc(100vh - 32px)));
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow-wrap: anywhere;
+  animation: citation-preview-in 120ms ease-out;
+}
+.brief-theme .citation-preview__content {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 16px;
+  overflow: hidden;
+}
+.brief-theme .citation-preview__arrow {
+  fill: var(--brief-surface);
+}
+.brief-theme .citation-preview::before {
+  content: '';
+  position: absolute;
+  /* Radix adds the 6 px arrow to the 6 px side offset. */
+  inset: -12px 0 auto;
+  height: 12px;
+}
+.brief-theme .citation-preview[data-side='top']::before {
+  inset: auto 0 -12px;
+}
+.brief-theme .citation-preview:hover {
+  border-color: var(--brief-ink-soft);
+}
+.brief-theme .citation-preview p,
+.brief-theme .citation-preview h2 {
+  margin: 0 0 8px;
+}
+.brief-theme .citation-preview__source {
+  display: flex;
+  flex-shrink: 0;
+  align-items: flex-start;
+  gap: 8px;
+  color: var(--brief-ink-soft);
+  font: var(--brief-type-label);
+}
+.brief-theme .citation-preview__source span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.brief-theme .citation-preview__source .brief-source-logo {
+  flex-shrink: 0;
+}
+.brief-theme .citation-preview__title {
+  font: var(--brief-type-title);
+  flex-shrink: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.brief-theme .citation-preview__title a {
+  color: inherit;
+  text-decoration: none;
+}
+.brief-theme .citation-preview__title a:is(:hover, :focus-visible) {
+  text-decoration: underline;
+}
+.brief-theme .citation-preview__excerpt {
+  color: var(--brief-ink-soft);
+  font: var(--brief-type-body);
+  min-height: 0;
+  flex-shrink: 1;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+.brief-theme .citation-preview__meta,
+.brief-theme .citation-preview__footer {
+  color: var(--brief-muted);
+  font: var(--brief-type-small);
+  flex-shrink: 0;
+}
+.brief-theme .citation-preview__footer {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin-top: 12px;
+}
+.brief-theme .citation-preview__footer a {
+  color: var(--brief-action-hover);
+  font: var(--brief-type-label);
+  text-decoration: none;
+}
+.brief-theme .citation-preview__footer a:is(:hover, :focus-visible) {
+  text-decoration: underline;
+}
+.brief-theme
+  .citation-preview:is([data-preview-size='compact'], [data-preview-size='minimal'], [data-preview-size='tight'])
+  .citation-preview__content {
+  padding: 12px;
+}
+.brief-theme
+  .citation-preview:is([data-preview-size='compact'], [data-preview-size='minimal'], [data-preview-size='tight'])
+  :is(p, h2) {
+  margin-bottom: 4px;
+}
+.brief-theme
+  .citation-preview:is([data-preview-size='compact'], [data-preview-size='minimal'], [data-preview-size='tight'])
+  :is(.citation-preview__title, .citation-preview__excerpt) {
+  -webkit-line-clamp: 1;
+}
+.brief-theme
+  .citation-preview:is([data-preview-size='compact'], [data-preview-size='minimal'], [data-preview-size='tight'])
+  .citation-preview__footer {
+  margin-top: 8px;
+}
+.brief-theme
+  .citation-preview:is([data-preview-size='minimal'], [data-preview-size='tight'])
+  .citation-preview__excerpt {
+  display: none;
+}
+.brief-theme
+  .citation-preview:is([data-preview-size='minimal'], [data-preview-size='tight'])
+  .citation-preview__content {
+  padding: 8px;
+}
+.brief-theme .citation-preview[data-preview-size='tight'] .citation-preview__meta {
+  display: none;
+}
+.brief-theme .citation-preview__status {
+  display: none;
+}
+.brief-theme .citation-preview[data-preview-size='tight'] .citation-preview__status {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--brief-muted);
+  font: var(--brief-type-small);
+}
+.brief-theme .citation-preview[data-preview-size='tight'] .citation-preview__footer {
+  margin-top: 4px;
+}
+.brief-theme .citation-preview[data-preview-size='tight'] .citation-preview__footer > span {
+  display: none;
+}
+@keyframes citation-preview-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .brief-theme .citation-preview {
+    animation: none;
+  }
+}
+.brief-theme .brief-ask .ask-tool__purged {
+  margin: 8px 0;
+  font: var(--brief-type-small);
+  color: var(--brief-ink-soft);
+}
+.brief-theme .brief-ask :where(.ask-tool__json, .ask-tool__records, .ask-answer__route) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.brief-theme .brief-ask :where(.ask-answer__actions, .ask-tool summary) {
+  flex-wrap: wrap;
+}
+.brief-theme .brief-ask .ask-answer__actions {
+  margin-top: 16px;
+}
+.brief-theme .brief-ask .ask-tool {
+  border-color: var(--brief-outline);
+  background: var(--brief-paper);
+}
+/* The read line, then a small muted "Tool activity" disclosure after the answer text
+   (refine-contact-ask-presentation D2, D3): no card, no uppercase heading, no blue accent. */
+.brief-theme .brief-ask .ask-answer__read {
+  margin: 12px 0 0;
+}
+.brief-theme .brief-ask .ask-answer__tools {
+  max-width: 840px;
+  margin: 4px 0 12px;
+}
+.brief-theme .brief-ask .ask-answer__tools-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin: 0 0 0 -4px;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--brief-muted);
+  font: var(--brief-type-small);
+  letter-spacing: 0;
+  text-transform: none;
+  cursor: pointer;
+}
+.brief-theme .brief-ask .ask-answer__tools-toggle:hover {
+  color: var(--brief-ink);
+}
+.brief-theme .brief-ask .ask-answer__tools-toggle:focus-visible {
+  outline: 2px solid var(--brief-focus);
+  outline-offset: 1px;
+}
+.brief-theme .brief-ask .ask-answer__tools-chevron {
+  transition: transform 160ms ease;
+}
+.brief-theme .brief-ask .ask-answer__tools-toggle[aria-expanded='true'] .ask-answer__tools-chevron {
+  transform: rotate(90deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .brief-theme .brief-ask .ask-answer__tools-chevron {
+    transition: none;
+  }
+}
+.brief-theme .brief-ask .ask-answer__tools-calls {
+  margin-top: 6px;
+}
+.brief-theme .brief-ask .ask-answer__tools-calls[hidden] {
+  display: none;
+}
+.brief-theme .brief-ask .ask-tool summary {
+  display: flex;
+  align-items: baseline;
+  gap: 6px 12px;
+  padding: 3px 0;
+  cursor: pointer;
+  font-size: 10pt;
+  line-height: 1.4;
+}
+.brief-theme .brief-ask .ask-tool__name {
+  font-weight: 700;
+}
+.brief-theme .brief-ask .ask-tool__args {
+  flex: 1 1 180px;
+}
+.brief-theme .brief-ask .ask-tool__result {
+  margin-left: auto;
+  white-space: nowrap;
+}
+.brief-theme .brief-ask__answer-details {
+  margin: 26px 0 56px;
+  border: 0;
+  color: var(--brief-muted);
+}
+.brief-theme .brief-ask__answer-details summary {
+  width: fit-content;
+  padding: 8px 0;
+  cursor: pointer;
+  font-size: 10pt;
+  font-weight: 700;
+  letter-spacing: var(--brief-tracking-label);
+  text-transform: uppercase;
+}
+.brief-theme .brief-ask__answer-details[open] summary {
+  color: var(--brief-brand-text);
+}
+.brief-theme .brief-ask__answer-details > div {
+  max-width: 760px;
+  padding: 14px 18px;
+  border: 1px solid var(--brief-outline);
+  background: var(--brief-paper);
+  font-size: 15px;
+  line-height: 1.5;
+}
+.brief-theme .brief-ask__answer-details p {
+  margin: 4px 0;
+}
+.brief-theme .brief-ask .ask-composer {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  margin-top: 16px;
+  border: 1px solid var(--brief-input);
+  background: var(--brief-surface);
+}
+.brief-theme .brief-ask .ask-composer:focus-within {
+  outline: 2px solid var(--brief-focus);
+  outline-offset: 2px;
+}
+.brief-theme .brief-ask .ask-composer textarea {
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 64px;
+  max-height: 40vh;
+  padding: 18px 22px 4px;
+  resize: none;
+  border: 0;
+  border-radius: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--brief-ink);
+  font: var(--brief-type-body-line);
+}
+.brief-theme .brief-ask .ask-composer textarea:focus-visible {
+  outline: 0;
+}
+.brief-theme .brief-ask .ask-error {
+  margin: 12px 0;
+  color: var(--error);
+}
+.brief-theme .brief-sources {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.brief-theme .brief-sources__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--brief-outline);
+}
+.brief-theme .brief-sources .brief-sources__header h2 {
+  margin: 0;
+  color: var(--brief-ink);
+  font: 700 10pt var(--brief-font-body);
+  letter-spacing: var(--brief-tracking-label);
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.brief-theme .brief-sources__paging {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 2px;
+  color: var(--brief-muted);
+  font: 700 10pt var(--brief-font-mono);
+  white-space: nowrap;
+}
+.brief-theme .brief-sources__explanation {
+  margin: 12px 0 8px;
+  color: var(--brief-muted);
+  font-size: 10pt;
+  line-height: 1.45;
+}
+.brief-theme .brief-sources__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.brief-theme .brief-sources__list li {
+  padding: 15px 0;
+  border-bottom: 1px solid var(--brief-outline);
+}
+.brief-theme .brief-sources__title {
+  display: flex;
+  align-items: start;
+  gap: 9px;
+  min-width: 0;
+}
+.brief-theme .brief-sources__title .brief-source-logo {
+  flex: 0 0 16px;
+  margin-top: 2px;
+}
+.brief-theme .brief-sources__title a {
+  color: var(--brief-ink);
+  font-size: 15px;
+  font-weight: 400;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.brief-theme .brief-sources__title a:hover {
+  color: var(--brief-brand-text);
+}
+.brief-theme .brief-sources__excerpt {
+  margin: 9px 0 6px 25px;
+  color: var(--brief-ink-soft);
+  font-size: 10pt;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.brief-theme .brief-sources__meta,
+.brief-theme .brief-sources__removed {
+  margin: 0 0 0 25px;
+  color: var(--brief-muted);
+  font-size: 10pt;
+  line-height: 1.4;
+  text-transform: none;
+}
+.brief-theme .brief-sources__removed {
+  margin-top: 5px;
+  color: var(--brief-brand-text);
+  text-transform: none;
+}
+@media (max-width: 1280px) {
+  .brief-theme .brief-ask__primary {
+    padding: 32px;
+  }
+  .brief-theme .brief-ask__rail {
+    padding: 25px 32px;
+  }
+}
+@media (max-width: 700px) {
+  .brief-theme .brief-ask__primary,
+  .brief-theme .brief-ask__rail {
+    padding: 22px 16px;
+  }
+  .brief-theme .brief-ask__header {
+    align-items: start;
+    flex-direction: column;
+    margin-bottom: 28px;
+  }
+  .brief-theme .brief-ask .ask-question {
+    max-width: 90%;
+  }
+  .brief-theme .brief-ask .ask-thread {
+    gap: 38px;
+  }
+}
+
+/* Chat layout (search-ask-together): the thread scrolls above a pinned question
+   box. At narrower widths the pane layout becomes one scroll, so the box sticks
+   to the bottom of the primary pane instead. */
+.brief-theme .brief-ask__primary {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.brief-theme .brief-ask__primary > .brief-ask__header {
+  flex: none;
+  margin-bottom: 24px;
+}
+.brief-theme .brief-ask__thread-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 4px;
+}
+.brief-theme .brief-ask__header--from-search {
+  align-items: center;
+}
+/* A long first question must not crowd out the thread and the pinned box. */
+.brief-theme .brief-ask__primary > .brief-ask__header h1 {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+}
+.brief-theme .brief-ask__eyebrow {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--brief-muted);
+  font: 700 10pt var(--brief-font-body);
+  letter-spacing: var(--brief-tracking-label);
+  text-transform: uppercase;
+}
+.brief-theme .brief-ask .ask-composer__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 14px 14px 22px;
+}
+.brief-theme .brief-ask .ask-composer__caption {
+  min-width: 0;
+  color: var(--brief-muted);
+  font-size: 10pt;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+/* Ready: the model name in Ink Soft Small, cut with an ellipsis before the info button or Send move
+   (refine-contact-ask-presentation D4). Blocked guidance keeps wrapping in full. */
+.brief-theme .brief-ask .ask-composer__caption:not([data-blocked]) {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.brief-theme .brief-ask .ask-composer__model {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--brief-ink-soft);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.brief-theme .brief-ask .ask-composer__model-info {
+  color: var(--brief-muted);
+}
+.brief-theme .brief-ask .ask-composer__model-info:hover {
+  color: var(--brief-ink);
+}
+.brief-theme .brief-ask .ask-composer__footer button {
+  flex: none;
+}
+.brief-theme .brief-ask .brief-ask__scope {
+  margin: 16px 0 0;
+  color: var(--brief-muted);
+  font-size: 10pt;
+  line-height: 1.4;
+}
+@media (max-width: 1280px) {
+  .brief-theme .brief-ask__primary {
+    display: block;
+    overflow: visible;
+  }
+  .brief-theme .brief-ask__thread-scroll {
+    overflow: visible;
+  }
+  .brief-theme .brief-ask .ask-composer {
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+  }
+}
+.brief-theme.shell--compact .brief-ask__primary {
+  display: block;
+  overflow: visible;
+}
+.brief-theme.shell--compact .brief-ask__thread-scroll {
+  overflow: visible;
+}
+.brief-theme.shell--compact .brief-ask .ask-composer {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+}
+
+/* polish-manuscript-red-screens: who asked and when above your turn, the
+   source number at a rail row's end, and an ink send square. */
+.brief-theme .brief-ask .ask-turn__meta {
+  margin: 0 0 6px;
+  color: var(--brief-muted);
+  font: var(--brief-type-small);
+  font-variant-numeric: tabular-nums;
+}
+.brief-theme .brief-sources__title a {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.brief-theme .brief-sources__number {
+  flex: none;
+  margin: 0;
+}
+
+/* A record cited in the Assistant dock (pages/CitedSourcePage.tsx): the shared reader takes the whole main area. */
+.brief-theme .page--cited {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+}
+.brief-theme .page--cited > .brief-inbox__reader-pane {
+  flex: 1 1 auto;
+  box-sizing: border-box;
+  min-height: 0;
+  overscroll-behavior: contain;
+}
+.brief-theme .cited-source__status {
+  padding: 24px 32px;
+}
+/* The live reader occupies Inbox's full workspace, with no third Sources pane. */
+.brief-theme .page--ask.brief-ask--thread-open {
+  padding: 0;
+}
+.brief-theme .brief-ask__rail[hidden] {
+  display: none;
+}
+.brief-reader-workspace > .brief-inbox__reader-pane {
+  box-sizing: border-box;
+  overscroll-behavior: contain;
+}
+@media (min-width: 901px) {
+  .brief-theme .brief-ask__layout.assistant-workspace {
+    display: grid;
+    grid-template-columns: minmax(min(444px, 50%), 3fr) minmax(0, 5fr);
+    overflow: hidden;
+  }
+  .brief-theme .brief-ask__layout > .brief-ask__primary {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .brief-theme .brief-ask__layout .brief-ask__thread-scroll {
+    overflow-y: auto;
+  }
+  .brief-theme .brief-ask__layout > .brief-ask__rail {
+    height: 100%;
+    overflow-y: auto;
+    border-top: 0;
+    border-left: 1px solid var(--brief-outline);
+  }
+}
+
+.brief-theme .assistant-workspace__list {
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+}
+.brief-theme .assistant-workspace__list[hidden] {
+  display: none;
+}
+.brief-theme .brief-ask__layout.assistant-workspace.assistant-workspace--collapsed {
+  grid-template-columns: minmax(0, 1fr);
+}
+.brief-theme .brief-ask__layout.assistant-workspace--collapsed > .brief-ask__primary[hidden] {
+  display: none;
+}
+.brief-theme .chats.assistant-list {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  gap: 0;
+  box-shadow: none;
+}
+.assistant-list__header,
+.assistant-list__footer {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 16px;
+}
+.assistant-list__header {
+  min-height: 56px;
+  border-bottom: 1px solid var(--brief-outline);
+}
+.assistant-list__header h2 {
+  margin: 0;
+  font: var(--brief-type-list-title);
+}
+.assistant-list__scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.assistant-list__footer {
+  min-height: 48px;
+  border-top: 1px solid var(--brief-outline);
+  color: var(--brief-muted);
+  font: var(--brief-type-small);
+}
+.brief-theme .assistant-list .chats__empty {
+  margin: 0;
+  padding: 20px 16px;
+}
+.brief-theme .assistant-list .chat-rail-heading {
+  display: flex;
+  min-height: 36px;
+  margin: 0;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--brief-outline);
+  background: var(--brief-paper);
+  color: var(--brief-ink);
+  font: var(--brief-type-small);
+  font-weight: 700;
+}
+.brief-theme .assistant-list .chats__row {
+  align-items: start;
+  border-bottom: 1px solid var(--brief-outline);
+}
+.brief-theme .assistant-list .chats__link {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 0 8px;
+  padding: 10px 40px 10px 14px;
+  border-left: 2px solid transparent;
+}
+.brief-theme .assistant-list .chats__link[aria-current='page'] {
+  border-left-color: var(--brief-brand);
+  background: var(--brief-hover);
+}
+.brief-theme .assistant-list .chats__text {
+  display: contents;
+}
+.brief-theme .assistant-list :is(.chats__title, .chats__preview) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The type roles of an Inbox row: Body Line Ink for the first line, Body Line Ink Soft for the second, and a Mono
+   Muted date. A saved conversation has no unread state, so its first line is never 700. */
+.brief-theme .assistant-list .chats__title {
+  grid-row: 1;
+  color: var(--brief-ink);
+  font: var(--brief-type-body-line);
+}
+.brief-theme .assistant-list .chats__preview {
+  grid-area: 2 / 1 / 3 / -1;
+  margin-block-start: 4px;
+  color: var(--brief-ink-soft);
+  font: var(--brief-type-body-line);
+}
+.brief-theme .assistant-list .chats__meta {
+  grid-area: 1 / 2;
+  color: var(--brief-muted);
+  font: var(--brief-type-mono);
+  font-variant-numeric: tabular-nums;
+}
+.brief-theme .assistant-list .chats__delete {
+  top: 5px;
+  right: 12px;
+  transform: none;
+}
+.brief-theme .brief-ask__layout.assistant-workspace .brief-ask__primary {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  padding: 0;
+}
+.brief-theme .assistant-workspace .brief-ask__header {
+  align-items: start;
+  margin: 0;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--brief-outline);
+}
+.brief-theme .assistant-workspace .brief-ask__header h1 {
+  font: var(--brief-type-reader-heading);
+}
+.brief-theme .assistant-workspace .brief-ask__thread-scroll {
+  overflow-y: auto;
+  padding: 20px;
+}
+.brief-theme .assistant-workspace .assistant-follow-up {
+  flex: none;
+  padding: 16px 20px;
+  border-top: 1px solid var(--brief-outline);
+}
+.assistant-reader__status {
+  margin: 16px 20px;
+}
+.assistant-first-question {
+  width: min(560px, calc(100% - 40px));
+  margin: 0 auto;
+  padding: 48px 0 20px;
+}
+.assistant-first-question h1 {
+  margin: 0;
+  font: var(--brief-type-list-title);
+}
+.assistant-first-question > p {
+  margin: 8px 0 0;
+  color: var(--brief-ink-soft);
+}
+.brief-theme .assistant-first-question .ask-composer {
+  margin: 24px 0 0;
+}
+.brief-theme .assistant-follow-up .ask-composer {
+  margin: 0;
+}
+@media (max-width: 900px) {
+  .brief-theme .brief-ask__layout.assistant-workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .brief-theme .assistant-workspace:not(.assistant-workspace--reading) .brief-ask__primary,
+  .brief-theme .assistant-workspace--reading .assistant-workspace__list {
+    display: none;
+  }
+  .assistant-first-question {
+    padding-top: 32px;
+  }
+}
+/* A Contact's Ask pane (align-contact-page-with-mocks D7): Copy and Regenerate are small strong text actions,
+   Muted and Press Blue on hover. */
+.brief-theme .ask-answer__actions--compact {
+  gap: var(--brief-space-3);
+  --brief-inline-action-ink: var(--brief-muted);
+  --brief-inline-action-hover: var(--brief-focus);
+}
+/* Each text action keeps a 28px target in the pane's action row. */
+.brief-theme .ask-answer__actions--compact > .linklike {
+  min-height: 28px;
+}
+/* Send keeps its 36px square on coarse pointers too; the shared IconButton would raise it to 44px. */
+@media (pointer: coarse) {
+  .brief-theme .ask-composer .ask-composer__send.brief-ui-icon-button {
+    min-width: 36px;
+    min-height: 36px;
+  }
+}

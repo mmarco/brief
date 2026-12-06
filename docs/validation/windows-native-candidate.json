@@ -1,0 +1,502 @@
+{
+  "schema": 1,
+  "at": "2026-10-21T12:06:02.225Z",
+  "sourceCandidate": "0a950bbab2360d0cd57fab17d093be0654ed7dde",
+  "target": "win32-arm64",
+  "version": "1.86.1",
+  "fullParity": false,
+  "normalProfileTouched": false,
+  "automatedLiveAccountAcceptanceRun": false,
+  "userHandoff": {
+    "request": "Finish building and launch a development build for manual account sign-ins",
+    "persistentProfile": "%USERPROFILE%\\.local\\share\\brief-dev\\profiles\\windows-dev-2026-10-21",
+    "launched": true,
+    "macAndLiveModelAcceptance": "deferred by user; not a passing final gate",
+    "launch": {
+      "wrapperPid": 43300,
+      "normalProfileTouched": false,
+      "rendererUrl": "http://localhost:5173/",
+      "sourceCandidate": "0a950bbab2360d0cd57fab17d093be0654ed7dde",
+      "persistent": true,
+      "profile": "%USERPROFILE%\\.local\\share\\brief-dev\\profiles\\windows-dev-2026-10-21",
+      "executable": "%USERPROFILE%\\.codex\\worktrees\\windows-tooling\\brief-assistant\\node_modules\\electron\\dist\\electron.exe",
+      "fixtureFlagsEnabled": false,
+      "windowTitle": "Brief",
+      "worktree": "%USERPROFILE%\\.codex\\worktrees\\windows-tooling\\brief-assistant",
+      "mainPid": 31664,
+      "rendererHttpStatus": 200,
+      "launchCommand": "npm run dev -- -- --user-data-dir=<persistent-profile>",
+      "modelConfiguration": "Deferred by user",
+      "accountSignIns": "User-controlled in Settings",
+      "mainStartedAt": "2026-10-21T12:05:02.0942114Z",
+      "mainWindowPresent": true,
+      "launched": true,
+      "at": "2026-10-21T12:05:22.9858852Z"
+    }
+  },
+  "gates": {
+    "check": {
+      "exitCode": 0,
+      "eslintErrors": 0,
+      "eslintExistingWarnings": 54
+    },
+    "unit": {
+      "exitCode": 0,
+      "passed": 8941,
+      "failed": 0,
+      "skipped": 31,
+      "passedFiles": 959,
+      "source": "Working tree subsequently committed as sourceCandidate",
+      "totalFiles": 963,
+      "passedSuites": 2083
+    },
+    "fixtureE2e": {
+      "state": "failed",
+      "exitCode": 1,
+      "selected": 214,
+      "passed": 174,
+      "failed": 2,
+      "skipped": 38,
+      "flaky": 0,
+      "durationSeconds": 2529.357392,
+      "scope": "gate project only; unrestricted real project not run",
+      "failures": [
+        "Chat navigation Open record menu detached",
+        "Slack third-target fixture send post count 2 instead of 3"
+      ],
+      "unchangedFocusedRerun": {
+        "passed": 4,
+        "failed": 0,
+        "skipped": 0,
+        "flaky": 0,
+        "durationSeconds": 199.12835,
+        "scope": "Both complete test files; same source, no retry configuration or assertion changes"
+      },
+      "aggregatePassed": false
+    }
+  },
+  "package": {
+    "installer": "release/windows-arm64/Brief-1.86.1-windows-arm64-unsigned-setup.exe",
+    "sha256": "92baa59b5f6770e7e6c366ba12a00f49d5041cd3539be8abc8193f869f05daf8",
+    "bytes": 197003840,
+    "signed": false,
+    "published": false,
+    "unpackedCasesPassed": 2,
+    "installedCasesPassed": 8,
+    "verifiedResourceFiles": 435,
+    "asarSha256": "6d28749762da14465b52fb09fda5a5cbd8db36b3b4e01c2396fb8aa6f7924e88",
+    "sameVersion": {
+      "schema": 1,
+      "target": "win32-arm64",
+      "installerSha256": "92baa59b5f6770e7e6c366ba12a00f49d5041cd3539be8abc8193f869f05daf8",
+      "previousInstallerSha256": "",
+      "signed": false,
+      "normalProfileTouched": false,
+      "existingInstallation": false,
+      "ownedRoot": "%USERPROFILE%\\AppData\\Local\\Temp\\brief-installer-owned-902adb69f5f743559773f3a9e9502f13 Ω &",
+      "steps": [
+        {
+          "at": "2026-10-21T11:07:11.1347697Z",
+          "version": "1.86.1",
+          "qaPreviousRegistrationFixture": false,
+          "exitCode": 0,
+          "operation": "install"
+        },
+        {
+          "at": "2026-10-21T11:07:34.7313031Z",
+          "exitCode": 0,
+          "operation": "installed-native-and-reader-smoke"
+        },
+        {
+          "exitCode": 0,
+          "fromVersion": "1.86.1",
+          "profileBytesUnchanged": true,
+          "operation": "install-over-same-version",
+          "toVersion": "1.86.1",
+          "at": "2026-10-21T11:08:08.7272046Z"
+        },
+        {
+          "at": "2026-10-21T11:08:32.2134713Z",
+          "exitCode": 0,
+          "operation": "reinstalled-native-and-reader-smoke"
+        },
+        {
+          "profileBytesUnchanged": true,
+          "exitCode": 0,
+          "registrationRemoved": true,
+          "at": "2026-10-21T11:08:37.9114472Z",
+          "operation": "uninstall"
+        }
+      ],
+      "complete": true,
+      "installedVerifiedResourceFiles": 435,
+      "profileCoverage": "Owned custom profile sentinel; normal profile untouched. Previous fixture changes installer registration using the current app payload; schema migration is not tested."
+    },
+    "registrationUpgrade": {
+      "schema": 1,
+      "target": "win32-arm64",
+      "installerSha256": "92baa59b5f6770e7e6c366ba12a00f49d5041cd3539be8abc8193f869f05daf8",
+      "previousInstallerSha256": "7d8f7e4c16318e83adb9dc475f8e3603f3abf0660beaccc9c5760eb8ef51a326",
+      "signed": false,
+      "normalProfileTouched": false,
+      "existingInstallation": false,
+      "ownedRoot": "%USERPROFILE%\\AppData\\Local\\Temp\\brief-installer-owned-0a5b882bb25148a3aa81eb8f0562da8f Ω &",
+      "steps": [
+        {
+          "at": "2026-10-21T11:09:30.1524335Z",
+          "exitCode": 0,
+          "qaPreviousRegistrationFixture": true,
+          "operation": "install",
+          "version": "1.85.999"
+        },
+        {
+          "at": "2026-10-21T11:09:53.4131669Z",
+          "exitCode": 0,
+          "operation": "installed-native-and-reader-smoke"
+        },
+        {
+          "at": "2026-10-21T11:10:27.5744048Z",
+          "operation": "version-upgrade",
+          "fromVersion": "1.85.999",
+          "exitCode": 0,
+          "profileBytesUnchanged": true,
+          "toVersion": "1.86.1"
+        },
+        {
+          "at": "2026-10-21T11:10:50.9120369Z",
+          "exitCode": 0,
+          "operation": "reinstalled-native-and-reader-smoke"
+        },
+        {
+          "at": "2026-10-21T11:10:56.6063044Z",
+          "profileBytesUnchanged": true,
+          "registrationRemoved": true,
+          "exitCode": 0,
+          "operation": "uninstall"
+        }
+      ],
+      "complete": true,
+      "installedVerifiedResourceFiles": 435,
+      "profileCoverage": "Owned custom profile sentinel; normal profile untouched. Previous fixture changes installer registration using the current app payload; schema migration is not tested."
+    },
+    "upgradeScope": "1.85.999 registration fixture uses current payload; historical schema migration is not tested"
+  },
+  "worktree": {
+    "root": "%USERPROFILE%/.codex/worktrees/windows-arm64-acceptance/brief-assistant",
+    "head": "0a950bbab2360d0cd57fab17d093be0654ed7dde",
+    "mode": "Full",
+    "appReady": true,
+    "setupStages": {
+      "index": true,
+      "skills": true,
+      "dependencies": true,
+      "prepare": true,
+      "runtime": true,
+      "resources": true,
+      "parity": false
+    },
+    "doctorStages": {
+      "tools": true,
+      "mcp": true,
+      "skills": true,
+      "index": true,
+      "dependencies": true,
+      "runtime": true,
+      "parity": false,
+      "compiler": true,
+      "prepare": true,
+      "resources": true
+    },
+    "copiedCredentialFiles": [],
+    "automaticManagedSetupObserved": false,
+    "independentFiles": [
+      {
+        "path": "resources/gog/gog.exe",
+        "physicalFiles": [
+          {
+            "root": "%USERPROFILE%\\.codex\\worktrees\\windows-tooling\\brief-assistant\\resources\\gog\\gog.exe",
+            "dev": "3995879893",
+            "ino": "60517119993540561",
+            "nlink": "1"
+          },
+          {
+            "root": "%USERPROFILE%\\.codex\\worktrees\\windows-arm64-acceptance\\brief-assistant\\resources\\gog\\gog.exe",
+            "dev": "3995879893",
+            "ino": "844424931025372",
+            "nlink": "1"
+          }
+        ]
+      },
+      {
+        "path": "resources/wacli/wacli.exe",
+        "physicalFiles": [
+          {
+            "root": "%USERPROFILE%\\.codex\\worktrees\\windows-tooling\\brief-assistant\\resources\\wacli\\wacli.exe",
+            "dev": "3995879893",
+            "ino": "152277962401214160",
+            "nlink": "1"
+          },
+          {
+            "root": "%USERPROFILE%\\.codex\\worktrees\\windows-arm64-acceptance\\brief-assistant\\resources\\wacli\\wacli.exe",
+            "dev": "3995879893",
+            "ino": "3940649674841203",
+            "nlink": "1"
+          }
+        ]
+      },
+      {
+        "path": "resources/slacrawl/slacrawl.exe",
+        "physicalFiles": [
+          {
+            "root": "%USERPROFILE%\\.codex\\worktrees\\windows-tooling\\brief-assistant\\resources\\slacrawl\\slacrawl.exe",
+            "dev": "3995879893",
+            "ino": "26740122788261546",
+            "nlink": "1"
+          },
+          {
+            "root": "%USERPROFILE%\\.codex\\worktrees\\windows-arm64-acceptance\\brief-assistant\\resources\\slacrawl\\slacrawl.exe",
+            "dev": "3995879893",
+            "ino": "3377699721419900",
+            "nlink": "1"
+          }
+        ]
+      },
+      {
+        "path": "resources/reader-media/ffmpeg/arm64/ffmpeg.exe",
+        "physicalFiles": [
+          {
+            "root": "%USERPROFILE%\\.codex\\worktrees\\windows-tooling\\brief-assistant\\resources\\reader-media\\ffmpeg\\arm64\\ffmpeg.exe",
+            "dev": "3995879893",
+            "ino": "12384898976020188",
+            "nlink": "1"
+          },
+          {
+            "root": "%USERPROFILE%\\.codex\\worktrees\\windows-arm64-acceptance\\brief-assistant\\resources\\reader-media\\ffmpeg\\arm64\\ffmpeg.exe",
+            "dev": "3995879893",
+            "ino": "1407374884446670",
+            "nlink": "1"
+          }
+        ]
+      },
+      {
+        "path": "resources/reader-media/ffmpeg/arm64/ffprobe.exe",
+        "physicalFiles": [
+          {
+            "root": "%USERPROFILE%\\.codex\\worktrees\\windows-tooling\\brief-assistant\\resources\\reader-media\\ffmpeg\\arm64\\ffprobe.exe",
+            "dev": "3995879893",
+            "ino": "11540474045888226",
+            "nlink": "1"
+          },
+          {
+            "root": "%USERPROFILE%\\.codex\\worktrees\\windows-arm64-acceptance\\brief-assistant\\resources\\reader-media\\ffmpeg\\arm64\\ffprobe.exe",
+            "dev": "3995879893",
+            "ino": "1688849861157342",
+            "nlink": "1"
+          }
+        ]
+      },
+      {
+        "path": "@native-sqlite",
+        "physicalFiles": [
+          {
+            "root": "%USERPROFILE%\\.codex\\worktrees\\windows-tooling\\brief-assistant\\node_modules\\better-sqlite3\\prebuilds\\win32-arm64.node",
+            "dev": "3995879893",
+            "ino": "3096224744435883",
+            "nlink": "1"
+          },
+          {
+            "root": "%USERPROFILE%\\.codex\\worktrees\\windows-arm64-acceptance\\brief-assistant\\node_modules\\better-sqlite3\\prebuilds\\win32-arm64.node",
+            "dev": "3995879893",
+            "ino": "562949954341345",
+            "nlink": "1"
+          }
+        ]
+      }
+    ],
+    "lockDrift": {
+      "case": "semantic installed-package version mutation in owned verification worktree; no install attempted",
+      "target": "node_modules/prettier",
+      "originalVersion": "3.9.9",
+      "probeVersion": "0.0.0-brief-owned-lock-probe",
+      "originalSha256": "37fd523915cfa5fe70c6eda2b56ff78d4df0a26f7b57f7d2a3836388a1eee60a",
+      "changedSha256": "b751c6eb253b626b49642ec0b72a62e21afb078c764409e31b139c241ab39014",
+      "head": "0a950bbab2360d0cd57fab17d093be0654ed7dde",
+      "doctorExitCode": 0,
+      "appReady": false,
+      "stages": {
+        "tools": true,
+        "mcp": true,
+        "skills": true,
+        "index": true,
+        "dependencies": false,
+        "runtime": false,
+        "parity": false,
+        "compiler": true,
+        "prepare": false,
+        "resources": true
+      },
+      "normalProfileTouched": false,
+      "semanticDependencyUpgradeInstalled": false,
+      "originalBytesRestored": true,
+      "restoredDoctorAppReady": true
+    },
+    "mcpIdentities": {
+      "candidateHead": "0a950bbab2360d0cd57fab17d093be0654ed7dde",
+      "results": [
+        {
+          "status": "fulfilled",
+          "value": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\"found\":true,\"indexed\":true,\"repo\":\"local/brief-assistant-bffa0bf5\",\"index_present\":true,\"loadable\":true,\"status\":\"loadable\",\"backend\":\"sqlite\",\"source_root\":\"%USERPROFILE%\\\\.codex\\\\worktrees\\\\windows-arm64-acceptance\\\\brief-assistant\",\"display_name\":\"brief-assistant\",\"symbol_count\":21560,\"file_count\":2557,\"languages\":{\"bash\":9,\"c\":2,\"cpp\":1,\"css\":36,\"html\":20,\"javascript\":106,\"json\":103,\"objc\":2,\"php\":2,\"powershell\":14,\"python\":4,\"sql\":2,\"toml\":1,\"tsx\":166,\"typescript\":2079,\"yaml\":10},\"indexed_at\":\"2026-10-21T07:01:50.437624\"}"
+              }
+            ],
+            "isError": false
+          }
+        },
+        {
+          "status": "fulfilled",
+          "value": {
+            "content": [
+              {
+                "type": "text",
+                "text": "{\"found\":true,\"indexed\":true,\"repo\":\"local/brief-assistant-945310fa\",\"index_present\":true,\"loadable\":true,\"status\":\"loadable\",\"backend\":\"sqlite\",\"source_root\":\"%USERPROFILE%\\\\.codex\\\\worktrees\\\\windows-tooling\\\\brief-assistant\",\"display_name\":\"brief-assistant\",\"symbol_count\":21560,\"file_count\":2557,\"languages\":{\"bash\":9,\"c\":2,\"cpp\":1,\"css\":36,\"html\":20,\"javascript\":106,\"json\":103,\"objc\":2,\"php\":2,\"powershell\":14,\"python\":4,\"sql\":2,\"toml\":1,\"tsx\":166,\"typescript\":2079,\"yaml\":10},\"indexed_at\":\"2026-10-21T06:59:09.515767\"}"
+              }
+            ],
+            "isError": false
+          }
+        }
+      ]
+    }
+  },
+  "review": {
+    "importantFound": 1,
+    "criticalFound": 0,
+    "minorFound": 0,
+    "importantFix": "Explicit main-window identity and orderly Windows quit before renderer destruction",
+    "nativeLifecyclePassed": 12,
+    "macDockSkipped": 1,
+    "cacheDirectoryRace": {
+      "deterministicRed": 2,
+      "focusedPassed": 15,
+      "fullUnitPassed": true
+    },
+    "riskCoverage": [
+      {
+        "key": "task39WholeRangeRisk",
+        "error": false,
+        "ref": "main..0a950bbab2360d0cd57fab17d093be0654ed7dde",
+        "status": "too_large",
+        "explanation": "419 changed files exceeds the 300-file ceiling for a two-sided analysis.",
+        "scope": {
+          "changed": 542,
+          "eligible": 419,
+          "analyzed": 0,
+          "skipped": 0,
+          "failed": 0
+        },
+        "introduced": 0,
+        "worsened": 0,
+        "findingsTotal": 0,
+        "findingsEmitted": 0,
+        "indexedCommit": "0a950bbab236",
+        "liveHead": "0a950bbab236",
+        "omission": "[repowise#e0b2b3447de5: 4216 lines omitted (~36363 tokens); restore: repowise expand e0b2b3447de5]"
+      },
+      {
+        "key": "task39RiskSource",
+        "error": false,
+        "ref": "main..0a950bbab2360d0cd57fab17d093be0654ed7dde",
+        "status": "partial",
+        "explanation": "Compared 208 of 212 changed files; 1 that may hold code were not analysed.",
+        "scope": {
+          "changed": 212,
+          "eligible": 208,
+          "analyzed": 208,
+          "skipped": 4,
+          "failed": 0
+        },
+        "introduced": 46,
+        "worsened": 8,
+        "findingsTotal": 54,
+        "findingsEmitted": 54,
+        "indexedCommit": "0a950bbab236",
+        "liveHead": "0a950bbab236",
+        "omission": "[repowise#b8531f60b915: 33 lines omitted (~239 tokens); restore: repowise expand b8531f60b915]",
+        "truncated": true
+      },
+      {
+        "key": "task39RiskE2e",
+        "error": false,
+        "ref": "main..0a950bbab2360d0cd57fab17d093be0654ed7dde",
+        "status": "available",
+        "explanation": "Compared 81 changed files on both sides.",
+        "scope": {
+          "changed": 81,
+          "eligible": 81,
+          "analyzed": 81,
+          "skipped": 0,
+          "failed": 0
+        },
+        "introduced": 25,
+        "worsened": 4,
+        "findingsTotal": 29,
+        "findingsEmitted": 29,
+        "indexedCommit": "0a950bbab236",
+        "liveHead": "0a950bbab236",
+        "omission": "[repowise#4cb63c861154: 448 lines omitted (~2605 tokens); restore: repowise expand 4cb63c861154]"
+      },
+      {
+        "key": "task39RiskTests",
+        "error": false,
+        "ref": "main..0a950bbab2360d0cd57fab17d093be0654ed7dde",
+        "status": "partial",
+        "explanation": "Compared 85 of 87 changed files; 2 that may hold code were not analysed.",
+        "scope": {
+          "changed": 87,
+          "eligible": 85,
+          "analyzed": 85,
+          "skipped": 2,
+          "failed": 0
+        },
+        "introduced": 10,
+        "worsened": 0,
+        "findingsTotal": 10,
+        "findingsEmitted": 10,
+        "indexedCommit": "0a950bbab236",
+        "liveHead": "0a950bbab236",
+        "omission": "[repowise#238f27a01b67: 1909 lines omitted (~24284 tokens); restore: repowise expand 238f27a01b67]"
+      },
+      {
+        "key": "task39RiskToolingAndDocs",
+        "error": false,
+        "ref": "main..0a950bbab2360d0cd57fab17d093be0654ed7dde",
+        "status": "partial",
+        "explanation": "Compared 45 of 162 changed files; 20 that may hold code were not analysed.",
+        "scope": {
+          "changed": 162,
+          "eligible": 45,
+          "analyzed": 45,
+          "skipped": 117,
+          "failed": 0
+        },
+        "introduced": 92,
+        "worsened": 1,
+        "findingsTotal": 93,
+        "findingsEmitted": 93,
+        "indexedCommit": "0a950bbab236",
+        "liveHead": "0a950bbab236",
+        "omission": "[repowise#0b829ea77c4b: 1733 lines omitted (~12262 tokens); restore: repowise expand 0b829ea77c4b]",
+        "truncated": true
+      }
+    ]
+  },
+  "remaining": [
+    "Two cases failed in the complete fixture aggregate; focused reruns do not replace that failed aggregate.",
+    "Manual account sign-ins and separately scoped live-account/send acceptance.",
+    "Final Mac gates and live-model acceptance deferred by user for this development handoff.",
+    "Codex automatic managed-worktree setup remains unobserved.",
+    "Full parity, OpenSpec completion, integration and archive remain open."
+  ]
+}

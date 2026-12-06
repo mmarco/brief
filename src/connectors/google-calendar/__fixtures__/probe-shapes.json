@@ -1,0 +1,441 @@
+{
+  "_note": "Redacted from the 2026-09-19 read-only probe (task 1.2): keys, types, enum values and structure are real; every string value is synthetic.",
+  "calendarListEntries": [
+    {
+      "kind": "calendar#calendarListEntry",
+      "etag": "\"0000000000000000\"",
+      "id": "person1@example.com",
+      "summary": "redacted",
+      "timeZone": "Etc/UTC",
+      "colorId": "1",
+      "backgroundColor": "#000000",
+      "foregroundColor": "#000000",
+      "accessRole": "owner",
+      "defaultReminders": [
+        {
+          "method": "popup",
+          "minutes": 30
+        }
+      ],
+      "notificationSettings": {
+        "notifications": [
+          {
+            "type": "eventCreation",
+            "method": "email"
+          },
+          {
+            "type": "eventChange",
+            "method": "email"
+          },
+          {
+            "type": "eventCancellation",
+            "method": "email"
+          }
+        ]
+      },
+      "primary": true,
+      "conferenceProperties": {
+        "allowedConferenceSolutionTypes": [
+          "redacted"
+        ]
+      }
+    },
+    {
+      "kind": "calendar#calendarListEntry",
+      "etag": "\"0000000000000000\"",
+      "id": "person2@example.com",
+      "summary": "redacted",
+      "description": "redacted",
+      "location": "redacted",
+      "timeZone": "Etc/UTC",
+      "dataOwner": "redacted",
+      "colorId": "1",
+      "backgroundColor": "#000000",
+      "foregroundColor": "#000000",
+      "accessRole": "owner",
+      "defaultReminders": [],
+      "conferenceProperties": {
+        "allowedConferenceSolutionTypes": [
+          "redacted"
+        ]
+      }
+    },
+    {
+      "kind": "calendar#calendarListEntry",
+      "etag": "\"0000000000000000\"",
+      "id": "person3@example.com",
+      "summary": "redacted",
+      "description": "redacted",
+      "timeZone": "Etc/UTC",
+      "colorId": "1",
+      "backgroundColor": "#000000",
+      "foregroundColor": "#000000",
+      "selected": true,
+      "accessRole": "reader",
+      "defaultReminders": [],
+      "conferenceProperties": {
+        "allowedConferenceSolutionTypes": [
+          "redacted"
+        ]
+      }
+    }
+  ],
+  "events": {
+    "timedDefault": {
+      "kind": "calendar#event",
+      "etag": "\"0000000000000000\"",
+      "id": "redacted-id",
+      "status": "confirmed",
+      "htmlLink": "https://example.com/redacted",
+      "created": "2026-01-01T00:00:00.000Z",
+      "updated": "2026-01-01T00:00:00.000Z",
+      "summary": "redacted",
+      "description": "redacted",
+      "creator": {
+        "email": "person4@example.com",
+        "displayName": "redacted"
+      },
+      "organizer": {
+        "email": "person5@example.com",
+        "displayName": "redacted"
+      },
+      "start": {
+        "dateTime": "2026-01-05T10:00:00Z",
+        "timeZone": "Etc/UTC"
+      },
+      "end": {
+        "dateTime": "2026-01-05T10:00:00Z",
+        "timeZone": "Etc/UTC"
+      },
+      "iCalUID": "redacted-iCalUID",
+      "sequence": 0,
+      "attendees": [
+        {
+          "email": "person6@example.com",
+          "self": true,
+          "responseStatus": "needsAction"
+        },
+        {
+          "email": "person7@example.com",
+          "displayName": "redacted",
+          "organizer": true,
+          "responseStatus": "accepted"
+        }
+      ],
+      "reminders": {
+        "useDefault": true
+      },
+      "eventType": "default"
+    },
+    "fromGmail": {
+      "kind": "calendar#event",
+      "etag": "\"0000000000000000\"",
+      "id": "redacted-id",
+      "status": "confirmed",
+      "htmlLink": "https://example.com/redacted",
+      "created": "2026-01-01T00:00:00.000Z",
+      "updated": "2026-01-01T00:00:00.000Z",
+      "summary": "redacted",
+      "description": "redacted",
+      "location": "redacted",
+      "creator": {
+        "email": "person8@example.com",
+        "self": true
+      },
+      "organizer": {
+        "email": "person9@example.com",
+        "self": true
+      },
+      "start": {
+        "dateTime": "2026-01-05T10:00:00Z",
+        "timeZone": "Etc/UTC"
+      },
+      "end": {
+        "dateTime": "2026-01-05T10:00:00Z",
+        "timeZone": "Etc/UTC"
+      },
+      "transparency": "transparent",
+      "visibility": "private",
+      "iCalUID": "redacted-iCalUID",
+      "sequence": 0,
+      "attendees": [
+        {
+          "email": "person10@example.com",
+          "organizer": true,
+          "self": true,
+          "responseStatus": "accepted"
+        }
+      ],
+      "guestsCanInviteOthers": false,
+      "reminders": {
+        "useDefault": true
+      },
+      "source": {
+        "url": "redacted",
+        "title": "redacted"
+      },
+      "eventType": "fromGmail"
+    },
+    "allDay": {
+      "kind": "calendar#event",
+      "etag": "\"0000000000000000\"",
+      "id": "redacted-id",
+      "status": "confirmed",
+      "htmlLink": "https://example.com/redacted",
+      "created": "2026-01-01T00:00:00.000Z",
+      "updated": "2026-01-01T00:00:00.000Z",
+      "summary": "redacted",
+      "description": "redacted",
+      "creator": {
+        "email": "person11@example.com",
+        "displayName": "redacted",
+        "self": true
+      },
+      "organizer": {
+        "email": "person12@example.com",
+        "displayName": "redacted",
+        "self": true
+      },
+      "start": {
+        "date": "2026-01-05"
+      },
+      "end": {
+        "date": "2026-01-05"
+      },
+      "transparency": "transparent",
+      "visibility": "public",
+      "iCalUID": "redacted-iCalUID",
+      "sequence": 0,
+      "eventType": "default"
+    },
+    "seriesOccurrence": {
+      "kind": "calendar#event",
+      "etag": "\"0000000000000000\"",
+      "id": "redacted-id",
+      "status": "confirmed",
+      "htmlLink": "https://example.com/redacted",
+      "created": "2026-01-01T00:00:00.000Z",
+      "updated": "2026-01-01T00:00:00.000Z",
+      "summary": "redacted",
+      "description": "redacted",
+      "location": "redacted",
+      "creator": {
+        "email": "person13@example.com"
+      },
+      "organizer": {
+        "email": "person14@example.com",
+        "displayName": "redacted",
+        "self": true
+      },
+      "start": {
+        "dateTime": "2026-01-05T10:00:00Z",
+        "timeZone": "Etc/UTC"
+      },
+      "end": {
+        "dateTime": "2026-01-05T10:00:00Z",
+        "timeZone": "Etc/UTC"
+      },
+      "recurringEventId": "redacted-recurringEventId",
+      "originalStartTime": {
+        "dateTime": "2026-01-05T10:00:00Z",
+        "timeZone": "Etc/UTC"
+      },
+      "iCalUID": "redacted-iCalUID",
+      "sequence": 0,
+      "attendees": [
+        {
+          "email": "person15@example.com",
+          "responseStatus": "needsAction"
+        },
+        {
+          "email": "person16@example.com",
+          "responseStatus": "needsAction"
+        }
+      ],
+      "hangoutLink": "https://example.com/redacted",
+      "conferenceData": {
+        "entryPoints": [
+          {
+            "entryPointType": "video",
+            "uri": "https://example.com/redacted",
+            "label": "redacted"
+          }
+        ],
+        "conferenceSolution": {
+          "key": {
+            "type": "hangoutsMeet"
+          },
+          "name": "redacted",
+          "iconUri": "redacted"
+        },
+        "conferenceId": "redacted"
+      },
+      "reminders": {
+        "useDefault": true
+      },
+      "eventType": "default"
+    },
+    "cancelledOccurrence": {
+      "kind": "calendar#event",
+      "etag": "\"0000000000000000\"",
+      "id": "redacted-id",
+      "status": "cancelled",
+      "htmlLink": "https://example.com/redacted",
+      "created": "2026-01-01T00:00:00.000Z",
+      "updated": "2026-01-01T00:00:00.000Z",
+      "summary": "redacted",
+      "description": "redacted",
+      "location": "redacted",
+      "creator": {
+        "email": "person17@example.com"
+      },
+      "organizer": {
+        "email": "person18@example.com",
+        "displayName": "redacted",
+        "self": true
+      },
+      "start": {
+        "dateTime": "2026-01-05T10:00:00Z",
+        "timeZone": "Etc/UTC"
+      },
+      "end": {
+        "dateTime": "2026-01-05T10:00:00Z",
+        "timeZone": "Etc/UTC"
+      },
+      "recurringEventId": "redacted-recurringEventId",
+      "originalStartTime": {
+        "dateTime": "2026-01-05T10:00:00Z",
+        "timeZone": "Etc/UTC"
+      },
+      "iCalUID": "redacted-iCalUID",
+      "sequence": 1,
+      "attendees": [
+        {
+          "email": "person19@example.com",
+          "responseStatus": "needsAction"
+        },
+        {
+          "email": "person20@example.com",
+          "responseStatus": "needsAction"
+        }
+      ],
+      "hangoutLink": "https://example.com/redacted",
+      "conferenceData": {
+        "entryPoints": [
+          {
+            "entryPointType": "video",
+            "uri": "https://example.com/redacted",
+            "label": "redacted"
+          }
+        ],
+        "conferenceSolution": {
+          "key": {
+            "type": "hangoutsMeet"
+          },
+          "name": "redacted",
+          "iconUri": "redacted"
+        },
+        "conferenceId": "redacted"
+      },
+      "reminders": {
+        "useDefault": true
+      },
+      "eventType": "default"
+    }
+  },
+  "seriesMaster": {
+    "kind": "calendar#event",
+    "etag": "\"0000000000000000\"",
+    "id": "redacted-id",
+    "status": "confirmed",
+    "htmlLink": "https://example.com/redacted",
+    "created": "2026-01-01T00:00:00.000Z",
+    "updated": "2026-01-01T00:00:00.000Z",
+    "summary": "redacted",
+    "description": "redacted",
+    "location": "redacted",
+    "creator": {
+      "email": "person21@example.com"
+    },
+    "organizer": {
+      "email": "person22@example.com",
+      "displayName": "redacted",
+      "self": true
+    },
+    "start": {
+      "dateTime": "2026-01-05T10:00:00Z",
+      "timeZone": "Etc/UTC"
+    },
+    "end": {
+      "dateTime": "2026-01-05T10:00:00Z",
+      "timeZone": "Etc/UTC"
+    },
+    "recurrence": [
+      "RRULE:FREQ=WEEKLY;BYDAY=MO"
+    ],
+    "iCalUID": "redacted-iCalUID",
+    "sequence": 0,
+    "attendees": [
+      {
+        "email": "person23@example.com",
+        "responseStatus": "needsAction"
+      },
+      {
+        "email": "person24@example.com",
+        "responseStatus": "needsAction"
+      }
+    ],
+    "hangoutLink": "https://example.com/redacted",
+    "conferenceData": {
+      "entryPoints": [
+        {
+          "entryPointType": "video",
+          "uri": "https://example.com/redacted",
+          "label": "redacted"
+        }
+      ],
+      "conferenceSolution": {
+        "key": {
+          "type": "hangoutsMeet"
+        },
+        "name": "redacted",
+        "iconUri": "redacted"
+      },
+      "conferenceId": "redacted"
+    },
+    "reminders": {
+      "useDefault": true
+    },
+    "eventType": "default"
+  },
+  "errors": {
+    "updatedMinTooLongAgo": {
+      "error": {
+        "errors": [
+          {
+            "domain": "calendar",
+            "reason": "updatedMinTooLongAgo",
+            "message": "redacted",
+            "locationType": "redacted",
+            "location": "redacted"
+          }
+        ],
+        "code": 410,
+        "message": "redacted"
+      }
+    },
+    "badPageToken": {
+      "error": {
+        "errors": [
+          {
+            "domain": "global",
+            "reason": "invalid",
+            "message": "redacted"
+          }
+        ],
+        "code": 400,
+        "message": "redacted"
+      }
+    }
+  }
+}

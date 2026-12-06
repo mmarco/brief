@@ -1,0 +1,308 @@
+[
+  {
+    "path": "src/renderer/src/components/chat/ChatFavoriteButton.tsx",
+    "shape": "{\"owner\":\"FavoriteControl\",\"tag\":\"button\",\"attributes\":{\"aria-label\":\"{name}\",\"className\":\"\\\"chat-favorite-button\\\"\"},\"text\":\"\"}",
+    "count": 1,
+    "reason": "Owned favorite control keeps its pressed, unavailable and pending behavior."
+  },
+  {
+    "path": "src/renderer/src/components/chat/ChatMessageView.tsx",
+    "shape": "{\"owner\":\"ChatMessageView\",\"tag\":\"button\",\"attributes\":{\"className\":\"\\\"linklike\\\"\"},\"text\":\"\"}",
+    "count": 1,
+    "reason": "Owned message disclosure keeps its collapsed text and selection behavior."
+  },
+  {
+    "path": "src/renderer/src/components/chat/ChatSourceSelector.tsx",
+    "shape": "{\"owner\":\"ChatSourceSelector\",\"tag\":\"button\",\"attributes\":{\"aria-label\":\"\\\"Manage sources\\\"\",\"className\":\"\\\"chat-source-picker\\\"\",\"type\":\"\\\"button\\\"\"},\"text\":\"\"}",
+    "count": 1,
+    "reason": "Owned source chooser keeps popup focus and source capabilities."
+  },
+  {
+    "path": "src/renderer/src/components/chat/ChatThreadCard.tsx",
+    "shape": "{\"owner\":\"ChatThreadCard\",\"tag\":\"button\",\"attributes\":{\"className\":\"\\\"chat-thread-card__title\\\"\",\"type\":\"\\\"button\\\"\"},\"text\":\"\"}",
+    "count": 1,
+    "reason": "Named thread navigation target."
+  },
+  {
+    "path": "src/renderer/src/components/chat/SlackMentionPicker.tsx",
+    "shape": "{\"owner\":\"SlackMentionPicker\",\"tag\":\"button\",\"attributes\":{\"type\":\"\\\"button\\\"\"},\"text\":\"\"}",
+    "count": 1,
+    "reason": "Native suggestion buttons keep keyboard selection and stale lookup fences."
+  },
+  {
+    "path": "src/renderer/src/components/chat/WhatsappMentionPicker.tsx",
+    "shape": "{\"owner\":\"WhatsappMentionPicker\",\"tag\":\"button\",\"attributes\":{\"type\":\"\\\"button\\\"\"},\"text\":\"\"}",
+    "count": 1,
+    "reason": "Native suggestion buttons keep keyboard selection and source identity."
+  },
+  {
+    "path": "src/renderer/src/components/chat/WhatsappMentionPicker.tsx",
+    "shape": "{\"owner\":\"WhatsappMentionPicker\",\"tag\":\"button\",\"attributes\":{\"type\":\"\\\"button\\\"\"},\"text\":\"Close mention search\"}",
+    "count": 1,
+    "reason": "Native suggestion buttons keep keyboard selection and source identity."
+  },
+  {
+    "path": "src/renderer/src/components/contacts/ContactNameReview.tsx",
+    "shape": "{\"owner\":\"ContactNameReview\",\"tag\":\"button\",\"attributes\":{\"className\":\"\\\"brief-name-review__suggestion\\\"\",\"type\":\"\\\"button\\\"\"},\"text\":\"\"}",
+    "count": 1,
+    "reason": "Named suggestion row retains selection and evidence."
+  },
+  {
+    "path": "src/renderer/src/components/contacts/GroupPills.tsx",
+    "shape": "{\"owner\":\"GroupPills\",\"tag\":\"button\",\"attributes\":{\"aria-label\":\"{`Remove from ${group.name}`}\",\"className\":\"\\\"brief-group-pill__remove\\\"\",\"type\":\"\\\"button\\\"\"},\"text\":\"\"}",
+    "count": 1,
+    "reason": "Pill removal remains a compact specialized token action."
+  },
+  {
+    "path": "src/renderer/src/components/content-detail/AttachmentFilenameButton.tsx",
+    "shape": "{\"owner\":\"AttachmentFilenameButton\",\"tag\":\"button\",\"attributes\":{\"className\":\"\\\"reader-attachment\\\"\",\"type\":\"\\\"button\\\"\"},\"text\":\"\"}",
+    "count": 1,
+    "reason": "Existing specialized filename foundation retains media activation ownership."
+  },
+  {
+    "path": "src/renderer/src/components/content-detail/MailAttachmentChips.tsx",
+    "shape": "{\"owner\":\"Chip\",\"tag\":\"button\",\"attributes\":{\"className\":\"\\\"reader-attachment mail-attachment-chip__name\\\"\",\"type\":\"\\\"button\\\"\"},\"text\":\"\"}",
+    "count": 1,
+    "reason": "The filename of a mail attachment chip keeps the filename foundation's activation ownership (reader-attachment) inside the chip; Reveal, Save a copy, Retry and Cancel use shared controls (unify-inbox-reader-headers D4)."
+  },
+  {
+    "path": "src/renderer/src/components/content-detail/ObsidianDetail.tsx",
+    "shape": "{\"owner\":\"ObsidianDetailView\",\"tag\":\"button\",\"attributes\":{\"className\":\"\\\"markdown-link\\\"\",\"type\":\"\\\"button\\\"\"},\"text\":\"\"}",
+    "count": 1,
+    "reason": "Resolved Markdown navigation, rather than an inline action."
+  },
+  {
+    "path": "src/renderer/src/components/content-detail/ReceiverParties.tsx",
+    "shape": "{\"owner\":\"ReceiverValue\",\"tag\":\"button\",\"attributes\":{\"aria-label\":\"{`${expanded ? 'Show less' : 'Show more'} ${term} recipients`}\",\"className\":\"\\\"content-inspector__receiver-toggle\\\"\",\"type\":\"\\\"button\\\"\"},\"text\":\"\"}",
+    "count": 1,
+    "reason": "Owned receiver disclosure preserves expansion and source party information."
+  },
+  {
+    "path": "src/renderer/src/components/inbox/InboxBucketHeader.tsx",
+    "shape": "{\"owner\":\"InboxBucketHeader\",\"tag\":\"button\",\"attributes\":{\"className\":\"\\\"brief-inbox__bucket-toggle\\\"\",\"type\":\"\\\"button\\\"\"},\"text\":\"\"}",
+    "count": 1,
+    "reason": "Prioritized section disclosure inside its heading keeps the full-width band and its title and count typography."
+  },
+  {
+    "path": "src/renderer/src/components/inbox/InboxRow.tsx",
+    "shape": "{\"owner\":\"InboxRow\",\"tag\":\"button\",\"attributes\":{\"className\":\"{`${rowClassName}${personRow ? ' inbox-row--person' : ''}${unread ? ' inbox-row--unread' : ''}${hasActions ? ' inbox-row--with-more' : ''}${cardOpen ? ' inbox-row--open' : ''}`}\",\"data-testid\":\"\\\"inbox-row\\\"\",\"type\":\"\\\"button\\\"\"},\"text\":\"\"}",
+    "count": 1,
+    "reason": "Named Inbox row remains a row, rather than a general action button."
+  },
+  {
+    "path": "src/renderer/src/components/inbox/InboxStar.tsx",
+    "shape": "{\"owner\":\"StarError\",\"tag\":\"button\",\"attributes\":{\"type\":\"\\\"button\\\"\"},\"text\":\"Retry\"}",
+    "count": 1,
+    "reason": "Owned unavailable/source/local star semantics remain separate from general actions."
+  },
+  {
+    "path": "src/renderer/src/components/markdown/MarkdownViewer.tsx",
+    "shape": "{\"owner\":\"documentIndependentComponents\",\"tag\":\"button\",\"attributes\":{\"className\":\"\\\"markdown-link\\\"\",\"type\":\"\\\"button\\\"\"},\"text\":\"\"}",
+    "count": 1,
+    "reason": "Inert Markdown and resolved navigation links retain their existing owners."
+  },
+  {
+    "path": "src/renderer/src/components/markdown/MarkdownViewer.tsx",
+    "shape": "{\"owner\":\"content\",\"tag\":\"button\",\"attributes\":{\"className\":\"\\\"markdown-link wikilink\\\"\",\"type\":\"\\\"button\\\"\"},\"text\":\"\"}",
+    "count": 1,
+    "reason": "Inert Markdown and resolved navigation links retain their existing owners."
+  },
+  {
+    "path": "src/renderer/src/components/SearchResultsPanel.tsx",
+    "shape": "{\"owner\":\"SearchResultsPanel\",\"tag\":\"button\",\"attributes\":{\"aria-label\":\"{`${row.count} more ${row.count === 1 ? 'person' : 'people'}: all results`}\",\"className\":\"{`search-person search-person--chip search-person--more${props(i).highlighted ? ' search-person--highlighted' : ''}`}\",\"data-testid\":\"\\\"search-people-more\\\"\",\"type\":\"\\\"button\\\"\"},\"text\":\"+\"}",
+    "count": 1,
+    "reason": "Named result or overflow identity row retains navigation and keyboard behavior."
+  },
+  {
+    "path": "src/renderer/src/components/SearchResultsPanel.tsx",
+    "shape": "{\"owner\":\"row\",\"tag\":\"button\",\"attributes\":{\"className\":\"{recordRowClass({ dense, highlighted }, 'search-row--online')}\",\"data-testid\":\"\\\"search-online-drive\\\"\",\"type\":\"\\\"button\\\"\"},\"text\":\"\"}",
+    "count": 1,
+    "reason": "Named result or overflow identity row retains navigation and keyboard behavior."
+  },
+  {
+    "path": "src/renderer/src/components/ui/button.tsx",
+    "shape": "{\"owner\":\"InlineAction\",\"tag\":\"button\",\"attributes\":{\"className\":\"{cn( 'linklike', tone === 'link' && 'linklike--link', size === 'small' && 'linklike--small', strong && 'linklike--strong', className, )}\",\"type\":\"{type}\"},\"text\":\"\"}",
+    "count": 1,
+    "reason": "Canonical inline-action renderer preserves native events and maps tone, size and weight to the token skin."
+  },
+  {
+    "path": "src/renderer/src/components/ui/scope-tabs.tsx",
+    "shape": "{\"owner\":\"ScopeTabs\",\"tag\":\"button\",\"attributes\":{\"className\":\"{cn( 'brief-scope-tab', tabClassName, active ? cn('brief-scope-tab--active', activeClassName) : '', )}\",\"data-testid\":\"{tab.testId}\",\"type\":\"\\\"button\\\"\"},\"text\":\"\"}",
+    "count": 1,
+    "reason": "Canonical scope tabs retain their distinct interaction contract."
+  },
+  {
+    "path": "src/renderer/src/components/ui/segmented.tsx",
+    "shape": "{\"owner\":\"Segmented\",\"tag\":\"button\",\"attributes\":{\"className\":\"\\\"brief-segmented__option\\\"\",\"data-testid\":\"{option.testId}\",\"type\":\"\\\"button\\\"\"},\"text\":\"\"}",
+    "count": 1,
+    "reason": "Canonical segmented control retains its distinct interaction contract."
+  },
+  {
+    "path": "src/renderer/src/components/contact-reply/ContactReplyBox.tsx",
+    "shape": "{\"owner\":\"Opener\",\"tag\":\"button\",\"attributes\":{\"className\":\"\\\"contact-reply__opener\\\"\",\"type\":\"\\\"button\\\"\"},\"text\":\"\"}",
+    "count": 1,
+    "reason": "Field-trigger: the reply opener stands in for the writing field (\"Write to {name}…\") and opens the composer; it is not a Button and keeps the field look."
+  },
+  {
+    "path": "src/renderer/src/pages/AppleSourceCardsPage.tsx",
+    "shape": "{\"owner\":\"AppleSourceCardsPage\",\"tag\":\"button\",\"attributes\":{\"className\":\"\\\"contact-list__link\\\"\",\"type\":\"\\\"button\\\"\"},\"text\":\"\"}",
+    "count": 1,
+    "reason": "Row button: an Apple card row shares the People row layout and Hover Wash; it is not a Button."
+  },
+  {
+    "path": "src/renderer/src/pages/GoogleSourceCardsPage.tsx",
+    "shape": "{\"owner\":\"GoogleSourceCardsPage\",\"tag\":\"button\",\"attributes\":{\"className\":\"\\\"contact-list__link\\\"\",\"type\":\"\\\"button\\\"\"},\"text\":\"\"}",
+    "count": 1,
+    "reason": "Row button: a Google card row shares the People row layout and Hover Wash; it is not a Button."
+  },
+  {
+    "path": "src/renderer/src/components/inbox/InboxEmailThreadReader.tsx",
+    "shape": "{\"owner\":\"EmailWindow\",\"tag\":\"button\",\"attributes\":{\"aria-label\":\"{`${expanded ? 'Collapse' : 'Expand'} email from ${row.from ?? row.who?.name ?? 'unknown sender'}`}\",\"className\":\"\\\"inbox-email-toggle\\\"\",\"type\":\"\\\"button\\\"\"},\"text\":\"\"}",
+    "count": 1,
+    "reason": "Disclosure row: the email header toggle shows the sender row when collapsed and expands the email with aria-expanded; it is not a Button."
+  },
+  {
+    "path": "src/renderer/src/components/inbox/InboxStarredMessages.tsx",
+    "shape": "{\"owner\":\"InboxStarredMessages\",\"tag\":\"button\",\"attributes\":{\"className\":\"\\\"inbox-starred-messages__item\\\"\",\"data-testid\":\"\\\"inbox-starred-message\\\"\",\"type\":\"\\\"button\\\"\"},\"text\":\"\"}",
+    "count": 1,
+    "reason": "Row button: a starred message row with sender, date and excerpt opens the message; it is not a Button."
+  },
+  {
+    "path": "src/renderer/src/components/ask/AnswerMessage.tsx",
+    "shape": "{\"owner\":\"toolActivity\",\"tag\":\"button\",\"attributes\":{\"aria-label\":\"{ANSWER_COPY.toolActivity}\",\"className\":\"\\\"ask-answer__tools-toggle\\\"\",\"type\":\"\\\"button\\\"\"},\"text\":\"\"}",
+    "count": 1,
+    "reason": "Tool activity uses a native disclosure in small type. Its status and linked region remain available in both Ask layouts."
+  },
+  {
+    "path": "src/renderer/src/components/ask/AnswerMessage.tsx",
+    "shape": "{\"owner\":\"AnswerMessage\",\"tag\":\"button\",\"attributes\":{\"aria-label\":\"{`${ANSWER_COPY.sources}, ${shownCitations.length}`}\",\"className\":\"\\\"ask-answer__tools-toggle\\\"\",\"data-testid\":\"\\\"ask-sources-toggle\\\"\",\"type\":\"\\\"button\\\"\"},\"text\":\"·\"}",
+    "count": 1,
+    "reason": "Sources uses the same native disclosure in the Contact pane. Its accessible name includes the count of citation links."
+  },
+  {
+    "path": "src/renderer/src/components/content-detail/MessageReactions.tsx",
+    "shape": "{\"owner\":\"ReactionChip\",\"tag\":\"button\",\"attributes\":{\"aria-label\":\"{accessibleLabel}\",\"className\":\"\\\"message-reaction-chip\\\"\",\"type\":\"\\\"button\\\"\"},\"text\":\"\"}",
+    "count": 1,
+    "reason": "Owned reaction chip keeps its pill look, tooltip and details popover triggers, and own and request marks."
+  },
+  {
+    "path": "src/renderer/src/components/people/groupParts.tsx",
+    "shape": "{\"owner\":\"AddPerson\",\"tag\":\"button\",\"attributes\":{\"className\":\"\\\"brief-group__option\\\"\",\"type\":\"\\\"button\\\"\"},\"text\":\"\"}",
+    "count": 2,
+    "reason": "Listbox options: each Group and person result in the Add field is a role=\"option\" row inside the listbox; it is not a Button."
+  },
+  {
+    "path": "src/renderer/src/components/people/MessageTypesBoard.tsx",
+    "shape": "{\"owner\":\"card\",\"tag\":\"button\",\"attributes\":{\"aria-label\":\"{`${expanded ? 'Hide' : 'Show'} ${name}`}\",\"className\":\"\\\"brief-board__card-toggle\\\"\",\"type\":\"\\\"button\\\"\"},\"text\":\"\"}",
+    "count": 1,
+    "reason": "Disclosure: the message-type card heading expands its details with aria-expanded; it is not a Button."
+  },
+  {
+    "path": "src/renderer/src/components/people/PeopleBoard.tsx",
+    "shape": "{\"owner\":\"AttentionBoard\",\"tag\":\"button\",\"attributes\":{\"aria-label\":\"{`${expanded ? 'Hide' : 'Show'} ${card.name}`}\",\"className\":\"\\\"brief-board__card-toggle\\\"\",\"type\":\"\\\"button\\\"\"},\"text\":\"\"}",
+    "count": 1,
+    "reason": "Disclosure: the Group card heading on the Attention rules board expands its members with aria-expanded; it is not a Button."
+  },
+  {
+    "path": "src/renderer/src/components/people/ReviewTab.tsx",
+    "shape": "{\"owner\":\"ReviewTab\",\"tag\":\"button\",\"attributes\":{\"className\":\"{selected ? 'brief-review__row brief-review__row--selected' : 'brief-review__row'}\",\"type\":\"\\\"button\\\"\"},\"text\":\"\"}",
+    "count": 1,
+    "reason": "Row button: a Review queue row with name, detail and date selects the item with aria-current; it is not a Button."
+  },
+  {
+    "path": "src/renderer/src/pages/ContactListPage.tsx",
+    "shape": "{\"owner\":\"personRow\",\"tag\":\"button\",\"attributes\":{\"className\":\"{ attention.explicit ? 'brief-people__attention brief-people__attention--explicit' : 'brief-people__attention' }\",\"type\":\"\\\"button\\\"\"},\"text\":\"\"}",
+    "count": 1,
+    "reason": "Tooltip trigger: the read-only attention level in an All contacts row only gives the source tooltip keyboard focus; it starts no action."
+  },
+  {
+    "path": "src/renderer/src/components/AppShell.tsx",
+    "shape": "{\"owner\":\"PeopleRailMenu\",\"tag\":\"button\",\"attributes\":{\"className\":\"{`sidebar__link sidebar__people-trigger${here ? ' active' : ''}`}\",\"data-testid\":\"\\\"people-menu-trigger\\\"\",\"type\":\"\\\"button\\\"\"},\"text\":\"\"}",
+    "count": 1,
+    "reason": "Rail item: the People item of the collapsed navigation keeps the sidebar link look and aria-current and opens the People menu; it is not a Button."
+  },
+  {
+    "path": "src/renderer/src/components/ask/AssistantDock.tsx",
+    "shape": "{\"owner\":\"ContextPicker\",\"tag\":\"button\",\"attributes\":{\"aria-label\":\"\\\"Add context\\\"\",\"type\":\"\\\"button\\\"\"},\"text\":\"\"}",
+    "count": 1,
+    "reason": "Backlog (#293, dock-assistant-beside-search): the Add context trigger in the Assistant question box is an icon action with a dock-only skin. Adopt IconButton."
+  },
+  {
+    "path": "src/renderer/src/components/ask/AssistantDock.tsx",
+    "shape": "{\"owner\":\"ContextPicker\",\"tag\":\"button\",\"attributes\":{\"type\":\"\\\"button\\\"\"},\"text\":\"\"}",
+    "count": 1,
+    "reason": "Row button: a context result row with icon, title and source adds the record to the question; it is not a Button."
+  },
+  {
+    "path": "src/renderer/src/components/ask/AssistantDock.tsx",
+    "shape": "{\"owner\":\"AssistantDock\",\"tag\":\"button\",\"attributes\":{\"type\":\"\\\"button\\\"\"},\"text\":\"\"}",
+    "count": 3,
+    "reason": "Backlog (#293, dock-assistant-beside-search): three controls have this shape. Two are row buttons (a draft row and a saved chat row, each with a title and a detail). The third is the History and Back tool, an ordinary action. Give the rows a named class and adopt Button for the tool."
+  },
+  {
+    "path": "src/renderer/src/components/ask/AssistantDock.tsx",
+    "shape": "{\"owner\":\"AssistantDock\",\"tag\":\"button\",\"attributes\":{\"type\":\"\\\"button\\\"\"},\"text\":\"New chat\"}",
+    "count": 1,
+    "reason": "Backlog (#293, dock-assistant-beside-search): New chat in the Assistant tools is an ordinary action with a dock-only skin. Adopt Button."
+  },
+  {
+    "path": "src/renderer/src/components/ask/AssistantDock.tsx",
+    "shape": "{\"owner\":\"AssistantDock\",\"tag\":\"button\",\"attributes\":{},\"text\":\"Could not load chats. Retry\"}",
+    "count": 1,
+    "reason": "Backlog (#293, dock-assistant-beside-search): the Retry control for a failed chat list is an ordinary action with a dock-only skin. Adopt Button or InlineAction."
+  },
+  {
+    "path": "src/renderer/src/components/ask/AssistantDock.tsx",
+    "shape": "{\"owner\":\"AssistantDock\",\"tag\":\"button\",\"attributes\":{\"aria-label\":\"{'Delete ' + (c.openingQuestion ?? c.title)}\",\"className\":\"\\\"assistant-history-delete\\\"\",\"type\":\"\\\"button\\\"\"},\"text\":\"\"}",
+    "count": 1,
+    "reason": "Backlog (#293, dock-assistant-beside-search): Delete on a saved chat row is a named icon action with a dock-only skin. Adopt IconButton."
+  },
+  {
+    "path": "src/renderer/src/components/ask/AssistantDock.tsx",
+    "shape": "{\"owner\":\"AssistantDock\",\"tag\":\"button\",\"attributes\":{\"type\":\"\\\"button\\\"\"},\"text\":\"More chats\"}",
+    "count": 1,
+    "reason": "Backlog (#293, dock-assistant-beside-search): More chats is an ordinary action with a dock-only skin. Adopt Button."
+  },
+  {
+    "path": "src/renderer/src/components/ask/AssistantDock.tsx",
+    "shape": "{\"owner\":\"AssistantDock\",\"tag\":\"button\",\"attributes\":{\"className\":\"\\\"assistant-suggestion\\\"\",\"type\":\"\\\"button\\\"\"},\"text\":\"\"}",
+    "count": 1,
+    "reason": "Suggestion row: a suggested question with a trailing arrow fills the question field; it is a named native row, not a Button."
+  },
+  {
+    "path": "src/renderer/src/components/ask/AssistantDock.tsx",
+    "shape": "{\"owner\":\"AssistantDock\",\"tag\":\"button\",\"attributes\":{\"aria-label\":\"{'Remove ' + item.title}\",\"type\":\"\\\"button\\\"\"},\"text\":\"\"}",
+    "count": 1,
+    "reason": "Chip removal: the compact remove control inside a context chip, as in GroupPills; it is not a Button."
+  },
+  {
+    "path": "src/renderer/src/components/ask/AssistantDock.tsx",
+    "shape": "{\"owner\":\"AssistantDock\",\"tag\":\"button\",\"attributes\":{\"aria-label\":\"\\\"Stop answer\\\"\",\"type\":\"\\\"button\\\"\"},\"text\":\"\"}",
+    "count": 1,
+    "reason": "Backlog (#293, dock-assistant-beside-search): Stop answer is a named icon action with a dock-only skin. Adopt IconButton."
+  },
+  {
+    "path": "src/renderer/src/components/ask/AssistantDock.tsx",
+    "shape": "{\"owner\":\"AssistantDock\",\"tag\":\"button\",\"attributes\":{\"aria-label\":\"\\\"Send question\\\"\",\"type\":\"\\\"submit\\\"\"},\"text\":\"\"}",
+    "count": 1,
+    "reason": "Backlog (#293, dock-assistant-beside-search): Send question is a named icon submit action with a dock-only skin. Adopt IconButton and keep the submit type."
+  },
+  {
+    "path": "src/renderer/src/components/chat/ChatComposer.tsx",
+    "shape": "{\"owner\":\"ChatComposer\",\"tag\":\"button\",\"attributes\":{\"aria-label\":\"\\\"Text formatting\\\"\",\"className\":\"\\\"mail-compose-tools\\\"\",\"type\":\"\\\"button\\\"\"},\"text\":\"\"}",
+    "count": 1,
+    "reason": "Disclosure: the formatting toggle of the inline Inbox reply shows and hides the formatting row with aria-expanded; it is not a Button."
+  },
+  {
+    "path": "src/renderer/src/components/compose/MailComposer.tsx",
+    "shape": "{\"owner\":\"MailComposer\",\"tag\":\"button\",\"attributes\":{\"aria-label\":\"\\\"Formatting and sender options\\\"\",\"className\":\"\\\"mail-compose-tools\\\"\",\"type\":\"\\\"button\\\"\"},\"text\":\"\"}",
+    "count": 1,
+    "reason": "Disclosure: the tools toggle of the inline Inbox mail reply shows and hides the formatting and sender options with aria-expanded; it is not a Button."
+  },
+  {
+    "path": "src/renderer/src/pages/KnowledgePage.tsx",
+    "shape": "{\"owner\":\"KnowledgePage\",\"tag\":\"button\",\"attributes\":{\"className\":\"\\\"knowledge-row__open\\\"\",\"data-testid\":\"{`knowledge-row-${index + 1}`}\"},\"text\":\"\"}",
+    "count": 1,
+    "reason": "Row button: a Knowledge row with title, date and source opens the item and carries aria-current; it is not a Button."
+  }
+]

@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>How Brief knows who you are</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&family=Noto+Serif:ital@0;1&family=Noto+Sans+KR:wght@400;500;600&family=Noto+Serif+KR:wght@400&family=Noto+Sans+TC:wght@400;500;600&family=Noto+Serif+TC:wght@400&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:       #f5f5f5;
+      --color-paper-2:     #ececec;
+      --color-ink:         #2d3142;
+      --color-muted:       #4f5d75;
+      --color-soft:        #7a8399;
+      --color-rule:        rgba(45,49,66,0.12);
+      --color-rule-solid:  rgba(79,93,117,0.25);
+      --color-accent:      #eb6c36;
+      --color-accent-tint: rgba(235,108,54,0.08);
+      --color-link:        #2e5aa8;
+      --font-sans:   'Geist', system-ui, sans-serif;
+      --font-serif:  'Instrument Serif', 'Noto Serif', 'Noto Serif KR', 'Times New Roman', serif;
+      --font-mono:   'Geist Mono', ui-monospace, Menlo, monospace;
+    }
+    body { font-family: var(--font-sans); background: var(--color-paper); min-height: 100vh; padding: 3rem 2rem; color: var(--color-ink); }
+    .container { max-width: 1200px; margin: 0 auto; }
+    .header { margin-bottom: 2.5rem; }
+    .header-eyebrow { font-family: var(--font-mono); font-size: 0.66rem; font-weight: 500; letter-spacing: 0.18em; text-transform: uppercase; color: var(--color-muted); margin-bottom: 0.75rem; }
+    h1 { font-family: var(--font-serif); font-size: clamp(1.75rem, 3vw + 1rem, 2.5rem); font-weight: 400; letter-spacing: -0.02em; line-height: 1.1; color: var(--color-ink); margin-bottom: 0.5rem; }
+    .subtitle { font-family: var(--font-sans); font-size: 1rem; line-height: 1.55; color: var(--color-muted); max-width: 64ch; }
+    .diagram-container { background: transparent; border: none; padding: 0; overflow-x: auto; }
+    svg { width: 100%; min-width: 900px; display: block; }
+    .cards { display: grid; grid-template-columns: 1.1fr 1fr 0.9fr; gap: 1rem; margin-top: 1.5rem; }
+    @media (max-width: 900px) { .cards { grid-template-columns: 1fr; } }
+    .card { background: #ffffff; border-radius: 6px; border: 1px solid var(--color-rule); padding: 1.25rem; }
+    .eyebrow { font-family: var(--font-mono); font-size: 0.6rem; letter-spacing: 0.16em; text-transform: uppercase; color: var(--color-soft); margin-bottom: 0.6rem; }
+    .card-header { display: flex; align-items: center; gap: 0.6rem; margin-bottom: 0.875rem; padding-bottom: 0.875rem; border-bottom: 1px solid rgba(45,49,66,0.08); }
+    .card-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+    .card-dot.ink { background: var(--color-ink); }
+    .card-dot.muted { background: var(--color-muted); }
+    .card-dot.coral { background: var(--color-accent); }
+    .card h3 { font-family: var(--font-sans); font-size: 0.875rem; font-weight: 600; color: var(--color-ink); letter-spacing: -0.005em; }
+    .card ul { list-style: none; color: var(--color-muted); font-size: 0.8125rem; line-height: 1.55; }
+    .card li { margin-bottom: 0.4rem; padding-left: 0.875rem; position: relative; }
+    .card li::before { content: '—'; position: absolute; left: 0; color: rgba(45,49,66,0.25); font-size: 0.75rem; }
+    .card li strong { color: var(--color-ink); font-weight: 600; }
+    .card code { font-family: var(--font-mono); font-size: 0.75rem; }
+    .footer { margin-top: 2rem; padding-top: 1.5rem; border-top: 1px solid rgba(45,49,66,0.10); font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; color: var(--color-soft); display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem; }
+  </style>
+</head>
+<body>
+  <div class="container">
+
+    <div class="header">
+      <p class="header-eyebrow">Architecture · Brief · 2026-09-30</p>
+      <h1>How Brief knows who you are</h1>
+      <p class="subtitle">Your addresses from Google and Apple Mail form one own-address set. Together with each source's own "me" flag, it marks the parties that are you on every record, and those parties are never Contacts.</p>
+    </div>
+
+    <div class="diagram-container">
+      <svg viewBox="0 0 1280 720" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="who-is-me-full-title who-is-me-full-desc">
+        <title id="who-is-me-full-title">How Brief decides which parties are you</title>
+        <desc id="who-is-me-full-desc">Settings holds Google and Apple Mail accounts whose addresses form the own-address set; with each source's own "me" flag it marks self parties, which are never Contacts, are left out of context counterparts, and show as your side of a conversation and as self in Ask.</desc>
+        <defs>
+          <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+            <polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/>
+          </marker>
+          <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+            <polygon points="0 0, 8 3, 0 6" fill="#eb6c36"/>
+          </marker>
+          <marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+            <polygon points="0 0, 8 3, 0 6" fill="#2e5aa8"/>
+          </marker>
+        </defs>
+
+        <rect width="100%" height="100%" fill="#f5f5f5"/>
+
+        <!-- ── Zones (painted first) ─────────────────────────────── -->
+        <rect x="32" y="72" width="464" height="464" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+        <rect x="44" y="76" width="132" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="110" y="85" fill="rgba(45,49,66,0.40)" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">WHERE "ME" COMES FROM</text>
+
+        <rect x="568" y="72" width="232" height="464" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+        <rect x="580" y="76" width="64" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="612" y="85" fill="rgba(45,49,66,0.40)" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">THE RULE</text>
+
+        <rect x="884" y="72" width="272" height="464" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+        <rect x="896" y="76" width="100" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="946" y="85" fill="rgba(45,49,66,0.40)" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">WHERE IT SHOWS</text>
+
+        <!-- ── Connectors (painted before nodes) ─────────────────── -->
+        <!-- Settings → Google accounts (right, up) -->
+        <path d="M 208,256 H 236 Q 244,256 244,248 V 164 Q 244,156 252,156 H 280" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- Settings → Apple Mail (straight) -->
+        <line x1="208" y1="280" x2="280" y2="280" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+
+        <!-- Google addresses → own-address set (right, down) -->
+        <path d="M 480,156 H 512 Q 520,156 520,164 V 188 Q 520,196 528,196 H 584" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- Apple Mail address → own-address set (right, up) -->
+        <path d="M 480,268 H 540 Q 548,268 548,260 V 236 Q 548,228 556,228 H 584" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+
+        <!-- Own-address set → self party (vertical) -->
+        <line x1="684" y1="256" x2="684" y2="400" stroke="#eb6c36" stroke-width="1.2" marker-end="url(#arrow-accent)"/>
+        <rect x="692" y="320" width="66" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="696" y="329" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.06em">EVERY SOURCE</text>
+
+        <!-- Source flags → self party (straight) -->
+        <line x1="480" y1="456" x2="584" y2="456" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <rect x="506" y="436" width="52" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="532" y="445" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">OWN FLAG</text>
+
+        <!-- Own-address set → classifier (straight) -->
+        <line x1="784" y1="184" x2="900" y2="184" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <rect x="802" y="164" width="80" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="842" y="173" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">NO COUNTERPART</text>
+
+        <!-- Own-address set → Contacts: re-derive on change (dashed, right, down) -->
+        <path d="M 784,228 H 812 Q 820,228 820,236 V 280 Q 820,288 828,288 H 900" fill="none" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arrow)"/>
+        <rect x="838" y="268" width="52" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="864" y="277" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">ON CHANGE</text>
+
+        <!-- Self party → Contacts (right, up) -->
+        <path d="M 784,429 H 840 Q 848,429 848,421 V 320 Q 848,312 856,312 H 900" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <rect x="854" y="358" width="72" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="858" y="367" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.06em">NOT A CONTACT</text>
+
+        <!-- Self party → Contact page & Ask (straight) -->
+        <line x1="784" y1="459" x2="900" y2="459" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <rect x="818" y="439" width="48" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="842" y="448" fill="#7a8399" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">YOUR SIDE</text>
+
+        <!-- ── Nodes ──────────────────────────────────────────────── -->
+        <!-- Settings (input / user) -->
+        <rect x="48" y="232" width="160" height="72" rx="6" fill="#f5f5f5"/>
+        <rect x="48" y="232" width="160" height="72" rx="6" fill="rgba(79,93,117,0.10)" stroke="#7a8399" stroke-width="1"/>
+        <rect x="56" y="238" width="20" height="12" rx="2" fill="transparent" stroke="rgba(122,131,153,0.4)" stroke-width="0.8"/>
+        <text x="66" y="247" fill="#7a8399" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">UI</text>
+        <text x="128" y="272" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Settings</text>
+        <text x="128" y="288" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">connect · keep · delete</text>
+
+        <!-- Google account addresses (store) -->
+        <rect x="280" y="120" width="200" height="72" rx="6" fill="#f5f5f5"/>
+        <rect x="280" y="120" width="200" height="72" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+        <rect x="288" y="126" width="40" height="12" rx="2" fill="transparent" stroke="rgba(79,93,117,0.50)" stroke-width="0.8"/>
+        <text x="308" y="135" fill="#4f5d75" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">GOOGLE</text>
+        <text x="380" y="160" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Google account addresses</text>
+        <text x="380" y="176" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">mail · calendar · contacts</text>
+
+        <!-- Apple Mail own address (store) -->
+        <rect x="280" y="232" width="200" height="72" rx="6" fill="#f5f5f5"/>
+        <rect x="280" y="232" width="200" height="72" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+        <rect x="288" y="238" width="30" height="12" rx="2" fill="transparent" stroke="rgba(79,93,117,0.50)" stroke-width="0.8"/>
+        <text x="303" y="247" fill="#4f5d75" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">MAIL</text>
+        <text x="380" y="272" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Apple Mail own address</text>
+        <text x="380" y="288" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">Internet Accounts, read-only</text>
+
+        <!-- Each source's own "me" (external) -->
+        <rect x="280" y="424" width="200" height="88" rx="6" fill="#f5f5f5"/>
+        <rect x="280" y="424" width="200" height="88" rx="6" fill="rgba(45,49,66,0.03)" stroke="rgba(45,49,66,0.30)" stroke-width="1"/>
+        <rect x="288" y="430" width="44" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.22)" stroke-width="0.8"/>
+        <text x="310" y="439" fill="#7a8399" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">SOURCE</text>
+        <text x="380" y="464" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Each source's own "me"</text>
+        <text x="380" y="480" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">iMessage · WhatsApp number</text>
+        <text x="380" y="494" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">calendar self attendee</text>
+
+        <!-- Own-address set (focal) -->
+        <rect x="584" y="168" width="200" height="88" rx="6" fill="#f5f5f5"/>
+        <rect x="584" y="168" width="200" height="88" rx="6" fill="rgba(235,108,54,0.08)" stroke="#eb6c36" stroke-width="1"/>
+        <rect x="592" y="174" width="30" height="12" rx="2" fill="transparent" stroke="rgba(235,108,54,0.50)" stroke-width="0.8"/>
+        <text x="607" y="183" fill="#eb6c36" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">RULE</text>
+        <text x="684" y="208" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Own-address set</text>
+        <text x="684" y="224" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">ownAddresses.ts</text>
+        <text x="684" y="238" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">connected or kept</text>
+
+        <!-- Self party (focal) -->
+        <rect x="584" y="400" width="200" height="88" rx="6" fill="#f5f5f5"/>
+        <rect x="584" y="400" width="200" height="88" rx="6" fill="rgba(235,108,54,0.08)" stroke="#eb6c36" stroke-width="1"/>
+        <rect x="592" y="406" width="36" height="12" rx="2" fill="transparent" stroke="rgba(235,108,54,0.50)" stroke-width="0.8"/>
+        <text x="610" y="415" fill="#eb6c36" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">PARTY</text>
+        <text x="684" y="440" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Self party</text>
+        <text x="684" y="456" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">self = 1 on the record</text>
+        <text x="684" y="470" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">publishParties</text>
+
+        <!-- Context classifier (backend) -->
+        <rect x="900" y="120" width="240" height="72" rx="6" fill="#f5f5f5"/>
+        <rect x="900" y="120" width="240" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="908" y="126" width="48" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="932" y="135" fill="#2d3142" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">CONTEXT</text>
+        <text x="1020" y="160" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Context classifier</text>
+        <text x="1020" y="176" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">Google domain → work · iCloud → no</text>
+
+        <!-- Contacts (backend) -->
+        <rect x="900" y="264" width="240" height="72" rx="6" fill="#f5f5f5"/>
+        <rect x="900" y="264" width="240" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="908" y="270" width="42" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="929" y="279" fill="#2d3142" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">PEOPLE</text>
+        <text x="1020" y="304" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Contacts</text>
+        <text x="1020" y="320" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">re-derived, no re-import</text>
+
+        <!-- Contact page & Ask (backend) -->
+        <rect x="900" y="424" width="240" height="72" rx="6" fill="#f5f5f5"/>
+        <rect x="900" y="424" width="240" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="908" y="430" width="20" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="918" y="439" fill="#2d3142" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">UI</text>
+        <text x="1020" y="464" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Contact page &amp; Ask</text>
+        <text x="1020" y="480" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">"You" · From · self: true</text>
+
+        <!-- ── Legend (bottom strip) ─────────────────────────────── -->
+        <line x1="32" y1="592" x2="1248" y2="592" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+        <text x="32" y="620" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.14em">LEGEND</text>
+
+        <rect x="112" y="611" width="14" height="10" rx="2" fill="rgba(235,108,54,0.08)" stroke="#eb6c36" stroke-width="1"/>
+        <text x="132" y="620" fill="#4f5d75" font-size="9" font-family="'Geist', sans-serif">The rule</text>
+
+        <rect x="232" y="611" width="14" height="10" rx="2" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+        <text x="252" y="620" fill="#4f5d75" font-size="9" font-family="'Geist', sans-serif">Your accounts' addresses</text>
+
+        <rect x="392" y="611" width="14" height="10" rx="2" fill="rgba(45,49,66,0.03)" stroke="rgba(45,49,66,0.30)" stroke-width="1"/>
+        <text x="412" y="620" fill="#4f5d75" font-size="9" font-family="'Geist', sans-serif">Source's own flag</text>
+
+        <rect x="532" y="611" width="14" height="10" rx="2" fill="rgba(79,93,117,0.10)" stroke="#7a8399" stroke-width="1"/>
+        <text x="552" y="620" fill="#4f5d75" font-size="9" font-family="'Geist', sans-serif">What you control</text>
+
+        <rect x="672" y="611" width="14" height="10" rx="2" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="692" y="620" fill="#4f5d75" font-size="9" font-family="'Geist', sans-serif">Where it shows</text>
+
+        <line x1="812" y1="616" x2="836" y2="616" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <text x="844" y="620" fill="#4f5d75" font-size="9" font-family="'Geist', sans-serif">Decides</text>
+
+        <line x1="932" y1="616" x2="956" y2="616" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arrow)"/>
+        <text x="964" y="620" fill="#4f5d75" font-size="9" font-family="'Geist', sans-serif">Re-derives when the set changes</text>
+      </svg>
+    </div>
+
+    <div class="cards">
+      <div class="card">
+        <p class="eyebrow">What counts as you</p>
+        <div class="card-header">
+          <span class="card-dot coral"></span>
+          <h3>Three kinds of evidence, one answer</h3>
+        </div>
+        <ul>
+          <li><strong>Google accounts.</strong> Every Google account's address (Gmail, Google Calendar, Google Contacts), while it is connected or its data is kept.</li>
+          <li><strong>Apple Mail accounts.</strong> Each account's own address, read (never written) from the Mac's Internet Accounts at every Mail check, under the same connected-or-kept rule.</li>
+          <li><strong>A source's own "me".</strong> iMessage marks your side of each chat; WhatsApp, your linked number; Google Calendar, you as an attendee; Apple Calendar, EventKit's current user.</li>
+          <li>An address from the first two counts as you in <em>every</em> source, whichever account imported the record.</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <p class="eyebrow">Per source</p>
+        <div class="card-header">
+          <span class="card-dot ink"></span>
+          <h3>How each source finds you</h3>
+        </div>
+        <ul>
+          <li><strong>Gmail</strong>: the mailbox itself, plus the own-address set.</li>
+          <li><strong>Apple Mail</strong>: only the own-address set; Mail's index names no "me".</li>
+          <li><strong>Google Calendar</strong>: Google's self flag or the account address, plus the set.</li>
+          <li><strong>Apple Calendar</strong>: EventKit's current user, plus the set.</li>
+          <li><strong>iMessage, WhatsApp</strong>: the chat's own side (and outgoing messages).</li>
+          <li><strong>Notes, Obsidian, cards</strong>: no parties, so no "me". A card that lists your address keeps its card; your records' parties never join it.</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <p class="eyebrow">Settings &amp; timing</p>
+        <div class="card-header">
+          <span class="card-dot muted"></span>
+          <h3>When the answer changes</h3>
+        </div>
+        <ul>
+          <li><strong>Connect</strong> a Google account, or let Apple Mail find an address: Contacts are re-derived in the background, with no re-import. Settings counts those records as pending until it's done.</li>
+          <li><strong>Disconnect, keep</strong>: still you.</li>
+          <li><strong>Disconnect, delete</strong>: no longer you; that address's Contact returns, with your earlier split or merge.</li>
+          <li>A stored personal/work label changes only when its source delivers the record again.</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="footer">
+      <span>Brief · who "me" is · redesign-contact-page</span>
+      <span>2026-09-30</span>
+    </div>
+
+  </div>
+</body>
+</html>

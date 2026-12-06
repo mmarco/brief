@@ -1,0 +1,91 @@
+{
+  "include": [
+    "electron.vite.config.ts",
+    "playwright.config.ts",
+    "playwright.parallel.config.ts",
+    "src/main/**/*",
+    "src/preload/**/*",
+    "src/db/**/*",
+    "src/ask/**/*",
+    "src/mcp/**/*",
+    "src/connectors/**/*",
+    "src/source/**/*",
+    "src/index/**/*",
+    "src/shared/**/*",
+    "src/validation/mail-backends/**/*",
+    "src/llm/**/*",
+    "tests/**/*",
+    "e2e/helpers/calendarQaAccounts.ts",
+    "e2e/helpers/projects.ts",
+    "e2e/helpers/executionLanes.ts",
+    "e2e/helpers/scriptedModel.ts",
+    "scripts/lib/**/*",
+    "scripts/uat/**/*",
+    "scripts/select-e2e.d.mts",
+    "scripts/e2e-execution.d.mts",
+    "scripts/run-e2e-targeted.d.mts",
+    "scripts/run-e2e-shard.d.mts",
+    "scripts/e2e-shard-plan.d.mts",
+    "scripts/merge-e2e-shards.d.mts",
+    "scripts/check-new-source-kind.d.mts",
+    "scripts/probe-gmail-compose.ts",
+    "scripts/probe-hot-reads.ts",
+    "scripts/probe-outlook-mail.ts",
+    "scripts/native-mail-probe-identity.ts",
+    "scripts/probe-native-mail-mime.ts",
+    "scripts/component-census.ts",
+    "e2e/helpers/launchServices.ts",
+    "e2e/helpers/platformLaunch.ts",
+    "e2e/helpers/profileOwnership.ts",
+    "e2e/helpers/launchPlan.ts",
+    "e2e/helpers/windowsLaunch.ts",
+    "e2e/helpers/readonlySql.ts",
+    "e2e/helpers/profileBuilders.ts"
+  ],
+  "compilerOptions": {
+    "composite": true,
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "target": "ES2022",
+    "lib": [
+      "ES2022"
+    ],
+    "types": [
+      "node",
+      "electron-vite/node"
+    ],
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noFallthroughCasesInSwitch": true,
+    "skipLibCheck": true,
+    "esModuleInterop": true,
+    "allowSyntheticDefaultImports": true,
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "verbatimModuleSyntax": false,
+    "baseUrl": ".",
+    "paths": {
+      "@shared/*": [
+        "src/shared/*"
+      ],
+      "@db/*": [
+        "src/db/*"
+      ],
+      "@connectors/*": [
+        "src/connectors/*"
+      ],
+      "@source/*": [
+        "src/source/*"
+      ],
+      "@index/*": [
+        "src/index/*"
+      ]
+    }
+  },
+  "exclude": [
+    "tests/windowsPresentation.test.ts"
+  ]
+}

@@ -1,0 +1,142 @@
+.source-card-reader,
+.drive-detail {
+  min-width: 0;
+}
+
+.source-card-reader__header {
+  border-bottom: 1px solid var(--brief-outline);
+  padding-bottom: 20px;
+}
+
+.source-card-reader__header h2 {
+  font: var(--brief-type-display);
+  overflow-wrap: anywhere;
+  margin: 0 0 4px;
+}
+
+.source-card-reader__header p,
+.source-card-reader__boundary,
+.drive-detail__provenance,
+.drive-detail__preview-note {
+  font: var(--brief-type-small);
+  color: var(--brief-ink-soft);
+  margin: 0;
+}
+
+.source-card-reader__identity {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  gap: 20px;
+  align-items: center;
+  padding: 24px 0;
+  min-width: 0;
+}
+
+.source-card-reader__avatar {
+  display: grid;
+  width: 64px;
+  height: 64px;
+  place-items: center;
+  border-radius: 0;
+  background: var(--brief-hover);
+  color: var(--brief-ink);
+  font: var(--brief-type-title);
+}
+
+.source-card-reader__avatar svg {
+  width: 32px;
+  height: 32px;
+}
+.source-card-reader__summary {
+  display: contents;
+}
+.source-card-reader__summary > p:first-child {
+  grid-column: 2;
+  margin: 0;
+}
+.source-card-reader__summary > .source-card-reader__section {
+  grid-column: 1 / -1;
+}
+
+.source-card-reader__section,
+.drive-detail__preview-region {
+  border-top: 1px solid var(--brief-outline);
+  padding: 20px 0;
+}
+
+.source-card-reader__section h3,
+.drive-detail__preview-region h3 {
+  font: var(--brief-type-title);
+  margin: 0 0 16px;
+}
+
+.source-card-reader__fields,
+.drive-detail__metadata {
+  margin: 0;
+}
+
+.source-card-reader__fields > div,
+.drive-detail__metadata > div {
+  display: grid;
+  grid-template-columns: minmax(120px, 26%) minmax(0, 1fr);
+  gap: 12px;
+  padding: 8px 0;
+}
+
+.source-card-reader__fields dt,
+.drive-detail__metadata dt {
+  color: var(--brief-ink-soft);
+}
+.source-card-reader__fields dd,
+.drive-detail__metadata dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.source-card-reader__fields ul {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.source-card-reader__contact {
+  display: inline-block;
+  border: 1px solid var(--brief-focus);
+  padding: 10px 16px;
+  margin: 8px 0 16px;
+}
+
+.source-card-reader__import {
+  border-top: 1px solid var(--brief-outline);
+  margin-top: 20px;
+  padding: 16px 0;
+}
+.source-card-reader__import summary {
+  cursor: pointer;
+}
+.source-card-reader__import dl {
+  margin-bottom: 0;
+}
+
+.drive-detail__metadata {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.drive-detail__metadata > div {
+  border-bottom: 1px solid var(--brief-outline);
+}
+.drive-detail__preview-region {
+  margin-top: 24px;
+}
+
+@media (max-width: 620px) {
+  .source-card-reader__identity {
+    align-items: start;
+  }
+  .source-card-reader__fields > div,
+  .drive-detail__metadata > div {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+  .drive-detail__metadata {
+    grid-template-columns: 1fr;
+  }
+}

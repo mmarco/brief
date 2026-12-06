@@ -1,0 +1,265 @@
+# Windows fixture and E2E launch checkpoint: full unit failures
+
+Full npm test at base 7badc6339bbee327776525686a75f231f6b75871 plus inspected13/24 implementation: {"passed":8397,"failed":259,"pending":8,"total":8664,"failedFiles":89,"exitCode":1,"newFailureNames":["src/main/workers/whatsappSendCrash.test.ts :: an exact Sent check recovers a failed local file copy without another upload or send"],"inventory":"docs/validation/windows-fixture-launch-failures.md"}. This gate remains red. Earlier and later focused reruns do not change this result.
+
+Every failed assertion:
+
+- src/connectors/apple-calendar/no-fixture.test.ts :: no Apple Calendar fixture imports the EventKit stub only from unit tests and test harnesses
+- src/connectors/apple-mail/accounts-db.test.ts :: finds the Accounts database beside the Mail store
+- src/connectors/apple-mail/emlx.test.ts :: resolveMailboxDir handles the local:// scheme
+- src/connectors/apple-mail/emlx.test.ts :: resolveMailboxDir maps an imap URL to its .mbox directory
+- src/connectors/apple-mail/emlx.test.ts :: resolveMailboxDir nests one .mbox per segment
+- src/connectors/apple-mail/emlx.test.ts :: resolveMailboxDir percent-decodes folder segments
+- src/connectors/apple-mail/path.test.ts :: defaultMailIndexPath falls through to the next-newest version if newest has no Envelope Index file
+- src/connectors/apple-mail/path.test.ts :: defaultMailIndexPath ignores non-V directories
+- src/connectors/apple-mail/path.test.ts :: defaultMailIndexPath picks the only V dir when one exists
+- src/connectors/apple-mail/path.test.ts :: defaultMailIndexPath prefers the highest version number across multiple V dirs
+- src/connectors/apple-mail/path.test.ts :: defaultMailIndexPath skips empty (zero-byte) Envelope Index files
+- src/connectors/apple-mail/source-mime.test.ts :: marks encrypted MIME and unknown separate associations without guessing by filename
+- src/connectors/apple-mail/source-mime.test.ts :: rejects attachment names that escape their exact message and part directory
+- src/connectors/apple-mail/source-mime.test.ts :: rejects two competing separate-file associations in a sharded mailbox
+- src/connectors/apple-mail/source-mime.test.ts :: source MIME indexing resolves only the observed message/part attachment association and rejects symlink escape
+- src/connectors/apple-notes/source-connector.test.ts :: AppleNotesSourceConnector rejects replaced stores and account mismatches before publishing
+- src/connectors/gmail/auth.test.ts :: per-account token store round-trips each account through the cipher, in its own private file
+- src/connectors/gmail/gog-contract.test.ts :: pinned gog command contract supports page tokens, full resources, Discovery params and disk attachments
+- src/connectors/gmail/gog-writer.test.ts :: GogGmailWriter sends formatted HTML on stdin and plain text through a private temporary file
+- src/connectors/gmail/source-process.test.ts :: accepts a 128 MiB disk-output transfer without buffering bytes in control output
+- src/connectors/gmail/source-process.test.ts :: waits until an uncooperative helper is reaped on cancel
+- src/connectors/google-calendar/no-fixture.test.ts :: no Google Calendar fixture imports the fake Calendar API only from unit tests and test harnesses
+- src/connectors/imessage/fixture-integration.test.ts :: cancellation against the spawned helper a cancelled import kills and reaps the helper promptly (measured)
+- src/connectors/imessage/fixture-integration.test.ts :: imsg fixture integration ImsgClient → fixture → chats.list round-trips real JSON-RPC over stdio
+- src/connectors/imessage/fixture-integration.test.ts :: shared fixture corpus: spawned stub and in-process fake answers every request identically, so unit and e2e runs see the same data
+- src/connectors/imessage/fixture-integration.test.ts :: shared fixture corpus: spawned stub and in-process fake drives the typed source path end to end through the spawned stub, with --db passed through
+- src/connectors/imessage/imsg-contract.test.ts :: pinned imsg contract is the locked version and documents the flags the source path uses
+- src/connectors/imessage/send-client.integration.test.ts :: holds after native persistence until quiescence terminates the helper
+- src/connectors/imessage/send-client.integration.test.ts :: send-malformed-reply separates native handoff from reply certainty
+- src/connectors/imessage/send-client.integration.test.ts :: send-post-native-exit separates native handoff from reply certainty
+- src/connectors/imessage/send-client.integration.test.ts :: sends a file as its own RPC and accepts an acknowledgement with no native ID
+- src/connectors/imessage/send-client.integration.test.ts :: uses the real imsg stdio client and keeps one send across helper restarts
+- src/connectors/obsidian/source-connector.test.ts :: Obsidian checks keeps the record for a rename plus an edit in one check
+- src/connectors/obsidian/source-connector.test.ts :: Obsidian checks reads only the edited note, and a same-bytes rewrite makes no revision
+- src/connectors/obsidian/source-connector.test.ts :: Obsidian checks reports a deleted note missing, and restores it at the same path
+- src/connectors/obsidian/source-connector.test.ts :: Obsidian checks treats a copy-then-delete with identical bytes as a move
+- src/connectors/obsidian/source-connector.test.ts :: read-only boundary never writes, renames, deletes or creates, through a spy over all of node:fs
+- src/connectors/obsidian/walk.test.ts :: read never opens a note over the envelope budget
+- src/connectors/obsidian/walk.test.ts :: read reads and hashes a stable note, read-only and without following links
+- src/connectors/obsidian/walk.test.ts :: read reports an unreadable file without throwing
+- src/connectors/obsidian/walk.test.ts :: read skips a file that changes between its stats
+- src/connectors/obsidian/walk.test.ts :: walk lists files sorted, skips dot-entries and never follows a symbolic link
+- src/connectors/obsidian/walk.test.ts :: walk normalizes NFD file names to NFC but keeps the on-disk spelling to open
+- src/connectors/outlook-mail/graph-client.test.ts :: downloadAttachment writes a new owner-only file and returns the byte count
+- src/connectors/testing/media/formats.test.ts :: keeps every tiny generated fixture licensed, described and hash-pinned
+- src/connectors/whatsapp/whatsappSendProtocol.test.ts :: the WhatsApp send fixture keeps file pre-dispatch interruption safe and counts group partial membership once
+- src/db/imessage/imessageAccounts.test.ts :: iMessage accounts keys the default store, a dev override and the fixture as separate accounts
+- src/db/obsidian/obsidianInspection.test.ts :: Obsidian coverage counts removed, excluded, invalid entries and unreadable notes
+- src/db/obsidian/obsidianInspection.test.ts :: Obsidian coverage keeps notes browsable when macOS blocks the vault, and says so
+- src/db/obsidian/obsidianInspection.test.ts :: Obsidian coverage names the vault and says an import is pending until a check completes
+- src/db/obsidian/obsidianInspection.test.ts :: Obsidian list and detail groups links and maps each resolved body link to its note
+- src/db/obsidian/obsidianInspection.test.ts :: Obsidian list and detail marks a removed note in the list and says since when and why in its detail
+- src/db/obsidian/obsidianInspection.test.ts :: Obsidian list and detail pages newest note date first, then newest modification, with a cursor that round-trips
+- src/db/obsidian/obsidianInspection.test.ts :: coverage: list cursor refuses a malformed cursor
+- src/db/whatsapp/whatsappSendFiles.test.ts :: rejects a symlink replacement of a leased private file
+- src/main/appleMailBodyLimit.test.ts :: hydrates the next body when the head of the body queue is oversized, and never selects the oversized one again
+- src/main/appleMailBodyLimit.test.ts :: retains a full private file when the selected body exceeds its hydration envelope budget, and leaves the body queue
+- src/main/appleMailCrash.test.ts :: recovers Apple Mail after actual utilityProcess SIGKILL at after-commit
+- src/main/appleMailCrash.test.ts :: recovers Apple Mail after actual utilityProcess SIGKILL at after-file-commit
+- src/main/appleMailCrash.test.ts :: recovers Apple Mail after actual utilityProcess SIGKILL at after-rename
+- src/main/appleMailCrash.test.ts :: recovers Apple Mail after actual utilityProcess SIGKILL at after-write
+- src/main/appleMailCrash.test.ts :: recovers Apple Mail after actual utilityProcess SIGKILL at before-commit
+- src/main/appleMailRetention.test.ts :: leaves a Disconnect whose file removal failed pending, and the boot replay retries and finishes it
+- src/main/appleMailRetention.test.ts :: records message completion before held file work, and a failed file leaves the import complete
+- src/main/appleMailSourceDriver.test.ts :: Apple Mail production driver imports typed mail, copies attachments, hydrates body, inspects without QMD and replays unchanged
+- src/main/appleMailSourceDriver.test.ts :: fences body hydration when another connection changes the committed revision
+- src/main/appleMailSourceDriver.test.ts :: keeps a recent moved message’s verified bytes while applying other Mail metadata changes
+- src/main/appleMailSourceDriver.test.ts :: keeps committed mailbox membership when the Mail store becomes unavailable
+- src/main/appleMailSourceDriver.test.ts :: keeps committed pages across cancellation and lost acknowledgments, then completes on resume
+- src/main/appleMailSourceDriver.test.ts :: keeps verified attachments when the moved Mail file is only partial
+- src/main/appleMailSourceDriver.test.ts :: prepares hydration outside the writer lock and rejects a revision changed before publication
+- src/main/appleMailSourceDriver.test.ts :: rebinds an older moved message’s pending attachment after Mail supplies its new file
+- src/main/appleMailSourceDriver.test.ts :: reconciles a retained folder move both ways without losing its body or verified file
+- src/main/appleMailSourceDriver.test.ts :: resumes a budgeted walk from its committed checkpoint after a body hydration between slices
+- src/main/deletionReplay.test.ts :: Apple Mail Disconnect: replaySourceRetention finishes a crashed deletion a crash after the journal is written, before any record is removed
+- src/main/deletionReplay.test.ts :: Apple Mail Disconnect: replaySourceRetention finishes a crashed deletion a crash after the records are removed, with file cleanup still pending, is retried until it finishes
+- src/main/emailCompose/appleMailNative.test.ts :: native Apple Mail readonly factory compares native Message-ID " m@example.test " without weakening stored MIME identity (gone)
+- src/main/emailCompose/appleMailNative.test.ts :: native Apple Mail readonly factory compares native Message-ID "<m@example.test" without weakening stored MIME identity (gone)
+- src/main/emailCompose/appleMailNative.test.ts :: native Apple Mail readonly factory compares native Message-ID "<m@example.test>" without weakening stored MIME identity (found)
+- src/main/emailCompose/appleMailNative.test.ts :: native Apple Mail readonly factory compares native Message-ID "M@example.test" without weakening stored MIME identity (gone)
+- src/main/emailCompose/appleMailNative.test.ts :: native Apple Mail readonly factory compares native Message-ID "m@example.test" without weakening stored MIME identity (found)
+- src/main/emailCompose/appleMailNative.test.ts :: native Apple Mail readonly factory compares native Message-ID "m@example.test>" without weakening stored MIME identity (gone)
+- src/main/emailCompose/appleMailNative.test.ts :: native Apple Mail readonly factory compares native Message-ID "m@example.test\r\nInjected: value" without weakening stored MIME identity (gone)
+- src/main/emailCompose/appleMailNative.test.ts :: native Apple Mail readonly factory compares native Message-ID "other@example.test" without weakening stored MIME identity (gone)
+- src/main/emailCompose/appleMailNative.test.ts :: native Apple Mail readonly factory passes only a verified MIME body through the exact owned-binding comparison path
+- src/main/emailCompose/appleMailQa.test.ts :: native Apple Mail QA authorization accepts a development manifest bound to the exact owned temp profile and pinned identity
+- src/main/emailCompose/appleMailQa.test.ts :: native Apple Mail QA authorization allows dispatch only to the single authorized recipient with no copied recipients
+- src/main/emailCompose/appleMailQa.test.ts :: native Apple Mail QA authorization refuses symlinks, wrong owners or modes, oversized files and untrusted manifest fields
+- src/main/emailCompose/files.test.ts :: can release removed unleased bytes after the local draft is discarded
+- src/main/emailCompose/files.test.ts :: cleans only removed unleased copies belonging to this draft
+- src/main/emailCompose/files.test.ts :: detects same-size tampering and refuses a symlink substituted for an owned copy
+- src/main/emailCompose/files.test.ts :: keeps unknown-attempt bytes and limits attempt resolution to its immutable file set
+- src/main/emailCompose/files.test.ts :: rejects selected symlinks, symlinked directories, traversal and another account
+- src/main/emailCompose/files.test.ts :: stages actual provider bytes unselected and releases new batch files after a later failure
+- src/main/emailCompose/files.test.ts :: stages private mode-0600 copies with distinct IDs and shared safe filenames
+- src/main/emailCompose/retention.test.ts :: quiesces and removes only the deleting account private files and preparation in bounded batches
+- src/main/emailComposeBindings.test.ts :: checks resolved native identity and dispatch envelope before reaching Mail automation
+- src/main/emailComposeBindings.test.ts :: keeps native Apple compose unavailable before QA readiness and for every other account or From
+- src/main/gmailComposeRuntime.test.ts :: readableFileSize throws for a missing file, a directory and an unreadable file
+- src/main/gmailCrash.test.ts :: measures import throughput and peak RSS in the actual utility worker
+- src/main/gmailPerformance.test.ts :: measures a declared 125-message corpus through actual spawned helpers and five pages
+- src/main/ipc/content.test.ts :: Outlook: Reveal and Save a copy resolve a file attachment or attached email by its ID and refuse a changed or missing copy
+- src/main/ipc/content.test.ts :: Reveal names a verified retained copy locally and sends only its resulting path to Finder
+- src/main/legacyFiles.test.ts :: never follows a symlinked connector-state out of the profile
+- src/main/legacyFiles.test.ts :: removes a symlinked legacy directory as a link, never its target
+- src/main/legacyFiles.test.ts :: removes a symlinked memory store as a link, never its target
+- src/main/media/contentMedia.test.ts :: refuses symlinks, different-sized legacy copies and replaced inodes
+- src/main/media/media-cache.test.ts :: refuses symlink escapes for cache partitions and original-version cache keys differ
+- src/main/media/obsidianContentMedia.test.ts :: Obsidian embeds in the gallery a blocked vault grants nothing and reads no vault file
+- src/main/media/obsidianContentMedia.test.ts :: Obsidian embeds in the gallery a disconnected vault kept grants nothing and reads no vault file
+- src/main/media/obsidianContentMedia.test.ts :: Obsidian embeds in the gallery a removed note grants nothing and reads no vault file
+- src/main/media/obsidianContentMedia.test.ts :: Obsidian embeds in the gallery keeps expanded formats Reveal-only and refuses conversion and PDF work for vault embeds
+- src/main/media/obsidianContentMedia.test.ts :: Obsidian embeds in the gallery offers the image and video from the vault, lists the PDF for Reveal, once each, in embed order
+- src/main/media/obsidianContentMedia.test.ts :: Obsidian embeds in the gallery opens the vault file through the vault mode when it is available (the spy below sees it)
+- src/main/media/obsidianContentMedia.test.ts :: Obsidian embeds in the gallery refuses a file replaced by a symbolic link, and a path escaping the vault
+- src/main/media/obsidianContentMedia.test.ts :: Obsidian embeds in the gallery revokes a deleted vault grant without entering the private-copy cache or altering vault files
+- src/main/media/obsidianContentMedia.test.ts :: Obsidian embeds in the gallery shows an image edited after the last check as changed until the next check records it
+- src/main/media/obsidianContentMedia.test.ts :: Reveal of an embedded file shows the original in Finder by the embed id alone, and refuses once the note is removed
+- src/main/media/obsidianContentMedia.test.ts :: a retained or purged note (retain-deleted-source-records) a note Deleted at source gains no private copy, and Delete from Brief revokes it without touching the vault
+- src/main/media/pdf-viewer.test.ts :: refuses a tampered viewer asset and a symlink before creating a renderer
+- src/main/microsoft/credentialStore.test.ts :: Microsoft token cache store keeps one encrypted file per account, never in plain text
+- src/main/obsidianSourceDriver.test.ts :: 5.1 repository and the file list makes no revision for a same-bytes rewrite, and replaces tags and links on a new one
+- src/main/obsidianSourceDriver.test.ts :: 5.1 repository and the file list round-trips a stored note and commits its file row with it
+- src/main/obsidianSourceDriver.test.ts :: 5.2 identity across moves keeps the record ID across folders, a rename with an edit, a copy-then-delete and a case-only rename
+- src/main/obsidianSourceDriver.test.ts :: 5.2 identity across moves makes a new note when two identical notes go missing
+- src/main/obsidianSourceDriver.test.ts :: 5.3 Excluded files matches a plain entry as Obsidian does: a prefix, ignoring case, with no folder boundary
+- src/main/obsidianSourceDriver.test.ts :: 5.3 Excluded files never imports a folder or regex match, and imports the rest
+- src/main/obsidianSourceDriver.test.ts :: 5.3 Excluded files opens no .obsidian file but app.json
+- src/main/obsidianSourceDriver.test.ts :: 5.3 Excluded files removes notes excluded later, returns them when lifted, and keeps the last list on a broken file
+- src/main/obsidianSourceDriver.test.ts :: 5.3 Excluded files skips an invalid pattern into coverage while the others apply
+- src/main/obsidianSourceDriver.test.ts :: 5.4 removal only on complete evidence marks a deleted note, and clears the mark when it comes back
+- src/main/obsidianSourceDriver.test.ts :: 5.4 removal only on complete evidence marks nothing after an empty, cancelled, blocked or replaced walk
+- src/main/obsidianSourceDriver.test.ts :: 5.5 links resolve from stored text resolves a link once its target exists, without a new revision of the linking note
+- src/main/obsidianSourceDriver.test.ts :: 5.5 links resolve from stored text resolves embeds to files, and never across vaults
+- src/main/obsidianSourceDriver.test.ts :: 5.6 a note missing from its vault stays historical evidence, labelled is returned by get_record, list_records and search as Deleted at source, and current after restore
+- src/main/obsidianSourceDriver.test.ts :: Delete from Brief (retain-deleted-source-records) purges the note and its stored vault path; later complete walks neither store the path nor recreate the note
+- src/main/obsidianSourceDriver.test.ts :: coverage: link names, partial walks, a refused root and stale requests keeps the file rows of a folder it could not list
+- src/main/obsidianSourceDriver.test.ts :: coverage: link names, partial walks, a refused root and stale requests re-resolves links to a note renamed in place, removed, and restored
+- src/main/obsidianSourceDriver.test.ts :: coverage: link names, partial walks, a refused root and stale requests refuses a request made for an older generation
+- src/main/obsidianSourceDriver.test.ts :: coverage: link names, partial walks, a refused root and stale requests reports a vault whose folder macOS will stat but not list as needing permission
+- src/main/obsidianSourceDriver.test.ts :: coverage: partial checks and settings file edges keeps the last Excluded files list when app.json is a symbolic link or over 1 MiB
+- src/main/obsidianSourceDriver.test.ts :: coverage: partial checks and settings file edges marks nothing removed when a check stops at its page budget, and finishes the removal once complete
+- src/main/sourceDispatch.test.ts :: runSourceSpec runs an Outlook Mail spec over a Graph client holding its access token, the fixture fetch in a fixture run
+- src/main/sourceDispatch.test.ts :: runSourceSpec stores private copies next to the database, per source
+- src/main/sourceDispatch.test.ts :: runSourceSpec the exact options each driver receives apple-mail: index path, 365 days by default or the chosen window, work domains, files root, budget
+- src/main/sourceDispatch.test.ts :: runSourceSpec the exact options each driver receives gmail: work domains, files root, budget; days, step and maxFileJobs only when given
+- src/main/sourceDispatch.test.ts :: runSourceSpec the exact options each driver receives imessage: the spec itself, region, files root, signal and budget
+- src/main/sourceInvariants.appleStores.test.ts :: Apple Mail source invariants B: a walk that fails after a committed page deletes and marks nothing, and the run fails
+- src/main/sourceSyncErrors.test.ts :: error origin for the log (log-failure-origins D1) names a TypeError thrown from Brief code and its first frame under src/
+- src/main/sourceSyncErrors.test.ts :: error origin for the log (log-failure-origins D1) never carries the message text, even a message that imitates a frame
+- src/main/sourceSyncScheduler.test.ts :: source sync scheduler keeps draining and re-arms when a settle write throws
+- src/main/sourceSyncScheduler.test.ts :: source sync scheduler re-arms and later dispatches when reading the due set throws once
+- src/main/sources/appleRetentionModules.test.ts :: Apple Mail afterReplay (F7) removes a private copy queued for cleanup, even while Mail stays disconnected
+- src/main/sources/drainFiles.test.ts :: drainFiles settleQuietly logs the failure that ends it and resolves
+- src/main/sources/drainFiles.test.ts :: drainFiles tolerates an ordinary failed batch, logging it, and drains the rest
+- src/main/sources/microsoft/outlookMail.test.ts :: a Microsoft token cache is saved only after its account row commits (D136) a cache save that fails after the row commits reads Permission missing, and Connect recovers it
+- src/main/sources/obsidian/fixture.test.ts :: BRIEF_OBSIDIAN_FIXTURE is ignored outside a dev build, where no fixtures are installed
+- src/main/sources/obsidian/fixture.test.ts :: the synthetic vault imports with every covered feature
+- src/main/sources/obsidian/module.test.ts :: 6.1 Connect connects a vault named after its folder, returns before the import, and imports in the background
+- src/main/sources/obsidian/module.test.ts :: 6.3 access states a missing folder is unavailable, retried, and recovers on its own; a replaced one waits for Reimport
+- src/main/sources/obsidian/module.test.ts :: 6.3 access states shows permission needed with the System Settings link and keeps the notes
+- src/main/sources/obsidian/module.test.ts :: 6.4 per-vault context Connect as personal labels notes personal
+- src/main/sources/obsidian/module.test.ts :: 6.4 per-vault context Connect as undefined labels notes ambiguous
+- src/main/sources/obsidian/module.test.ts :: 6.4 per-vault context Connect as work labels notes work
+- src/main/sources/obsidian/module.test.ts :: 6.4 per-vault context relabels every stored note, removed ones too, reading no vault file and keeping chunks
+- src/main/sources/obsidian/module.test.ts :: 6.4 per-vault context relabels once a check that held the vault ends, notes it wrote included
+- src/main/sources/obsidian/module.test.ts :: 6.5 Disconnect keep leaves every vault file with the same bytes, times and names
+- src/main/sources/obsidian/openInObsidian.test.ts :: Open in Obsidian builds the request in main from the stored note, encoding spaces and non-ASCII
+- src/main/sources/obsidian/openInObsidian.test.ts :: Open in Obsidian leaves the general external-URL allowlist refusing obsidian:
+- src/main/sources/obsidian/openInObsidian.test.ts :: Open in Obsidian refuses a note whose path another file took since the last check
+- src/main/sources/obsidian/openInObsidian.test.ts :: Open in Obsidian refuses removed notes, unavailable or blocked vaults, other sources, and a Mac without Obsidian
+- src/main/sources/slack/binary.test.ts :: slacrawlBinaryPathFor ignores the fixture switch without them
+- src/main/sources/slack/binary.test.ts :: slacrawlBinaryPathFor prefers the explicit override with the dev switches only
+- src/main/sources/slack/binary.test.ts :: slacrawlBinaryPathFor runs the fixture stub with the dev switches
+- src/main/sources/slack/binary.test.ts :: slacrawlBinaryPathFor uses the checkout copy in a dev build, never the dev bundle
+- src/main/sources/slack/binary.test.ts :: slacrawlBinaryPathFor uses the packaged copy in a production build
+- src/main/sources/slack/credential.test.ts :: Slack credential round-trips through the cipher, owner-only, with no plaintext on disk
+- src/main/sources/slack/credential.test.ts :: a prepared Slack credential a cipher that cannot encrypt is secure storage unavailable, for saving and preparing alike, and writes nothing
+- src/main/sources/slack/credential.test.ts :: a prepared Slack credential replaces nothing until commit; undo puts back the earlier file or removes a new one; discard leaves no trace
+- src/main/sources/slack/credential.test.ts :: a prepared Slack credential the boot sweep asks again before each removal and leaves half-written files while a sign-in runs
+- src/main/sources/whatsapp/binary.test.ts :: wacliBinaryPathFor ignores the fixture switch outside dev
+- src/main/sources/whatsapp/binary.test.ts :: wacliBinaryPathFor runs the fixture stub in a dev build
+- src/main/sources/whatsapp/binary.test.ts :: wacliBinaryPathFor uses the checkout copy in a dev build, never the dev bundle
+- src/main/sources/whatsapp/binary.test.ts :: wacliBinaryPathFor uses the packaged copy in a production build
+- src/main/storage/appleMailFileStore.test.ts :: a failure after the bytes were measured, and a Retry of a missing copy, leave no stored size or digest
+- src/main/storage/appleMailFileStore.test.ts :: completes a metadata check with files pending and drains a bounded file phase
+- src/main/storage/appleMailFileStore.test.ts :: does not let an old file failure erase a replacement part job on another connection
+- src/main/storage/appleMailFileStore.test.ts :: does not let stale publication or failure replace a newer attempt on a second connection
+- src/main/storage/appleMailFileStore.test.ts :: fences Disconnect on an independent connection at afterRename
+- src/main/storage/appleMailFileStore.test.ts :: fences Disconnect on an independent connection at afterWrite
+- src/main/storage/appleMailFileStore.test.ts :: keeps disk failures retryable, detects same-size corruption and rejects disabled retry
+- src/main/storage/appleMailFileStore.test.ts :: rejects hostile destinations, symlinks, mismatched accounts and declared sizes
+- src/main/storage/appleMailFileStore.test.ts :: reports unavailable local bytes and succeeds after Mail supplies a resource
+- src/main/storage/appleMailFileStore.test.ts :: returns a copy the pass itself cancelled to pending instead of failing it with a numeric code
+- src/main/storage/appleMailFileStore.test.ts :: shows a deleted message’s held copy in the retained detail, removes only Brief’s copy, and leaves the Mail store unchanged
+- src/main/storage/appleMailFileStore.test.ts :: stops acquisition on permission loss instead of completing an empty file run
+- src/main/storage/appleMailFileStore.test.ts :: streams a 256 MiB local attachment with bounded external memory and no size cutoff
+- src/main/storage/gmailFileStore.test.ts :: rejects traversal and symlink paths and detects disappeared files
+- src/main/storage/imessageFileStore.test.ts :: a copied message deleted at source, then Delete from Brief (retain-deleted-source-records) shows its held copy in the retained detail, removes only Brief’s copy, and leaves the Messages originals unchanged
+- src/main/storage/imessageFileStore.test.ts :: iMessage attachment copies a failure after the bytes were measured, and a Retry of a missing copy, leave no stored size or digest
+- src/main/storage/imessageFileStore.test.ts :: iMessage attachment copies copies same-named originals separately, leaves originals untouched, and marks absent ones unavailable
+- src/main/storage/imessageFileStore.test.ts :: iMessage attachment copies fences publication when a second connection disconnects mid-copy, and needs a reconnect to retry
+- src/main/storage/imessageFileStore.test.ts :: iMessage attachment copies re-checks unavailable originals each run: a large file that appears is copied, a symlink escape is refused
+- src/main/storage/imessageFileStore.test.ts :: iMessage attachment copies refuses traversal, paths outside the root and symlinked directories
+- src/main/storage/imessageFileStore.test.ts :: iMessage attachment copies retries a changed original and a full disk, supports cancel, and never publishes a partial copy
+- src/main/storage/slackFileStore.test.ts :: Slack download crash cleanup removes a crashed download's staging folder and temp file before the next download, and never its own live staging
+- src/main/storage/sourceFileExport.test.ts :: refuses symbolic destinations, source aliases, changed sources and deletion before publication without partial files
+- src/main/storage/sourceFileNaming.test.ts :: apple-mail named copies uses flat timestamp names and a stable ID for same-minute duplicates
+- src/main/storage/sourceFileNaming.test.ts :: gmail named copies uses flat timestamp names and a stable ID for same-minute duplicates
+- src/main/storage/sourceFileNaming.test.ts :: imessage named copies uses flat timestamp names and a stable ID for same-minute duplicates
+- src/main/storage/sourceFileNaming.test.ts :: keeps the old copy ready after a local destination refusal and can retry
+- src/main/storage/sourceFileNaming.test.ts :: whatsapp named copies uses flat timestamp names and a stable ID for same-minute duplicates
+- src/main/storage/sourceFileNamingFences.test.ts :: publishes and reveals a verified empty file with private modes and no transfer leftovers
+- src/main/storage/sourceFileSafety.test.ts :: refuses traversal, foreign-account paths, invalid account identities and symlink ancestors
+- src/main/storage/whatsappFileStore.test.ts :: refuses a store whose media folder is itself a symlink, even to a path that looks inside
+- src/main/storage/whatsappFileStore.test.ts :: sweeps only owned transfer directories and preserves readable .staging files
+- src/main/storage/whatsappFileStore.test.ts :: takes a phone re-upload only from a regular file inside the store's media folder, never through a symlink
+- src/main/whatsappSourceDriver.test.ts :: WhatsApp media downloads never sweeps staging folders through a linked account folder
+- src/main/workers/backfill-worker.test.ts :: backfill-worker — failures are reported, never thrown a driver failure carries its origin: a class and a frame in the worker-side code, never the message
+- src/main/workers/chatDraftFileWorker.test.ts :: refuses linked selections, replaced originals and unwritable roots without partial publication
+- src/main/workers/media-worker.test.ts :: stages only a descriptor-verified original and refuses changed identities/digests/symlinks
+- src/main/workers/whatsappSendCrash.test.ts :: an exact Sent check recovers a failed local file copy without another upload or send
+- src/main/workers/whatsappSendCrash.test.ts :: owned release worker death after-proof replays only from the exact durable store proof
+- src/shared/node/imessageStoreIdentity.test.ts :: binds one real store inode and refuses a symlinked database
+- src/shared/web/ipc/contract.test.ts :: the IPC declaration registers IPC only through the registry
+- src/shared/web/ipc/contract.test.ts :: the IPC declaration sends every declared event from main, and only through events.ts
+- src/validation/mail-backends/baselines.test.ts :: runs both source drivers against run-owned DBs and file jobs
+- src/validation/mail-backends/compare.test.ts :: records field-level baseline findings without redefining the independent oracle
+- src/validation/mail-backends/compare.test.ts :: reports missing Gmail internalDate as an acquisition error, not empty success
+- src/validation/mail-backends/fixtures.test.ts :: maps corpus headers, MIME payloads and role-aware Apple rows before invoking drivers
+- src/validation/mail-backends/fixtures.test.ts :: runs controlled binary attachments through both real source drivers and durable file jobs
+- src/validation/mail-backends/lifecycle.test.ts :: converges actual Gmail storage across replay, arrival, metadata/move, deletion, narrow window and expired history
+- src/validation/mail-backends/offline.test.ts :: reopens retained bodies and verifies complete attachment bytes in a fresh process without either upstream fixture
+- src/validation/mail-backends/run.test.ts :: mail validation isolation allocates private directories and refuses real-profile roots
+- src/validation/mail-backends/run.test.ts :: mail validation isolation requires both manifest membership and actual resource labels for cleanup
+- tests/architecture.test.ts :: architecture adds no new layering violation
+- tests/architecture.test.ts :: import graph resolves path aliases and classifies type-only re-exports (phase-0 review F2, F8)
+- tests/architecture.test.ts :: no-sql-outside-db keeps no stale or unexplained allowlist entry
+- tests/architecture.test.ts :: no-sql-outside-db keeps production SQL in src/db noun modules or the exact temporary allowlist
+- tests/askBench.test.ts :: refuseLiveProfile refuses the live profile folder and anything under it, including through a symlink, and allows an owned copy
+- tests/checkNewSourceKind.test.ts :: new source kind scratch proof keeps the exact compiler failure files in the connector guide
+- tests/installHelper.test.ts :: install-helper reuse from the main checkout clones a matching install whole, keeping the executable bit
+- tests/installHelper.test.ts :: install-helper reuse from the main checkout finds the main checkout from a linked worktree, and none from the main checkout itself
+- tests/installHelper.test.ts :: install-helper reuse from the main checkout refuses a symlinked helper directory or binary
+- tests/installHelper.test.ts :: install-helper reuse from the main checkout reuses only a lock that pins a team, and only a copy that verifies, removing a copy that does not
+- tests/installHelper.test.ts :: install-helper reuse from the main checkout the real signature check refuses unsigned code, a symlink, and the wrong team
+- tests/ipcDeclaration.test.ts :: a new reader read the window asks for needs each of those places: without one, the typecheck names what is missing
+- tests/ipcDeclaration.test.ts :: a new reader read the window asks for touches at most three places: the channels.ts + contract.ts declaration, its db reads table and its hook
+- tests/mainComposition.test.ts :: the main entry is the only importer of the modules bundled into it
+- tests/microsoftImports.test.ts :: Microsoft packages stay contained (design D133) only graph-transport.ts imports the Graph SDK
+- tests/microsoftImports.test.ts :: Microsoft packages stay contained (design D133) only msalAuth.ts imports MSAL
+- tests/microsoftImports.test.ts :: Microsoft packages stay contained (design D133) sees subpath imports (src/mcp reaches the MCP SDK only through subpaths)
+- tests/probeGmailCompose.test.ts :: the probe refuses to start as a script: exits 2 without the flag, a client or gog, and --help only prints
+- tests/probeHotReads.test.ts :: the probe runs only as the entry module an importing script gets the helpers and the probe does not run
+- tests/probeHotReads.test.ts :: the probe runs only as the entry module reads a populated 071 profile to its footer, reporting the eligibility-bound reads as skipped
+- tests/probeHotReads.test.ts :: the probe runs only as the entry module run as the entry (npm run probe:hot-reads), it runs and reports a missing profile
+- tests/probeOutlookMail.test.ts :: the probe refuses to start as a script without --yes-real-account
+- tests/probeOutlookMail.test.ts :: the probe refuses to start as a script without BRIEF_MICROSOFT_CLIENT_ID
+- tests/sourceRules.test.ts :: production source rules walks production source once and reports every violated rule with path and line

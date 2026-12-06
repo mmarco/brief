@@ -1,0 +1,124 @@
+.gallery {
+  display: grid;
+  gap: 28px;
+  padding: 28px;
+  background: #d4d1c8;
+}
+.gallery-panel {
+  width: min(100%, 1440px);
+  min-width: 0;
+  margin: 0 auto;
+  padding: 28px;
+  background: var(--brief-paper);
+  color: var(--brief-ink);
+  font: var(--brief-type-body);
+}
+.gallery-panel--narrow {
+  width: min(100%, 736px);
+}
+.gallery-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 20px;
+  align-items: start;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--brief-outline);
+}
+.gallery-head h1 {
+  margin: 0;
+}
+.gallery-eyebrow {
+  margin: 0 0 8px;
+  color: var(--brief-muted);
+  font: var(--brief-type-small);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+.gallery-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+  padding-top: 18px;
+}
+.gallery-panel--narrow .gallery-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+.gallery-card {
+  min-width: 0;
+  padding: 18px;
+  border: 1px solid var(--brief-outline);
+  background: var(--brief-surface);
+}
+.gallery-card h2 {
+  margin: 0 0 16px;
+}
+.gallery-card--attachments {
+  grid-column: 1 / -1;
+}
+.gallery-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  min-width: 0;
+}
+.gallery-actions > * {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.gallery-hint {
+  margin: 16px 0 0;
+  color: var(--brief-muted);
+}
+.gallery-card .brief-ui-field + .brief-ui-field {
+  margin-top: 18px;
+}
+.gallery-card input,
+.gallery-card textarea {
+  width: 100%;
+}
+.gallery-person {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  min-width: 0;
+  margin-bottom: 16px;
+}
+.gallery-person > div {
+  min-width: 0;
+}
+.gallery-person strong,
+.gallery-person span {
+  overflow-wrap: anywhere;
+}
+.gallery-person > div > span {
+  display: block;
+  color: var(--brief-muted);
+}
+.gallery-person .brief-group-pills {
+  flex-basis: 100%;
+}
+.gallery-card .record-row {
+  display: flex;
+  min-width: 0;
+  width: 100%;
+}
+.gallery-card .record-row + .record-row {
+  margin-top: 8px;
+}
+.gallery-files {
+  margin: 0;
+  min-width: 0;
+}
+@media (max-width: 800px) {
+  .gallery {
+    padding: 12px;
+  }
+  .gallery-panel {
+    padding: 16px;
+  }
+  .gallery-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

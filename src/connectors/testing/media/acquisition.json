@@ -1,0 +1,117 @@
+{
+  "about": "TEST ONLY (complete-uat-ws07 D2): which corpus files each source fixture acquires in its media scenario. Paths are relative to this folder; file null means the fake source cannot supply it.",
+  "gmail": {
+    "user": [
+      {
+        "id": "fxmd0001",
+        "subject": "UAT media",
+        "minutes": 2,
+        "attachments": [
+          { "file": "photo.png", "filename": "photo.png", "mime": "image/png", "outcome": "acquired" },
+          { "file": "photo.jpg", "filename": "photo.jpg", "mime": "image/jpeg", "outcome": "acquired" },
+          { "file": "formats/clip.mp4", "filename": "clip.mp4", "mime": "video/mp4", "outcome": "acquired" },
+          { "file": "formats/tone.mp3", "filename": "tone.mp3", "mime": "audio/mpeg", "outcome": "acquired" },
+          { "file": "formats/tone.m4a", "filename": "tone.m4a", "mime": "audio/mp4", "outcome": "acquired" },
+          { "file": "formats/document.pdf", "filename": "document.pdf", "mime": "application/pdf", "outcome": "acquired" },
+          { "file": "formats/photo.heic", "filename": "photo.heic", "mime": "image/heic", "outcome": "acquired" },
+          { "file": "formats/pages.tiff", "filename": "pages.tiff", "mime": "image/tiff", "outcome": "acquired" },
+          { "file": "formats/static.svg", "filename": "static.svg", "mime": "image/svg+xml", "outcome": "acquired" },
+          { "file": "formats/clip.avi", "filename": "clip.avi", "mime": "video/x-msvideo", "outcome": "acquired" },
+          { "file": "formats/pair-report-a.pdf", "filename": "report.pdf", "mime": "application/pdf", "outcome": "acquired" },
+          { "file": "formats/pair-report-b.pdf", "filename": "report.pdf", "mime": "application/pdf", "outcome": "acquired" }
+        ]
+      },
+      {
+        "id": "fxmd0002",
+        "subject": "UAT pair 1",
+        "minutes": 3,
+        "attachments": [
+          { "file": "formats/pair-photo-a.png", "filename": "photo.png", "mime": "image/png", "outcome": "acquired" }
+        ]
+      },
+      {
+        "id": "fxmd0003",
+        "subject": "UAT pair 2",
+        "minutes": 3,
+        "attachments": [
+          { "file": "formats/pair-photo-b.png", "filename": "photo.png", "mime": "image/png", "outcome": "acquired" }
+        ]
+      },
+      {
+        "id": "fxmd0004",
+        "subject": "UAT inert",
+        "minutes": 4,
+        "bodyHtml": "<p>Owned inert fixture.</p><script>document.title = 'ran'</script><img src=\"https://tracker.invalid/pixel.png\" alt=\"\"><p><a href=\"javascript:alert(1)\">Unsafe link</a></p>",
+        "attachments": [
+          { "file": "formats/inert-notes.txt", "filename": "notes.txt", "mime": "text/plain", "outcome": "acquired" },
+          { "file": "formats/inert-page.html", "filename": "page.html", "mime": "text/html", "outcome": "acquired" },
+          {
+            "file": "formats/inert-run.command",
+            "filename": "run.command",
+            "mime": "application/octet-stream",
+            "outcome": "acquired"
+          },
+          { "file": "formats/actions.pdf", "filename": "actions.pdf", "mime": "application/pdf", "outcome": "acquired" }
+        ]
+      },
+      {
+        "id": "fxmd0005",
+        "subject": "UAT corrupt",
+        "minutes": 5,
+        "attachments": [
+          { "file": "formats/corrupt.heic", "filename": "corrupt.heic", "mime": "image/heic", "outcome": "acquired" },
+          { "file": "formats/corrupt.pdf", "filename": "corrupt.pdf", "mime": "application/pdf", "outcome": "acquired" }
+        ]
+      },
+      {
+        "id": "fxmd0006",
+        "subject": "UAT missing",
+        "minutes": 6,
+        "bodyMissing": true,
+        "attachments": [{ "file": null, "filename": "missing.pdf", "mime": "application/pdf", "outcome": "source-missing" }]
+      }
+    ],
+    "work": [
+      {
+        "id": "fwmd0001",
+        "subject": "UAT media",
+        "minutes": 2,
+        "attachments": [
+          { "file": "photo.png", "filename": "photo.png", "mime": "image/png", "outcome": "acquired" },
+          { "file": "formats/clip.mp4", "filename": "clip.mp4", "mime": "video/mp4", "outcome": "acquired" },
+          { "file": "formats/document.pdf", "filename": "document.pdf", "mime": "application/pdf", "outcome": "acquired" }
+        ]
+      }
+    ]
+  },
+  "imessage": {
+    "chat": "UAT media",
+    "attachments": [
+      { "file": "photo.jpg", "filename": "photo.jpg", "mime": "image/jpeg", "outcome": "acquired" },
+      { "file": "formats/clip.mp4", "filename": "clip.mp4", "mime": "video/mp4", "outcome": "acquired" },
+      { "file": "formats/tone.m4a", "filename": "tone.m4a", "mime": "audio/mp4", "outcome": "acquired" },
+      { "file": "formats/pair-report-a.pdf", "filename": "report.pdf", "mime": "application/pdf", "outcome": "acquired" },
+      { "file": "formats/pair-report-b.pdf", "filename": "report.pdf", "mime": "application/pdf", "outcome": "acquired" },
+      { "file": null, "filename": "missing.jpg", "mime": "image/jpeg", "outcome": "source-missing" }
+    ]
+  },
+  "whatsapp": {
+    "chat": "UAT media",
+    "messages": [
+      { "id": "UATMEDIA01", "type": "image", "file": "photo.jpg", "filename": null, "mime": "image/jpeg", "days": 0, "outcome": "acquired" },
+      { "id": "UATMEDIA02", "type": "video", "file": "formats/clip.mp4", "filename": null, "mime": "video/mp4", "days": 0, "outcome": "acquired" },
+      { "id": "UATMEDIA03", "type": "audio", "file": "formats/tone.ogg", "filename": null, "mime": "audio/ogg; codecs=opus", "days": 0, "outcome": "acquired" },
+      {
+        "id": "UATMEDIA04",
+        "type": "document",
+        "file": "formats/document.pdf",
+        "filename": "document.pdf",
+        "mime": "application/pdf",
+        "days": 0,
+        "outcome": "acquired"
+      },
+      { "id": "UATMEDIA05", "type": "image", "file": "photo.png", "filename": null, "mime": "image/png", "days": 40, "outcome": "expired" },
+      { "id": "UATMEDIA06", "type": "video", "file": null, "filename": null, "mime": "video/mp4", "days": 0, "outcome": "over-limit" }
+    ]
+  }
+}

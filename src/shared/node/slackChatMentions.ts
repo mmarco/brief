@@ -1,0 +1,1 @@
+export const SLACK_CHAT_MENTION_POLICY = 1;

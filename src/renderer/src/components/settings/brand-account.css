@@ -1,0 +1,44 @@
+.brief-theme .settings-brand {
+  display: flex;
+  flex-direction: column;
+  min-height: calc(100dvh - 180px);
+}
+
+.brief-theme .settings-brand__add {
+  margin-top: auto;
+  padding-top: 16px;
+  border-top: 1px solid var(--brief-outline);
+}
+
+.brief-theme .settings-account__kind {
+  margin-top: 4px;
+}
+
+.brief-theme .settings-account__kind .brief-segmented {
+  width: fit-content;
+  max-width: 100%;
+}
+
+.brief-theme .settings-account__kind .settings-note {
+  margin: 4px 0 0;
+}
+
+.brief-theme .settings-account__content {
+  align-self: center;
+  color: var(--brief-brand-text);
+  font: var(--brief-type-small);
+  text-decoration: underline;
+}
+
+.brief-theme .settings-account__footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--brief-space-2);
+  padding: var(--brief-space-3) 0 0;
+}
+
+@media (max-width: 700px) {
+  .brief-theme .settings-account__actions {
+    width: 100%;
+  }
+}

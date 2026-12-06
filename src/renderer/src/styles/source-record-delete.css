@@ -1,0 +1,71 @@
+/* Delete from Brief and the shared source status presentation (retain-deleted-source-records). Type roles only. */
+.source-status-note {
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border-left: 2px solid var(--brief-outline);
+  font: var(--brief-type-small);
+  color: var(--brief-ink-soft);
+}
+.source-status-note strong {
+  font: var(--brief-type-label);
+  color: var(--brief-ink);
+}
+.source-record-delete__title {
+  margin: 0 32px 8px 0;
+  font: var(--brief-type-title);
+  color: var(--brief-ink);
+}
+.source-record-delete__identity,
+.source-record-delete__notice {
+  margin: 0 0 12px;
+  font: var(--brief-type-small);
+  color: var(--brief-muted);
+}
+.source-record-delete__notice {
+  color: var(--brief-ink);
+}
+.source-record-delete__scope {
+  margin: 0 0 8px;
+  font: var(--brief-type-body);
+  color: var(--brief-ink);
+}
+.source-record-delete__stays {
+  margin: 0 0 16px;
+  padding-left: 18px;
+  font: var(--brief-type-small);
+  color: var(--brief-ink-soft);
+}
+.source-record-delete__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.source-record-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 12px;
+}
+.source-record-purge {
+  margin: 0 0 16px;
+}
+.source-record-purge__title {
+  margin: 0 0 4px;
+  font: var(--brief-type-title);
+  color: var(--brief-ink);
+}
+.source-record-purge p {
+  margin: 0 0 8px;
+  font: var(--brief-type-body);
+  color: var(--brief-ink-soft);
+}
+.source-record-purged {
+  margin: 0 0 16px;
+}
+.source-record-purge__note {
+  margin: 0 0 8px;
+  font: var(--brief-type-body);
+  color: var(--brief-ink-soft);
+}

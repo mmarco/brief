@@ -1,0 +1,443 @@
+/* Content (/content) and its readers on the Manuscript roles (docs/DESIGN.md):
+   the page header, then its scope tabs; one Record Row per record; coverage
+   as a ruled block, not a grey card; square everywhere. Tokens only. */
+
+/* ─── The Content page ───────────────────────────────────────────────── */
+.brief-theme .content-tabs__header {
+  display: grid;
+  gap: var(--brief-space-2);
+  padding: var(--brief-space-6) var(--brief-space-6) var(--brief-space-3);
+  background: var(--brief-surface);
+}
+.brief-theme .content-tabs__header .page__title {
+  margin: 0;
+}
+.brief-theme .content-tabs__dek {
+  max-width: 68ch;
+  margin: 0;
+  color: var(--brief-ink-soft);
+  font: var(--brief-type-body);
+}
+
+/* The general entry keeps coverage and actions in a compact browse column. */
+.brief-theme .content-tabs--general .content-tabs__header {
+  padding: 24px 25px 12px;
+}
+.brief-theme .content-tabs--general .content-tabs__header .page__title {
+  font: var(--brief-type-reader-heading);
+}
+.brief-theme .content-tabs--general .content-tabs__dek {
+  display: none;
+}
+.brief-theme .content-tabs--general .content-tabs__list {
+  margin-left: 25px;
+  padding: 0;
+  border: 0;
+  gap: 0;
+}
+.brief-theme .content-tabs--general .content-tabs__list > .brief-ui-tabs-trigger {
+  margin: 0;
+  padding: 6px 12px;
+  border: 1px solid var(--brief-outline);
+  border-right: 0;
+  font: var(--brief-type-label);
+  text-transform: uppercase;
+}
+.brief-theme .content-tabs--general .content-tabs__list > .brief-ui-tabs-trigger:last-child {
+  border-right: 1px solid var(--brief-outline);
+}
+.brief-theme .content-tabs--general .content-tabs__list > .brief-ui-tabs-trigger[data-state='active'] {
+  background: var(--brief-ink);
+  color: var(--brief-surface);
+}
+.brief-theme .content-browser--general {
+  width: min(830px, 100%);
+  height: auto;
+  min-height: 100%;
+  padding: 20px 25px 32px;
+}
+.brief-theme .content-browser--general > .content-browser__sources {
+  order: 1;
+}
+.brief-theme .content-browser--general > .content-browser__panel {
+  order: 2;
+  flex: 0 0 auto;
+}
+.brief-theme .content-browser--general > .content-browser__not-connected {
+  order: 3;
+}
+.brief-theme .content-browser--general .content-browser__panel > * {
+  order: 5;
+}
+.brief-theme .content-browser--general .content-browser__panel > .content-browser__toolbar {
+  order: 1;
+}
+.brief-theme .content-browser--general .content-browser__panel > .content-browser__list {
+  order: 2;
+}
+.brief-theme .content-browser--general .content-browser__panel > .content-browser__list + * {
+  order: 3;
+}
+.brief-theme .content-browser--general .content-browser__panel > .content-browser__back {
+  order: 4;
+}
+.brief-theme .content-browser--general .content-browser__sources {
+  gap: 0;
+  margin-bottom: 18px;
+  border: 0;
+}
+.brief-theme .content-browser--general .content-browser__sources .brief-scope-tab {
+  margin: 0;
+  padding: 6px 11px;
+  border: 1px solid var(--brief-outline);
+  border-right: 0;
+  font: var(--brief-type-label);
+  text-transform: uppercase;
+}
+.brief-theme .content-browser--general .content-browser__sources .brief-scope-tab:last-child {
+  border-right: 1px solid var(--brief-outline);
+}
+.brief-theme .content-browser--general .content-browser__sources .brief-scope-tab--active {
+  background: var(--brief-ink);
+  color: var(--brief-surface);
+}
+.brief-theme .content-browser--general .content-browser__sources .brief-scope-tab__count {
+  display: none;
+}
+.brief-theme .content-browser--general .content-browser__account {
+  display: grid;
+  width: 100%;
+  gap: 6px;
+  color: var(--brief-ink);
+  font: var(--brief-type-label);
+}
+.brief-theme .content-browser--general .content-browser__account select {
+  width: 100%;
+  min-height: 34px;
+}
+.brief-theme .content-browser__back {
+  align-self: flex-start;
+  margin-top: 24px;
+  color: var(--brief-ink);
+  font: var(--brief-type-small);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+/* Exact account entry follows the approved narrow Content composition. */
+.brief-theme .content-tabs--scoped .content-tabs__header {
+  padding: 24px 29px 12px;
+}
+.brief-theme .content-tabs--scoped .content-tabs__header .page__title {
+  font: var(--brief-type-reader-heading);
+}
+.brief-theme .content-tabs--scoped .content-tabs__dek {
+  display: none;
+}
+.brief-theme .content-tabs--scoped .content-tabs__list {
+  width: min(805px, calc(100% - 58px));
+  margin-left: 29px;
+  padding: 0;
+  border-bottom: 1px solid var(--brief-outline);
+}
+.brief-theme .content-browser--scoped {
+  width: min(805px, calc(100% - 58px));
+  height: 100%;
+  margin-left: 29px;
+  padding: 20px 0 32px;
+  overflow: auto;
+}
+.brief-theme .content-browser--scoped .content-browser__panel {
+  flex: 0 0 auto;
+}
+.brief-theme .content-scope__account > span {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--brief-muted);
+  font: var(--brief-type-small);
+}
+.brief-theme .content-scope__choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.brief-theme .content-scope__choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 32px;
+  padding: 0 18px;
+  border: 1px solid var(--brief-outline);
+  background: var(--brief-surface);
+  color: var(--brief-ink);
+  font: var(--brief-type-small);
+  cursor: pointer;
+}
+.brief-theme .content-scope__mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 13px;
+  height: 13px;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  font: 700 9px/1 var(--brief-font-body);
+}
+.brief-theme .content-scope__choice--active {
+  border-color: var(--brief-brand-text);
+  color: var(--brief-brand-text);
+  font-weight: 700;
+}
+.brief-theme .content-scope__choice:focus-visible,
+.brief-theme .content-scope__sources button:focus-visible {
+  outline: 2px solid var(--brief-focus);
+  outline-offset: 2px;
+}
+.brief-theme .content-scope__sources {
+  display: flex;
+  gap: 22px;
+  margin-top: 20px;
+  border-bottom: 1px solid var(--brief-outline);
+}
+.brief-theme .content-scope__sources button {
+  margin: 0 0 -1px;
+  padding: 0 0 10px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--brief-ink);
+  font: var(--brief-type-small);
+  font-weight: 700;
+  cursor: pointer;
+}
+.brief-theme .content-scope__sources button[aria-selected='true'] {
+  border-bottom-color: var(--brief-ink);
+}
+.brief-theme .content-scope__list {
+  margin: 18px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.brief-theme .content-scope__list:focus {
+  outline: none;
+}
+.brief-theme .content-scope__list > li {
+  border-top: 1px solid var(--brief-outline);
+}
+.brief-theme .content-scope__row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  min-height: 88px;
+  padding: 14px 0;
+  color: var(--brief-ink);
+  text-decoration: none;
+}
+.brief-theme .content-scope__row strong,
+.brief-theme .content-scope__row small {
+  display: block;
+}
+.brief-theme .content-scope__row strong {
+  margin-bottom: 6px;
+  font: var(--brief-type-small);
+  font-weight: 700;
+}
+.brief-theme .content-scope__row small,
+.brief-theme .content-scope__row time {
+  color: var(--brief-muted);
+  font: var(--brief-type-small);
+}
+.brief-theme .content-scope__row:hover strong {
+  text-decoration: underline;
+}
+.brief-theme .content-scope__back {
+  align-self: flex-start;
+  margin: 9px 0 0 14px;
+  color: var(--brief-ink);
+  font: var(--brief-type-small);
+  font-weight: 700;
+  text-decoration: none;
+}
+.brief-theme .content-section__title {
+  margin: 0;
+  color: var(--brief-ink);
+  font: var(--brief-type-title);
+}
+
+.brief-theme .content-browser {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.brief-theme .content-browser__sources {
+  margin: 0 0 var(--brief-space-3);
+}
+/* The source tabs' panel keeps the page's column layout. */
+.brief-theme .content-browser__panel {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.brief-theme .content-browser__toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--brief-space-3);
+  margin-bottom: var(--brief-space-3);
+}
+.brief-theme .content-browser__account {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--brief-space-2);
+  color: var(--brief-muted);
+  font: var(--brief-type-small);
+}
+.brief-theme .content-browser .source-freshness {
+  margin-bottom: var(--brief-space-3);
+}
+
+/* Coverage (polish-manuscript-red-screens): one line, then Details, between Outline rules. */
+.brief-theme .content-browser__coverage {
+  display: grid;
+  gap: var(--brief-space-1);
+  margin-bottom: var(--brief-space-4);
+  padding: var(--brief-space-2) 0;
+  border-top: 1px solid var(--brief-outline);
+  border-bottom: 1px solid var(--brief-outline);
+  color: var(--brief-ink-soft);
+  font: var(--brief-type-small);
+}
+.brief-theme .content-browser__coverage-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--brief-space-2) var(--brief-space-3);
+}
+.brief-theme .content-browser__coverage-line > span {
+  color: var(--brief-muted);
+}
+.brief-theme .content-browser__coverage-line strong {
+  color: var(--brief-ink);
+  font-weight: 700;
+}
+.brief-theme .content-browser__coverage-line > button {
+  margin: 0 0 0 auto;
+}
+.brief-theme .content-browser__details > summary {
+  width: max-content;
+  color: var(--brief-brand-text);
+  font-weight: 700;
+  cursor: pointer;
+}
+.brief-theme .content-browser__details > summary:focus-visible {
+  outline: 2px solid var(--brief-focus);
+  outline-offset: 2px;
+}
+.brief-theme .content-browser__details[open] {
+  display: grid;
+  gap: var(--brief-space-1);
+  padding-bottom: var(--brief-space-2);
+}
+.brief-theme .content-browser__not-connected {
+  margin: 0 0 var(--brief-space-3);
+  color: var(--brief-muted);
+  font: var(--brief-type-small);
+}
+.brief-theme .content-browser__not-connected a {
+  color: var(--brief-brand-text);
+  font-weight: 700;
+}
+.brief-theme .content-browser__coverage p {
+  margin: 0;
+  max-width: 68ch;
+}
+.brief-theme .content-browser__coverage button {
+  justify-self: start;
+  margin-top: var(--brief-space-2);
+}
+.brief-theme .content-browser__calendars {
+  margin: var(--brief-space-1) 0;
+  padding-left: var(--brief-space-4);
+}
+
+.brief-theme .content-browser__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.brief-theme .content-browser__list:focus {
+  outline: none;
+}
+.brief-theme .content-browser__list > li:last-child .record-row {
+  border-bottom: 1px solid var(--brief-outline);
+}
+
+/* ─── Record facts on the place line ─────────────────────────────────── */
+.brief-theme .record-row__facts {
+  margin-left: 0;
+  border: 0;
+  padding: 0;
+  color: var(--brief-muted);
+}
+/* The same dot and spacing as the place line's own (search.css .search-row__dot). */
+.brief-theme .record-row__facts::before {
+  content: '·';
+  padding: 0 6px;
+}
+
+/* ─── A record's reader ──────────────────────────────────────────────── */
+.brief-theme .content-inspector__participants > div,
+.brief-theme .content-inspector__metadata dl > div {
+  display: grid;
+  grid-template-columns: 130px minmax(0, 1fr);
+  gap: 14px;
+  margin: var(--brief-space-2) 0;
+}
+.brief-theme .content-inspector__participants dt,
+.brief-theme .content-inspector__metadata dt {
+  color: var(--brief-muted);
+}
+.brief-theme .content-inspector__participants dd,
+.brief-theme .content-inspector__metadata dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.brief-theme .content-inspector__labels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--brief-space-2);
+}
+.brief-theme .content-inspector__labels span {
+  padding: 2px var(--brief-space-2);
+  border: 1px solid var(--brief-outline);
+  background: var(--brief-paper);
+  color: var(--brief-ink-soft);
+  font: var(--brief-type-small);
+}
+.brief-theme .content-inspector__attachments {
+  padding: 0;
+  list-style: none;
+}
+.brief-theme .content-inspector__attachments span {
+  display: block;
+  margin-top: var(--brief-space-1);
+  font: var(--brief-type-small);
+}
+.brief-theme .content-inspector__metadata {
+  margin-top: 28px;
+  padding-top: var(--brief-space-4);
+  border-top: 1px solid var(--brief-outline);
+}
+.brief-theme .content-inspector__metadata summary {
+  cursor: pointer;
+}
+
+@media (max-width: 700px) {
+  .brief-theme .content-tabs__header {
+    padding: var(--brief-space-5) var(--brief-space-4) var(--brief-space-3);
+  }
+}

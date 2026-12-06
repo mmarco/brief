@@ -1,0 +1,1008 @@
+{
+  "wacli": "brief-v0.19.0.6",
+  "schemaVersion": 27,
+  "briefSchemaVersion": 1,
+  "briefSchemaSourceCommit": "bca6d4c0bdff7c6bc6739e8e7d5cd00e45238dc1",
+  "tables": {
+    "schema_migrations": [
+      {
+        "name": "version",
+        "type": "INTEGER",
+        "notnull": false,
+        "pk": true
+      },
+      {
+        "name": "name",
+        "type": "TEXT",
+        "notnull": true,
+        "pk": false
+      },
+      {
+        "name": "applied_at",
+        "type": "INTEGER",
+        "notnull": true,
+        "pk": false
+      }
+    ],
+    "chats": [
+      {
+        "name": "jid",
+        "type": "TEXT",
+        "notnull": false,
+        "pk": true
+      },
+      {
+        "name": "kind",
+        "type": "TEXT",
+        "notnull": true,
+        "pk": false
+      },
+      {
+        "name": "name",
+        "type": "TEXT",
+        "notnull": false,
+        "pk": false
+      },
+      {
+        "name": "last_message_ts",
+        "type": "INTEGER",
+        "notnull": false,
+        "pk": false
+      },
+      {
+        "name": "archived",
+        "type": "INTEGER",
+        "notnull": true,
+        "pk": false
+      },
+      {
+        "name": "pinned",
+        "type": "INTEGER",
+        "notnull": true,
+        "pk": false
+      },
+      {
+        "name": "muted_until",
+        "type": "INTEGER",
+        "notnull": true,
+        "pk": false
+      },
+      {
+        "name": "unread",
+        "type": "INTEGER",
+        "notnull": true,
+        "pk": false
+      },
+      {
+        "name": "unread_count",
+        "type": "INTEGER",
+        "notnull": true,
+        "pk": false
+      }
+    ],
+    "contacts": [
+      {
+        "name": "jid",
+        "type": "TEXT",
+        "notnull": false,
+        "pk": true
+      },
+      {
+        "name": "phone",
+        "type": "TEXT",
+        "notnull": false,
+        "pk": false
+      },
+      {
+        "name": "push_name",
+        "type": "TEXT",
+        "notnull": false,
+        "pk": false
+      },
+      {
+        "name": "full_name",
+        "type": "TEXT",
+        "notnull": false,
+        "pk": false
+      },
+      {
+        "name": "first_name",
+        "type": "TEXT",
+        "notnull": false,
+        "pk": false
+      },
+      {
+        "name": "business_name",
+        "type": "TEXT",
+        "notnull": false,
+        "pk": false
+      },
+      {
+        "name": "system_name",
+        "type": "TEXT",
+        "notnull": false,
+        "pk": false
+      },
+      {
+        "name": "updated_at",
+        "type": "INTEGER",
+        "notnull": true,
+        "pk": false
+      }
+    ],
+    "groups": [
+      {
+        "name": "jid",
+        "type": "TEXT",
+        "notnull": false,
+        "pk": true
+      },
+      {
+        "name": "name",
+        "type": "TEXT",
+        "notnull": false,
+        "pk": false
+      },
+      {
+        "name": "owner_jid",
+        "type": "TEXT",
+        "notnull": false,
+        "pk": false
+      },
+      {
+        "name": "created_ts",
+        "type": "INTEGER",
+        "notnull": false,
+        "pk": false
+      },
+      {
+        "name": "is_parent",
+        "type": "INTEGER",
+        "notnull": true,
+        "pk": false
+      },
+      {
+        "name": "linked_parent_jid",
+        "type": "TEXT",
+        "notnull": false,
+        "pk": false
+      },
+      {
+        "name": "left_at",
+        "type": "INTEGER",
+        "notnull": false,
+        "pk": false
+      },
+      {
+        "name": "updated_at",
+        "type": "INTEGER",
+        "notnull": true,
+        "pk": false
+      }
+    ],
+    "group_participants": [
+      {
+        "name": "group_jid",
+        "type": "TEXT",
+        "notnull": true,
+        "pk": true
+      },
+      {
+        "name": "user_jid",
+        "type": "TEXT",
+        "notnull": true,
+        "pk": true
+      },
+      {
+        "name": "role",
+        "type": "TEXT",
+        "notnull": false,
+        "pk": false
+      },
+      {
+        "name": "updated_at",
+        "type": "INTEGER",
+        "notnull": true,
+        "pk": false
+      }
+    ],
+    "contact_aliases": [
+      {
+        "name": "jid",
+        "type": "TEXT",
+        "notnull": false,
+        "pk": true
+      },
+      {
+        "name": "alias",
+        "type": "TEXT",
+        "notnull": true,
+        "pk": false
+      },
+      {
+        "name": "notes",
+        "type": "TEXT",
+        "notnull": false,
+        "pk": false
+      },
+      {
+        "name": "updated_at",
+        "type": "INTEGER",
+        "notnull": true,
+        "pk": false
+      }
+    ],
+    "contact_tags": [
+      {
+        "name": "jid",
+        "type": "TEXT",
+        "notnull": true,
+        "pk": true
+      },
+      {
+        "name": "tag",
+        "type": "TEXT",
+        "notnull": true,
+        "pk": true
+      },
+      {
+        "name": "updated_at",
+        "type": "INTEGER",
+        "notnull": true,
+        "pk": false
+      }
+    ],
+    "messages": [
+      {
+        "name": "rowid",
+        "type": "INTEGER",
+        "notnull": false,
+        "pk": true
+      },
+      {
+        "name": "chat_jid",
+        "type": "TEXT",
+        "notnull": true,
+        "pk": false
+      },
+      {
+        "name": "chat_name",
+        "type": "TEXT",
+        "notnull": false,
+        "pk": false
+      },
+      {
+        "name": "msg_id",
+        "type": "TEXT",
+        "notnull": true,
+        "pk": false
+      },
+      {
+        "name": "sender_jid",
+        "type": "TEXT",
+        "notnull": false,
+        "pk": false
+      },
+      {
+        "name": "sender_name",
+        "type": "TEXT",
+        "notnull": false,
+        "pk": false
+      },
+      {
+        "name": "ts",
+        "type": "INTEGER",
+        "notnull": true,
+        "pk": false
+      },
+      {
+        "name": "from_me",
+        "type": "INTEGER",
+        "notnull": true,
+        "pk": false
+      },
+      {
+        "name": "text",
+        "type": "TEXT",
+        "notnull": false,
+        "pk": false
+      },
+      {
+        "name": "display_text",
+        "type": "TEXT",
+        "notnull": false,
+        "pk": false
+      },
+      {
+        "name": "quoted_msg_id",
+        "type": "TEXT",
+        "notnull": false,
+        "pk": false
+      },
+      {
+        "name": "quoted_sender_jid",
+        "type": "TEXT",
+        "notnull": false,
+        "pk": false
+      },
+      {
+        "name": "is_forwarded",
+        "type": "INTEGER",
+        "notnull": true,
+        "pk": false
+      },
+      {
+        "name": "forwarding_score",
+        "type": "INTEGER",
+        "notnull": true,
+        "pk": false
+      },
+      {
+        "name": "reaction_to_id",
+        "type": "TEXT",
+        "notnull": false,
+        "pk": false
+      },
+      {
+        "name": "reaction_emoji",
+        "type": "TEXT",
+        "notnull": false,
+        "pk": false
+      },
+      {
+        "name": "media_type",
+        "type": "TEXT",
+        "notnull": false,
+        "pk": false
+      },
+      {
+        "name": "media_caption",
+        "type": "TEXT",
+        "notnull": false,
+        "pk": false
+      },
+      {
+        "name": "filename",
+        "type": "TEXT",
+        "notnull": false,
+        "pk": false
+      },
+      {
+        "name": "mime_type",
+        "type": "TEXT",
+        "notnull": false,
+        "pk": false
+      },
+      {
+        "name": "direct_path",
+        "type": "TEXT",
+        "notnull": false,
+        "pk": false
+      },
+      {
+        "name": "media_key",
+        "type": "BLOB",
+        "notnull": false,
+        "pk": false
+      },
+      {
+        "name": "file_sha256",
+        "type": "BLOB",
+        "notnull": false,
+        "pk": false
+      },
+      {
+        "name": "file_enc_sha256",
+        "type": "BLOB",
+        "notnull": false,
+        "pk": false
+      },
+      {
+        "name": "file_length",
+        "type": "INTEGER",
+        "notnull": false,
+        "pk": false
+      },
+      {
+        "name": "local_path",
+        "type": "TEXT",
+        "notnull": false,
+        "pk": false
+      },
+      {
+        "name": "downloaded_at",
+        "type": "INTEGER",
+        "notnull": false,
+        "pk": false
+      },
+      {
+        "name": "media_unavailable_at",
+        "type": "INTEGER",
+        "notnull": false,
+        "pk": false
+      },
+      {
+        "name": "revoked",
+        "type": "INTEGER",
+        "notnull": true,
+        "pk": false
+      },
+      {
+        "name": "deleted_for_me",
+        "type": "INTEGER",
+        "notnull": true,
+        "pk": false
+      },
+      {
+        "name": "deleted_at",
+        "type": "INTEGER",
+        "notnull": false,
+        "pk": false
+      },
+      {
+        "name": "deletion_reason",
+        "type": "TEXT",
+        "notnull": false,
+        "pk": false
+      },
+      {
+        "name": "payload_purged_at",
+        "type": "INTEGER",
+        "notnull": false,
+        "pk": false
+      },
+      {
+        "name": "edited",
+        "type": "INTEGER",
+        "notnull": true,
+        "pk": false
+      },
+      {
+        "name": "edited_ts",
+        "type": "INTEGER",
+        "notnull": true,
+        "pk": false
+      },
+      {
+        "name": "buttons",
+        "type": "TEXT",
+        "notnull": false,
+        "pk": false
+      }
+    ],
+    "message_payload_purges": [
+      {
+        "name": "chat_jid",
+        "type": "TEXT",
+        "notnull": true,
+        "pk": true
+      },
+      {
+        "name": "msg_id",
+        "type": "TEXT",
+        "notnull": true,
+        "pk": true
+      },
+      {
+        "name": "purged_at",
+        "type": "INTEGER",
+        "notnull": true,
+        "pk": false
+      },
+      {
+        "name": "deleted_at",
+        "type": "INTEGER",
+        "notnull": true,
+        "pk": false
+      },
+      {
+        "name": "deletion_reason",
+        "type": "TEXT",
+        "notnull": true,
+        "pk": false
+      }
+    ],
+    "message_local_media_aliases": [
+      {
+        "name": "chat_jid",
+        "type": "TEXT",
+        "notnull": true,
+        "pk": true
+      },
+      {
+        "name": "msg_id",
+        "type": "TEXT",
+        "notnull": true,
+        "pk": true
+      },
+      {
+        "name": "local_path",
+        "type": "TEXT",
+        "notnull": true,
+        "pk": true
+      },
+      {
+        "name": "downloaded_at",
+        "type": "INTEGER",
+        "notnull": false,
+        "pk": false
+      }
+    ],
+    "status_messages": [
+      {
+        "name": "rowid",
+        "type": "INTEGER",
+        "notnull": false,
+        "pk": true
+      },
+      {
+        "name": "msg_id",
+        "type": "TEXT",
+        "notnull": true,
+        "pk": false
+      },
+      {
+        "name": "ts",
+        "type": "INTEGER",
+        "notnull": true,
+        "pk": false
+      },
+      {
+        "name": "from_me",
+        "type": "INTEGER",
+        "notnull": true,
+        "pk": false
+      },
+      {
+        "name": "sender_jid",
+        "type": "TEXT",
+        "notnull": false,
+        "pk": false
+      },
+      {
+        "name": "sender_name",
+        "type": "TEXT",
+        "notnull": false,
+        "pk": false
+      },
+      {
+        "name": "text",
+        "type": "TEXT",
+        "notnull": false,
+        "pk": false
+      },
+      {
+        "name": "media_type",
+        "type": "TEXT",
+        "notnull": false,
+        "pk": false
+      },
+      {
+        "name": "media_caption",
+        "type": "TEXT",
+        "notnull": false,
+        "pk": false
+      },
+      {
+        "name": "filename",
+        "type": "TEXT",
+        "notnull": false,
+        "pk": false
+      },
+      {
+        "name": "mime_type",
+        "type": "TEXT",
+        "notnull": false,
+        "pk": false
+      },
+      {
+        "name": "direct_path",
+        "type": "TEXT",
+        "notnull": false,
+        "pk": false
+      },
+      {
+        "name": "media_key",
+        "type": "BLOB",
+        "notnull": false,
+        "pk": false
+      },
+      {
+        "name": "file_sha256",
+        "type": "BLOB",
+        "notnull": false,
+        "pk": false
+      },
+      {
+        "name": "file_enc_sha256",
+        "type": "BLOB",
+        "notnull": false,
+        "pk": false
+      },
+      {
+        "name": "file_length",
+        "type": "INTEGER",
+        "notnull": false,
+        "pk": false
+      },
+      {
+        "name": "background_color",
+        "type": "TEXT",
+        "notnull": false,
+        "pk": false
+      },
+      {
+        "name": "font",
+        "type": "INTEGER",
+        "notnull": false,
+        "pk": false
+      }
+    ],
+    "call_events": [
+      {
+        "name": "rowid",
+        "type": "INTEGER",
+        "notnull": false,
+        "pk": true
+      },
+      {
+        "name": "chat_jid",
+        "type": "TEXT",
+        "notnull": true,
+        "pk": false
+      },
+      {
+        "name": "chat_name",
+        "type": "TEXT",
+        "notnull": false,
+        "pk": false
+      },
+      {
+        "name": "sender_jid",
+        "type": "TEXT",
+        "notnull": false,
+        "pk": false
+      },
+      {
+        "name": "sender_name",
+        "type": "TEXT",
+        "notnull": false,
+        "pk": false
+      },
+      {
+        "name": "call_id",
+        "type": "TEXT",
+        "notnull": true,
+        "pk": false
+      },
+      {
+        "name": "msg_id",
+        "type": "TEXT",
+        "notnull": false,
+        "pk": false
+      },
+      {
+        "name": "event_type",
+        "type": "TEXT",
+        "notnull": true,
+        "pk": false
+      },
+      {
+        "name": "direction",
+        "type": "TEXT",
+        "notnull": false,
+        "pk": false
+      },
+      {
+        "name": "media",
+        "type": "TEXT",
+        "notnull": false,
+        "pk": false
+      },
+      {
+        "name": "outcome",
+        "type": "TEXT",
+        "notnull": false,
+        "pk": false
+      },
+      {
+        "name": "reason",
+        "type": "TEXT",
+        "notnull": false,
+        "pk": false
+      },
+      {
+        "name": "call_type",
+        "type": "TEXT",
+        "notnull": false,
+        "pk": false
+      },
+      {
+        "name": "duration_secs",
+        "type": "INTEGER",
+        "notnull": true,
+        "pk": false
+      },
+      {
+        "name": "ts",
+        "type": "INTEGER",
+        "notnull": true,
+        "pk": false
+      },
+      {
+        "name": "participants",
+        "type": "TEXT",
+        "notnull": false,
+        "pk": false
+      }
+    ],
+    "starred": [
+      {
+        "name": "chat_jid",
+        "type": "TEXT",
+        "notnull": true,
+        "pk": true
+      },
+      {
+        "name": "msg_id",
+        "type": "TEXT",
+        "notnull": true,
+        "pk": true
+      },
+      {
+        "name": "sender_jid",
+        "type": "TEXT",
+        "notnull": false,
+        "pk": false
+      },
+      {
+        "name": "from_me",
+        "type": "INTEGER",
+        "notnull": true,
+        "pk": false
+      },
+      {
+        "name": "starred_at",
+        "type": "INTEGER",
+        "notnull": true,
+        "pk": false
+      }
+    ],
+    "polls": [
+      {
+        "name": "chat_jid",
+        "type": "TEXT",
+        "notnull": true,
+        "pk": true
+      },
+      {
+        "name": "msg_id",
+        "type": "TEXT",
+        "notnull": true,
+        "pk": true
+      },
+      {
+        "name": "sender_jid",
+        "type": "TEXT",
+        "notnull": false,
+        "pk": false
+      },
+      {
+        "name": "question",
+        "type": "TEXT",
+        "notnull": true,
+        "pk": false
+      },
+      {
+        "name": "options_json",
+        "type": "TEXT",
+        "notnull": true,
+        "pk": false
+      },
+      {
+        "name": "selectable_count",
+        "type": "INTEGER",
+        "notnull": true,
+        "pk": false
+      },
+      {
+        "name": "created_ts",
+        "type": "INTEGER",
+        "notnull": true,
+        "pk": false
+      }
+    ],
+    "message_locations": [
+      {
+        "name": "chat_jid",
+        "type": "TEXT",
+        "notnull": true,
+        "pk": true
+      },
+      {
+        "name": "msg_id",
+        "type": "TEXT",
+        "notnull": true,
+        "pk": true
+      },
+      {
+        "name": "latitude",
+        "type": "REAL",
+        "notnull": true,
+        "pk": false
+      },
+      {
+        "name": "longitude",
+        "type": "REAL",
+        "notnull": true,
+        "pk": false
+      },
+      {
+        "name": "name",
+        "type": "TEXT",
+        "notnull": false,
+        "pk": false
+      },
+      {
+        "name": "address",
+        "type": "TEXT",
+        "notnull": false,
+        "pk": false
+      },
+      {
+        "name": "is_live",
+        "type": "INTEGER",
+        "notnull": true,
+        "pk": false
+      }
+    ],
+    "poll_votes": [
+      {
+        "name": "chat_jid",
+        "type": "TEXT",
+        "notnull": true,
+        "pk": true
+      },
+      {
+        "name": "poll_msg_id",
+        "type": "TEXT",
+        "notnull": true,
+        "pk": true
+      },
+      {
+        "name": "voter_jid",
+        "type": "TEXT",
+        "notnull": true,
+        "pk": true
+      },
+      {
+        "name": "vote_msg_id",
+        "type": "TEXT",
+        "notnull": true,
+        "pk": false
+      },
+      {
+        "name": "selected_options_json",
+        "type": "TEXT",
+        "notnull": true,
+        "pk": false
+      },
+      {
+        "name": "ts",
+        "type": "INTEGER",
+        "notnull": true,
+        "pk": false
+      }
+    ],
+    "app_state_recovery_intents": [
+      {
+        "name": "id",
+        "type": "INTEGER",
+        "notnull": false,
+        "pk": true
+      },
+      {
+        "name": "collection",
+        "type": "TEXT",
+        "notnull": true,
+        "pk": false
+      }
+    ],
+    "brief_schema_migrations": [
+      {
+        "name": "version",
+        "type": "INTEGER",
+        "notnull": false,
+        "pk": true
+      }
+    ],
+    "brief_store_binding": [
+      {
+        "name": "singleton",
+        "type": "INTEGER",
+        "notnull": false,
+        "pk": true
+      },
+      {
+        "name": "account_jid",
+        "type": "TEXT",
+        "notnull": true,
+        "pk": false
+      },
+      {
+        "name": "store_binding",
+        "type": "TEXT",
+        "notnull": true,
+        "pk": false
+      }
+    ],
+    "brief_operations": [
+      {
+        "name": "operation_id",
+        "type": "TEXT",
+        "notnull": false,
+        "pk": true
+      },
+      {
+        "name": "authorization_id",
+        "type": "TEXT",
+        "notnull": true,
+        "pk": false
+      },
+      {
+        "name": "account_jid",
+        "type": "TEXT",
+        "notnull": true,
+        "pk": false
+      },
+      {
+        "name": "store_binding",
+        "type": "TEXT",
+        "notnull": true,
+        "pk": false
+      },
+      {
+        "name": "request_digest",
+        "type": "TEXT",
+        "notnull": true,
+        "pk": false
+      },
+      {
+        "name": "kind",
+        "type": "TEXT",
+        "notnull": true,
+        "pk": false
+      },
+      {
+        "name": "state",
+        "type": "TEXT",
+        "notnull": true,
+        "pk": false
+      },
+      {
+        "name": "native_id",
+        "type": "TEXT",
+        "notnull": true,
+        "pk": false
+      },
+      {
+        "name": "upload_fact",
+        "type": "BLOB",
+        "notnull": false,
+        "pk": false
+      },
+      {
+        "name": "envelope",
+        "type": "BLOB",
+        "notnull": false,
+        "pk": false
+      },
+      {
+        "name": "reason",
+        "type": "TEXT",
+        "notnull": false,
+        "pk": false
+      }
+    ]
+  }
+}

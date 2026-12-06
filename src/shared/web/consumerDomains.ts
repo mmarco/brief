@@ -1,0 +1,22 @@
+/** Consumer mail providers — a counterpart here is a person, not a company. */
+export const CONSUMER_DOMAINS: ReadonlySet<string> = new Set([
+  'gmail.com',
+  'googlemail.com',
+  'icloud.com',
+  'me.com',
+  'mac.com',
+  'hotmail.com',
+  'outlook.com',
+  'live.com',
+  'msn.com',
+  'yahoo.com',
+  'ymail.com',
+  'proton.me',
+  'protonmail.com',
+  'pm.me',
+  'aol.com',
+  'gmx.com',
+  'gmx.net',
+  'fastmail.com',
+  'hey.com',
+]);

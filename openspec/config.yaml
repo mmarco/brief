@@ -1,0 +1,92 @@
+schema: spec-driven
+
+# Inject only shared orientation and facts checked by planningDocs.test.ts.
+# Detailed rules are selected through AGENTS.md's task/reference table.
+context: |
+  Product: Brief is a local-first Electron/TypeScript desktop app for email,
+  messages, meetings, notes and contacts. macOS has the established native
+  flow; Windows ARM64 parity remains in validation (add-windows-parity).
+
+  Shared project contract: AGENTS.md. Read its concise architectural rules,
+  conventions and the references for the area touched; do not load every
+  architecture/source/design document by default. CLAUDE.md is only the
+  Claude Code adapter. docs/history/ and archived changes are historical
+  evidence, not current instructions.
+
+  OpenSpec Propose remains the planning entry point for behavior/spec changes.
+  Follow its selected schema and create every required artifact: proposal,
+  design when required, spec deltas unless explicitly skipped, and tasks.md.
+  One plan means one authoritative tasks.md; writing-plans refines that same
+  file in place. It does not replace Propose, remove design/spec artifacts or
+  authorize implementation. Apply starts only after the user's next request.
+  Docs/tooling fixes agreed in chat need no product spec.
+
+  Writing style: write every artifact with the ste-hybrid skill (Codex:
+  ste-hybrid; Claude Code: anthropic-skills:ste-hybrid). Use STE for
+  requirements, scenarios, tasks.md steps and other text a reader does or
+  files. Use plain prose for reasoning and trade-offs in proposal and design.
+
+  Source kinds: gmail, apple-mail, imessage, apple-notes, apple-calendar,
+  apple-contacts, google-calendar, google-contacts, google-drive, whatsapp,
+  obsidian, slack, outlook-mail; as SOURCE_KINDS in src/source/kinds.ts.
+  Worker entries: backfill-worker.ts, media-worker.ts, reader-worker.ts,
+  retrieval-worker.ts; all under src/main/workers/.
+  The current schema is LATEST_SCHEMA_VERSION (src/db/index.ts); preferences
+  use PREFS_VERSION (src/main/prefs-store.ts). Read constants, not prose numbers.
+
+  Reuse existing process, Connector, repository, typed IPC, shared-rule and
+  renderer owners; exact boundaries and libraries are linked from AGENTS.md.
+  One AI provider in Settings serves Ask, priority matching and group
+  suggestions, each provider with its own key: a missing cloud key is
+  refused, never downgraded to another provider. Privacy contexts are stored
+  and reported, never used to route. Briefs, Topics and QMD are retired;
+  local Contacts Groups are current. Hindsight memory remains parked.
+
+  Verification scheduling: AGENTS.md, Verification: targeted during work,
+  full at the end. Use focused tests and relevant Electron specs during
+  implementation/review. Run full static/unit/E2E gates only after review
+  fixes and main integration, before merge; repeat only invalidated gates.
+  Record actual outcomes and permission/platform limitations. No CI exists.
+  Never touch the real profile or change shared bundle identity for testing.
+  Standing real-cloud authorization and special checks are in
+  docs/agent-reference/validation.md; read them before those operations.
+
+rules:
+  proposal:
+    - Use docs/VOCABULARY.md nouns. Local Groups are current; retired Briefs
+      and Topics are not new entities to reintroduce implicitly.
+    - State whether outbound data, permissions or the macOS dev-bundle
+      identity change. Reference prior decisions being changed.
+  specs:
+    - Describe observable behavior including denied, unavailable and failure
+      states. Preserve an existing capability's full path.
+  design:
+    - Name existing owners, process/IPC boundaries and material trade-offs;
+      reference shared rules rather than copying implementations.
+    - For schema changes name the numbered migration, its own stamp,
+      precheck/foreignKeysOff needs and newer-profile refusal; no down migration.
+    - Record accepted shortcuts with their cost and relevant deferred work
+      in TODOS.md when needed.
+  tasks:
+    - Create the single authoritative tasks.md through Propose, then use
+      writing-plans to refine it in place with exact owners, acceptance
+      assertions and Verify commands. Keep other required artifacts.
+    - Pair behavior changes with focused failing-then-passing tests and
+      changed user flows with existing fixture/real-account E2E contracts.
+    - Use targeted checks during implementation/review. Put the single final
+      full check/unit/E2E phase after review fixes and current-main integration,
+      before merge, following AGENTS.md. Keep required native checks distinct.
+    - Update only canonical docs whose rule/contract changed; link decisions
+      instead of repeating them. Add a changelog for user-visible behavior.
+
+operations:
+  apply:
+    guidance:
+      - Follow AGENTS.md's shared ownership, authorization and verification
+        rules; preserve its protected real profile and macOS bundle identity.
+      - Use the existing tasks.md as the only implementation checklist.
+  archive:
+    guidance:
+      - Confirm changed canonical contracts and relevant deferred work match
+        delivery; preserve outstanding acceptance honestly. Do not create
+        duplicate architecture, task or test-result narratives.
