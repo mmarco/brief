@@ -29,8 +29,7 @@ Final verification prevents a swallowed helper-download failure from looking
 like a prepared app. Existing helper `BRIEF_SKIP_*_INSTALL` flags remain explicit
 diagnostic exclusions and their installer messages remain visible.
 
-Cold repair may need network access and existing GitHub download authorization
-for private helpers. It never signs in, installs machine-wide tools, edits agent
+Cold repair needs network access to download missing helpers from public releases. It never signs in, installs machine-wide tools, edits agent
 configuration or indexes, or opens a profile during preparation. Missing machine
 tools name the explicit setup action. Failed or cancelled repair exits nonzero;
 the next `npm run dev` rechecks and can repair an interrupted installation.
@@ -614,8 +613,7 @@ resources.
 
 **Prepare the source archives**
 
-1. Use Python 3.12 or later, Git, Node.js, and authenticated GitHub CLI access
-   to the pinned helper fork. Use the Go toolchain in the helper's `go.mod`.
+1. Use Python 3.12 or later, Git and Node.js. Use the Go toolchain in the helper's `go.mod`.
 2. From the Brief checkout, prepare the archive for the platform you package:
 
    ```sh
@@ -623,7 +621,7 @@ resources.
    python3 scripts/prepare-wacli-source.py win32-arm64
    ```
 
-   Use a GitHub CLI configuration with read access to `mmarco/brief-wacli`. Each binary release also carries its original source input. The preparation script verifies that input against the release lock before vendoring dependencies. The archives are staged under `release/wacli-sources/`. You can
+   Each public `mmarco/brief-wacli` binary release also carries its original source input. The preparation script verifies that input against the release lock before vendoring dependencies. The archives are staged under `release/wacli-sources/`. You can
    copy a staged archive to the same path on the package machine.
 3. Run the package command. The output directory contains the installer, a
    versioned source archive, and an installer-specific `.source.md` file.
