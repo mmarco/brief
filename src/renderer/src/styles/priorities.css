@@ -1,0 +1,241 @@
+/* Priorities (add-inbox-priorities): 4 quadrants in a 2 by 2 grid. Each quadrant is a Label title over a Title
+   subtitle, then its lines between Outline rules, then the line for a new priority. */
+
+/* The page is Surface, like the Inbox and the other main pages. Only the not important row is Paper. */
+.brief-theme .brief-priorities {
+  padding: var(--brief-page-inset-top) var(--brief-page-inset-side) var(--brief-space-6);
+  background: var(--brief-surface);
+}
+/* The page title is the List title size, the same as the Inbox heading. */
+.brief-theme .brief-priorities .page__title {
+  font: var(--brief-type-list-title);
+}
+
+/* The page title, with Clear today's focus at the right while a line has a Today mark (mock page 1). */
+.brief-theme .brief-priorities__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--brief-space-3);
+}
+.brief-theme .brief-priorities__header-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--brief-space-3);
+}
+.brief-theme .brief-priorities__header-actions > [role='alert'] {
+  margin: 0;
+}
+/* The title, then the matcher status line under it while matching is not idle (task 5.5): one quiet Muted line. */
+.brief-theme .brief-priorities__heading {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.brief-theme .brief-priorities__status {
+  margin: 0;
+  color: var(--brief-muted);
+  font: var(--brief-type-body-line);
+}
+
+/* The new-day band above the quadrants (mock page 1b): a Paper strip with one sentence, then Keep and Reset. */
+.brief-theme .brief-priorities__day-prompt {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--brief-space-3);
+  min-height: 52px;
+  padding: var(--brief-space-2) var(--brief-space-5);
+  border-top: 1px solid var(--brief-outline);
+  background: var(--brief-paper);
+}
+.brief-theme .brief-priorities__day-prompt-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.brief-theme .brief-priorities__day-prompt-text {
+  margin: 0;
+  color: var(--brief-ink);
+  font: var(--brief-type-body);
+}
+.brief-theme .brief-priorities__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border-top: 1px solid var(--brief-outline);
+}
+.brief-theme .brief-priorities__quadrant {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brief-space-3);
+  min-width: 0;
+  padding: var(--brief-space-5);
+  border-bottom: 1px solid var(--brief-outline);
+  background: var(--brief-surface);
+}
+/* The not important row is quieter: Paper under the Surface row, as the mock sets it. */
+.brief-theme .brief-priorities__quadrant--quiet {
+  background: var(--brief-paper);
+}
+.brief-theme .brief-priorities__quadrant:nth-child(odd) {
+  border-right: 1px solid var(--brief-outline);
+}
+
+.brief-theme .brief-priorities__quadrant-head {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--brief-space-3);
+}
+.brief-theme .brief-priorities__quadrant-names {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  gap: var(--brief-space-1);
+  min-width: 0;
+}
+.brief-theme .brief-priorities__quadrant-title {
+  margin: 0;
+  color: var(--brief-muted);
+  font: var(--brief-type-label);
+  letter-spacing: var(--brief-tracking-label);
+  text-transform: uppercase;
+}
+.brief-theme .brief-priorities__quadrant-subtitle {
+  margin: 0;
+  color: var(--brief-ink);
+  font: var(--brief-type-title);
+}
+
+.brief-theme .brief-priorities__lines {
+  border-top: 1px solid var(--brief-outline);
+}
+.brief-theme .brief-priorities__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.brief-theme .brief-priorities__line {
+  display: flex;
+  align-items: center;
+  gap: var(--brief-space-2);
+  min-height: 44px;
+  padding: 0 var(--brief-space-1);
+}
+.brief-theme .brief-priorities__list > .brief-priorities__line {
+  border-bottom: 1px solid var(--brief-outline);
+}
+.brief-theme .brief-priorities__list > .brief-priorities__line:hover {
+  background: var(--brief-hover);
+}
+/* The line the user holds stays above the lines it passes. The lines it passes slide in 150ms (set by the sortable
+   list, and not at all under reduced motion). */
+.brief-theme .brief-priorities__list > .brief-priorities__line--dragging {
+  position: relative;
+  z-index: 1;
+  background: var(--brief-hover);
+}
+/* The drag handle: the mock's Muted drag_indicator before the text. Only the handle starts a drag, so selecting and
+   typing in the text never do. */
+.brief-theme .brief-priorities__handle {
+  flex: none;
+  color: var(--brief-muted);
+  cursor: grab;
+  touch-action: none;
+}
+.brief-theme .brief-priorities__line--dragging .brief-priorities__handle {
+  cursor: grabbing;
+}
+/* The new line keeps its text in line with the text of the lines above it. In an empty quadrant the space holds a
+   Muted handle for the eye, so the line reads as a whole line. */
+.brief-theme .brief-priorities__handle-space {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  color: var(--brief-muted);
+}
+/* The ready line of an empty quadrant has the rule of a line under it. */
+.brief-theme .brief-priorities__quadrant[data-empty] .brief-priorities__line--new {
+  border-bottom: 1px solid var(--brief-outline);
+}
+/* Remove shows while the pointer is on its line or the focus is in it. A device with no hover always shows it. */
+.brief-theme .brief-priorities__remove {
+  opacity: 0;
+}
+.brief-theme .brief-priorities__line:hover .brief-priorities__remove,
+.brief-theme .brief-priorities__line:focus-within .brief-priorities__remove {
+  opacity: 1;
+}
+@media (hover: none) {
+  .brief-theme .brief-priorities__remove {
+    opacity: 1;
+  }
+}
+/* The Today column: a 48px head at the end of the quadrant header over a 48px cell at the end of each line, with the
+   owned square checkbox in its middle (mock page 1). The whole cell toggles the mark. */
+.brief-theme .brief-priorities__today-head {
+  flex: none;
+  width: 48px;
+  color: var(--brief-muted);
+  font: var(--brief-type-label);
+  letter-spacing: var(--brief-tracking-label);
+  text-align: center;
+  text-transform: uppercase;
+}
+.brief-theme .brief-priorities__today {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  align-self: stretch;
+  width: 48px;
+  cursor: pointer;
+}
+.brief-theme .brief-priorities__today input {
+  margin: 0;
+}
+.brief-theme .brief-priorities__line-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.brief-theme .brief-priorities__line-body > [role='alert'] {
+  margin-bottom: var(--brief-space-2);
+}
+
+/* The text reads as a line of the list until it has the focus; the shared focus outline marks the field. It is a
+   one-row textarea that grows with its text, so a long priority wraps instead of being cut. Enter saves (no line
+   break). */
+.brief-theme .brief-priorities__text {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 44px;
+  padding: 11px var(--brief-space-1);
+  border: 0;
+  background: transparent;
+  color: var(--brief-ink);
+  font: var(--brief-type-body-line);
+  field-sizing: content;
+  resize: none;
+  overflow-wrap: anywhere;
+}
+.brief-theme .brief-priorities__text::placeholder {
+  color: var(--brief-muted);
+  opacity: 1;
+}
+.brief-theme .brief-priorities__text:focus-visible {
+  outline-offset: -2px;
+}
+
+@media (max-width: 900px) {
+  .brief-theme .brief-priorities__grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .brief-theme .brief-priorities__quadrant:nth-child(odd) {
+    border-right: 0;
+  }
+}

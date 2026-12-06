@@ -1,0 +1,50 @@
+[
+  {
+    "path": "src/renderer/src/components/compose/composerControls.css",
+    "selector": ".composer-control.brief-ui-icon-button",
+    "pattern": "toolbar-size",
+    "reason": "ComposerControls keeps its compact 32px toolbar geometry on coarse pointers; the shared IconButton would raise it to 44px."
+  },
+  {
+    "path": "src/renderer/src/styles/ask.css",
+    "selector": ".brief-theme .ask-composer .ask-composer__send.brief-ui-icon-button",
+    "pattern": "toolbar-size",
+    "reason": "Ask Send keeps its 36px square on coarse pointers, as before the consolidation; the shared IconButton would raise it to 44px."
+  },
+  {
+    "path": "src/renderer/src/styles/contact.css",
+    "selector": ".brief-theme .brief-contact__pane .brief-ui-button--compact",
+    "pattern": "contact-mock",
+    "reason": "Compact Buttons in the Contact details pane use Small 700 labels, per the 2026-10-25 Contact page mock alignment."
+  },
+  {
+    "path": "src/renderer/src/styles/contact.css",
+    "selector": ".brief-theme .brief-contact__pane .contact-identities__menu.brief-ui-icon-button",
+    "pattern": "sizing",
+    "reason": "Restores the 44px coarse-pointer target after the pane's 28px identity-menu restyle."
+  },
+  {
+    "path": "src/renderer/src/components/inbox/InboxChatReader.css",
+    "selector": ".brief-theme .reader-pane--messages .chat-message--outgoing .chat-message-actions > .brief-ui-icon-button",
+    "pattern": "toolbar-size",
+    "reason": "Keep the shared action buttons the same width as the native controls in the Messages outgoing message toolbar."
+  },
+  {
+    "path": "src/renderer/src/styles/knowledge.css",
+    "selector": ".brief-theme .knowledge-list__head .brief-ui-button",
+    "pattern": "sizing",
+    "reason": "Backlog (#289, add-knowledge): sets the icon gap of the Knowledge list-head buttons in screen CSS. Use a shared size."
+  },
+  {
+    "path": "src/renderer/src/styles/knowledge.css",
+    "selector": ".brief-theme .knowledge-toolbar .brief-ui-button",
+    "pattern": "toolbar-size",
+    "reason": "Backlog (#289, add-knowledge): makes the Knowledge toolbar buttons narrower, with Label type. Use a shared size."
+  },
+  {
+    "path": "src/renderer/src/styles/knowledge.css",
+    "selector": ".brief-theme .knowledge-filters .brief-ui-button",
+    "pattern": "toolbar-size",
+    "reason": "Backlog (#289, add-knowledge): makes the Knowledge filter buttons 28px high, with Label type. Use a shared size."
+  }
+]

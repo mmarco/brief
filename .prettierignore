@@ -1,0 +1,43 @@
+# Prettier owns the style of Brief's code: TypeScript, JavaScript and CSS
+# (refactoring-roadmap-2026-10, design.md D10). Prose, data and lock files keep
+# the form their authors or tools gave them. Prettier also skips everything in
+# .gitignore (node_modules, out, dist, resources/<helper>, …).
+
+# Build output, downloads and native builds
+out/
+dist/
+dist-dev/
+release/
+node_modules/
+resources/
+**/native/build/
+
+# Fixture stubs and corpora: their bytes are what the fakes answer
+seeds/
+
+# History and evidence are records, not maintained code
+docs/history/
+docs/validation/
+openspec/changes/archive/
+
+# Agent and design tooling state
+.agents/
+.claude/
+.impeccable/
+.diagram-design
+
+# Not code: prose, data, markup and lock files
+*.md
+*.json
+*.jsonc
+*.yaml
+*.yml
+*.html
+*.svg
+*.sql
+*.txt
+package-lock.json
+
+# Per-worktree agent scratch, including source-build fixtures and probes
+.superpowers/
+.repowise/

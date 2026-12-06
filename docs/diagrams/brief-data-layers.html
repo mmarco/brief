@@ -1,0 +1,578 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Brief data layers</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&amp;family=Geist:wght@400;500;600&amp;family=Geist+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --paper: #f5f5f5; --paper-2: #ececec; --ink: #2d3142; --muted: #4f5d75;
+      --soft: #7a8399; --rule: rgba(45,49,66,0.12); --accent: #eb6c36;
+      --accent-tint: rgba(235,108,54,0.08); --link: #2e5aa8;
+      --sans: 'Geist', system-ui, sans-serif; --serif: 'Instrument Serif', serif;
+      --mono: 'Geist Mono', ui-monospace, monospace;
+    }
+    body { min-height: 100vh; padding: 3rem 2rem; background: var(--paper); color: var(--ink); font-family: var(--sans); }
+    .container { width: 100%; max-width: 1200px; margin: 0 auto; }
+    .eyebrow { margin-bottom: 0.75rem; color: var(--muted); font: 500 0.66rem var(--mono); letter-spacing: 0.18em; text-transform: uppercase; }
+    h1 { margin-bottom: 0.5rem; font: 400 clamp(1.75rem, 3vw + 1rem, 2.5rem)/1.1 var(--serif); letter-spacing: -0.02em; }
+    .subtitle { max-width: 66ch; color: var(--muted); font-size: 1rem; line-height: 1.55; }
+    .header { margin-bottom: 2.5rem; }
+
+    /* Diagram (medallion type) */
+    .diagram-container { overflow-x: auto; padding: 1.5rem; background: var(--paper-2); border: 1px solid var(--rule); border-radius: 8px; }
+    svg.medallion { display: block; width: 100%; min-width: 1040px; }
+    .tier-title { fill: var(--ink); font: 600 13px var(--sans); text-anchor: middle; }
+    .bucket, .field-value, .example-value { fill: var(--muted); font: 400 9px var(--mono); }
+    .bucket { text-anchor: middle; }
+    .field-value { color: var(--muted); }
+    .focal-text { fill: var(--accent); }
+    .field-label { fill: var(--ink); font: 600 11px var(--sans); }
+    .example-label, .arc-label, .path-tag { font-family: var(--mono); font-weight: 500; letter-spacing: 0.08em; text-transform: uppercase; }
+    .example-label { fill: var(--soft); font-size: 8px; }
+    .arc-label { font-size: 10px; text-anchor: middle; }
+    .path-title { fill: var(--ink); font: 600 11px var(--sans); }
+    .path-sub { fill: var(--muted); font: 400 9px var(--mono); }
+
+    /* Cards */
+    .cards { display: grid; grid-template-columns: 1.1fr 1fr 0.9fr; gap: 1rem; margin-top: 1.5rem; }
+    .card { padding: 1.25rem; background: #fff; border: 1px solid var(--rule); border-radius: 6px; }
+    .card .card-eyebrow { margin-bottom: 0.5rem; color: var(--muted); font: 500 0.5rem var(--mono); letter-spacing: 0.18em; text-transform: uppercase; }
+    .card-header { display: flex; gap: 0.6rem; align-items: center; margin-bottom: 0.875rem; padding-bottom: 0.875rem; border-bottom: 1px solid rgba(45,49,66,0.08); }
+    .card-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; }
+    .card-dot.coral { background: var(--accent); } .card-dot.ink { background: var(--ink); } .card-dot.muted { background: var(--muted); } .card-dot.link { background: var(--link); }
+    .card h3 { font-size: 0.875rem; font-weight: 600; }
+    .card p, .card ol, .card ul { color: var(--muted); font-size: 0.8125rem; line-height: 1.55; }
+    .card ul { list-style: none; }
+    .card ol { padding-left: 1.1rem; }
+    .card li { margin-bottom: 0.3rem; }
+    .card ul li { position: relative; padding-left: 0.875rem; }
+    .card ul li::before { position: absolute; left: 0; color: rgba(45,49,66,0.25); content: '—'; }
+    code { font-family: var(--mono); font-size: 0.92em; color: var(--ink); }
+
+    /* Sections */
+    section { margin-top: 3.5rem; }
+    h2 { margin-bottom: 0.4rem; font: 400 1.6rem/1.15 var(--serif); letter-spacing: -0.01em; }
+    .section-lede { max-width: 70ch; margin-bottom: 1.5rem; color: var(--muted); font-size: 0.9375rem; line-height: 1.55; }
+
+    /* Tables */
+    .table-wrap { overflow-x: auto; background: #fff; border: 1px solid var(--rule); border-radius: 6px; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.8125rem; line-height: 1.5; }
+    th { padding: 0.7rem 1rem; color: var(--muted); font: 500 0.6rem var(--mono); letter-spacing: 0.14em; text-align: left; text-transform: uppercase; background: rgba(45,49,66,0.03); }
+    td { padding: 0.75rem 1rem; color: var(--muted); vertical-align: top; border-top: 1px solid var(--rule); }
+    td:first-child { color: var(--ink); font-weight: 600; white-space: nowrap; }
+    td .num { color: var(--ink); font-family: var(--mono); }
+
+    /* Worked trace */
+    .step { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 1.75rem; padding: 1.75rem 0; border-top: 1px solid var(--rule); }
+    .step:first-of-type { border-top: none; padding-top: 0.5rem; }
+    .step .step-num { margin-bottom: 0.35rem; color: var(--soft); font: 500 0.62rem var(--mono); letter-spacing: 0.16em; text-transform: uppercase; }
+    .step .step-num.focal { color: var(--accent); }
+    .step h3 { margin-bottom: 0.5rem; font-size: 1rem; font-weight: 600; }
+    .step p { margin-bottom: 0.6rem; color: var(--muted); font-size: 0.8438rem; line-height: 1.55; }
+    .step .ref { color: var(--soft); font: 400 0.7rem/1.5 var(--mono); word-break: break-word; }
+    pre { overflow-x: auto; padding: 1rem 1.125rem; background: #fff; border: 1px solid var(--rule); border-radius: 6px; color: var(--ink); font: 400 12px/1.65 var(--mono); white-space: pre; }
+    pre + pre { margin-top: 0.75rem; }
+    .k { color: var(--muted); }
+    .c { color: var(--soft); }
+    .f { color: var(--soft); font-size: 11px; letter-spacing: 0.08em; }
+    pre mark { padding: 0 1px; background: rgba(235,108,54,0.18); color: var(--ink); border-radius: 2px; }
+
+    .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+    .pair .card pre { margin-top: 0.75rem; font-size: 11.5px; }
+
+    .cards > *, .pair > *, .findings > *, .step > * { min-width: 0; }
+    .findings { display: grid; grid-template-columns: 1.1fr 1fr 0.9fr; gap: 1rem; }
+
+    .footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.5rem; margin-top: 3rem; padding-top: 1.5rem; color: var(--soft); border-top: 1px solid rgba(45,49,66,0.10); font: 400 0.72rem var(--mono); letter-spacing: 0.06em; }
+
+    @media (max-width: 820px) {
+      body { padding: 2rem 1rem; }
+      .cards, .findings, .pair { grid-template-columns: 1fr; }
+      .step { grid-template-columns: 1fr; gap: 0.75rem; }
+    }
+  </style>
+</head>
+<body>
+<aside aria-label="Version note">Historical design. Current Brief diagram: <a href="../../website/pages/public/diagrams/ingestion.html">The commit boundary</a>.</aside>
+  <main class="container">
+    <header class="header">
+      <p class="eyebrow">Data model · your profile · read-only snapshot, 2026-09-16</p>
+      <h1>Brief's data, layer by layer</h1>
+      <p class="subtitle">Every message passes through five forms: the record a connector builds, a SQLite row, a Markdown file, qmd's search index, and, when Ask uses it, a frozen copy inside a chat. The examples below are one real email traced through all five.</p>
+    </header>
+
+    <div class="diagram-container">
+      <svg class="medallion" viewBox="0 0 1040 548" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="brief-data-layers-title brief-data-layers-desc">
+        <title id="brief-data-layers-title">Brief's data, layer by layer</title>
+        <desc id="brief-data-layers-desc">Medallion diagram of Brief's data layers: connector records are upserted into SQLite rows, rendered into Markdown files, indexed by qmd, and frozen into chat copies when Ask sends them, with one real email as the example in every layer.</desc>
+        <defs>
+          <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+          <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#eb6c36"/></marker>
+          <marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#2e5aa8"/></marker>
+          <clipPath id="clip-source"><rect x="16" y="80" width="172" height="380" rx="6"/></clipPath>
+          <clipPath id="clip-row"><rect x="204" y="80" width="172" height="380" rx="6"/></clipPath>
+          <clipPath id="clip-file"><rect x="392" y="80" width="172" height="380" rx="6"/></clipPath>
+          <clipPath id="clip-index"><rect x="580" y="80" width="172" height="380" rx="6"/></clipPath>
+          <clipPath id="clip-chat"><rect x="768" y="80" width="172" height="380" rx="6"/></clipPath>
+        </defs>
+        <rect width="1040" height="548" fill="#f5f5f5"/>
+
+        <!-- Promotion arcs (drawn before tiers) -->
+        <path d="M102 80 C102 0 290 0 290 80" fill="none" stroke="#eb6c36" stroke-width="1.6" marker-end="url(#arrow-accent)"/>
+        <path d="M290 80 C290 0 478 0 478 80" fill="none" stroke="#4f5d75" stroke-width="1.4" marker-end="url(#arrow)"/>
+        <path d="M478 80 C478 0 666 0 666 80" fill="none" stroke="#4f5d75" stroke-width="1.4" marker-end="url(#arrow)"/>
+        <path d="M666 80 C666 0 854 0 854 80" fill="none" stroke="#4f5d75" stroke-width="1.4" stroke-dasharray="4,3" marker-end="url(#arrow)"/>
+        <text x="196" y="50" class="arc-label" fill="#eb6c36">UPSERT</text>
+        <text x="384" y="50" class="arc-label" fill="#4f5d75">RENDER .MD</text>
+        <text x="572" y="50" class="arc-label" fill="#4f5d75">INDEX</text>
+        <text x="760" y="50" class="arc-label" fill="#4f5d75">ASK · FREEZE</text>
+
+        <!-- Tier 1: Source record (outer) -->
+        <rect x="16" y="80" width="172" height="380" rx="6" fill="#fff"/>
+        <rect x="16" y="80" width="172" height="50" fill="rgba(79,93,117,0.10)" clip-path="url(#clip-source)"/>
+        <rect x="16" y="80" width="172" height="380" rx="6" fill="none" stroke="#4f5d75"/>
+        <text x="102" y="106" class="tier-title">Source record</text>
+        <text x="102" y="144" class="bucket">ConnectorContent</text>
+        <text x="32" y="180" class="field-label">Code</text>
+        <foreignObject x="32" y="186" width="140" height="24"><div xmlns="http://www.w3.org/1999/xhtml" class="field-value" style="line-height:1.25">connectors/*/mapper.ts</div></foreignObject>
+        <text x="32" y="220" class="field-label">Format</text>
+        <foreignObject x="32" y="226" width="140" height="24"><div xmlns="http://www.w3.org/1999/xhtml" class="field-value" style="line-height:1.25">raw HTML or text + addresses, ISO time</div></foreignObject>
+        <text x="32" y="260" class="field-label">Runs in</text>
+        <foreignObject x="32" y="266" width="140" height="24"><div xmlns="http://www.w3.org/1999/xhtml" class="field-value" style="line-height:1.25">backfill worker, never stored</div></foreignObject>
+        <text x="32" y="360" class="example-label">One real email</text>
+        <text x="32" y="374" class="example-value">gmail:19a3cb38f116916f</text>
+        <text x="32" y="388" class="example-value">HTML body · 7,836 chars</text>
+
+        <!-- Tier 2: Row at rest (focal) -->
+        <rect x="204" y="80" width="172" height="380" rx="6" fill="rgba(235,108,54,0.07)"/>
+        <rect x="204" y="80" width="172" height="50" fill="rgba(235,108,54,0.14)" clip-path="url(#clip-row)"/>
+        <rect x="204" y="80" width="172" height="380" rx="6" fill="none" stroke="#eb6c36" stroke-width="1.6"/>
+        <text x="290" y="106" class="tier-title">Row at rest</text>
+        <text x="290" y="144" class="bucket focal-text">brief.db · content</text>
+        <text x="220" y="180" class="field-label">Code</text>
+        <foreignObject x="220" y="186" width="140" height="24"><div xmlns="http://www.w3.org/1999/xhtml" class="field-value" style="line-height:1.25">index/upsert.ts · shared/markdown.ts</div></foreignObject>
+        <text x="220" y="220" class="field-label">Format</text>
+        <foreignObject x="220" y="226" width="140" height="24"><div xmlns="http://www.w3.org/1999/xhtml" class="field-value" style="line-height:1.25">SQLite: body, body_md, metadata_json</div></foreignObject>
+        <text x="220" y="260" class="field-label">Runs in</text>
+        <foreignObject x="220" y="266" width="140" height="24"><div xmlns="http://www.w3.org/1999/xhtml" class="field-value" style="line-height:1.25">backfill worker writes; main reads</div></foreignObject>
+        <text x="220" y="360" class="example-label">One real email</text>
+        <text x="220" y="374" class="example-value focal-text">context: ambiguous</text>
+        <text x="220" y="388" class="example-value focal-text">body_md · 1,373 chars</text>
+
+        <!-- Tier 3: Markdown file -->
+        <rect x="392" y="80" width="172" height="380" rx="6" fill="#fff"/>
+        <rect x="392" y="80" width="172" height="50" fill="rgba(45,49,66,0.06)" clip-path="url(#clip-file)"/>
+        <rect x="392" y="80" width="172" height="380" rx="6" fill="none" stroke="#2d3142"/>
+        <text x="478" y="106" class="tier-title">Markdown file</text>
+        <text x="478" y="144" class="bucket">content-md/ · contact-md/</text>
+        <text x="408" y="180" class="field-label">Code</text>
+        <foreignObject x="408" y="186" width="140" height="24"><div xmlns="http://www.w3.org/1999/xhtml" class="field-value" style="line-height:1.25">contentBodyStore.ts · contactDocStore.ts</div></foreignObject>
+        <text x="408" y="220" class="field-label">Format</text>
+        <foreignObject x="408" y="226" width="140" height="24"><div xmlns="http://www.w3.org/1999/xhtml" class="field-value" style="line-height:1.25"># title + body_md; YAML .md.meta beside</div></foreignObject>
+        <text x="408" y="260" class="field-label">Runs in</text>
+        <foreignObject x="408" y="266" width="140" height="24"><div xmlns="http://www.w3.org/1999/xhtml" class="field-value" style="line-height:1.25">backfill worker</div></foreignObject>
+        <text x="408" y="360" class="example-label">One real email</text>
+        <text x="408" y="374" class="example-value">…5afb6debe48ff24f.md</text>
+        <text x="408" y="388" class="example-value">1,429 bytes on disk</text>
+
+        <!-- Tier 4: qmd index -->
+        <rect x="580" y="80" width="172" height="380" rx="6" fill="#fff"/>
+        <rect x="580" y="80" width="172" height="50" fill="rgba(45,49,66,0.06)" clip-path="url(#clip-index)"/>
+        <rect x="580" y="80" width="172" height="380" rx="6" fill="none" stroke="#2d3142"/>
+        <text x="666" y="106" class="tier-title">qmd index</text>
+        <text x="666" y="144" class="bucket">qmd/index.db</text>
+        <text x="596" y="180" class="field-label">Code</text>
+        <foreignObject x="596" y="186" width="140" height="24"><div xmlns="http://www.w3.org/1999/xhtml" class="field-value" style="line-height:1.25">qmd-worker.ts · @tobilu/qmd 2.8.3</div></foreignObject>
+        <text x="596" y="220" class="field-label">Format</text>
+        <foreignObject x="596" y="226" width="140" height="24"><div xmlns="http://www.w3.org/1999/xhtml" class="field-value" style="line-height:1.25">FTS5 porter unicode61 + chunk vectors</div></foreignObject>
+        <text x="596" y="260" class="field-label">Runs in</text>
+        <foreignObject x="596" y="266" width="140" height="24"><div xmlns="http://www.w3.org/1999/xhtml" class="field-value" style="line-height:1.25">qmd worker</div></foreignObject>
+        <text x="596" y="360" class="example-label">One real email</text>
+        <text x="596" y="374" class="example-value">document 11214 · 1 chunk</text>
+        <text x="596" y="388" class="example-value">#1 for “instagram priv”</text>
+
+        <!-- Tier 5: Chat copy (cold) -->
+        <rect x="768" y="80" width="172" height="380" rx="6" fill="#ececec"/>
+        <rect x="768" y="80" width="172" height="50" fill="rgba(79,93,117,0.18)" clip-path="url(#clip-chat)"/>
+        <rect x="768" y="80" width="172" height="380" rx="6" fill="none" stroke="#4f5d75" stroke-dasharray="5,3"/>
+        <text x="854" y="106" class="tier-title">Chat copy</text>
+        <text x="854" y="144" class="bucket">chat_context_items</text>
+        <text x="784" y="180" class="field-label">Code</text>
+        <foreignObject x="784" y="186" width="140" height="24"><div xmlns="http://www.w3.org/1999/xhtml" class="field-value" style="line-height:1.25">ipc/ask.ts · db/chats.ts</div></foreignObject>
+        <text x="784" y="220" class="field-label">Format</text>
+        <foreignObject x="784" y="226" width="140" height="24"><div xmlns="http://www.w3.org/1999/xhtml" class="field-value" style="line-height:1.25">frozen body_snapshot + entry_json</div></foreignObject>
+        <text x="784" y="260" class="field-label">Runs in</text>
+        <foreignObject x="784" y="266" width="140" height="24"><div xmlns="http://www.w3.org/1999/xhtml" class="field-value" style="line-height:1.25">main process, at Send</div></foreignObject>
+        <text x="784" y="360" class="example-label">One real email</text>
+        <text x="784" y="374" class="example-value">source 5 of 8 in a chat</text>
+        <text x="784" y="388" class="example-value">snapshot = body_md</text>
+
+        <!-- Read paths -->
+        <rect x="16" y="476" width="460" height="56" rx="6" fill="#fff" stroke="rgba(45,49,66,0.20)"/>
+        <rect x="24" y="482" width="64" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.30)" stroke-width="0.8"/>
+        <text x="56" y="491" class="path-tag" fill="#2d3142" font-size="7" text-anchor="middle">READ PATH</text>
+        <text x="96" y="506" class="path-title">Screens render from rows, never from qmd's text</text>
+        <text x="96" y="522" class="path-sub">qmd returns paths + scores → join on body_md_path, doc_path</text>
+        <rect x="492" y="476" width="460" height="56" rx="6" fill="#fff" stroke="rgba(45,49,66,0.20)"/>
+        <rect x="500" y="482" width="64" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.30)" stroke-width="0.8"/>
+        <text x="532" y="491" class="path-tag" fill="#2d3142" font-size="7" text-anchor="middle">ASK PATH</text>
+        <text x="572" y="506" class="path-title">The whole body_md goes to the model</text>
+        <text x="572" y="522" class="path-sub">qmd paths → rows → &lt;source&gt; blocks → a copy kept in the chat</text>
+      </svg>
+    </div>
+
+    <div class="cards">
+      <article class="card">
+        <p class="card-eyebrow">The headline</p>
+        <div class="card-header"><span class="card-dot coral"></span><h3>The SQLite row is the source of truth</h3></div>
+        <p>Search results, the Content page, Today and Briefs all render from <code>content</code> rows. The Markdown files and qmd's index are derived: at every launch the corpus converter re-renders each file from its row, and qmd rebuilds its index from the files.</p>
+      </article>
+      <article class="card">
+        <div class="card-header"><span class="card-dot ink"></span><h3>A message's text lives in five places</h3></div>
+        <ol>
+          <li><code>content.body</code>: raw source, never shown</li>
+          <li><code>content.body_md</code>: the readable text</li>
+          <li>its <code>.md</code> file, under a <code># title</code></li>
+          <li>qmd's <code>content.doc</code>, plus vectors</li>
+          <li>a chat's <code>body_snapshot</code>, if Ask sent it</li>
+        </ol>
+        <p style="margin-top:0.5rem">A Disconnect removes 1 to 4. Only deleting the chat removes 5.</p>
+      </article>
+      <article class="card">
+        <div class="card-header"><span class="card-dot muted"></span><h3>qmd finds, rows answer</h3></div>
+        <p>qmd holds full text so it can match and embed it, but only <code>qmd://</code> paths and scores cross back to main. Main turns each path into a row by exact string match on <code>body_md_path</code> or <code>doc_path</code>.</p>
+      </article>
+    </div>
+
+    <section>
+      <h2>Each layer on your Mac today</h2>
+      <p class="section-lede">Counted read-only from <code>~/Library/Application Support/brief</code>. The source record has no row of its own: it exists only while the backfill worker holds a batch.</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Layer</th><th>Where it lives</th><th>What is in it</th></tr></thead>
+          <tbody>
+            <tr><td>Source record</td><td>memory in the backfill worker; resume points in <code>gmail-backfill.json</code> and <code>imessage-backfill.json</code></td><td>One <code>ConnectorContent</code> per message, note, or Calendar occurrence, plus <code>ConnectorContact</code> stubs for named senders and Address Book cards</td></tr>
+            <tr><td>Rows</td><td><code>brief.db</code>, <span class="num">896 MB</span>, 11 migrations</td><td><span class="num">14,342</span> content rows (Gmail <span class="num">11,034</span>, iMessage <span class="num">3,144</span>, Calendar <span class="num">104</span>, Notes <span class="num">52</span>, Apple Mail <span class="num">8</span>) · <span class="num">1,263</span> contacts · <span class="num">2,745</span> identifiers · <span class="num">17,058</span> content–contact links · <span class="num">378</span> Briefs · <span class="num">0</span> topics, <span class="num">0</span> groups. Gmail's raw bodies are <span class="num">701 MB</span>; its Markdown is <span class="num">197 MB</span>.</td></tr>
+            <tr><td>Files</td><td><code>content-md/</code> <span class="num">279 MB</span> · <code>contact-md/</code> <span class="num">4.9 MB</span></td><td><span class="num">14,301</span> <code>.md</code> files, each with a <code>.md.meta</code> sidecar, plus <span class="num">1,263</span> contact documents</td></tr>
+            <tr><td>qmd index</td><td><code>qmd/index.db</code>, <span class="num">1.5 GB</span></td><td><span class="num">14,301</span> <code>briefContent</code> and <span class="num">1,263</span> <code>briefContacts</code> documents · <span class="num">15,279</span> distinct texts (<span class="num">199 MB</span>) · <span class="num">253,374</span> embedded chunks</td></tr>
+            <tr><td>Models</td><td><code>qmd/models/</code>, <span class="num">2.3 GB</span></td><td><code>embeddinggemma-300M</code> (<span class="num">334 MB</span>) makes the vectors. The reranker and query-expansion models (<span class="num">1.9 GB</span>) are on disk but nothing runs them.</td></tr>
+            <tr><td>Chats</td><td><code>brief.db</code>: <code>chats</code>, <code>chat_messages</code>, <code>chat_context_items</code></td><td><span class="num">3</span> chats · <span class="num">6</span> messages · <span class="num">23</span> frozen sources</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section>
+      <h2>One email through every layer</h2>
+      <p class="section-lede">A routine Meta notice from October 2025, <em>Updating how Meta personalizes experiences</em>. You asked Ask “what have been the latest instagram emails about?”, and this email was one of the eight sources it sent. Long URLs are shortened with <code>…</code>; everything else is as stored.</p>
+
+      <div class="step">
+        <div>
+          <p class="step-num">01 · Source record</p>
+          <h3>The Gmail connector maps the API message</h3>
+          <p>The mapper keeps the raw HTML part, lists the addresses, and sets <code>context</code> from their domains. Nothing classifies this sender as work, so it is <code>ambiguous</code>. A <code>no-reply</code> sender gets no contact stub.</p>
+          <p class="ref">connectors/gmail/message-mapper.ts · shared/types.ts ConnectorContent</p>
+        </div>
+        <pre><span class="c">// rebuilt from the stored row: records are never saved as-is</span>
+{
+  <span class="k">id</span>: "gmail:19a3cb38f116916f",
+  <span class="k">source</span>: "gmail",
+  <span class="k">context</span>: "ambiguous",
+  <span class="k">timestamp</span>: "2025-10-31T23:56:00.000Z",
+  <span class="k">title</span>: "Updating how Meta personalizes experiences",
+  <span class="k">preview</span>: "You can learn more about how we’re updating how we use your info in our Privacy Policy. …",
+  <span class="k">body</span>: "&lt;!DOCTYPE HTML PUBLIC …&gt;&lt;html&gt;&lt;head&gt;&lt;title&gt;Facebook&lt;/title&gt;…",   <span class="c">// 7,836 chars</span>
+  <span class="k">bodyFormat</span>: "html",
+  <span class="k">participantIdentifiers</span>: ["no-reply@mail.instagram.com"],
+  <span class="k">topicHints</span>: ["Updating how Meta personalizes experiences"],
+  <span class="k">threadId</span>: "gmail:thread:19a3cb38f116916f",
+  <span class="k">deepLinkUri</span>: "https://mail.google.com/mail/#all/19a3cb38f116916f"
+}</pre>
+      </div>
+
+      <div class="step">
+        <div>
+          <p class="step-num focal">02 · Row at rest</p>
+          <h3>upsertBatch derives Markdown, then writes the row</h3>
+          <p><code>toMarkdown</code> runs once per row, before the transaction, and turns 7,836 characters of HTML into 1,373 of Markdown. The raw <code>body</code> is kept so a better converter can re-derive <code>body_md</code> later without fetching mail again.</p>
+          <p>No contact holds <code>no-reply@mail.instagram.com</code>, so no <code>content_contacts</code> link is written.</p>
+          <p class="ref">index/upsert.ts withMarkdown, upsertContent · migrations 001, 004, 008</p>
+        </div>
+        <pre><span class="f">CONTENT</span>
+<span class="k">id               </span>gmail:19a3cb38f116916f
+<span class="k">source           </span>gmail
+<span class="k">context          </span>ambiguous
+<span class="k">timestamp        </span>1761954960000             <span class="c">-- 2025-10-31 19:56 local</span>
+<span class="k">title            </span>Updating how Meta personalizes experiences
+<span class="k">preview          </span>You can learn more about how we’re updating how we use your info in our Privacy Policy. …
+<span class="k">body             </span>&lt;!DOCTYPE HTML PUBLIC …    <span class="c">-- 7,836 chars, never rendered</span>
+<span class="k">body_md          </span>You can learn more about …  <span class="c">-- 1,373 chars</span>
+<span class="k">body_md_path     </span>gmail/19a3cb38f116916f-5afb6debe48ff24f.md
+<span class="k">body_status      </span>ok
+<span class="k">thread_id        </span>gmail:thread:19a3cb38f116916f
+<span class="k">deep_link_uri    </span>https://mail.google.com/mail/#all/19a3cb38f116916f
+<span class="k">topic_hints_json </span>["Updating how Meta personalizes experiences"]
+<span class="k">metadata_json    </span>NULL                      <span class="c">-- only Calendar rows fill this</span>
+
+<span class="f">CONTENT_CONTACTS</span>
+<span class="c">-- no rows for this email</span></pre>
+      </div>
+
+      <div class="step">
+        <div>
+          <p class="step-num">03 · Markdown file</p>
+          <h3>The body store writes two files</h3>
+          <p>The file name depends only on the id: the id without <code>gmail:</code>, then the first 16 hex characters of <code>sha256("gmail:19a3cb38f116916f")</code>. The <code>.md</code> holds only a heading and the body, because qmd indexes and embeds every byte of it. Everything else goes in the sidecar, which qmd never reads.</p>
+          <p class="ref">main/contentBodyStore.ts relativePathFor, renderContentFile, renderContentMeta</p>
+        </div>
+        <div>
+          <pre><span class="f">CONTENT-MD/GMAIL/19A3CB38F116916F-5AFB6DEBE48FF24F.MD.META</span>   <span class="c">235 bytes</span>
+source: gmail
+id: gmail:19a3cb38f116916f
+timestamp: 2025-10-31T23:56:00.000Z
+title: Updating how Meta personalizes experiences
+participants:
+  - no-reply@mail.instagram.com
+deep_link: https://mail.google.com/mail/#all/19a3cb38f116916f</pre>
+          <pre><span class="f">CONTENT-MD/GMAIL/19A3CB38F116916F-5AFB6DEBE48FF24F.MD</span>   <span class="c">1,429 bytes</span>
+# Updating how Meta personalizes experiences
+
+You can learn more about how we’re updating how we use your info in our Privacy Policy.
+
+[
+
+![](https://static.xx.fbcdn.net/rsrc.php/v4/yg/r/…png)
+
+](https://www.facebook.com/n/?aref=…)
+
+Updating how Meta personalizes experiences
+
+Hi mmetry,
+
+On December 16, 2025, we’re making changes to our [Privacy Policy](https://privacycenter…). Here are some details.
+<span class="c">…</span>
+© Meta. Meta Platforms, Inc., Attention: Community Support, 1 Meta Way, Menlo Park, CA 94025</pre>
+        </div>
+      </div>
+
+      <div class="step">
+        <div>
+          <p class="step-num">04 · qmd index</p>
+          <h3>qmd scans the file, stores it, and embeds it</h3>
+          <p><code>update()</code> finds new and changed <code>**/*.md</code> files, takes the first <code>#</code> line as the title and hashes the file. <code>embed()</code> cuts the text into chunks of about 900 tokens and stores one vector per chunk; this email is one chunk.</p>
+          <p>Search ranks path words at 1.5×, title words at 4× and body words at 1×.</p>
+          <p class="ref">main/qmd-worker.ts · @tobilu/qmd dist/store.js</p>
+        </div>
+        <pre><span class="f">DOCUMENTS</span>
+<span class="k">id          </span>11214
+<span class="k">collection  </span>briefContent
+<span class="k">path        </span>gmail/19a3cb38f116916f-5afb6debe48ff24f.md
+<span class="k">title       </span>Updating how Meta personalizes experiences   <span class="c">-- the "# " line</span>
+<span class="k">hash        </span>300deda8f34ecd93…c4ccdfc952987f79         <span class="c">-- sha256 of the .md</span>
+<span class="k">active      </span>1
+
+<span class="f">CONTENT</span>            <span class="c">-- one row per distinct text</span>
+<span class="k">hash        </span>300deda8f34ecd93…
+<span class="k">doc         </span>the whole .md, 1,420 characters
+
+<span class="f">DOCUMENTS_FTS</span>      <span class="c">-- fts5, tokenize = 'porter unicode61'</span>
+<span class="k">filepath    </span>briefContent/gmail/19a3cb38f116916f-5afb6debe48ff24f.md
+<span class="k">title       </span>Updating how Meta personalizes experiences
+<span class="k">body        </span>1,420 characters
+
+<span class="f">CONTENT_VECTORS</span>    <span class="c">-- plus the embedding itself in vectors_vec</span>
+<span class="k">hash, seq   </span>300deda8f34ecd93…, 0 of 1
+<span class="k">model       </span>…/qmd/models/embeddinggemma-300M-Q8_0.gguf
+<span class="k">embedded_at </span>2026-09-13T14:41:32Z</pre>
+      </div>
+
+      <div class="step">
+        <div>
+          <p class="step-num">05 · Search, as you type</p>
+          <h3>qmd matches, the row supplies what you see</h3>
+          <p>The last word is still being typed, so it goes to qmd as a prefix. qmd ANDs the words and returns paths with scores. Main joins each path to a row and builds the snippet from <code>body_md</code>, marking every exact substring of a typed word.</p>
+          <p class="ref">db/search.ts toQmdQuery, joinContentHits · shared/markTerms.ts excerptAround</p>
+        </div>
+        <pre><span class="k">you type     </span>instagram priv
+<span class="k">toQmdQuery   </span>instagram priv
+<span class="k">qmd MATCH    </span>"instagram"* AND "priv"*        <span class="c">-- in briefContent</span>
+<span class="k">hit #1       </span>qmd://briefContent/gmail/19a3cb38f116916f-5afb6debe48ff24f.md   score 0.752
+<span class="k">join         </span>content.body_md_path = 'gmail/19a3cb38f116916f-5afb6debe48ff24f.md'
+<span class="k">row          </span>gmail:19a3cb38f116916f
+<span class="k">snippet      </span>You can learn more about how we’re updating how we use your info
+             in our <mark>Priv</mark>acy Policy. …</pre>
+      </div>
+
+      <div class="step">
+        <div>
+          <p class="step-num">06 · Ask</p>
+          <h3>Whole sources go into the prompt</h3>
+          <p>The question becomes keyword lists plus the question itself for the vector search, because semantic search is on. qmd returns paths; main loads each row and wraps its entire <code>body_md</code> in a <code>&lt;source&gt;</code> block. A citation counts only if its id was among the ones sent.</p>
+          <p class="ref">ask/queries.ts toRetrievalQueries · ask/sources.ts loadSourceEntries · ask/prompt.ts sourceBlock · main/ipc/ask.ts</p>
+        </div>
+        <div>
+          <pre><span class="k">question  </span>what have been the latest instagram emails about?
+<span class="k">lex       </span>"latest instagram emails about?"   <span class="c">-- all content words, weighted 2x</span>
+          "latest" · "instagram" · "emails" · "about?"
+<span class="k">vec       </span>what have been the latest instagram emails about?
+<span class="k">attached  </span>8 sources; this email is number 5</pre>
+          <pre>&lt;source&gt;
+Id: content:gmail:19a3cb38f116916f
+Source: gmail
+Date: 2025-10-31 19:56 -04:00
+Title: Updating how Meta personalizes experiences
+Thread: gmail:thread:19a3cb38f116916f
+Context: ambiguous
+Link: https://mail.google.com/mail/#all/19a3cb38f116916f
+Topics: Updating how Meta personalizes experiences
+---
+You can learn more about how we’re updating how we use your info in our Privacy Policy.
+<span class="c">… the rest of body_md, 1,373 characters in all …</span>
+&lt;/source&gt;</pre>
+          <pre><span class="c">answer, excerpt</span>
+- **Oct 31, 2025** – A notice from Meta about updating their Privacy Policy on
+  December 16, 2025, … {{cite:content:gmail:19a3cb38f116916f}}
+<span class="c">-- cited id is in the sent set, so citations_removed = 0</span></pre>
+        </div>
+      </div>
+
+      <div class="step">
+        <div>
+          <p class="step-num">07 · Chat copy</p>
+          <h3>The chat keeps its own copy</h3>
+          <p>At Send, the source is frozen into <code>chat_context_items</code>: the whole <code>body_md</code> in <code>body_snapshot</code>, the rest of the source entry in <code>entry_json</code>. <code>content_id</code> is not a foreign key, so the chat stays complete even after the row is gone.</p>
+          <p class="ref">db/chats.ts createChatWithFirstTurn · migrations/011_chats.sql · decision D50</p>
+        </div>
+        <pre><span class="f">CHATS</span>
+<span class="k">id                </span>8ca4e671-6f99-4cbb-a090-461ce70efdf5
+<span class="k">title             </span>what have been the latest instagram emails about?
+<span class="k">routing_context   </span>ambiguous
+<span class="k">head_message_id   </span>89fbb641-…
+
+<span class="f">CHAT_MESSAGES</span>
+95e05103-…  user       depth 0  complete
+89fbb641-…  assistant  depth 1  complete  parent 95e05103-…
+            anthropic · claude-sonnet-5 · tier 1
+            output 323 tokens · cache write 50,288 tokens · citations_removed 0
+
+<span class="f">CHAT_CONTEXT_ITEMS</span>
+<span class="k">message_id        </span>95e05103-…               <span class="c">-- the user turn that attached it</span>
+<span class="k">content_id        </span>gmail:19a3cb38f116916f   <span class="c">-- not a foreign key</span>
+<span class="k">origin, rank      </span>retrieval, 5
+<span class="k">included          </span>1
+<span class="k">entry_json        </span>{"threadId":"gmail:thread:19a3cb38f116916f","bodyStatus":"ok",
+                   "deepLink":"https://mail.google.com/mail/#all/19a3cb38f116916f",
+                   "participants":[],"metadataLines":[],
+                   "topics":["Updating how Meta personalizes experiences"]}
+<span class="k">body_snapshot     </span>1,373 chars, identical to content.body_md at Send</pre>
+      </div>
+    </section>
+
+    <section>
+      <h2>Two other shapes</h2>
+      <p class="section-lede">Calendar is the one source that fills <code>metadata_json</code>, and contacts have documents of their own in a second qmd collection.</p>
+      <div class="pair">
+        <article class="card">
+          <p class="card-eyebrow">Calendar occurrence</p>
+          <div class="card-header"><span class="card-dot ink"></span><h3>Presidents’ Day, 2027</h3></div>
+          <p>Each occurrence of a repeating event is its own row. An all-day occurrence's id ends in its date, and <code>thread_id</code> names the series. Ask turns <code>metadata_json</code> into labeled lines.</p>
+          <pre><span class="k">id            </span>apple-calendar:a1ae0724-c633-37a0-8269-4a7d4a0a2e7d:2027-02-15
+<span class="k">thread_id     </span>apple-calendar:a1ae0724-c633-37a0-8269-4a7d4a0a2e7d
+<span class="k">context       </span>ambiguous                <span class="c">-- every Calendar row</span>
+<span class="k">timestamp     </span>1802667600000            <span class="c">-- Feb 15, 00:00 local</span>
+<span class="k">metadata_json </span>{"endMs":1802753999000,"allDay":true,
+               "timeZone":null,"location":null,"url":null,
+               "calendar":{"title":"US Holidays",
+                           "account":"Subscribed Calendars"},
+               "organizer":null,"attendees":[],"status":"none",
+               "availability":"not supported",
+               "recurring":true,"detached":false}
+<span class="k">body_md       </span>When: All day, Mon, Feb 15, 2027
+               Calendar: US Holidays (Subscribed Calendars)
+               Repeats: yes
+
+<span class="c">-- in an Ask &lt;source&gt; block</span>
+Ends: 2027-02-16T04:59:59.000Z
+All day: yes
+Calendar: US Holidays (Subscribed Calendars)
+Repeats: yes</pre>
+        </article>
+        <article class="card">
+          <p class="card-eyebrow">Contact document</p>
+          <div class="card-header"><span class="card-dot ink"></span><h3>Instagram, a sender stub</h3></div>
+          <p>A named Gmail sender becomes a contact with its address as an identifier. Its document lists subjects from the last 90 days only: 15 rows link to it, and 1 is that recent.</p>
+          <pre><span class="f">CONTACTS</span>
+<span class="k">id            </span>5ceaba2b-dc0d-4d20-a352-c09c4beeb761
+<span class="k">display_name  </span>Instagram
+<span class="k">metadata_json </span>NULL          <span class="c">-- only Address Book cards</span>
+<span class="k">doc_path      </span>5ceaba2b-…-afc1b05c779be1bb.md
+
+<span class="f">CONTACT_IDENTIFIERS</span>
+email      security@mail.instagram.com        gmail
+source-id  gmail:security@mail.instagram.com  gmail
+
+<span class="f">CONTACT-MD/5CEABA2B-…-AFC1B05C779BE1BB.MD</span>
+# Instagram
+Email: security@mail.instagram.com
+Recent conversations:
+- New login to Instagram from Edge on Mac OS X
+
+<span class="f">QMD DOCUMENTS</span>
+9496 · briefContacts · title Instagram</pre>
+          <p style="margin-top:0.75rem">Your own Address Book card shows the merged case: <span class="num">13</span> identifiers from Contacts, Apple Mail, Gmail and iMessage on one contact, <span class="num">611</span> linked rows, and card fields in <code>metadata_json</code> (organization, job title, birthday, emails, phones, URLs, addresses, IM).</p>
+        </article>
+      </div>
+    </section>
+
+    <section>
+      <h2>What each screen reads</h2>
+      <p class="section-lede">No screen reads a <code>.md</code> file or qmd's copy of the text.</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Surface</th><th>Reads</th><th>Never reads</th></tr></thead>
+          <tbody>
+            <tr><td>Search bar</td><td>qmd <code>searchLex</code> paths for both collections, joined to <code>content</code> and <code>contacts</code>; snippet from <code>body_md</code>; contact names by <code>LIKE</code></td><td><code>body</code>, qmd's text or vectors</td></tr>
+            <tr><td>Content page</td><td>one <code>content</code> row: <code>body_md</code>, <code>body_status</code>, participants, link</td><td><code>body</code></td></tr>
+            <tr><td>Today</td><td>Calendar <code>content</code> rows and their <code>metadata_json</code></td><td>qmd</td></tr>
+            <tr><td>Briefs</td><td>linked rows from the last 30 days, grouped. The model sees chip labels, group labels and row counts</td><td>any message text</td></tr>
+            <tr><td>Ask</td><td>qmd <code>retrieve</code> (keywords, plus vectors when semantic search is on), then whole <code>body_md</code> per source</td><td><code>body</code></td></tr>
+            <tr><td>Saved chat</td><td><code>chat_messages</code> and <code>chat_context_items</code>; checks whether each <code>content_id</code> still has a row</td><td>the current row's text</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section>
+      <h2>What your data shows</h2>
+      <p class="section-lede">Things that turned up while tracing the layers.</p>
+      <div class="findings">
+        <article class="card">
+          <p class="card-eyebrow">Worth fixing</p>
+          <div class="card-header"><span class="card-dot coral"></span><h3>51 duplicate Calendar rows</h3></div>
+          <p>52 Calendar rows still use the older id, which included the calendar's identifier (<code>apple-calendar:FCC4A9B5-…:a1ae0724-…:1802667600000</code>). 51 of them repeat an occurrence stored under today's id, such as Presidents’ Day above. Nothing deletes a row whose id format changed.</p>
+        </article>
+        <article class="card">
+          <div class="card-header"><span class="card-dot ink"></span><h3>Old vectors stay in qmd</h3></div>
+          <p><span class="num">1,421</span> embedded chunks belong to <span class="num">1,362</span> file versions that no longer exist. A rescan only marks removed text inactive; qmd's cleanup runs only on a Disconnect.</p>
+        </article>
+        <article class="card">
+          <div class="card-header"><span class="card-dot muted"></span><h3>Smaller gaps</h3></div>
+          <ul>
+            <li><span class="num">41</span> iMessage rows have no body (attachments only), so no file, and search can't find them</li>
+            <li><code>topics</code> and <code>groups</code> are empty; nothing writes them</li>
+            <li><span class="num">11,136</span> rows are <code>ambiguous</code>, <span class="num">3,206</span> <code>personal</code>, none <code>work</code>: no work domains are set</li>
+          </ul>
+        </article>
+      </div>
+    </section>
+
+    <footer class="footer">
+      <span>brief · data layers</span>
+      <span>read-only snapshot of your profile · 2026-09-16 · contains your data</span>
+    </footer>
+  </main>
+</body>
+</html>

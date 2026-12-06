@@ -1,0 +1,328 @@
+/* Source data can contain unbroken subjects, filenames and identifiers. Keep
+   every reader field within its pane at narrow widths and high zoom. */
+.content-detail__header,
+.content-inspector__attachments,
+.content-inspector__metadata,
+.content-inspector__participants,
+.content-markdown {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.content-detail__header h1,
+.content-detail__header p,
+.content-inspector__attachments li,
+.content-inspector__attachments strong,
+.content-inspector__attachments span,
+.content-inspector__attachments p,
+.content-inspector__metadata dt,
+.content-inspector__metadata dd,
+.content-inspector__participants dt,
+.content-inspector__participants dd {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.content-inspector__attachments li {
+  box-sizing: border-box;
+  max-width: 100%;
+}
+
+.content-inspector__attachments strong {
+  display: block;
+}
+
+.brief-theme .page--content,
+.brief-theme .brief-inbox__reader-pane {
+  background: var(--brief-surface);
+}
+
+/* The page itself scrolls below TopBar. Its top padding would leave a window
+   above the sticky title where scrolled body text could show through. */
+.brief-theme main.page--content {
+  padding-top: 0;
+}
+.brief-theme .page--content > .content-detail__back {
+  margin-top: 32px;
+}
+@media (max-width: 700px) {
+  .brief-theme .page--content > .content-detail__back {
+    margin-top: 20px;
+  }
+}
+
+.brief-theme .content-detail__header {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--brief-outline);
+  background: var(--brief-surface);
+}
+/* Inbox has its own sticky source bar inside the reader pane. */
+.brief-theme .brief-inbox__reader-pane .content-detail__header {
+  top: 56px;
+}
+/* Embedded beside a list: the subject in the Title role, then the context and facts (docs/DESIGN.md "Inbox reader"). */
+.brief-theme .content-detail__header--embedded {
+  padding: var(--brief-space-5) 0 var(--brief-space-3);
+}
+.brief-theme .content-detail__header--embedded .content-detail__subject {
+  margin: 0;
+  color: var(--brief-ink);
+  font: var(--brief-type-title);
+  text-wrap: balance;
+}
+.brief-theme .content-detail__header--embedded p {
+  margin-top: var(--brief-space-1);
+}
+.brief-theme .content-detail__header h1 {
+  margin: 8px 0;
+  font: var(--brief-type-display);
+  color: var(--brief-ink);
+}
+.brief-theme .content-detail__header p {
+  margin: 0;
+  color: var(--brief-muted);
+  font-size: 10pt;
+}
+.brief-theme .content-inspector__participants,
+.brief-theme .content-inspector__metadata,
+.brief-theme .content-markdown {
+  color: var(--brief-ink);
+  line-height: 1.6;
+}
+.brief-theme .content-inspector__receiver-value {
+  display: block;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.brief-theme .content-inspector__receiver-value--clamped {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.brief-theme .content-inspector__receiver-toggle {
+  display: block;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--brief-action);
+  font: inherit;
+  cursor: pointer;
+}
+.brief-theme .content-inspector__receiver-toggle:hover {
+  text-decoration: underline;
+}
+.brief-theme .content-inspector__receiver-toggle:focus-visible {
+  outline: 2px solid var(--brief-focus);
+  outline-offset: 2px;
+}
+.brief-theme .content-inspector__attachments {
+  margin: 16px 0;
+}
+
+/* canonical-contact-display: a party a Contact holds reads as that person and
+   opens them. Ink at rest (a page of names is not a page of red links), a
+   hairline underline says it opens, and the hand turns it Press Blue. */
+.brief-theme .content-inspector__person {
+  color: var(--brief-ink);
+  font-weight: 700;
+  text-decoration: underline;
+  text-decoration-color: var(--brief-input);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  transition:
+    color 120ms ease,
+    text-decoration-color 120ms ease;
+}
+.brief-theme .content-inspector__person--unnamed {
+  font-weight: 400;
+}
+.brief-theme .content-inspector__person:hover {
+  color: var(--brief-action-hover);
+  text-decoration-color: currentColor;
+}
+.brief-theme .content-inspector__person:focus-visible {
+  outline: 2px solid var(--brief-focus);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .brief-theme .content-inspector__person {
+    transition: none;
+  }
+}
+/* One row per file (docs/DESIGN.md "Inbox reader"): its name and facts, then
+   its actions as Ghost buttons, which turn Press Blue under the hand. */
+.brief-theme .content-inspector__attachments li {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--brief-space-1) var(--brief-space-2);
+  border: 1px solid var(--brief-outline);
+  border-radius: 0;
+  padding: 10px 12px;
+  background: var(--brief-surface);
+}
+.brief-theme .content-inspector__attachments li > strong {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.brief-theme .content-inspector__attachments li > span {
+  flex-basis: 100%;
+  order: 1;
+  margin-top: 0;
+  color: var(--brief-muted);
+}
+.brief-theme .content-inspector__attachments li > p {
+  flex-basis: 100%;
+  order: 2;
+}
+/* ReaderAttachmentRow (docs/DESIGN.md "Shared reader attachment rows"): the
+   filename, then its actions as one group beside it, or together under it when
+   they do not fit; facts, feedback and progress follow on their own lines. */
+.brief-theme .content-inspector__attachments li > .reader-attachment-row__name {
+  flex: 0 1 auto;
+  order: 0;
+}
+.brief-theme .content-inspector__attachments .reader-attachment-row__actions {
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--brief-space-1) var(--brief-space-2);
+  order: 0;
+  min-width: 0;
+}
+.brief-theme .content-inspector__attachments button:where(:not(.brief-ui-button, .linklike)) {
+  min-height: 32px;
+  padding: 0 10px;
+  border-color: transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--brief-ink);
+}
+.brief-theme .content-inspector__attachments button:where(:not(.brief-ui-button, .linklike)):not(:disabled):hover {
+  border-color: var(--brief-action-hover);
+  background: var(--brief-action-hover);
+  color: var(--brief-action-hover-ink);
+}
+.brief-theme .content-detail__open {
+  margin: var(--brief-space-2) 0;
+}
+/* The sender leads the parties beside a list: their name in Body 700. */
+.brief-theme .brief-inbox__reader-pane .content-inspector__participants > div:first-child dd {
+  font-weight: 700;
+}
+
+/* add-whatsapp-source: a deleted message's note and a quoted reply. */
+.content-inspector__deleted {
+  border-left: 1px solid var(--brief-outline);
+  padding: 8px 12px;
+  color: var(--brief-ink);
+  font-style: italic;
+}
+.content-inspector__quote {
+  border-left: 1px solid var(--brief-outline);
+  margin: 0 0 12px;
+  padding: 4px 12px;
+}
+/* Library-owned local media fits both the full reader and an embedded Inbox pane. */
+.content-media,
+.content-media__viewer {
+  min-width: 0;
+  max-width: 100%;
+}
+.content-media__gallery {
+  width: 100%;
+  height: clamp(220px, 45vh, 420px);
+  border-radius: var(--brief-radius, 6px);
+}
+.content-media .yarl__container {
+  --yarl__color_backdrop: var(--brief-surface);
+  --yarl__color_button: var(--brief-ink-soft);
+  --yarl__color_button_active: var(--brief-ink);
+  --yarl__button_filter: none;
+  --yarl__counter_filter: none;
+}
+.content-media p {
+  overflow-wrap: anywhere;
+}
+.content-media .yarl__slide_captions_container {
+  --yarl__slide_title_color: var(--brief-ink);
+  --yarl__slide_description_color: var(--brief-ink);
+  background: var(--brief-paper);
+}
+.content-media .yarl__slide_title_container {
+  --yarl__slide_captions_container_padding: 16px 16px 16px 72px;
+}
+.content-media__audio {
+  width: min(calc(100% - 112px), 640px);
+  min-width: 0;
+  padding: 12px;
+  --plyr-color-main: var(--brief-control);
+  --plyr-audio-controls-background: var(--brief-surface);
+  --plyr-audio-control-color: var(--brief-ink);
+  --plyr-audio-control-color-hover: var(--brief-control-ink);
+  --plyr-tab-focus-color: var(--brief-focus);
+}
+.content-media__audio .plyr {
+  min-width: 0;
+}
+.content-media__audio .plyr__controls {
+  flex-wrap: wrap;
+}
+.content-media__audio .plyr__progress__container {
+  flex: 1 1 120px;
+  min-width: 80px;
+}
+.content-media__audio .plyr__volume {
+  flex: 0 1 80px;
+  min-width: 48px;
+}
+/* add-slack-source: a message's reply thread, in order; the opened message carries the place rule. */
+.slack-thread {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+  border-top: 1px solid var(--brief-outline);
+}
+.slack-thread__item {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--brief-outline);
+  border-left: 2px solid transparent;
+}
+.slack-thread__item--current {
+  background: var(--brief-hover);
+  border-left-color: var(--brief-brand);
+}
+.slack-thread__item p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.slack-thread__who {
+  color: var(--brief-muted);
+  font: var(--brief-type-small);
+}
+.slack-thread__open {
+  text-align: left;
+}
+
+/* The original email view (native-email-rendering D7): the email's own white page in both themes, sized to its
+   content by EmailOriginalView, so the reader scrolls as one page. Only a wider email scrolls sideways, inside. */
+.brief-theme .email-original {
+  background: var(--brief-email-paper);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.brief-theme .email-original--loading {
+  min-height: 160px;
+}
+.brief-theme .email-original__frame {
+  display: block;
+  width: 100%;
+  height: 160px;
+  border: 0;
+}

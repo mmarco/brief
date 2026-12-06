@@ -1,0 +1,92 @@
+{
+  "schema": 1,
+  "at": "2026-10-22T09:52:17.322Z",
+  "baseHead": "70f697ae83ed670eaa34b472348f8f48ffb58961",
+  "target": "win32-arm64",
+  "scope": "Windows development Gmail helper lookup and safe error reporting",
+  "files": {
+    "src/main/sources/google/group.ts": "db0e48d4092a998c471e663e4f6a5769628dc6207637bdac555752acfabc5166",
+    "src/main/sources/google/group.binary.test.ts": "af2d02d4841b183deea3b1c14698f0abbb77db2404000ef98a56ebb1a491e484",
+    "src/main/sourceSyncErrors.ts": "9c998c5940439a9541f7f2f74674244b9536f2918715487d7419356b37334d54",
+    "src/main/sourceSyncErrors.test.ts": "49b1f2bcae78e982f75cc616ccfa809b824f9a98f92d82de07851e9b53114f19",
+    "src/main/sources/google/status.ts": "1ff9d520a2fc6e0a1e13b2969f06dc113034c91f2a8deece9cc793e05bc39952",
+    "src/main/sources/google/status.test.ts": "da0ba6760801999777396cc7ccf890694c0f120f91f62b5b96d4324a6be5e1e5"
+  },
+  "firstObservedFailure": "GogBinaryMissingError: helper lookup was relative to out/main",
+  "pathRepair": {
+    "worktreeRoot": "BRIEF_DEV_PROJECT_DIR",
+    "existingPrecedencePreserved": [
+      "explicit helper override",
+      "fixture mode",
+      "packaged resources"
+    ],
+    "redFailed": 2,
+    "actualArm64HelperExecuted": true
+  },
+  "subsequentLiveFailure": {
+    "name": "GmailRateLimitError",
+    "method": "getProfile",
+    "helperExitCode": 7,
+    "classifiedHttpStatus": 429,
+    "logAfterRepair": "[gmail] failure: gmail-rate-limited",
+    "gmailImportSucceeded": false,
+    "exactQuotaAndResetTimeEstablished": false,
+    "settingsUiIndependentlyObserved": false
+  },
+  "errorRepair": {
+    "codes": [
+      "gmail-helper-missing",
+      "gmail-rate-limited"
+    ],
+    "fixedActionableMessages": true,
+    "providerTextAndCredentialsRedacted": true,
+    "redFailed": 4,
+    "focusedPassed": 126
+  },
+  "checks": {
+    "scope": "Both TypeScript projects, changed-file ESLint and Prettier",
+    "exitCode": 0,
+    "at": "2026-10-22T09:38:20.8274491Z",
+    "fullRepositoryCheckPassed": false,
+    "note": "Initial npm run check was cancelled during diagnosis; this receipt covers both TypeScript projects and changed-file lint/format only."
+  },
+  "unit": {
+    "passed": 8946,
+    "failed": 1,
+    "skipped": 31,
+    "passedFiles": 958,
+    "totalFiles": 963,
+    "exitCode": 1,
+    "fullSuitePassed": false,
+    "failure": {
+      "file": "tests/windowsMediaRuntime.test.ts",
+      "error": "preview-timeout",
+      "unchangedFocusedRerunPassed": true
+    }
+  },
+  "review": {
+    "model": "gpt-6-sol/high",
+    "actionableFindings": 0,
+    "declined": [
+      "real quota recovery",
+      "actual Mac execution",
+      "full Windows parity/merge gates"
+    ]
+  },
+  "privacy": {
+    "credentialFilesIgnored": true,
+    "credentialsRecorded": false,
+    "sourceBodiesRecorded": false,
+    "realSendsPerformed": false,
+    "realProfileMigrationResetOrCrashTest": false,
+    "temporaryWorkerInstrumentationRemoved": true
+  },
+  "remaining": [
+    "Full unit suite failed one Windows media preview-timeout; unchanged focused rerun passes but does not replace the failed aggregate.",
+    "Gmail live import is rate-limited; do not claim account acquisition success.",
+    "Full repository check and E2E were not rerun as final green gates for this repair.",
+    "Earlier aggregate E2E failures and deferred Mac/model acceptance remain open.",
+    "Existing local unsigned installer predates this code repair."
+  ],
+  "fullParity": false
+}

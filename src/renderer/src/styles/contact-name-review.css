@@ -1,0 +1,138 @@
+.brief-theme .brief-name-review {
+  min-width: 0;
+  max-width: 72ch;
+}
+/* Inside Contact details › Profile (align-contact-page-with-mocks D1): "Name in Brief" with its state on one row. */
+.brief-theme .brief-name-review__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.brief-theme .brief-name-review__label {
+  color: var(--brief-ink);
+  font: var(--brief-type-small);
+  font-weight: 700;
+}
+.brief-theme .brief-name-review h2 {
+  margin: 0 0 8px;
+}
+.brief-theme .brief-name-review > p {
+  margin: 6px 0 8px;
+  color: var(--brief-muted);
+  font: var(--brief-type-small);
+  overflow-wrap: anywhere;
+}
+/* The suggestions are one white bordered block, a rule between rows. */
+.brief-theme .brief-name-review__suggestions {
+  margin: 8px 0;
+  border: 1px solid var(--brief-outline);
+  background: var(--brief-surface);
+}
+.brief-theme .brief-name-review__suggestion-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 12px;
+  border-bottom: 1px solid var(--brief-outline);
+  padding: 6px 12px 6px 4px;
+}
+.brief-theme .brief-name-review__suggestion-row:last-child {
+  border-bottom: 0;
+}
+.brief-theme .brief-name-review__suggestion-row:has(.brief-name-review__suggestion[aria-pressed='true']) {
+  background: var(--brief-hover);
+}
+.brief-theme .brief-name-review__evidence {
+  font: var(--brief-type-small);
+  font-weight: 700;
+}
+.brief-theme .brief-name-review__suggestion-row > ul {
+  grid-column: 1 / -1;
+  margin: 0 8px;
+  padding-left: 16px;
+  overflow-wrap: anywhere;
+}
+.brief-theme .brief-name-review__suggestion {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+  padding: 8px;
+  border: 0;
+  border-radius: 0;
+  color: var(--brief-ink);
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.brief-theme .brief-name-review__suggestion:hover {
+  background: var(--brief-hover);
+}
+.brief-theme .brief-name-review__suggestion:focus-visible {
+  outline: 2px solid var(--brief-focus);
+  outline-offset: 2px;
+}
+.brief-theme .brief-name-review__suggestion span {
+  margin-top: 4px;
+  color: var(--brief-muted);
+  font: var(--brief-type-small);
+}
+.brief-theme .brief-name-review label {
+  display: block;
+  margin: 24px 0 8px;
+  font-weight: 700;
+}
+/* The name field's own label: "Name in Brief" already heads the review (align-contact-page-with-mocks). */
+.brief-theme .brief-name-review .brief-name-review__name-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+.brief-theme .brief-name-review input:not([type='checkbox']) {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 8px 12px;
+  border: 1px solid var(--brief-input);
+  border-radius: 0;
+  color: var(--brief-ink);
+  background: var(--brief-surface);
+  font: inherit;
+  caret-color: var(--brief-focus);
+}
+.brief-theme .brief-name-review input:focus-visible {
+  outline: 2px solid var(--brief-focus);
+  outline-offset: 2px;
+}
+.brief-theme .brief-name-review__result {
+  margin-top: 32px;
+}
+.brief-theme .brief-name-review__result h3 {
+  margin: 0 0 12px;
+}
+.brief-theme .brief-name-review__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-top: 8px;
+}
+.brief-theme .brief-name-review__approved {
+  font: var(--brief-type-title);
+}
+@media (max-width: 700px) {
+  .brief-theme .brief-name-review__suggestion-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+  .brief-theme .brief-name-review__actions > button {
+    max-width: 100%;
+    white-space: normal;
+  }
+}

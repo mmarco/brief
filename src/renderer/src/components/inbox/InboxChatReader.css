@@ -1,0 +1,573 @@
+.conversation-source-reader {
+  container: inbox-thread-host / inline-size;
+}
+
+/* Messages keeps the reference reader width inside Brief's native Inbox shell. */
+@media (min-width: 901px) {
+  .brief-theme .brief-inbox__workspace:has(> .reader-pane--messages):not(.brief-inbox__workspace--expanded) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 760px);
+  }
+
+  .brief-theme .brief-inbox__workspace--expanded:has(> .reader-pane--messages) {
+    justify-items: center;
+    align-content: start;
+    background: var(--brief-paper);
+  }
+
+  .brief-theme .brief-inbox__workspace--expanded > .reader-pane--messages {
+    width: min(760px, 100%);
+    height: min(626px, calc(100dvh - 64px));
+    border: 1px solid var(--brief-outline);
+  }
+
+  .brief-theme .reader-pane--expanded.reader-pane--messages > .inbox-conversation-reader {
+    width: 100%;
+    max-width: none;
+    margin-inline: 0;
+    padding-inline: 24px;
+  }
+}
+
+.brief-theme .reader-pane--messages {
+  position: relative;
+}
+
+.brief-theme .reader-pane--messages .reader-pane-header--messages {
+  /* The same two lines as every source (unify-inbox-reader-headers D2): no reserved space for absolute controls. */
+  gap: 0;
+  min-height: 84px;
+  padding: 16px 24px;
+}
+
+.brief-theme .reader-pane--messages .reader-pane-header--messages .reader-pane-meta {
+  align-items: center;
+}
+
+.brief-theme .reader-pane--messages .reader-pane-header--messages .brief-inbox__reader-source {
+  /* The label's leading space collapses in this flex row, so the gap keeps the logo, name and context apart. */
+  gap: 6px;
+}
+
+.brief-theme .reader-pane--messages .reader-pane-header--messages .brief-inbox__reader-source strong {
+  color: var(--brief-ink);
+}
+
+.brief-theme .reader-pane--messages .inbox-conversation-reader {
+  padding-top: 0;
+}
+
+.brief-theme .reader-pane--messages .reader-chat-day {
+  margin: 16px 0 12px;
+  font: var(--brief-type-label);
+  color: var(--brief-muted);
+  text-transform: uppercase;
+}
+
+.brief-theme .reader-pane--messages .inbox-chat-record {
+  padding-block: 0;
+}
+
+.brief-theme .reader-pane--messages .inbox-chat-record .chat-action-message.chat-message {
+  padding-block: 4px;
+}
+
+/* Messages keeps a frame around the inline action strip of a compact or coarse-pointer layout. On a wide fine-pointer
+   layout every source's toolbar floats with the same frame (message-actions.css). */
+.brief-theme
+  .reader-pane--messages
+  .chat-message--imessage.chat-message--inline-actions
+  .chat-message__content
+  > .chat-message-actions {
+  padding: 4px;
+  border: 1px solid var(--brief-outline);
+  background: var(--brief-surface);
+}
+
+.brief-theme
+  .reader-pane--messages
+  .chat-message--imessage.chat-message--outgoing.chat-message--inline-actions
+  .chat-message__content
+  > .chat-message-actions {
+  --chat-message-action-size: 36px;
+}
+
+.brief-theme .reader-pane--messages .inbox-replies {
+  margin-inline-start: auto;
+  width: 204px;
+  max-width: 100%;
+  padding-inline-start: 0;
+}
+
+.brief-theme .reader-pane--messages .inbox-replies:has(> .inbox-reply-toggle[aria-expanded='true']) {
+  border-inline-start-color: transparent;
+}
+
+.brief-theme .reader-pane--messages .inbox-reply-toggle {
+  display: block;
+  margin: 4px 0 8px 16px;
+  color: var(--brief-ink);
+  font: var(--brief-type-body-line);
+}
+
+.brief-theme .reader-pane--messages .inbox-replies > div[id^='replies-'] {
+  border-inline-start: 1px solid var(--brief-outline);
+  padding-inline-start: 16px;
+}
+
+.brief-theme .reader-pane--messages .inbox-reply-toggle:hover,
+.brief-theme .reader-pane--messages .inbox-reply-toggle:focus-visible {
+  color: var(--brief-action-hover);
+}
+
+.brief-theme .reader-pane--messages .inbox-reply-toggle > span {
+  margin-right: 4px;
+}
+
+/* Keep a file's native actions in the keyboard order while its resting chip stays compact. */
+.brief-theme .reader-pane--messages .chat-message--imessage .chat-message__bubble {
+  width: fit-content;
+  max-width: 100%;
+}
+
+.brief-theme
+  .reader-pane--messages
+  .chat-message--imessage.chat-message--incoming:not(.chat-message--compact-reply)
+  .chat-message__bubble {
+  padding-bottom: 15px;
+}
+
+.brief-theme
+  .reader-pane--messages
+  .chat-message--imessage.chat-message--outgoing:not(.chat-message--compact-reply)
+  .chat-message__bubble {
+  padding-bottom: 13px;
+}
+
+.brief-theme .reader-pane--messages .chat-message--imessage.chat-message--outgoing .chat-reactions {
+  margin-top: 19px;
+}
+
+.brief-theme .reader-pane--messages .chat-message--imessage .content-inspector__attachments {
+  width: fit-content;
+  max-width: 100%;
+  margin-block: 6px 0;
+}
+
+.brief-theme .reader-pane--messages .chat-message--imessage.chat-message--incoming .content-inspector__attachments {
+  margin-block-start: 14px;
+}
+
+.brief-theme .reader-pane--messages .chat-message--imessage .content-inspector__attachments li {
+  position: relative;
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  padding: 0;
+}
+
+.brief-theme
+  .reader-pane--messages
+  .chat-message--imessage
+  .content-inspector__attachments
+  li
+  > .reader-attachment-row__name {
+  display: inline-block;
+  margin: 0;
+}
+
+.brief-theme .reader-pane--messages .chat-message--imessage .content-inspector__attachments button.reader-attachment {
+  align-items: center;
+  min-height: 28px;
+  padding: 3px 8px;
+  border: 1px solid var(--brief-outline);
+  border-radius: 0;
+  background: var(--brief-paper);
+  color: var(--brief-ink);
+  font: var(--brief-type-small);
+}
+.brief-theme .reader-pane--messages .chat-message--outgoing .message-reaction-chip {
+  min-width: 54px;
+  min-height: 30px;
+  border-radius: 0;
+  background: var(--brief-surface);
+}
+.brief-theme .reader-pane--messages .chat-message--outgoing .chat-message-actions > .brief-ui-icon-button {
+  min-width: 36px;
+  width: 36px;
+}
+
+.brief-theme .reader-pane--messages .chat-message--imessage .reader-attachment__size {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.brief-theme
+  .reader-pane--messages
+  .chat-message--imessage
+  .content-inspector__attachments
+  li
+  > span:not(.reader-attachment-row__name) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.brief-theme .reader-pane--messages .chat-message--imessage .reader-attachment-row__actions {
+  position: absolute;
+  z-index: 5;
+  top: 100%;
+  left: 0;
+  display: flex;
+  width: max-content;
+  max-width: min(300px, 80vw);
+  padding: 4px;
+  border: 1px solid var(--brief-outline);
+  background: var(--brief-surface);
+  box-shadow: var(--brief-shadow);
+  visibility: hidden;
+}
+
+.brief-theme
+  .reader-pane--messages
+  .chat-message--imessage
+  .content-inspector__attachments
+  li:is(:hover, :focus-within)
+  .reader-attachment-row__actions {
+  visibility: visible;
+}
+
+.brief-theme
+  .reader-pane--messages
+  .chat-message--imessage
+  .content-inspector__attachments
+  li:has(.reader-attachment:disabled)
+  .reader-attachment-row__actions {
+  position: static;
+  width: auto;
+  max-width: 100%;
+  box-shadow: none;
+  visibility: visible;
+}
+
+@media (hover: none), (pointer: coarse) {
+  .brief-theme .reader-pane--messages .chat-message--imessage .reader-attachment-row__actions {
+    position: static;
+    width: auto;
+    max-width: 100%;
+    box-shadow: none;
+    visibility: visible;
+  }
+}
+
+.brief-theme
+  .reader-pane--messages
+  .inbox-chat-record:has(> .chat-message--imessage.chat-message--outgoing + .inbox-replies) {
+  padding-bottom: 20px;
+}
+
+.brief-theme
+  .reader-pane--messages
+  .inbox-chat-record:has(> .chat-message--imessage.chat-message--outgoing + .inbox-replies)
+  > .chat-message {
+  position: static;
+}
+
+.brief-theme
+  .reader-pane--messages
+  .inbox-chat-record:has(> .chat-message--imessage.chat-message--outgoing + .inbox-replies)
+  > .chat-message
+  .chat-message__time {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+}
+
+.brief-theme .reader-pane--messages .inbox-discussion .reader-target--flash {
+  background: transparent;
+  animation: none;
+}
+
+/* Keep drafts and source warnings in the footer. Move only an untouched, available opener beside the header controls. */
+.brief-theme
+  .reader-pane--messages
+  .reader-reply-tray:not(.reader-reply-tray--expanded):has(
+    .reader-reply-tray__opener--ready:not([aria-label^='Continue reply'])
+  ):not(:has(.reader-reply-tray__status, .contact-reply__step)) {
+  position: absolute;
+  z-index: 3;
+  top: 18px;
+  right: 88px;
+  width: 32px;
+  max-height: none;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.brief-theme
+  .reader-pane--messages
+  .reader-reply-tray:not(.reader-reply-tray--expanded):has(
+    .reader-reply-tray__opener--ready:not([aria-label^='Continue reply'])
+  ):not(:has(.reader-reply-tray__status, .contact-reply__step))
+  .reader-reply-tray__opener {
+  width: 32px;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--brief-ink);
+}
+
+.brief-theme
+  .reader-pane--messages
+  .reader-reply-tray:not(.reader-reply-tray--expanded):has(
+    .reader-reply-tray__opener--ready:not([aria-label^='Continue reply'])
+  )
+  .reader-reply-tray__opener
+  :is(.reader-reply-tray__opener-label, .brief-icon:last-child) {
+  display: none;
+}
+
+/* A disconnected source keeps its draft action and exposes the real recovery step from the header. */
+.brief-theme
+  .reader-pane--messages
+  .reader-reply-tray:not(.reader-reply-tray--expanded):has(> .inbox-message-reply-status) {
+  position: absolute;
+  z-index: 6;
+  top: 18px;
+  right: 88px;
+  width: 32px;
+  max-height: none;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.brief-theme .reader-pane--messages .reader-reply-tray:has(> .inbox-message-reply-status) .reader-reply-tray__opener {
+  width: 32px;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--brief-ink);
+}
+
+.brief-theme
+  .reader-pane--messages
+  .reader-reply-tray:has(> .inbox-message-reply-status)
+  .reader-reply-tray__opener
+  :is(.reader-reply-tray__opener-label, .brief-icon:last-child) {
+  display: none;
+}
+
+.brief-theme .reader-pane--messages .reader-reply-tray:not(.reader-reply-tray--expanded) .inbox-message-reply-status {
+  position: absolute;
+  top: 4px;
+  right: 80px;
+  width: max-content;
+  max-width: 180px;
+  color: var(--brief-muted);
+  font: var(--brief-type-small);
+}
+
+.brief-theme
+  .reader-pane--messages
+  .reader-reply-tray:not(.reader-reply-tray--expanded)
+  .inbox-message-reply-status
+  > summary {
+  cursor: pointer;
+}
+.brief-theme .reader-pane--messages .inbox-message-reply-status > summary > .brief-icon {
+  display: none;
+}
+
+.brief-theme
+  .reader-pane--messages
+  .reader-reply-tray:not(.reader-reply-tray--expanded)
+  .inbox-message-reply-status
+  > summary:focus-visible {
+  outline: 2px solid var(--brief-focus);
+  outline-offset: 2px;
+}
+
+.brief-theme
+  .reader-pane--messages
+  .reader-reply-tray:not(.reader-reply-tray--expanded)
+  .inbox-message-reply-status
+  > .contact-reply__step {
+  position: absolute;
+  top: 28px;
+  right: 0;
+  width: min(290px, calc(100vw - 32px));
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--brief-outline);
+  background: var(--brief-surface);
+  box-shadow: var(--brief-shadow);
+}
+
+@media (max-width: 900px) {
+  .brief-theme .brief-inbox__workspace--expanded:has(> .reader-pane--messages) {
+    background: var(--brief-paper);
+  }
+  .brief-theme .brief-inbox--reading .brief-inbox__workspace--expanded > .reader-pane--messages {
+    flex: 0 1 626px;
+    max-height: 100%;
+    background: var(--brief-surface);
+  }
+  .brief-theme .brief-inbox__reader-pane.reader-pane--messages > .reader-pane-header--messages {
+    width: 100%;
+    margin-inline: 0;
+    padding-inline: 16px;
+  }
+  .brief-theme .brief-inbox__reader-pane.reader-pane--messages > .inbox-conversation-reader {
+    box-sizing: border-box;
+    width: 100%;
+    max-width: none;
+    margin-inline: 0;
+    padding-inline: 16px;
+  }
+  .brief-theme .reader-pane--messages .reader-pane-header--messages .inbox-star-wrap--reader {
+    inset-inline-end: 88px;
+  }
+
+  .brief-theme
+    .reader-pane--messages
+    .reader-reply-tray:not(.reader-reply-tray--expanded):has(
+      .reader-reply-tray__opener--ready:not([aria-label^='Continue reply'])
+    ):not(:has(.reader-reply-tray__status, .contact-reply__step)) {
+    right: 52px;
+  }
+
+  .brief-theme .reader-pane--messages .reader-pane-header--messages .reader-pane-title-line {
+    padding-inline-end: 108px;
+  }
+  .brief-theme .reader-pane--messages .reader-pane-header--messages .reader-pane-source-line {
+    padding-inline-end: 0;
+  }
+
+  .brief-theme
+    .reader-pane--messages
+    .reader-reply-tray:not(.reader-reply-tray--expanded):has(> .inbox-message-reply-status) {
+    right: 52px;
+  }
+
+  .brief-theme .reader-pane--messages .reader-reply-tray:not(.reader-reply-tray--expanded) .inbox-message-reply-status {
+    top: 0;
+    right: 72px;
+  }
+  .brief-theme .reader-pane--messages .inbox-message-reply-status > summary {
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+  }
+  .brief-theme .reader-pane--messages .inbox-message-reply-status > summary > .brief-icon {
+    display: block;
+  }
+  .brief-theme .reader-pane--messages .inbox-message-reply-status > summary > span:not(.brief-icon) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
+@media (max-width: 700px) and (hover: hover) and (pointer: fine) {
+  .brief-theme
+    .reader-pane--messages
+    .chat-message--imessage:not(:hover, :focus-within)
+    .chat-message-actions:not([data-menu-open], [data-pending]):not(
+      :has(> .message-star--set, > .message-star__retry, > .message-star[aria-busy='true'])
+    ) {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .brief-theme .reader-pane--messages .inbox-chat-record .chat-action-message.chat-message--compact-reply {
+    padding-block: 8px;
+  }
+}
+
+.inbox-chat-reader-host {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.inbox-chat-reader-host > .inbox-chat-history,
+.inbox-chat-reader-host > .inbox-chat-history > .inbox-history-list {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.brief-theme .reader-pane--open .inbox-chat-reader-host > .inbox-chat-history > .inbox-history-list,
+.brief-theme .reader-pane--open .chat-thread-pane > .inbox-discussion > .inbox-history-list {
+  height: auto !important;
+}
+
+.inbox-chat-reader-host--thread > .inbox-chat-history {
+  visibility: hidden;
+}
+
+.inbox-chat-reader-host--thread > .chat-thread-pane {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  background: var(--brief-surface);
+}
+
+.inbox-chat-reader-host--thread .chat-thread-pane > .inbox-discussion {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* A tall original scrolls inside at most 40% of the Thread, so the replies keep their own bounded window. */
+.inbox-chat-reader-host--thread .chat-thread-pane > .inbox-discussion > .inbox-thread-original {
+  display: flex;
+  flex-direction: column;
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 40%;
+}
+
+.inbox-chat-reader-host--thread
+  .chat-thread-pane
+  > .inbox-discussion
+  > .inbox-thread-original
+  > :not(.inbox-thread-count) {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+@container inbox-thread-host (min-width: 700px) {
+  .inbox-chat-reader-host--thread {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .inbox-chat-reader-host--thread > .inbox-chat-history {
+    visibility: visible;
+  }
+
+  .inbox-chat-reader-host--thread > .chat-thread-pane {
+    position: relative;
+    inset: auto;
+    border-left: 1px solid var(--brief-outline);
+  }
+}

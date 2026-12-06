@@ -1,0 +1,39 @@
+.brief-theme .brief-attention-conversations__pickers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--brief-space-4);
+  margin: var(--brief-space-4) 0;
+}
+.brief-theme .brief-attention-conversations__pickers label {
+  display: grid;
+  gap: var(--brief-space-2);
+  min-width: min(100%, 180px);
+  color: var(--brief-ink-soft);
+  font: var(--brief-type-small);
+}
+.brief-theme .brief-attention-conversations__pickers select {
+  min-height: 36px;
+  padding: var(--brief-space-2);
+  border: 1px solid var(--brief-outline);
+  border-radius: var(--brief-radius-sm);
+  background: var(--brief-surface);
+  color: var(--brief-ink);
+  font: var(--brief-type-body);
+}
+.brief-theme .brief-attention-conversations__list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.brief-theme .brief-attention-conversations__row .brief-attention-setting {
+  flex: 1 1 280px;
+}
+.brief-theme .brief-attention-conversations__roster {
+  margin-top: var(--brief-space-2);
+  color: var(--brief-ink-soft);
+  font: var(--brief-type-body);
+}
+.brief-theme .brief-attention-conversations__roster ul {
+  margin: var(--brief-space-2) 0;
+  padding-left: var(--brief-space-5);
+}

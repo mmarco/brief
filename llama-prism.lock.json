@@ -1,0 +1,13 @@
+{
+  "_comment": "Pinned PrismML llama.cpp fork for Brief's managed local Ask model (self-contained-mac-install D5). Ternary Bonsai 2 27B's PQ2_0 GGUF runs only on this fork (docs/BUILD.md, tested build prism-b10735-842b188). Brief starts llama-server only when no server already answers at the configured local address. It needs no macOS privacy grant and is NOT embedded in Brief-Dev.app: dev runs resources/llama-prism/llama-server, packaged builds copy it through extraResources.",
+  "_upgrade": "Change version, url and sha256 together from the GitHub release asset digest, run `npm run install:llama-prism`, then re-run the Bonsai benchmark (scripts/bench-ask-local.ts) and the KNOWN_ISSUES check in docs/BUILD.md before trusting the new build.",
+  "name": "llama-prism",
+  "version": "prism-b10735-842b188",
+  "url": "https://github.com/PrismML-Eng/llama.cpp/releases/download/prism-b10735-842b188/llama-prism-b10735-842b188-bin-macos-arm64.tar.gz",
+  "sha256": "a5c7a4d1f4f4ac7571aefdda5d1861e92ae196588dabb92525265d4c4ccbb7bb",
+  "platform": "darwin",
+  "archive": "tar.gz",
+  "stripComponents": 1,
+  "binaryRelativePath": "llama-server",
+  "skipEnv": "BRIEF_SKIP_LLAMA_PRISM_INSTALL"
+}

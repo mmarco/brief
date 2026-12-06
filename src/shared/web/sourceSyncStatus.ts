@@ -1,0 +1,37 @@
+import type { BrandSource } from './sourceBrands';
+import type { ImportProgressView } from './importProgress';
+
+/** Every source kind can have a sync snapshot (one-owner-for-sync-lanes). */
+export type SyncSource = BrandSource;
+export type SyncDisplayStatus =
+  | 'idle'
+  | 'queued'
+  | 'checking'
+  | 'waiting-to-retry'
+  | 'permission-required'
+  | 'reconnect-required'
+  | 'unavailable'
+  | 'disconnected';
+
+/** Metadata only: no record titles, bodies, addresses or credentials cross IPC. */
+export interface SourceSyncSnapshot {
+  accountId: string;
+  source: SyncSource;
+  label: string | null;
+  enabled: boolean;
+  status: SyncDisplayStatus;
+  lastAttemptAt: number | null;
+  lastSuccessAt: number | null;
+  nextEligibleAt: number | null;
+  errorCode: string | null;
+  filePending: number;
+  fileFailed: number;
+  projectionPending: number;
+  projectionFailed: number;
+  /** What the account's import has done so far, while one lives (show-import-progress D3). In memory only. */
+  progress?: ImportProgressView;
+  /** Epoch ms of the oldest record held inside the account's import window; absent without a window or a record in it. */
+  oldestInWindow?: number;
+  /** A queued operation waits behind another source's on the same queue (Apple's shared local queue). */
+  waitingBehind?: SyncSource;
+}

@@ -1,0 +1,12 @@
+{
+  "_note": "The response shape of POST https://api.openai.com/v1/decisions as observed on 2026-12-05 (unify-ai-provider design table). Synthetic names and values; no account data.",
+  "id": "decision_fixture_1",
+  "object": "decision",
+  "model": "gpt-6-luna",
+  "answers": [
+    { "type": "predicate", "name": "p1", "probability": 0.87 },
+    { "type": "predicate", "name": "p2", "probability": 0.02 },
+    { "type": "refusal", "name": "p3" }
+  ],
+  "usage": { "input_tokens": 640, "output_tokens": 3 }
+}

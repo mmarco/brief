@@ -1,0 +1,247 @@
+import { describe, expect, it } from 'vitest';
+import { validatePayload } from '../../source/contract';
+import { bareJid, mapWhatsappMessage, partyIdentifier, rowKind, type WhatsappMapContext } from './source-mapper';
+import type { WacliMessageRow, WacliReaction } from './store-reader';
+
+const ME = '14155552699@s.whatsapp.net';
+const ANA = '14155552671@s.whatsapp.net';
+const BEN = '14155552672@s.whatsapp.net';
+const GROUP = '120363000000000001@g.us';
+const NAMES: Record<string, string> = { [ANA]: 'Ana Silva', [BEN]: 'Ben' };
+
+function row(over: Partial<WacliMessageRow>): WacliMessageRow {
+  return {
+    rowid: 1,
+    chat_jid: ANA,
+    chat_kind: 'dm',
+    chat_name: 'Ana',
+    msg_id: 'm1',
+    sender_jid: ANA,
+    sender_name: 'ana',
+    ts: 1_700_000_000,
+    from_me: 0,
+    text: 'hello',
+    quoted_msg_id: null,
+    is_forwarded: 0,
+    reaction_to_id: null,
+    reaction_emoji: null,
+    media_type: null,
+    media_caption: null,
+    filename: null,
+    mime_type: null,
+    downloadable: 0,
+    file_length: null,
+    media_unavailable_at: null,
+    revoked: 0,
+    deleted_for_me: 0,
+    deleted_at: null,
+    deletion_reason: null,
+    payload_purged_at: null,
+    edited: 0,
+    edited_ts: 0,
+    is_poll: 0,
+    ...over,
+  };
+}
+function ctx(over: Partial<WhatsappMapContext> = {}): WhatsappMapContext {
+  return {
+    region: 'US',
+    ownJid: ME,
+    chatName: 'Ana',
+    members: [],
+    name: (jid) => NAMES[jid] ?? null,
+    reactions: [],
+    ...over,
+  };
+}
+function map(r: WacliMessageRow, c: WhatsappMapContext = ctx()) {
+  const p = mapWhatsappMessage(r, c);
+  if (!p) throw new Error('not mapped');
+  validatePayload(p, 'whatsapp');
+  return p;
+}
+
+describe('what is imported', () => {
+  it('imports direct and group chats only, and folds reactions', () => {
+    expect(rowKind(row({}))).toBe('message');
+    expect(rowKind(row({ chat_kind: 'group' }))).toBe('message');
+    for (const kind of ['newsletter', 'broadcast', 'unknown', null])
+      expect(rowKind(row({ chat_kind: kind }))).toBe('skip');
+    expect(rowKind(row({ is_poll: 1 }))).toBe('skip');
+    expect(rowKind(row({ media_type: 'location' }))).toBe('skip');
+    expect(rowKind(row({ media_type: 'live_location' }))).toBe('skip');
+    expect(rowKind(row({ reaction_to_id: 'm0', reaction_emoji: '👍' }))).toBe('reaction');
+  });
+});
+
+describe('parties', () => {
+  it('maps a phone JID to E.164 and an unresolved LID to a handle, never a phone', () => {
+    expect(partyIdentifier(ANA, 'US')).toEqual({ kind: 'phone', value: '+14155552671' });
+    expect(partyIdentifier('4915112345678@s.whatsapp.net', 'US')).toEqual({ kind: 'phone', value: '+4915112345678' });
+    expect(partyIdentifier('123456789012345@lid', 'US')).toEqual({ kind: 'handle', value: 'lid:123456789012345' });
+    expect(partyIdentifier(GROUP, 'US')).toBeNull();
+    expect(bareJid('14155552671:12@s.whatsapp.net')).toBe(ANA);
+  });
+
+  it("maps WhatsApp's legacy Brazilian JID to the current 9-digit phone", () => {
+    expect(partyIdentifier('554499098085@s.whatsapp.net', 'US')).toEqual({ kind: 'phone', value: '+5544999098085' });
+  });
+});
+
+describe('mapWhatsappMessage', () => {
+  it('an incoming direct message: sender, the user as recipient, observed name', () => {
+    const p = map(row({}));
+    expect(p.nativeKey).toBe(JSON.stringify([ANA, 'm1']));
+    expect(p.timestamp).toBe(1_700_000_000_000);
+    expect(p.context).toBe('personal');
+    expect(p.direction).toBe('incoming');
+    expect(p.participants).toEqual([
+      { role: 'sender', self: false, party: { jid: ANA, kind: 'phone', value: '+14155552671', name: 'Ana Silva' } },
+      { role: 'to', self: true, party: { jid: ME, kind: 'phone', value: '+14155552699', name: null } },
+    ]);
+    expect(p.chat).toEqual({
+      kind: 'direct',
+      name: 'Ana',
+      members: [{ jid: ANA, kind: 'phone', value: '+14155552671', name: 'Ana Silva' }],
+    });
+    expect(p.body).toBe('hello');
+    expect(p.bodyStatus).toBe('ok');
+  });
+
+  it('an outgoing message from the phone names the user as sender, never a counterpart', () => {
+    const p = map(row({ from_me: 1, sender_jid: ME, sender_name: 'me' }));
+    expect(p.direction).toBe('outgoing');
+    expect(p.participants[0]).toMatchObject({ role: 'sender', self: true });
+    expect(p.participants.slice(1).every((x) => x.role === 'to' && !x.self)).toBe(true);
+  });
+
+  it('a group chat message with a quoted reply: sender once, the user and the other members as recipients', () => {
+    const p = map(
+      row({ chat_jid: GROUP, chat_kind: 'group', chat_name: 'Family', sender_jid: ANA, quoted_msg_id: 'q1' }),
+      ctx({ chatName: 'Family', members: [ANA, BEN, ME, '99999@lid'] }),
+    );
+    expect(p.chat.kind).toBe('group');
+    expect(p.quotedMessageId).toBe('q1');
+    expect(p.participants.map((x) => `${x.role}:${x.self ? 'me' : x.party.value}`)).toEqual([
+      'sender:+14155552671',
+      'to:me',
+      'to:+14155552672',
+      'to:lid:99999',
+    ]);
+  });
+
+  it('a media message keeps its caption as the body; a voice note without one is source-empty, never "[Audio]"', () => {
+    const photo = map(
+      row({
+        text: 'at the beach',
+        media_type: 'image',
+        media_caption: 'at the beach',
+        mime_type: 'image/jpeg',
+        file_length: 1234,
+        downloadable: 1,
+      }),
+    );
+    expect(photo.body).toBe('at the beach');
+    expect(photo.attachments).toEqual([
+      {
+        key: 'media',
+        mediaType: 'image',
+        mimeType: 'image/jpeg',
+        filename: null,
+        size: 1234,
+        caption: 'at the beach',
+        downloadable: true,
+        unavailableAt: null,
+      },
+    ]);
+    const voice = map(row({ text: '[Audio]', media_type: 'audio', media_caption: '', mime_type: 'audio/ogg' }));
+    expect(voice.body).toBe('');
+    expect(voice.bodyStatus).toBe('source-empty');
+  });
+
+  it('treats a zero file length from the helper as unknown', () => {
+    const media = map(row({ media_type: 'image', file_length: 0, downloadable: 1 }));
+    expect(media.attachments[0]?.size).toBeNull();
+  });
+
+  it('a row with no payload is kept with a failed body', () => {
+    expect(map(row({ text: null })).bodyStatus).toBe('failed');
+  });
+
+  it('forwarded and edited marks', () => {
+    const p = map(row({ is_forwarded: 1, edited: 1, edited_ts: 1_700_000_100, text: 'fixed' }));
+    expect(p.forwarded).toBe(true);
+    expect(p.editedAt).toBe(1_700_000_100_000);
+  });
+
+  it('a tombstone keeps parties and times and drops every content field', () => {
+    const p = map(
+      row({
+        text: 'secret',
+        media_type: 'image',
+        media_caption: 'secret',
+        quoted_msg_id: 'q',
+        deleted_at: 1_700_000_050,
+        deletion_reason: 'whatsapp-revoke',
+      }),
+      ctx({
+        reactions: [{ msg_id: 'r', reaction_to_id: 'm1', sender_jid: BEN, from_me: 0, emoji: '❤️', ts: 1, rowid: 9 }],
+      }),
+    );
+    expect(p).toMatchObject({
+      body: '',
+      bodyStatus: 'source-empty',
+      quotedMessageId: null,
+      attachments: [],
+      reactions: [],
+      deleted: { at: 1_700_000_050_000, reason: 'sender-deleted' },
+    });
+    expect(JSON.stringify(p)).not.toContain('secret');
+    expect(p.participants).toHaveLength(2);
+    expect(map(row({ deleted_at: 5, deletion_reason: 'whatsapp-delete-for-me' })).deleted?.reason).toBe(
+      'deleted-for-me',
+    );
+  });
+
+  it("folds reactions: a sender's latest wins, an empty emoji removes, the user's own is self", () => {
+    const reactions: WacliReaction[] = [
+      { msg_id: 'r1', reaction_to_id: 'm1', sender_jid: ANA, from_me: 0, emoji: '👍', ts: 10, rowid: 1 },
+      { msg_id: 'r2', reaction_to_id: 'm1', sender_jid: BEN, from_me: 0, emoji: '😂', ts: 11, rowid: 2 },
+      { msg_id: 'r3', reaction_to_id: 'm1', sender_jid: ANA, from_me: 0, emoji: '', ts: 12, rowid: 3 },
+      { msg_id: 'r4', reaction_to_id: 'm1', sender_jid: ME, from_me: 1, emoji: '❤️', ts: 13, rowid: 4 },
+      { msg_id: 'r5', reaction_to_id: 'other', sender_jid: BEN, from_me: 0, emoji: '🔥', ts: 14, rowid: 5 },
+    ];
+    const p = map(row({}), ctx({ reactions }));
+    expect(p.reactions.map((r) => [r.emoji, r.self, r.sender.value])).toEqual([
+      ['😂', false, '+14155552672'],
+      ['❤️', true, '+14155552699'],
+    ]);
+  });
+
+  it('refuses rows that are not messages', () => {
+    expect(mapWhatsappMessage(row({ chat_kind: 'newsletter' }), ctx())).toBeNull();
+    expect(mapWhatsappMessage(row({ reaction_to_id: 'x' }), ctx())).toBeNull();
+  });
+
+  it('keeps U+2028 and U+2029 in the body', () => {
+    expect(map(row({ text: 'a b c' })).body).toBe('a b c');
+  });
+});
+
+describe('the whatsapp payload contract', () => {
+  const good = map(row({}));
+  it.each([
+    ['a native key that is not [chat, message]', { nativeKey: 'm1' }],
+    ['a deleted message that still carries text', { deleted: { at: 1, reason: 'sender-deleted' } }],
+    ['an unknown deletion reason', { body: '', deleted: { at: 1, reason: 'vanished' } }],
+    ['no timestamp', { timestamp: null }],
+    ['the user twice', { participants: [...good.participants, good.participants[1]] }],
+    ['an outgoing message whose user is a recipient', { direction: 'outgoing' }],
+    [
+      'a party that is an email',
+      { chat: { ...good.chat, members: [{ jid: 'x', kind: 'email', value: 'a@b', name: null }] } },
+    ],
+  ])('refuses %s', (_label, fields) => {
+    expect(() => validatePayload({ ...good, ...fields }, 'whatsapp')).toThrow();
+  });
+});

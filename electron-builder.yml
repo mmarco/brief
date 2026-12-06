@@ -1,0 +1,200 @@
+# electron-builder configuration for packaged Brief.
+#
+# Production builds (Inc 11+ packaging) read this file. Dev builds use a
+# separate path: scripts/build-dev-app.sh produces dist-dev/Brief-Dev.app
+# with the same usage descriptions but a dev-only bundle ID
+# (dev.briefapp.local) so dev TCC grants don't collide with the
+# eventually-shipped app.
+#
+# Usage descriptions intentionally duplicate scripts/build-dev-app.sh
+# (decision D2 of the 2026-05-10 plan-eng-review). Keeping them as
+# literal strings in two places avoids the plumbing of a shared JSON
+# config for a 2-entry dictionary that changes maybe twice in this
+# project's lifetime.
+
+appId: com.briefapp.app
+productName: Brief
+copyright: Copyright © 2026 Marco Moreira
+
+mac:
+  category: public.app-category.productivity
+  hardenedRuntime: true
+  # electron-builder's three defaults plus Calendars and Contacts, for the app
+  # and (inherited) its helpers; without the last two the hardened runtime
+  # denies both before any prompt. Pinned by tests/macEntitlements.test.ts.
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  # Apple Silicon only: the pinned Ollama and Prism llama-server builds and
+  # Bonsai's ternary GGUF are arm64-only. scripts/mac/package.cjs signs it
+  # with CSC_NAME (self-contained-mac-install D1) and verifies the result.
+  target:
+    - target: dmg
+      arch: [arm64]
+  gatekeeperAssess: false
+  extendInfo:
+    NSContactsUsageDescription: >-
+      Brief reads your macOS Contacts to build your relationship layer.
+      Data stays on your Mac.
+    NSAppleEventsUsageDescription: >-
+      Brief uses Apple events for connector permissions.
+    NSCalendarsUsageDescription: >-
+      Brief reads your calendar events to surface upcoming meetings.
+      Data stays on your Mac.
+    # macOS 14+ requires this key for the full-access Calendar prompt;
+    # the key above covers macOS 13.
+    NSCalendarsFullAccessUsageDescription: >-
+      Brief reads your calendar events to surface upcoming meetings.
+      Data stays on your Mac.
+
+  # Existing Mac resources and signing ownership remain platform-local.
+  extraResources:
+    - from: resources/imsg
+      to: imsg
+      filter:
+        - "**/*"
+        - "!.installed.json"
+    # The Gmail connector (gog-client.ts) reads <resourcesPath>/gog/gog.
+    # Same signing story as imsg: upstream ships it Developer ID-signed
+    # (com.steipete.gogcli.gog / FWJYW4S8P8); electron-builder re-signs
+    # every Mach-O under Contents/ with Brief's identity at notarization.
+    - from: resources/gog
+      to: gog
+      filter:
+        - "**/*"
+        - "!.installed.json"
+    # The WhatsApp source (src/connectors/whatsapp/wacli-client.ts) reads
+    # <resourcesPath>/wacli/wacli in a packaged, non-dev build. wacli needs
+    # no TCC grant; electron-builder re-signs it with Brief's identity like
+    # the others. The dev bundle does NOT embed it (D90).
+    - from: resources/wacli
+      to: wacli
+      filter:
+        - "**/*"
+        - "!.installed.json"
+    - from: release/wacli-sources/darwin-arm64
+      to: wacli-source
+      filter: ["wacli-source.tar.gz"]
+    - from: resources/wacli-notices
+      to: wacli-source
+      filter: ["GPL-3.0.txt", "NOTICE.txt"]
+    # The Slack connector (slacrawl-client.ts) reads <resourcesPath>/slacrawl/
+    # slacrawl: Brief's ad-hoc-signed fork (add-slack-source), re-signed here with
+    # Brief's identity. Like wacli it needs no TCC grant and is not in the dev bundle.
+    - from: resources/slacrawl
+      to: slacrawl
+      filter:
+        - "**/*"
+        - "!.installed.json"
+    # The Contacts.framework and EventKit bindings, built in place by npm
+    # install. A packaged build loads them from here in main and in the
+    # backfill worker (nativeBindingModule in src/shared/node/nativeBinding.ts),
+    # signed with the app.
+    - from: src/connectors/apple-contacts/native/build/Release/contacts.node
+      to: apple-contacts/contacts.node
+    - from: src/connectors/apple-calendar/native/build/Release/calendar.node
+      to: apple-calendar/calendar.node
+    - from: src/native/mac-web-auth/build/Release/mac_web_auth.node
+      to: mac-web-auth/mac_web_auth.node
+    # The search model's runtime and the managed local Ask model's server
+    # (self-contained-mac-install D4, D5). Neither needs a TCC grant, and like
+    # wacli neither is embedded in the dev bundle.
+    - from: resources/ollama
+      to: ollama
+      filter:
+        - "**/*"
+        - "!.installed.json"
+    - from: resources/llama-prism
+      to: llama-prism
+      filter:
+        - "**/*"
+        - "!.installed.json"
+    - from: resources/reader-media
+      to: reader-media
+      filter:
+        - "**/*"
+        - "!.installed.json"
+        - "!**/compressed.tracemonkey-pldi-09.pdf"
+    - from: resources/pdfjs-host
+      to: pdfjs-host
+      filter:
+        - "**/*"
+    - from: resources/media-notices
+      to: media-notices
+      filter:
+        - "**/*"
+
+
+files:
+  - out/**
+  - "!node_modules/brief-sqlite-vec-win32-arm64/build/source.zip"
+  - "!**/*.{md,test.ts,spec.ts,log}"
+
+# Keep native SQLite bindings and sqlite-vec's platform dylib loadable from
+# the packaged app. The code uses sqlite-vec's allowlisted getLoadablePath().
+asarUnpack:
+  - "**/better-sqlite3/prebuilds/*.node"
+  - "**/better-sqlite3/build/Release/*.node"
+  - "**/sqlite-vec-*/vec0.*"
+  - "**/brief-sqlite-vec-win32-arm64/build/*.dll"
+  - "**/brief-sqlite-vec-win32-arm64/build/provenance.json"
+  - "**/brief-windows-file-facts/build/*.node"
+  - "**/brief-windows-file-facts/build/provenance.json"
+  - "**/brief-windows-process-host/bootstrap.cjs"
+  - "**/brief-windows-process-host/build/*.exe"
+  - "**/brief-windows-process-host/build/provenance.json"
+  - "**/@img/sharp-*/**/*"
+  - "**/@resvg/resvg-js-*/**/*"
+
+directories:
+  output: release
+  buildResources: build
+
+win:
+  files:
+    - from: src/native/windows-file-facts
+      to: node_modules/brief-windows-file-facts
+      filter: [facts.cc]
+  target:
+    - target: nsis
+      arch: [arm64]
+  requestedExecutionLevel: asInvoker
+  signAndEditExecutable: false
+  signExecutable: false
+  extraResources:
+    - from: resources/gog
+      to: gog
+      filter: ["*.exe", "*.txt", "BUILD-INFO.json"]
+    - from: resources/wacli
+      to: wacli
+      filter: ["*.exe", "*.txt", "BUILD-INFO.json"]
+    - from: release/wacli-sources/win32-arm64
+      to: wacli-source
+      filter: ["wacli-source.tar.gz"]
+    - from: resources/wacli-notices
+      to: wacli-source
+      filter: ["GPL-3.0.txt", "NOTICE.txt"]
+    - from: resources/slacrawl
+      to: slacrawl
+      filter: ["*.exe", "*.txt", "BUILD-INFO.json"]
+    - from: resources/reader-media
+      to: reader-media
+      filter: ["ffmpeg/arm64/*.exe", "pdfjs/**/*", "notices/**/*", "build-manifest.json"]
+    - from: resources/pdfjs-host
+      to: pdfjs-host
+      filter: ["**/*"]
+    - from: resources/media-notices
+      to: media-notices
+      filter: ["**/*"]
+    - from: resources/windows-package-manifest.json
+      to: windows-package-manifest.json
+
+nsis:
+  oneClick: true
+  perMachine: false
+  allowElevation: false
+  packElevateHelper: false
+  runAfterFinish: false
+  deleteAppDataOnUninstall: false
+  createDesktopShortcut: false
+  createStartMenuShortcut: false
+  artifactName: Brief-${version}-windows-${arch}-unsigned-setup.${ext}

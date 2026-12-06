@@ -1,0 +1,22 @@
+/* Shared composer icon controls: a formatting row above the field, action icons at the footer's left. */
+.composer-format-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin: 0 0 8px;
+}
+.composer-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+}
+.composer-control[aria-pressed='true']:not([aria-disabled='true']) {
+  background: var(--brief-control);
+  color: var(--brief-control-ink);
+}
+/* Existing compact toolbar geometry also applies on coarse pointers. */
+.composer-control.brief-ui-icon-button {
+  min-width: auto;
+  min-height: 32px;
+}

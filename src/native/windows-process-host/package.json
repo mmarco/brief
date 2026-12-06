@@ -1,0 +1,22 @@
+{
+  "name": "brief-windows-process-host",
+  "version": "1.0.0",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "os": [
+    "win32"
+  ],
+  "cpu": [
+    "arm64"
+  ],
+  "files": [
+    "build/owned-process.exe",
+    "build/provenance.json",
+    "bootstrap.cjs"
+  ],
+  "exports": {
+    "./host.exe": "./build/owned-process.exe",
+    "./bootstrap.cjs": "./bootstrap.cjs",
+    "./package.json": "./package.json"
+  }
+}

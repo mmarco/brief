@@ -1,0 +1,18 @@
+{
+  "name": "brief-mac-web-auth-native",
+  "version": "0.0.0",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "description": "Brief \u2014 macOS sign-in sheet (ASWebAuthenticationSession) binding (slack-sign-in-macos-sheet). Internal package, not published.",
+  "main": "build/Release/mac_web_auth.node",
+  "gypfile": true,
+  "os": [
+    "darwin"
+  ],
+  "scripts": {
+    "install": "node-gyp rebuild"
+  },
+  "dependencies": {
+    "node-addon-api": "^8.3.0"
+  }
+}

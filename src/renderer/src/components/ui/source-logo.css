@@ -1,0 +1,41 @@
+.brief-icon {
+  display: inline-block;
+  flex: none;
+  width: 1em;
+  height: 1em;
+  overflow: hidden;
+  font-family: 'Material Symbols Outlined';
+  font-weight: 400;
+  font-style: normal;
+  line-height: 1;
+  letter-spacing: normal;
+  text-transform: none;
+  white-space: nowrap;
+  direction: ltr;
+  -webkit-font-smoothing: antialiased;
+  font-feature-settings: 'liga';
+}
+.brief-source-logo {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  vertical-align: middle;
+}
+.brief-source-logo img {
+  display: block;
+  flex: none;
+  object-fit: contain;
+}
+.brief-source-logo__fallback {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  background: var(--brief-input, #d9d8d3);
+  color: var(--brief-ink, #1c1c1a);
+  font: 700 10pt var(--brief-font-body, sans-serif);
+}
+.brief-source-logo__label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

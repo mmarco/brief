@@ -1,0 +1,246 @@
+{
+  "probedAt": "2026-09-26",
+  "base": "https://api.llmapi.ai/v1",
+  "twoRounds:gemini-3.8-flash": {
+    "first": {
+      "status": 200,
+      "finish": "tool_calls",
+      "calls": 1,
+      "chunkShape": {
+        "id": "string",
+        "object": "string",
+        "model": "string",
+        "choices": [
+          {
+            "delta": {
+              "role": "string",
+              "content": "null",
+              "tool_calls": [
+                {
+                  "index": "number",
+                  "id": "string",
+                  "type": "string",
+                  "function": {
+                    "name": "…",
+                    "arguments": "…"
+                  }
+                }
+              ]
+            },
+            "finish_reason": "string",
+            "index": "number"
+          }
+        ],
+        "created": "number",
+        "usage": {
+          "cost_usd_input": "number",
+          "cost_usd_output": "number",
+          "cost_usd_reasoning": "number",
+          "prompt_tokens_details": {
+            "audio_tokens": "number",
+            "cached_tokens": "number"
+          },
+          "prompt_tokens": "number",
+          "completion_tokens": "number",
+          "total_tokens": "number",
+          "reasoning_tokens": "number",
+          "completion_tokens_details": {
+            "reasoning_tokens": "number"
+          }
+        }
+      },
+      "usage": {
+        "cost_usd_input": "number",
+        "cost_usd_output": "number",
+        "cost_usd_reasoning": "number",
+        "prompt_tokens_details": {
+          "audio_tokens": "number",
+          "cached_tokens": "number"
+        },
+        "prompt_tokens": "number",
+        "completion_tokens": "number",
+        "total_tokens": "number",
+        "reasoning_tokens": "number",
+        "completion_tokens_details": {
+          "reasoning_tokens": "number"
+        }
+      }
+    },
+    "toolCallExtras": {},
+    "messageExtras": {},
+    "secondEchoed": {
+      "status": 200,
+      "finish": "tool_calls",
+      "calls": 1,
+      "textChars": 0
+    },
+    "secondStripped": {
+      "status": 200,
+      "finish": "tool_calls",
+      "calls": 1,
+      "textChars": 0
+    }
+  },
+  "twoRounds:claude-sonnet-5": {
+    "first": {
+      "status": 200,
+      "finish": "tool_calls",
+      "calls": 2,
+      "chunkShape": {
+        "id": "string",
+        "object": "string",
+        "model": "string",
+        "choices": [
+          {
+            "delta": {
+              "role": "string",
+              "content": "null",
+              "tool_calls": [
+                {
+                  "function": {
+                    "name": "…",
+                    "arguments": "…"
+                  },
+                  "id": "string",
+                  "type": "string",
+                  "index": "number"
+                }
+              ]
+            },
+            "finish_reason": "null",
+            "index": "number"
+          }
+        ],
+        "created": "number",
+        "usage": {
+          "cost_usd_input": "number",
+          "cost_usd_output": "number",
+          "prompt_tokens_details": {
+            "audio_tokens": "number",
+            "cached_tokens": "number"
+          },
+          "prompt_tokens": "number",
+          "completion_tokens": "number",
+          "total_tokens": "number",
+          "completion_tokens_details": {
+            "reasoning_tokens": "number"
+          }
+        }
+      },
+      "usage": {
+        "cost_usd_input": "number",
+        "cost_usd_output": "number",
+        "prompt_tokens_details": {
+          "audio_tokens": "number",
+          "cached_tokens": "number"
+        },
+        "prompt_tokens": "number",
+        "completion_tokens": "number",
+        "total_tokens": "number",
+        "completion_tokens_details": {
+          "reasoning_tokens": "number"
+        }
+      }
+    },
+    "toolCallExtras": {},
+    "messageExtras": {},
+    "secondEchoed": {
+      "status": 200,
+      "finish": "stop",
+      "calls": 0,
+      "textChars": 120
+    },
+    "secondStripped": {
+      "status": 200,
+      "finish": "stop",
+      "calls": 0,
+      "textChars": 90
+    }
+  },
+  "twoRounds:gpt-5.5": {
+    "first": {
+      "status": 200,
+      "finish": "tool_calls",
+      "calls": 1,
+      "chunkShape": {
+        "id": "string",
+        "object": "string",
+        "model": "string",
+        "choices": [
+          {
+            "delta": {
+              "role": "string",
+              "content": "string",
+              "tool_calls": [
+                {
+                  "function": {
+                    "arguments": "…",
+                    "name": "…"
+                  },
+                  "id": "string",
+                  "index": "number",
+                  "type": "string"
+                }
+              ]
+            },
+            "finish_reason": "null",
+            "index": "number"
+          }
+        ],
+        "created": "number",
+        "usage": {
+          "cost_usd_input": "number",
+          "cost_usd_output": "number",
+          "cost_usd_reasoning": "number",
+          "prompt_tokens_details": {
+            "audio_tokens": "number",
+            "cached_tokens": "number"
+          },
+          "prompt_tokens": "number",
+          "completion_tokens": "number",
+          "total_tokens": "number",
+          "reasoning_tokens": "number",
+          "completion_tokens_details": {
+            "reasoning_tokens": "number"
+          }
+        }
+      },
+      "usage": {
+        "cost_usd_input": "number",
+        "cost_usd_output": "number",
+        "cost_usd_reasoning": "number",
+        "prompt_tokens_details": {
+          "audio_tokens": "number",
+          "cached_tokens": "number"
+        },
+        "prompt_tokens": "number",
+        "completion_tokens": "number",
+        "total_tokens": "number",
+        "reasoning_tokens": "number",
+        "completion_tokens_details": {
+          "reasoning_tokens": "number"
+        }
+      }
+    },
+    "toolCallExtras": {},
+    "messageExtras": {},
+    "secondEchoed": {
+      "status": 200,
+      "finish": "tool_calls",
+      "calls": 1,
+      "textChars": 0
+    },
+    "secondStripped": {
+      "status": 200,
+      "finish": "tool_calls",
+      "calls": 1,
+      "textChars": 0
+    }
+  },
+  "longAnswer:claude-sonnet-5": {
+    "status": 200,
+    "finish": "stop",
+    "completionTokens": 13844,
+    "textChars": 40487
+  }
+}

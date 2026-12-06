@@ -1,0 +1,12 @@
+{
+  "_comment": "Pinned imsg helper binary for the iMessage connector (Inc 9). scripts/install-helper.cjs downloads + verifies this archive on every npm install. Update version + sha256 together; never bump version without re-pulling the digest from the GitHub release page. To upgrade: change `version` + `sha256`, run `npm run install:imsg`, then re-verify the JSON-RPC schema (CLAUDE.md pins imsg to v0.8.1).",
+  "name": "imsg",
+  "version": "v0.8.1",
+  "url": "https://github.com/openclaw/imsg/releases/download/v0.8.1/imsg-macos.zip",
+  "sha256": "0eb204e2d4b8e0892d892971e7e33271854cbf3c10d244abca96a6a96020b76b",
+  "platform": "darwin",
+  "archive": "zip",
+  "binaryRelativePath": "imsg",
+  "teamId": "Y5PE65HELJ",
+  "skipEnv": "BRIEF_SKIP_IMSG_INSTALL"
+}

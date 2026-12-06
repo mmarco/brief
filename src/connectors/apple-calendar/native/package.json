@@ -1,0 +1,21 @@
+{
+  "name": "brief-apple-calendar-native",
+  "version": "0.0.0",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "description": "Brief — EventKit binding (Increment 8). Internal package, not published.",
+  "main": "build/Release/calendar.node",
+  "gypfile": true,
+  "os": [
+    "darwin"
+  ],
+  "scripts": {
+    "install": "node-gyp rebuild"
+  },
+  "dependencies": {
+    "node-addon-api": "^8.3.0"
+  },
+  "devDependencies": {
+    "node-gyp": "^10.2.0"
+  }
+}

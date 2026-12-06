@@ -1,0 +1,266 @@
+import { expect, test, type Page } from '@playwright/test';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { createAskLab } from './helpers/askLab';
+import { text } from './helpers/scriptedModel';
+import { counters, launchEnv, link } from './helpers/whatsappSending';
+import { openSettings } from './helpers/settings';
+
+const viewport = { width: 1440, height: 1100 };
+const output = resolve('test-results/assistant-workspace/app');
+const sidebar = (page: Page) =>
+  page.getByRole('complementary').filter({ has: page.getByRole('navigation', { name: 'Shared navigation' }) });
+
+test('Assistant and messaging captures the six reference states and keeps draft and navigation owners', async () => {
+  test.setTimeout(240_000);
+  mkdirSync(output, { recursive: true });
+  const lab = await createAskLab();
+  try {
+    const page = await lab.launch({
+      BRIEF_GMAIL_FIXTURE: '1',
+      BRIEF_SLACK_FIXTURE: '1',
+      SLACRAWL_STUB_NOW: launchEnv(lab.dir).WACLI_STUB_NOW!,
+      BRIEF_WHATSAPP_FIXTURE: '1',
+      WACLI_STUB_NOW: launchEnv(lab.dir).WACLI_STUB_NOW!,
+      WACLI_STUB_QR_MS: '100',
+    });
+    await page.setViewportSize(viewport);
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+    await page.evaluate(() => window.brief.connectConnector('gmail'));
+    await link(page);
+    await openSettings(page, 'slack', { readyAction: 'add-slack-workspace' });
+    await page.getByTestId('add-slack-workspace').click();
+    await page.getByTestId('slack-sign-in-start').click();
+    await page.getByTestId('slack-sign-in-choose').click({ timeout: 30_000 });
+    await page.getByTestId('slack-picker-C3ENG').check();
+    await page.getByTestId('slack-picker-save').click();
+    await lab.selectBackend('llamacpp');
+    await expect
+      .poll(() => page.evaluate(() => window.brief.composeAccounts()), { timeout: 30_000 })
+      .toEqual(expect.arrayContaining([expect.objectContaining({ provider: 'gmail' })]));
+
+    // Navigation starts as the icon rail; these references show the wide sidebar (dock-assistant-beside-search).
+    await page.getByRole('button', { name: 'Expand navigation', exact: true }).click();
+    const shot = (name: string): Promise<Buffer> =>
+      page.screenshot({ path: resolve(output, `${name}.png`), animations: 'disabled' });
+    const newMessage = sidebar(page).getByRole('link', { name: 'New message' });
+    const sourcePicker = sidebar(page).getByRole('button', { name: 'Manage sources' });
+    const inboxLink = sidebar(page).locator('.sidebar__inbox-link');
+    const list = page.getByTestId('chats-column');
+    const question = page.getByTestId('ask-question');
+    const compose = page.getByTestId('message-compose');
+    const sendVia = compose.getByRole('combobox', { name: 'Send via' });
+    const width = (selector: string) => page.locator(selector).evaluate((node) => node.getBoundingClientRect().width);
+    const geometry = {
+      sidebar: await sidebar(page).boundingBox(),
+      search: await page.locator('.top-bar .search-bar__control').boundingBox(),
+      favorites: await sidebar(page).locator('.chat-rail-heading--favorites').boundingBox(),
+    };
+    expect(geometry.favorites?.height).toBeCloseTo(32, 1);
+
+    await page.evaluate(async () =>
+      window.brief.setInboxNavigation({
+        ...(await window.brief.inboxNavigation()),
+        choice: { kind: 'source', source: 'gmail', accountId: null },
+        filtersShown: false,
+        filtersRowShown: false,
+      }),
+    );
+    await inboxLink.click();
+    const recent = sidebar(page).getByTestId('chat-recent-list');
+    await expect(recent.locator('[data-conversation-kind="channel"]').first()).toBeVisible({ timeout: 45_000 });
+    await expect(recent.locator('[data-conversation-kind="direct"]').first()).toBeVisible();
+    await page.evaluate(async () => {
+      const rows = await window.brief.chatConversations({
+        scope: { sources: ['slack', 'whatsapp'], accountIds: [] },
+        kinds: ['channel', 'direct'],
+        order: 'recent',
+      });
+      for (const { source, accountId, nativeConversationId } of rows.items
+        .filter((row) => row.kind === 'direct')
+        .slice(0, 2))
+        await window.brief.setChatFavorite(
+          { kind: 'conversation', conversation: { source, accountId, nativeConversationId } },
+          true,
+        );
+    });
+    await expect(sidebar(page).getByTestId('chat-favorite-list').locator('a').first()).toBeVisible();
+    await expect(page.getByRole('tab', { name: 'Prioritized' })).toBeVisible();
+    const muted = page.getByRole('button', { name: /^Muted by rule/ });
+    if ((await muted.getAttribute('aria-expanded')) === 'false') await muted.click();
+    const inboxRow = page.getByTestId('inbox-row').filter({ hasText: 'Q3 launch sync' }).first();
+    await expect(inboxRow).toBeVisible({ timeout: 45_000 });
+    await inboxRow.click();
+    await expect(page.getByTestId('conversation-reader-frame').locator('.mail-reader__body').last()).toBeVisible();
+    const inboxWidth = await width('.brief-inbox__list-pane');
+    const inboxReaderWidth = await width('[data-testid="conversation-reader-frame"]');
+    const newMessageHeight = await newMessage.evaluate((node) => node.getBoundingClientRect().height);
+    const activePrioritizedHeight = await page
+      .getByRole('tab', { name: 'Prioritized' })
+      .evaluate((node) => node.getBoundingClientRect().height);
+    expect(activePrioritizedHeight).toBe(newMessageHeight);
+    await shot('inbox-shared-sidebar');
+    const pickerBox = await sourcePicker.boundingBox();
+    await sourcePicker.click();
+    await expect(page.getByRole('menuitemcheckbox', { name: /MS Teams/ })).toBeDisabled();
+    const menuBox = await page.getByRole('menu').boundingBox();
+    await shot('inbox-show-sources');
+    await page.keyboard.press('Escape');
+    await expect(sourcePicker).toBeFocused();
+    await sourcePicker.press('Enter');
+    await expect(page.getByRole('menu').getByText('Show sources')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(sourcePicker).toBeFocused();
+
+    await page.evaluate(() => {
+      location.hash = '/ask';
+    });
+    await expect(list.getByText('No saved questions yet.')).toBeVisible();
+    await expect(question).toBeFocused();
+    await expect(question).toHaveAttribute('placeholder', 'e.g. What should I follow up on?');
+    await page.getByTestId('ask-send').click();
+    await expect(question).toBeFocused();
+    expect(lab.model.requests).toHaveLength(0);
+    await page.mouse.move(705, 62);
+    await question.blur();
+    const firstQuestionWidth = await width('.assistant-first-question');
+    await shot('assistant-first-question');
+    lab.model.script(() =>
+      text('The checkout regression test is still open. QA will confirm the fix before the release.'),
+    );
+    await question.fill('What is still open for Thursday’s release?');
+    await question.press('Enter');
+    await expect(page.locator('.ask-answer__text')).toContainText('The checkout regression test is still open.');
+    await expect(list.locator('.chats__preview')).toContainText('The checkout regression test is still open.');
+    await expect(question).toHaveAttribute('placeholder', 'Ask a follow-up...');
+    const assistantWidth = await width('.assistant-workspace__list');
+    const assistantReaderWidth = await width('.brief-ask__primary');
+    expect(assistantWidth).toBe(inboxWidth);
+    expect(assistantReaderWidth).toBe(inboxReaderWidth);
+    await shot('assistant-saved-sessions');
+    const sessionUrl = page.url();
+    const selected = list.getByRole('link', { name: /What is still open/ });
+    const collapse = page.getByRole('button', { name: 'Collapse conversation' });
+    await question.fill('Keep this follow-up');
+    await collapse.click();
+    await expect(list).toBeVisible();
+    await expect(question).toBeHidden();
+    await expect(page).toHaveURL(sessionUrl);
+    await expect(selected).toBeFocused();
+    await expect(selected).toHaveAttribute('aria-current', 'page');
+    expect(await width('.assistant-workspace__list')).toBe(assistantWidth + assistantReaderWidth);
+    await selected.click();
+    await expect(question).toHaveValue('Keep this follow-up');
+    await expect(collapse).toBeFocused();
+    await expect(page).toHaveURL(sessionUrl);
+    await collapse.click();
+    expect(lab.model.requests).toHaveLength(1);
+    await page.evaluate(() => {
+      location.hash = '/ask';
+    });
+    await expect(page).toHaveURL(/#\/ask$/);
+
+    const sendCounts = counters(resolve(lab.dir, 'profile'));
+    await newMessage.click();
+    await expect(sendVia.locator('option:checked')).toHaveText(/^Gmail/);
+    await expect(compose.getByLabel('Subject', { exact: true })).toBeVisible();
+    await expect(compose.getByRole('button', { name: 'Cc', exact: true })).toBeVisible();
+    await expect(compose.getByRole('button', { name: 'Bcc', exact: true })).toBeVisible();
+    await page.mouse.move(705, 62);
+    await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+    const composeWidth = await width('.message-compose__panel');
+    const composeGeometry = {
+      panel: await compose.locator('.message-compose__panel').boundingBox(),
+      sendVia: await sendVia.boundingBox(),
+      body: await compose.locator('.email-body-editor__surface').boundingBox(),
+    };
+    expect(composeWidth).toBe(760);
+    await shot('new-message-email');
+    const waAccount = await sendVia.locator('option', { hasText: 'WhatsApp' }).first().getAttribute('value');
+    expect(waAccount).toBeTruthy();
+    await sendVia.selectOption(waAccount!);
+    await expect(compose.getByLabel('Subject', { exact: true })).toHaveCount(0);
+    await expect(compose.getByRole('textbox', { name: 'Message' })).toBeVisible();
+    await sendVia.blur();
+    const chatBody = await compose.getByRole('textbox', { name: 'Message' }).boundingBox();
+    await shot('new-message-chat');
+    const body = compose.getByRole('textbox', { name: 'Message' });
+    await body.fill('Keep this private draft');
+    await newMessage.click();
+    await expect(body).toBeFocused();
+    await expect(body).toHaveValue('Keep this private draft');
+    await sendVia.selectOption({
+      label: (await sendVia.locator('option', { hasText: 'Gmail' }).first().textContent())!,
+    });
+    const confirm = page.getByRole('alertdialog');
+    await expect(confirm).toBeVisible();
+    await confirm.getByRole('button', { name: 'Keep editing' }).click();
+    await expect(body).toHaveValue('Keep this private draft');
+    expect(counters(resolve(lab.dir, 'profile'))).toEqual(sendCounts);
+    expect(lab.count('SELECT count(*) n FROM chat_drafts')).toBe(0);
+    await body.clear();
+    await compose.getByText('WhatsApp recipient options', { exact: true }).click();
+    await compose.getByLabel('New WhatsApp number').fill('+14155552672');
+    await expect(compose.getByRole('button', { name: 'Attach files' })).toBeEnabled();
+    await compose.getByRole('button', { name: 'Review message' }).click();
+    const preparedBody = compose.locator('.chat-composer').getByRole('textbox', { name: 'Message' });
+    await expect(preparedBody).toBeVisible();
+    await preparedBody.fill('Save this before changing Send via.');
+    const gmailAccount = await sendVia
+      .locator('option', { hasText: /^Gmail/ })
+      .first()
+      .getAttribute('value');
+    await sendVia.selectOption(gmailAccount!);
+    await expect(compose.getByLabel('Subject', { exact: true })).toBeVisible();
+    await expect
+      .poll(() => lab.count("SELECT count(*) n FROM chat_drafts WHERE body='Save this before changing Send via.'"))
+      .toBe(1);
+    expect(counters(resolve(lab.dir, 'profile'))).toEqual(sendCounts);
+    await compose.getByRole('button', { name: 'Close', exact: true }).click();
+    await expect(page).toHaveURL(/#\/ask$/);
+
+    await page.setViewportSize({ width: 900, height: 900 });
+    await expect(list).toBeVisible();
+    await expect(question).toBeHidden();
+    await list.getByRole('link', { name: /What is still open/ }).click();
+    await expect(list).toBeHidden();
+    await expect(question).toBeVisible();
+    await collapse.click();
+    await expect(selected).toBeFocused();
+    await list.getByRole('button', { name: 'New conversation' }).click();
+    await expect(question).toBeFocused();
+    await expect(question).toHaveValue('');
+
+    await page.evaluate(() => {
+      localStorage.setItem('brief.appearance', 'dark');
+      window.dispatchEvent(new Event('brief:appearance-change'));
+    });
+    await expect(page.locator('.brief-theme').first()).toHaveAttribute('data-theme', 'dark');
+    await shot('assistant-compact-dark');
+    writeFileSync(
+      resolve(output, 'measurements.json'),
+      JSON.stringify(
+        {
+          viewport,
+          inboxWidth,
+          inboxReaderWidth,
+          assistantWidth,
+          assistantReaderWidth,
+          firstQuestionWidth,
+          composeWidth,
+          newMessageHeight,
+          activePrioritizedHeight,
+          ...geometry,
+          menu: menuBox,
+          picker: pickerBox,
+          compose: composeGeometry,
+          chatBody,
+        },
+        null,
+        2,
+      ),
+    );
+  } finally {
+    await lab.cleanup();
+  }
+});

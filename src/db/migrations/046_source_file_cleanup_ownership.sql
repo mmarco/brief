@@ -1,0 +1,22 @@
+-- Preserve relocated-file cleanup ownership and index shared path lookups.
+ALTER TABLE gmail_file_cleanup ADD COLUMN expected_device INTEGER;
+ALTER TABLE gmail_file_cleanup ADD COLUMN expected_inode INTEGER;
+ALTER TABLE apple_mail_file_cleanup ADD COLUMN expected_device INTEGER;
+ALTER TABLE apple_mail_file_cleanup ADD COLUMN expected_inode INTEGER;
+ALTER TABLE imessage_file_cleanup ADD COLUMN expected_device INTEGER;
+ALTER TABLE imessage_file_cleanup ADD COLUMN expected_inode INTEGER;
+ALTER TABLE whatsapp_file_cleanup ADD COLUMN expected_device INTEGER;
+ALTER TABLE whatsapp_file_cleanup ADD COLUMN expected_inode INTEGER;
+CREATE INDEX gmail_files_path ON gmail_attachment_downloads(relative_path);
+CREATE INDEX gmail_files_temp ON gmail_attachment_downloads(temp_path);
+CREATE INDEX gmail_cleanup_path ON gmail_file_cleanup(relative_path);
+CREATE INDEX apple_mail_files_path ON apple_mail_attachment_downloads(relative_path);
+CREATE INDEX apple_mail_files_temp ON apple_mail_attachment_downloads(temp_path);
+CREATE INDEX apple_mail_cleanup_path ON apple_mail_file_cleanup(relative_path);
+CREATE INDEX imessage_files_path ON imessage_attachment_copies(relative_path);
+CREATE INDEX imessage_files_temp ON imessage_attachment_copies(temp_path);
+CREATE INDEX imessage_cleanup_path ON imessage_file_cleanup(relative_path);
+CREATE INDEX whatsapp_files_path ON whatsapp_attachment_downloads(relative_path);
+CREATE INDEX whatsapp_files_temp ON whatsapp_attachment_downloads(temp_path);
+CREATE INDEX whatsapp_cleanup_path ON whatsapp_file_cleanup(relative_path);
+INSERT INTO schema_migrations(version, applied_at) VALUES (46, unixepoch() * 1000);

@@ -1,0 +1,114 @@
+{
+  "schema": 1,
+  "verifiedOn": "2026-10-19",
+  "sources": [
+    "https://nodejs.org/dist/v24.22.0/SHASUMS256.txt",
+    "https://api.github.com/repos/git-for-windows/git/releases/latest",
+    "https://api.github.com/repos/astral-sh/uv/releases/latest",
+    "https://api.github.com/repos/cli/cli/releases/latest",
+    "https://raw.githubusercontent.com/microsoft/winget-pkgs/master/manifests/p/Python/Python/3/12/3.12.10/Python.Python.3.12.installer.yaml"
+  ],
+  "tools": [
+    {
+      "id": "node",
+      "version": "24.22.0",
+      "arch": "arm64",
+      "bin": "node.exe",
+      "format": "zip",
+      "strip": "node-v24.22.0-win-arm64",
+      "url": "https://nodejs.org/dist/v24.22.0/node-v24.22.0-win-arm64.zip",
+      "sha256": "3a5c209a5bc59e65b3bc0fa13ed5e166a26bd3d55332847f498b76b037408d61"
+    },
+    {
+      "id": "npm",
+      "version": "11.19.1",
+      "arch": "any",
+      "bin": "node_modules/npm/bin/npm-cli.js",
+      "providedBy": "node"
+    },
+    {
+      "id": "git",
+      "version": "2.56.0.2",
+      "arch": "arm64",
+      "bin": "cmd/git.exe",
+      "format": "sevenzip",
+      "url": "https://github.com/git-for-windows/git/releases/download/v2.56.0.windows.2/PortableGit-2.56.0.2-arm64.7z.exe",
+      "sha256": "0f21e681bd33e006e0348dfa1a2be6769efd77e3bfdb247320314facde23a46c"
+    },
+    {
+      "id": "python",
+      "version": "3.12.10",
+      "arch": "arm64",
+      "bin": "python.exe",
+      "format": "python",
+      "url": "https://www.python.org/ftp/python/3.12.10/python-3.12.10-arm64.exe",
+      "publisher": "Python Software Foundation",
+      "sha256": "377ac8fd478987940088e879441e702a71b53164d2a1e6f1d51ff77a7e470258",
+      "fallback": {
+        "provenance": "https://releases.astral.sh/github/python-build-standalone/releases/download/20250529/cpython-3.12.10%2B20250529-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
+        "architecture": "x64",
+        "relativeRoot": "python-managed/cpython-3.12.10-windows-x86_64-none",
+        "reason": "ARM64 per-user MSI failed 0x80070003; isolated standalone Python runs successfully",
+        "sha256": "ca22a9a9e64ecab6d0b5de7cdf8b679ccaa41e9def6aaa2b4aaa6bb23ec7aaba",
+        "format": "tar.gz",
+        "strip": "python"
+      }
+    },
+    {
+      "id": "uv",
+      "version": "0.13.1",
+      "arch": "arm64",
+      "bin": "uv.exe",
+      "format": "zip",
+      "url": "https://github.com/astral-sh/uv/releases/download/0.13.1/uv-aarch64-pc-windows-msvc.zip",
+      "sha256": "ec7846a5939b4654afee24f2d82bf6fde71bd7a6952d7748f1135ab301dd0a49"
+    },
+    {
+      "id": "gh",
+      "version": "2.102.0",
+      "arch": "arm64",
+      "bin": "bin/gh.exe",
+      "format": "zip",
+      "url": "https://github.com/cli/cli/releases/download/v2.102.0/gh_2.102.0_windows_arm64.zip",
+      "sha256": "5dcf12aa8525eabd0c46ec414f323ab6cf65229fc2cd46543cc705001bbaf223"
+    }
+  ],
+  "packages": {
+    "openspec": "1.14.3",
+    "repowise": "0.57.0",
+    "jcodemunch": "1.108.380",
+    "tomlkit": "0.15.2"
+  },
+  "compiler": {
+    "id": "Microsoft.VisualStudio.2022.BuildTools",
+    "sha256": "68978bb28916156802e60e04c5ee50b94348d802fe151a3ca24433f27984187b",
+    "version": "17.14.42",
+    "url": "https://download.visualstudio.microsoft.com/download/pr/c95450be-0a45-4779-b142-33f567ccfd6e/68978bb28916156802e60e04c5ee50b94348d802fe151a3ca24433f27984187b/vs_BuildTools.exe",
+    "optionalToolGroups": {},
+    "sdkComponent": "Microsoft.VisualStudio.Component.Windows11SDK.26100",
+    "sdkVersion": "10.0.26100.0"
+  },
+  "implementationPlan": {
+    "readiness": "openspec/changes/add-windows-parity/readiness.json",
+    "target": "win32-arm64",
+    "indexedSourceHead": "60122b2bf65ee56f086c75b54e56e9248f50ee86",
+    "activatedTasks": [
+      "10"
+    ],
+    "fullReadiness": false,
+    "additionalToolchains": "Unresolved helper/media/native build tools must be pinned from inspected recipes before installation; no Go/FFmpeg toolchain is claimed installed.",
+    "inspectedHelperToolchains": [
+      {
+        "tool": "go",
+        "version": "1.27.1",
+        "state": "not-installed",
+        "source": "Both exact Brief forks go.mod toolchain directive"
+      },
+      {
+        "tool": "wacli Windows ARM64 CGO compiler",
+        "state": "unresolved",
+        "source": "Pinned split release config covers Windows amd64 only; no ARM64 compiler version inferred"
+      }
+    ]
+  }
+}

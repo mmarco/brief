@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "target": "win32-arm64",
+  "appleResources": [],
+  "helpers": [
+    {
+      "path": "gog/gog.exe",
+      "lock": "gog.lock.json"
+    },
+    {
+      "path": "wacli/wacli.exe",
+      "lock": "wacli.lock.json"
+    },
+    {
+      "path": "slacrawl/slacrawl.exe",
+      "lock": "slacrawl.lock.json"
+    }
+  ],
+  "mediaLock": "reader-media.lock.json",
+  "pdfHostLock": "pdfjs-host.lock.json",
+  "nativePackages": [
+    "brief-windows-file-facts",
+    "brief-windows-process-host",
+    "brief-sqlite-vec-win32-arm64"
+  ],
+  "status": "local-unsigned-candidate"
+}

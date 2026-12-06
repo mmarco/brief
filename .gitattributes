@@ -1,0 +1,8 @@
+# Auto detect text files and perform LF normalization
+* text=auto eol=lf
+
+# Native helper recipes hash reviewed patch bytes on every platform.
+resources/windows-helpers/*.patch text eol=lf -whitespace
+
+# PDF offsets and pinned fixture digests require exact source bytes.
+*.pdf binary

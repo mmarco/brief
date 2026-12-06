@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "target": "win32-arm64",
+  "napi": 8,
+  "headers": {
+    "version": "24.22.0",
+    "baseUrl": "https://raw.githubusercontent.com/nodejs/node/v24.22.0/src/",
+    "files": {
+      "node_api.h": "2d4560831e525b47b060ec8a0864ab73993df9e20215ce9f0fe7b24cd31af32a",
+      "node_api_types.h": "a25356630d3058f0a0c8937d9f297e9471e037fda58c2696d8a505c2bd99cb00",
+      "js_native_api.h": "82d3708ce120f8000ec34d72e1aa70b0d7d8a43027986293681374a71b2cb840",
+      "js_native_api_types.h": "4f19cb90d240765cc0961d92a1ee20f65fdc50db7de1ab0a5cb6bc227224e1a0"
+    }
+  },
+  "compiler": {
+    "msvc": "14.44.35207",
+    "sdk": "10.0.26100.0",
+    "host": "arm64",
+    "target": "arm64",
+    "flags": [
+      "/nologo",
+      "/LD",
+      "/MT",
+      "/O2",
+      "/W4",
+      "/EHsc",
+      "/std:c++20"
+    ],
+    "linkFlags": [
+      "/MACHINE:ARM64",
+      "/Brepro",
+      "/INCREMENTAL:NO"
+    ],
+    "fileVersion": "19.44.35229.0",
+    "sha256": "47b1e067b8f81a52eddd5a623675bd50126567b1dd1118cde4d52b9e550eb149"
+  }
+}

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" role="img" aria-label="Google Drive">
+  <rect width="64" height="64" rx="14" fill="#f6f9ff"/>
+  <path d="M23 12h13l20 35H43z" fill="#ffba00"/>
+  <path d="M23 12h13L16 47H3z" fill="#008b67"/>
+  <path d="M16 47h40l-7 12H9z" fill="#2684fc"/>
+</svg>

@@ -1,0 +1,78 @@
+/* /__debug: a development surface on the same page header and ruled sections. */
+.brief-theme .debug-page {
+  max-width: 760px;
+  margin: 0 auto;
+  padding: var(--brief-space-6) var(--brief-space-5) var(--brief-space-7);
+}
+.brief-theme .debug-page__head {
+  display: grid;
+  gap: var(--brief-space-2);
+  margin-bottom: var(--brief-space-6);
+}
+.brief-theme .debug-page__back {
+  color: var(--brief-brand-text);
+  font: var(--brief-type-small);
+  text-decoration: none;
+}
+.brief-theme .debug-page__dek {
+  margin: 0 0 var(--brief-space-3);
+  color: var(--brief-ink-soft);
+  font: var(--brief-type-body);
+}
+.brief-theme .debug-page__error {
+  margin-bottom: var(--brief-space-5);
+  padding: var(--brief-space-3) var(--brief-space-4);
+  border-left: 3px solid var(--error);
+  color: var(--error);
+  font: var(--brief-type-body);
+}
+.brief-theme .debug-page__failure {
+  margin-top: var(--brief-space-4);
+  color: var(--error);
+  font: var(--brief-type-body);
+}
+.brief-theme .debug-page__section {
+  margin-top: var(--brief-space-6);
+  padding-top: var(--brief-space-3);
+  border-top: 1px solid var(--brief-ink);
+}
+.brief-theme .debug-page__section-head {
+  margin: 0 0 var(--brief-space-3);
+  color: var(--brief-ink);
+  font: var(--brief-type-title);
+}
+.brief-theme .debug-page__table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.brief-theme .debug-page__table tr {
+  border-top: 1px solid var(--brief-outline);
+}
+.brief-theme .debug-page__name {
+  padding: var(--brief-space-2) 0;
+  font: var(--brief-type-mono);
+}
+.brief-theme .debug-page__value {
+  padding: var(--brief-space-2) 0;
+  text-align: right;
+  font: var(--brief-type-body-line);
+  font-variant-numeric: tabular-nums;
+}
+/* The search preview's form: labelled fields in one wrapping row. */
+.brief-theme .debug-preview form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--brief-space-3);
+  margin: var(--brief-space-3) 0;
+}
+.brief-theme .debug-preview label {
+  display: grid;
+  gap: var(--brief-space-1);
+  color: var(--brief-muted);
+  font: var(--brief-type-small);
+}
+.brief-theme .debug-preview small {
+  color: var(--brief-muted);
+  font: var(--brief-type-small);
+}

@@ -1,0 +1,69 @@
+{
+  "target": "win32-arm64",
+  "package": "brief-windows-process-host",
+  "version": "1.0.0",
+  "provenance": {
+    "recipe": "73a966dcd6f8e1aeff357d2ed21b242cb26b7fc1fbb0161d64a336c0d104a674",
+    "target": "win32-arm64",
+    "sourceSha256": "540cf5ddad43e3f7921440820bc8440f8f030eb232f5c491f0724533548d320e",
+    "compiler": {
+      "msvc": "14.44.35207",
+      "sdk": "10.0.26100.0",
+      "host": "arm64",
+      "target": "arm64",
+      "flags": [
+        "/LD",
+        "/O2",
+        "/MT",
+        "/std:c11",
+        "/D_CRT_SECURE_NO_WARNINGS",
+        "/DNOMINMAX"
+      ],
+      "linkFlags": [
+        "/MACHINE:ARM64",
+        "/Brepro",
+        "/INCREMENTAL:NO"
+      ],
+      "fileVersion": "19.44.35229.0",
+      "sha256": "47b1e067b8f81a52eddd5a623675bd50126567b1dd1118cde4d52b9e550eb149"
+    },
+    "flags": [
+      "/O2",
+      "/MT",
+      "/W4",
+      "/std:c11",
+      "/D_CRT_SECURE_NO_WARNINGS"
+    ],
+    "output": {
+      "arch": "arm64",
+      "sha256": "50e48d742ab747d0c22ccb48dd0e76a709446ec2c2420c7c39f9199b5e8f0330"
+    }
+  },
+  "acceptance": {
+    "focusedPassed": 199,
+    "detachedDescendants": true,
+    "rootExitBeforeDescendants": true,
+    "unrelatedControlSurvives": true,
+    "literalArgv": true,
+    "abortAndRestart": true,
+    "controllerDeath": true,
+    "nestedJobs": true,
+    "utilityCrashAndQuit": true,
+    "nativeSpawnError": true,
+    "providerStderrSpoofRejected": true,
+    "nativeDevRendererAndQuit": true
+  },
+  "mac": "Darwin raw-spawn selection and absent-Windows-package regression passed; actual Mac validation remains unperformed.",
+  "fullUnit": {
+    "passed": 8331,
+    "failed": 314,
+    "pending": 8,
+    "total": 8653,
+    "failedFiles": 94,
+    "exitCode": 1,
+    "inventory": "docs/validation/windows-owned-processes-failures.md",
+    "newFailureNames": [
+      "src/main/workers/whatsappSendCrash.test.ts :: an actual worker death after opening accepted file bytes does not authorize another dispatch"
+    ]
+  }
+}

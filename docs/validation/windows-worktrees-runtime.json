@@ -1,0 +1,762 @@
+{
+  "schema": 1,
+  "target": "win32-arm64",
+  "baseHead": "c305728f004b47aad7af6fb7b92b9d9aa058ea06",
+  "recordedAt": "2026-10-20T18:06:04.212Z",
+  "fullSetup": {
+    "appReady": true,
+    "stages": {
+      "index": true,
+      "skills": true,
+      "dependencies": true,
+      "prepare": true,
+      "runtime": true,
+      "resources": true,
+      "parity": false
+    },
+    "steps": [
+      {
+        "kind": "dependencies",
+        "status": "pass"
+      },
+      {
+        "kind": "prepare",
+        "status": "pass"
+      },
+      {
+        "kind": "runtime",
+        "status": "pass"
+      },
+      {
+        "kind": "resources",
+        "status": "pass"
+      },
+      {
+        "kind": "indexes",
+        "status": "pass"
+      },
+      {
+        "kind": "skills",
+        "status": "pass"
+      }
+    ],
+    "lockHash": "69b3f22d7c8b6e031a4b181314bba322070112e15fb6ccae6a4a536c858f8378"
+  },
+  "doctor": {
+    "appReady": true,
+    "parityComplete": false,
+    "stages": {
+      "tools": true,
+      "mcp": true,
+      "skills": true,
+      "index": true,
+      "dependencies": true,
+      "runtime": true,
+      "parity": false,
+      "compiler": true,
+      "prepare": true,
+      "resources": true
+    }
+  },
+  "nativeRuntime": {
+    "node": true,
+    "electron": true
+  },
+  "environment": {
+    "appVersion": "26.1013.4894.0-arm64",
+    "generatorFile": "webview/assets/local-environment-editor-e16d20074fb4.js",
+    "generatorSha256": "1798642b8daa2531bd2bda6e286b2dbf12308e1338693131dcfd17babf92d043",
+    "schemaFile": "webview/assets/app-shared-bbfeca5e5737.js",
+    "platforms": [
+      "darwin",
+      "linux",
+      "win32"
+    ],
+    "method": "Executed only the installed app serializer pure functions in an isolated VM; no UI settings or private RPC invoked.",
+    "officialDocumentation": "https://learn.chatgpt.com/docs/environments/local-environment"
+  },
+  "devAction": {
+    "ownedProfiles": 2,
+    "correctWorktreeEntry": true,
+    "bothReaderLanes": true,
+    "observedAppProcessesPerRun": 17,
+    "remainingAfterCancellation": 0,
+    "outerTerminalInterruptExit": 1,
+    "ordinaryQuit": "not asserted by this cancellation probe"
+  },
+  "lineEndings": {
+    "freshGitCheckout": "passed",
+    "ownerHashEncoding": "utf8-lf",
+    "binaryArchivePatchChecks": "exact bytes retained"
+  },
+  "remaining": [
+    "Codex automatic managed setup and frontend connection in a newly started session have not been observed.",
+    "Live source/model acceptance and deferred Mac gates remain open."
+  ],
+  "tooling": {
+    "passed": 89,
+    "failed": 0,
+    "skipped": 0
+  },
+  "focusedApp": {
+    "passed": 59,
+    "failed": 0,
+    "skipped": 1,
+    "reason": "Existing Mac installed-helper signature acceptance requires a Mac helper."
+  },
+  "eslint": true,
+  "nativeFileFactsRebuild": true,
+  "secondNativeWorktree": {
+    "status": "pass",
+    "pathCase": "Unicode, spaces and ampersand",
+    "baseHead": "f7152473c8f993d01e154bcbdf8d8428220a548b",
+    "candidateSourceOverrides": [
+      {
+        "file": "scripts/windows/worktree-install.cjs",
+        "sha256": "bb639abc0ee8910bcc4d1b7e00776e3fcd2ed49b9e30cc6da1ceb2decb6893bc"
+      },
+      {
+        "file": "scripts/windows/sqlite-vec-build.cjs",
+        "sha256": "fd83e66ec316668cbced5f6888c728a1cf082bc84fe3f2549558ee5bb02871fa"
+      }
+    ],
+    "committedCheckoutAcceptance": "pending updated candidate commit and warm rerun",
+    "fullSetup": {
+      "mode": "Full",
+      "stages": {
+        "index": true,
+        "skills": true,
+        "dependencies": true,
+        "prepare": true,
+        "runtime": true,
+        "resources": true,
+        "parity": false
+      },
+      "dependencies": {
+        "state": "installed",
+        "reason": "Locked worktree-local installation"
+      },
+      "appReady": true,
+      "copiedCredentialFiles": [],
+      "steps": [
+        {
+          "kind": "dependencies",
+          "status": "pass"
+        },
+        {
+          "kind": "prepare",
+          "status": "pass"
+        },
+        {
+          "kind": "runtime",
+          "status": "pass"
+        },
+        {
+          "kind": "resources",
+          "status": "pass"
+        },
+        {
+          "kind": "indexes",
+          "status": "pass"
+        },
+        {
+          "kind": "skills",
+          "status": "pass"
+        }
+      ],
+      "root": "owned separate temporary checkout",
+      "head": "f7152473c8f993d01e154bcbdf8d8428220a548b",
+      "lockHash": "69b3f22d7c8b6e031a4b181314bba322070112e15fb6ccae6a4a536c858f8378",
+      "at": "2026-10-20T19:00:14.386Z",
+      "artifactDistribution": "verified-local-candidates; hosted helper release checks remain open",
+      "parityComplete": false
+    },
+    "independentFiles": [
+      {
+        "file": "resources/gog/gog.exe",
+        "sha256": "514aafae8ec8d2869c23a88b42bb6d2888af97942bbd1f60c2e04a8514ca9302",
+        "separatePhysicalFiles": true,
+        "linkCountEach": 1
+      },
+      {
+        "file": "resources/wacli/wacli.exe",
+        "sha256": "ab6578a62ed3913fad964738782a5160e8d9452ac872856c419dd4551a5c3a9c",
+        "separatePhysicalFiles": true,
+        "linkCountEach": 1
+      },
+      {
+        "file": "resources/slacrawl/slacrawl.exe",
+        "sha256": "6f4f366d56a3bb1fdfe8717180eace0ce98613754fb9792a03104ccf2a3b3290",
+        "separatePhysicalFiles": true,
+        "linkCountEach": 1
+      },
+      {
+        "file": "resources/reader-media/ffmpeg/arm64/ffmpeg.exe",
+        "sha256": "2e7bfad76b2c8d327d0fbb5b5fc630e104d0b212147a5381b05102bbc4c5efb7",
+        "separatePhysicalFiles": true,
+        "linkCountEach": 1
+      },
+      {
+        "file": "resources/reader-media/ffmpeg/arm64/ffprobe.exe",
+        "sha256": "c13ff932678805f9839a8f93afbed43778ae7e308f012956761bc84be5948729",
+        "separatePhysicalFiles": true,
+        "linkCountEach": 1
+      },
+      {
+        "file": "node_modules/better-sqlite3/prebuilds/win32-arm64.node",
+        "sha256": "a47870d114b98baecaff0baa51cfb93d6280d43f064280adaadefafb6949f1bf",
+        "separatePhysicalFiles": true,
+        "linkCountEach": 1
+      }
+    ]
+  },
+  "npmShell": {
+    "scope": "Brief Windows setup/actions only; no global configuration",
+    "source": "pinned Git 2.56.0.2 archive",
+    "arch": "x64 developer-tool fallback under approved D1",
+    "shellSha256": "5490d0da5e7cf9d92068cc48fcc590f2bcf8564add8ff91c3b5fe541eb2d72e3",
+    "runtimeSha256": "2a89b7c31b323c42e2fb37900af087aeb27417694e630a210bc75b0369410bc7",
+    "nodeChild": "native ARM64",
+    "literalArguments": "spaces, Unicode, ampersand, apostrophe verified",
+    "startupInjection": "BASH_ENV and ENV removed only from child environment"
+  },
+  "committedWarmFollowup": {
+    "status": "pass-native-committed-full-and-doctor",
+    "baseHead": "9fe8b030eaa575ef989aa9b1c438a9ea69721831",
+    "recordedAt": "2026-10-20T20:39:58.504Z",
+    "reports": [
+      {
+        "label": "original editing worktree",
+        "head": "9fe8b030eaa575ef989aa9b1c438a9ea69721831",
+        "lockHash": "69b3f22d7c8b6e031a4b181314bba322070112e15fb6ccae6a4a536c858f8378",
+        "appReady": true,
+        "parityComplete": false,
+        "steps": [
+          {
+            "kind": "dependencies",
+            "status": "pass"
+          },
+          {
+            "kind": "prepare",
+            "status": "pass"
+          },
+          {
+            "kind": "runtime",
+            "status": "pass"
+          },
+          {
+            "kind": "resources",
+            "status": "pass"
+          },
+          {
+            "kind": "indexes",
+            "status": "pass"
+          },
+          {
+            "kind": "skills",
+            "status": "pass"
+          }
+        ],
+        "doctor": {
+          "appReady": true,
+          "stages": {
+            "tools": true,
+            "mcp": true,
+            "skills": true,
+            "index": true,
+            "dependencies": true,
+            "runtime": true,
+            "parity": false,
+            "compiler": true,
+            "prepare": true,
+            "resources": true
+          },
+          "osArch": "arm64",
+          "nodeArch": "arm64"
+        }
+      },
+      {
+        "label": "independent Unicode ampersand worktree",
+        "head": "9fe8b030eaa575ef989aa9b1c438a9ea69721831",
+        "lockHash": "69b3f22d7c8b6e031a4b181314bba322070112e15fb6ccae6a4a536c858f8378",
+        "appReady": true,
+        "parityComplete": false,
+        "steps": [
+          {
+            "kind": "dependencies",
+            "status": "pass"
+          },
+          {
+            "kind": "prepare",
+            "status": "pass"
+          },
+          {
+            "kind": "runtime",
+            "status": "pass"
+          },
+          {
+            "kind": "resources",
+            "status": "pass"
+          },
+          {
+            "kind": "indexes",
+            "status": "pass"
+          },
+          {
+            "kind": "skills",
+            "status": "pass"
+          }
+        ],
+        "doctor": {
+          "appReady": true,
+          "stages": {
+            "tools": true,
+            "mcp": true,
+            "skills": true,
+            "index": true,
+            "dependencies": true,
+            "runtime": true,
+            "parity": false,
+            "compiler": true,
+            "prepare": true,
+            "resources": true
+          },
+          "osArch": "arm64",
+          "nodeArch": "arm64"
+        }
+      }
+    ],
+    "indexes": {
+      "original": "local/brief-assistant-945310fa",
+      "independent": "local/brief worktree Ω & cache-3d93f656202d4d9c8fd118d986242521-d8816542",
+      "distinct": true,
+      "visibility": "workspace scoped; exact-root inventories used"
+    },
+    "physicalFiles": [
+      {
+        "file": "resources/gog/gog.exe",
+        "sha256": "514aafae8ec8d2869c23a88b42bb6d2888af97942bbd1f60c2e04a8514ca9302",
+        "distinctPhysicalFiles": true,
+        "linkCountEach": 1
+      },
+      {
+        "file": "resources/wacli/wacli.exe",
+        "sha256": "ab6578a62ed3913fad964738782a5160e8d9452ac872856c419dd4551a5c3a9c",
+        "distinctPhysicalFiles": true,
+        "linkCountEach": 1
+      },
+      {
+        "file": "resources/slacrawl/slacrawl.exe",
+        "sha256": "6f4f366d56a3bb1fdfe8717180eace0ce98613754fb9792a03104ccf2a3b3290",
+        "distinctPhysicalFiles": true,
+        "linkCountEach": 1
+      },
+      {
+        "file": "resources/reader-media/ffmpeg/arm64/ffmpeg.exe",
+        "sha256": "2e7bfad76b2c8d327d0fbb5b5fc630e104d0b212147a5381b05102bbc4c5efb7",
+        "distinctPhysicalFiles": true,
+        "linkCountEach": 1
+      },
+      {
+        "file": "resources/reader-media/ffmpeg/arm64/ffprobe.exe",
+        "sha256": "c13ff932678805f9839a8f93afbed43778ae7e308f012956761bc84be5948729",
+        "distinctPhysicalFiles": true,
+        "linkCountEach": 1
+      },
+      {
+        "file": "node_modules/better-sqlite3/prebuilds/win32-arm64.node",
+        "sha256": "a47870d114b98baecaff0baa51cfb93d6280d43f064280adaadefafb6949f1bf",
+        "distinctPhysicalFiles": true,
+        "linkCountEach": 1
+      }
+    ],
+    "appReady": true,
+    "parityComplete": false,
+    "managedAutomaticSetup": "pending; native second worktree does not prove Codex automatic setup"
+  },
+  "indexWait": {
+    "status": "pass",
+    "boundedWaitTests": 2,
+    "existingIndexTests": 7,
+    "actualRefreshes": [
+      "original worktree",
+      "Unicode ampersand worktree"
+    ],
+    "powerShellEntry": "IndexesOnly passed with current --wait wiring",
+    "inputFiles": [
+      {
+        "file": "scripts/setup-worktree.ps1",
+        "sha256": "7531fbe695f9a9069ba1d0657d70e74077b5f49c673419af0cdf3eba3b564742",
+        "hashEncoding": "utf8-lf"
+      }
+    ]
+  },
+  "currentCandidate": {
+    "head": "0a950bbab2360d0cd57fab17d093be0654ed7dde",
+    "target": "win32-arm64",
+    "record": "docs/validation/windows-native-candidate.json",
+    "fullInstall": true,
+    "warmFull": true,
+    "doctor": true,
+    "ordinaryProfileTouched": false,
+    "secondCurrentCandidateWorktreeVerified": true,
+    "parityComplete": false,
+    "candidateRefreshRequired": false,
+    "managedVerification": {
+      "root": "%USERPROFILE%/.codex/worktrees/windows-arm64-acceptance/brief-assistant",
+      "head": "0a950bbab2360d0cd57fab17d093be0654ed7dde",
+      "mode": "Full",
+      "appReady": true,
+      "setupStages": {
+        "index": true,
+        "skills": true,
+        "dependencies": true,
+        "prepare": true,
+        "runtime": true,
+        "resources": true,
+        "parity": false
+      },
+      "doctorStages": {
+        "tools": true,
+        "mcp": true,
+        "skills": true,
+        "index": true,
+        "dependencies": true,
+        "runtime": true,
+        "parity": false,
+        "compiler": true,
+        "prepare": true,
+        "resources": true
+      },
+      "copiedCredentialFiles": [],
+      "automaticManagedSetupObserved": false,
+      "independentFiles": [
+        {
+          "path": "resources/gog/gog.exe",
+          "physicalFiles": [
+            {
+              "root": "%USERPROFILE%\\.codex\\worktrees\\windows-tooling\\brief-assistant\\resources\\gog\\gog.exe",
+              "dev": "3995879893",
+              "ino": "60517119993540561",
+              "nlink": "1"
+            },
+            {
+              "root": "%USERPROFILE%\\.codex\\worktrees\\windows-arm64-acceptance\\brief-assistant\\resources\\gog\\gog.exe",
+              "dev": "3995879893",
+              "ino": "844424931025372",
+              "nlink": "1"
+            }
+          ]
+        },
+        {
+          "path": "resources/wacli/wacli.exe",
+          "physicalFiles": [
+            {
+              "root": "%USERPROFILE%\\.codex\\worktrees\\windows-tooling\\brief-assistant\\resources\\wacli\\wacli.exe",
+              "dev": "3995879893",
+              "ino": "152277962401214160",
+              "nlink": "1"
+            },
+            {
+              "root": "%USERPROFILE%\\.codex\\worktrees\\windows-arm64-acceptance\\brief-assistant\\resources\\wacli\\wacli.exe",
+              "dev": "3995879893",
+              "ino": "3940649674841203",
+              "nlink": "1"
+            }
+          ]
+        },
+        {
+          "path": "resources/slacrawl/slacrawl.exe",
+          "physicalFiles": [
+            {
+              "root": "%USERPROFILE%\\.codex\\worktrees\\windows-tooling\\brief-assistant\\resources\\slacrawl\\slacrawl.exe",
+              "dev": "3995879893",
+              "ino": "26740122788261546",
+              "nlink": "1"
+            },
+            {
+              "root": "%USERPROFILE%\\.codex\\worktrees\\windows-arm64-acceptance\\brief-assistant\\resources\\slacrawl\\slacrawl.exe",
+              "dev": "3995879893",
+              "ino": "3377699721419900",
+              "nlink": "1"
+            }
+          ]
+        },
+        {
+          "path": "resources/reader-media/ffmpeg/arm64/ffmpeg.exe",
+          "physicalFiles": [
+            {
+              "root": "%USERPROFILE%\\.codex\\worktrees\\windows-tooling\\brief-assistant\\resources\\reader-media\\ffmpeg\\arm64\\ffmpeg.exe",
+              "dev": "3995879893",
+              "ino": "12384898976020188",
+              "nlink": "1"
+            },
+            {
+              "root": "%USERPROFILE%\\.codex\\worktrees\\windows-arm64-acceptance\\brief-assistant\\resources\\reader-media\\ffmpeg\\arm64\\ffmpeg.exe",
+              "dev": "3995879893",
+              "ino": "1407374884446670",
+              "nlink": "1"
+            }
+          ]
+        },
+        {
+          "path": "resources/reader-media/ffmpeg/arm64/ffprobe.exe",
+          "physicalFiles": [
+            {
+              "root": "%USERPROFILE%\\.codex\\worktrees\\windows-tooling\\brief-assistant\\resources\\reader-media\\ffmpeg\\arm64\\ffprobe.exe",
+              "dev": "3995879893",
+              "ino": "11540474045888226",
+              "nlink": "1"
+            },
+            {
+              "root": "%USERPROFILE%\\.codex\\worktrees\\windows-arm64-acceptance\\brief-assistant\\resources\\reader-media\\ffmpeg\\arm64\\ffprobe.exe",
+              "dev": "3995879893",
+              "ino": "1688849861157342",
+              "nlink": "1"
+            }
+          ]
+        },
+        {
+          "path": "@native-sqlite",
+          "physicalFiles": [
+            {
+              "root": "%USERPROFILE%\\.codex\\worktrees\\windows-tooling\\brief-assistant\\node_modules\\better-sqlite3\\prebuilds\\win32-arm64.node",
+              "dev": "3995879893",
+              "ino": "3096224744435883",
+              "nlink": "1"
+            },
+            {
+              "root": "%USERPROFILE%\\.codex\\worktrees\\windows-arm64-acceptance\\brief-assistant\\node_modules\\better-sqlite3\\prebuilds\\win32-arm64.node",
+              "dev": "3995879893",
+              "ino": "562949954341345",
+              "nlink": "1"
+            }
+          ]
+        }
+      ],
+      "lockDrift": {
+        "case": "semantic installed-package version mutation in owned verification worktree; no install attempted",
+        "target": "node_modules/prettier",
+        "originalVersion": "3.9.9",
+        "probeVersion": "0.0.0-brief-owned-lock-probe",
+        "originalSha256": "37fd523915cfa5fe70c6eda2b56ff78d4df0a26f7b57f7d2a3836388a1eee60a",
+        "changedSha256": "b751c6eb253b626b49642ec0b72a62e21afb078c764409e31b139c241ab39014",
+        "head": "0a950bbab2360d0cd57fab17d093be0654ed7dde",
+        "doctorExitCode": 0,
+        "appReady": false,
+        "stages": {
+          "tools": true,
+          "mcp": true,
+          "skills": true,
+          "index": true,
+          "dependencies": false,
+          "runtime": false,
+          "parity": false,
+          "compiler": true,
+          "prepare": false,
+          "resources": true
+        },
+        "normalProfileTouched": false,
+        "semanticDependencyUpgradeInstalled": false,
+        "originalBytesRestored": true,
+        "restoredDoctorAppReady": true
+      },
+      "mcpIdentities": {
+        "candidateHead": "0a950bbab2360d0cd57fab17d093be0654ed7dde",
+        "results": [
+          {
+            "status": "fulfilled",
+            "value": {
+              "content": [
+                {
+                  "type": "text",
+                  "text": "{\"found\":true,\"indexed\":true,\"repo\":\"local/brief-assistant-bffa0bf5\",\"index_present\":true,\"loadable\":true,\"status\":\"loadable\",\"backend\":\"sqlite\",\"source_root\":\"%USERPROFILE%\\\\.codex\\\\worktrees\\\\windows-arm64-acceptance\\\\brief-assistant\",\"display_name\":\"brief-assistant\",\"symbol_count\":21560,\"file_count\":2557,\"languages\":{\"bash\":9,\"c\":2,\"cpp\":1,\"css\":36,\"html\":20,\"javascript\":106,\"json\":103,\"objc\":2,\"php\":2,\"powershell\":14,\"python\":4,\"sql\":2,\"toml\":1,\"tsx\":166,\"typescript\":2079,\"yaml\":10},\"indexed_at\":\"2026-10-21T07:01:50.437624\"}"
+                }
+              ],
+              "isError": false
+            }
+          },
+          {
+            "status": "fulfilled",
+            "value": {
+              "content": [
+                {
+                  "type": "text",
+                  "text": "{\"found\":true,\"indexed\":true,\"repo\":\"local/brief-assistant-945310fa\",\"index_present\":true,\"loadable\":true,\"status\":\"loadable\",\"backend\":\"sqlite\",\"source_root\":\"%USERPROFILE%\\\\.codex\\\\worktrees\\\\windows-tooling\\\\brief-assistant\",\"display_name\":\"brief-assistant\",\"symbol_count\":21560,\"file_count\":2557,\"languages\":{\"bash\":9,\"c\":2,\"cpp\":1,\"css\":36,\"html\":20,\"javascript\":106,\"json\":103,\"objc\":2,\"php\":2,\"powershell\":14,\"python\":4,\"sql\":2,\"toml\":1,\"tsx\":166,\"typescript\":2079,\"yaml\":10},\"indexed_at\":\"2026-10-21T06:59:09.515767\"}"
+                }
+              ],
+              "isError": false
+            }
+          }
+        ]
+      }
+    }
+  },
+  "previousCandidate": {
+    "head": "f997c6a6d372acdf6e2a90d976773a08d8885a1d",
+    "target": "win32-arm64",
+    "fullInstall": {
+      "head": "32c56bbbbd9ca1e83ab43a09c043b8a174ff25ff",
+      "appReady": true,
+      "stages": {
+        "index": true,
+        "skills": true,
+        "dependencies": true,
+        "prepare": true,
+        "runtime": true,
+        "resources": true,
+        "parity": false
+      }
+    },
+    "warmFull": {
+      "head": "f997c6a6d372acdf6e2a90d976773a08d8885a1d",
+      "appReady": true,
+      "stages": {
+        "index": true,
+        "skills": true,
+        "dependencies": true,
+        "prepare": true,
+        "runtime": true,
+        "resources": true,
+        "parity": false
+      }
+    },
+    "doctor": {
+      "appReady": true,
+      "stages": {
+        "tools": true,
+        "mcp": true,
+        "skills": true,
+        "index": true,
+        "dependencies": true,
+        "runtime": true,
+        "parity": false,
+        "compiler": true,
+        "prepare": true,
+        "resources": true
+      }
+    },
+    "ordinaryProfileTouched": false,
+    "secondCurrentCandidateWorktreeVerified": true,
+    "parityComplete": false,
+    "notes": [
+      "Both Full runs execute locked npm ci; native resources/runtime, skills and indexes pass.",
+      "An older suspended generated gog fixture held Electron during the first attempt; exact PID/creation time/script ownership was checked before termination. Retry and warm setup pass.",
+      "Fresh managed candidate worktree Full setup and Doctor pass without copied dependencies, credentials or stores. Six native/resource files have distinct NTFS identities and one link each. Distinct JCodeMunch roots are loadable. Automatic setup, fresh warm/lock-change and final acceptance remain open."
+    ],
+    "managedVerification": {
+      "head": "6f029bb01d6e7f1ed80036567da5bff1e44a0c6f",
+      "creation": {
+        "status": "completed",
+        "registrationError": null
+      },
+      "initial": {
+        "nodeModulesAbsent": true,
+        "copiedCredentialFiles": [],
+        "providerStoresAbsent": true
+      },
+      "full": {
+        "appReady": true,
+        "stages": {
+          "index": true,
+          "skills": true,
+          "dependencies": true,
+          "prepare": true,
+          "runtime": true,
+          "resources": true,
+          "parity": false
+        }
+      },
+      "doctor": {
+        "appReady": true,
+        "stages": {
+          "tools": true,
+          "mcp": true,
+          "skills": true,
+          "index": true,
+          "dependencies": true,
+          "runtime": true,
+          "parity": false,
+          "compiler": true,
+          "prepare": true,
+          "resources": true
+        }
+      },
+      "indexes": {
+        "jcodemunch": {
+          "editingRepo": "local/brief-assistant-945310fa",
+          "freshRepo": "local/brief-assistant-bffa0bf5",
+          "distinctRoots": true,
+          "loadable": true
+        },
+        "repowise": {
+          "status": "pass",
+          "indexedHead": "6f029bb01d6e",
+          "liveHead": "6f029bb01d6e",
+          "exactVerificationRoot": true,
+          "providerUsed": false
+        }
+      },
+      "independentPhysicalFiles": [
+        {
+          "file": "resources/gog/gog.exe",
+          "distinctPhysicalFiles": true,
+          "linkCountEach": 1
+        },
+        {
+          "file": "resources/wacli/wacli.exe",
+          "distinctPhysicalFiles": true,
+          "linkCountEach": 1
+        },
+        {
+          "file": "resources/slacrawl/slacrawl.exe",
+          "distinctPhysicalFiles": true,
+          "linkCountEach": 1
+        },
+        {
+          "file": "resources/reader-media/ffmpeg/arm64/ffmpeg.exe",
+          "distinctPhysicalFiles": true,
+          "linkCountEach": 1
+        },
+        {
+          "file": "resources/reader-media/ffmpeg/arm64/ffprobe.exe",
+          "distinctPhysicalFiles": true,
+          "linkCountEach": 1
+        },
+        {
+          "file": "@native-sqlite",
+          "distinctPhysicalFiles": true,
+          "linkCountEach": 1
+        }
+      ],
+      "automaticSetup": "not observed; explicit Full setup was run after managed creation",
+      "warmSetup": "pending in this fresh managed worktree",
+      "dependencyLockChange": {
+        "case": "valid JSON whitespace-only lock change; dependency graph unchanged",
+        "originalSha256": "37fd523915cfa5fe70c6eda2b56ff78d4df0a26f7b57f7d2a3836388a1eee60a",
+        "changedSha256": "7d05ba643608c3d8302d5c68f9bab7da9e49b3efa607ef7afb0bd4a4dd877a82",
+        "doctorExit": 0,
+        "appReady": false,
+        "stages": {
+          "tools": true,
+          "mcp": true,
+          "skills": true,
+          "index": true,
+          "dependencies": false,
+          "runtime": false,
+          "parity": false,
+          "compiler": true,
+          "prepare": false,
+          "resources": true
+        },
+        "ordinaryProfileTouched": false,
+        "semanticDependencyUpgradeTested": false,
+        "restoredExactBytes": true
+      },
+      "ordinaryProfileTouched": false,
+      "parityComplete": false
+    },
+    "candidateRefreshRequired": true,
+    "candidateRefreshReason": "Windows startup-compaction fix changes app source after these recorded setup heads; warm Full and current-candidate final acceptance remain pending."
+  }
+}

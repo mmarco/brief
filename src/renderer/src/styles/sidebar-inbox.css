@@ -1,0 +1,5 @@
+/* Inbox is one sidebar destination with its unread count. */
+.brief-theme .sidebar__inbox {
+  display: flex;
+  flex-direction: column;
+}

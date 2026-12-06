@@ -1,0 +1,41 @@
+/* Renderer-only Tailwind utilities. Omit preflight to preserve existing controls. */
+@import 'tailwindcss/theme.css';
+@import 'tailwindcss/utilities.css';
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted-surface);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent-surface);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-border: var(--border-color);
+  --color-input: var(--input-color);
+  --color-ring: var(--ring-color);
+  --color-brand: var(--brief-brand);
+  --color-voice: var(--brief-voice);
+  --color-action-hover: var(--brief-action-hover);
+  --font-sans: var(--brief-font-body);
+  --font-serif: var(--brief-font-display);
+  --font-mono: var(--brief-font-mono);
+  --text-display: 30pt;
+  --text-display--line-height: 1.1;
+  --text-title: 15pt;
+  --text-title--line-height: 1.3;
+  --text-body: 15px;
+  --text-body--line-height: 1.55;
+  --text-small: 10pt;
+  --text-small--line-height: 1.45;
+  --radius-sm: 0px;
+  --radius-md: 0px;
+  --radius-lg: 0px;
+  --radius-xl: 0px;
+}

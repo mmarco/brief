@@ -1,0 +1,308 @@
+/* One message owns one stable action slot; revealing it never changes row geometry. */
+.chat-action-message {
+  position: relative;
+}
+.chat-message-actions {
+  position: absolute;
+  top: 8px;
+  right: 16px;
+  z-index: 2;
+  display: flex;
+  padding: 4px;
+  border: 1px solid var(--brief-outline);
+  border-radius: 0;
+  background: var(--brief-surface);
+  opacity: 0;
+  pointer-events: none;
+}
+.chat-action-message:hover .chat-message-actions,
+.chat-action-message:focus-within .chat-message-actions,
+.chat-message-actions[data-menu-open],
+.chat-message-actions[data-pending] {
+  opacity: 1;
+  pointer-events: auto;
+}
+.brief-theme
+  .chat-message:is(.chat-message--inline-actions, .chat-message--compact-reply)
+  .chat-message__content
+  > .chat-message-actions {
+  --chat-message-action-size: 28px;
+  position: static;
+  width: fit-content;
+  max-width: 100%;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  margin: 0 0 var(--brief-space-1) auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.brief-theme
+  .chat-message:is(.chat-message--inline-actions, .chat-message--compact-reply)
+  .chat-message__content
+  > .chat-message__bubble
+  ~ .chat-message-actions {
+  margin-block: var(--brief-space-1) 0;
+}
+@media (pointer: coarse) {
+  .brief-theme
+    .chat-message:is(.chat-message--inline-actions, .chat-message--compact-reply)
+    .chat-message__content
+    > .chat-message-actions {
+    --chat-message-action-size: 44px;
+  }
+}
+/* The Star carries the shared star states (`.brief-star-button`, ui.css); it takes only the slot size here. */
+.brief-theme .chat-message-actions > button:where(:not(.brief-ui-button, .linklike, .brief-star-button)),
+.brief-theme .chat-message-actions > .message-star {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: var(--chat-message-action-size, 36px);
+  height: var(--chat-message-action-size, 36px);
+  min-height: var(--chat-message-action-size, 36px);
+  padding: 0;
+  margin: 0;
+  border: 0;
+  background: transparent;
+}
+/* The Star is an IconButton: a coarse pointer gives it a 44px minimum width, so the slot size sets the minimum too. */
+.brief-theme .chat-message-actions > .message-star {
+  min-width: var(--chat-message-action-size, 36px);
+}
+.brief-theme .chat-message-actions > button:where(:not(.brief-ui-button, .linklike, .brief-star-button)) {
+  color: var(--brief-ink-soft);
+}
+.brief-theme .chat-message-actions > .chat-message-actions__unread:not(:hover, :disabled) {
+  color: var(--brief-action-hover);
+}
+.brief-theme .chat-message-actions > button:where(:not(.brief-ui-button, .linklike, .brief-star-button)):hover {
+  background: var(--brief-hover);
+  color: var(--brief-action-hover);
+}
+.brief-theme .chat-message-actions > button:where(:not(.brief-ui-button, .linklike, .brief-star-button)):focus-visible {
+  outline: 2px solid var(--brief-focus);
+  outline-offset: -2px;
+}
+.brief-theme .chat-message-actions > button:where(:not(.brief-ui-button, .linklike, .brief-star-button)):disabled {
+  opacity: 0.55;
+}
+/* Reserve header space for overlay actions. Inbox inline actions and compact replies have their own slots. */
+.brief-theme
+  .chat-action-message.chat-message:not(
+    .chat-message--compact-reply,
+    .chat-message--inline-actions,
+    .chat-message--actions-above
+  )
+  .chat-message__content
+  > header:not(.chat-message--compact-reply *) {
+  min-height: 40px;
+  padding-right: 160px;
+}
+.brief-theme .chat-action-message.chat-message .chat-message__content > header > :is(strong, time, span) {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.brief-theme .chat-action-preview > header,
+.brief-theme .chat-action-preview > .chat-unread-message__header {
+  min-height: 48px;
+  padding-right: 124px;
+}
+.brief-theme .chat-list-card.chat-action-preview > header {
+  padding-right: 144px;
+}
+.brief-theme .chat-action-preview > header strong,
+.brief-theme .chat-unread-message__header strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* Contact reserves the toolbar's height so a reveal never moves or covers the message. */
+.brief-theme
+  :is(.contact-conversation__stack, .chat-message--actions-above .chat-message__content)
+  > .chat-message-actions {
+  position: static;
+  width: fit-content;
+  max-width: 100%;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  margin: 0 0 0 auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.brief-theme .chat-message.chat-message--actions-above .chat-message__content > .chat-message-actions {
+  margin-bottom: var(--brief-space-1);
+}
+.brief-theme
+  :is(.contact-conversation__stack, .chat-message--actions-above)
+  .chat-message-actions
+  > .brief-ui-icon-button {
+  --chat-message-action-size: 24px;
+  width: var(--chat-message-action-size);
+  height: var(--chat-message-action-size);
+  min-width: var(--chat-message-action-size);
+  min-height: var(--chat-message-action-size);
+  padding: 0;
+}
+@media (pointer: coarse) {
+  .brief-theme
+    :is(.contact-conversation__stack, .chat-message--actions-above)
+    .chat-message-actions
+    > .brief-ui-icon-button {
+    --chat-message-action-size: 44px;
+  }
+}
+.brief-theme :is(.contact-conversation__stack, .chat-message--actions-above) .chat-message-actions__feedback {
+  padding-right: 0;
+}
+.chat-message-actions__menu .brief-ui-menu-item {
+  gap: var(--brief-space-2);
+  font: var(--brief-type-body-line);
+}
+.chat-action-message .chat-message-actions__feedback {
+  margin: 8px 0;
+  padding-right: 124px;
+  font: var(--brief-type-small);
+  color: var(--brief-muted);
+}
+.chat-message:is(.chat-message--inline-actions, .chat-message--compact-reply)
+  .chat-message__content
+  > .chat-message-actions__feedback {
+  padding-right: 0;
+}
+.chat-message-actions__feedback > button {
+  margin-left: var(--brief-space-2);
+}
+/* Inbox inline actions on a wide fine-pointer layout float over the top-right edge of the row, half above it, as in
+   Slack (float-inbox-message-toolbar). The toolbar leaves the flow, so a hidden one holds no row. Compact and
+   coarse-pointer layouts keep the inline strip. `.chat-action-message` lifts each rule above the source rules that
+   load later (source-readers.css sets a Slack `top`, and an incoming toolbar after its bubble has a top margin). */
+@media (hover: hover) and (pointer: fine) and (min-width: 701px) {
+  .brief-theme
+    .chat-action-message.chat-message--inline-actions:not(.chat-message--compact-reply)
+    .chat-message__content
+    > .chat-message-actions {
+    position: absolute;
+    top: 0;
+    inset-inline-end: 0;
+    z-index: 3;
+    margin: 0;
+    padding: 4px;
+    border: 1px solid var(--brief-outline);
+    background: var(--brief-surface);
+    translate: 0 -50%;
+  }
+  /* A button can be up to 18px above the row (the 46px outgoing iMessage toolbar). When the row is at the history's
+     top edge, that part is cut, and focus (Tab, a click, a menu that returns focus) would scroll the list to show it.
+     The virtual list then moves by a row and unmounts the row, so an open menu closes. The negative margin lets the
+     visible part count as in view. */
+  .brief-theme
+    .chat-action-message.chat-message--inline-actions:not(.chat-message--compact-reply)
+    .chat-message__content
+    > .chat-message-actions
+    button {
+    scroll-margin-top: -24px;
+  }
+  /* A row near or above the top edge of the history keeps the toolbar inside, at the row's visible top
+     (ChatMessageView measures the offset), so the edge never cuts it. */
+  .brief-theme
+    .chat-action-message.chat-message--actions-inside.chat-message--inline-actions:not(.chat-message--compact-reply)
+    .chat-message__content
+    > .chat-message-actions {
+    top: var(--chat-message-actions-top, 0px);
+    translate: none;
+  }
+  /* The first message of the history, and the first of each day, follow a day label. Their toolbar stays inside the
+     row, so the history's top edge never cuts it and it never covers the label. */
+  .brief-theme
+    .reader-chat-day
+    + .chat-action-message.chat-message--inline-actions:not(.chat-message--compact-reply)
+    .chat-message__content
+    > .chat-message-actions {
+    translate: none;
+  }
+  /* A starred, saving or Not synced message at rest shows only its star. The rest of the raised toolbar lies over the
+     message above, so it has no frame and lets the pointer through to that message. */
+  .brief-theme
+    .chat-action-message.chat-message--inline-actions:not(.chat-message--compact-reply, :hover, :focus-within)
+    .chat-message__content
+    > .chat-message-actions:not([data-menu-open], [data-pending]) {
+    border-color: transparent;
+    background: transparent;
+    pointer-events: none;
+  }
+  .brief-theme
+    .chat-action-message.chat-message--inline-actions:not(.chat-message--compact-reply, :hover, :focus-within)
+    .chat-message__content
+    > .chat-message-actions:not([data-menu-open], [data-pending])
+    > :is(.message-star, .message-star__retry) {
+    pointer-events: auto;
+  }
+}
+/* The exact-message Star (message-stars) uses the shared star states (unify-inbox-stars D7), never Rubric Red. A
+   starred, saving or Not synced message keeps its star in sight without hover: the toolbar shows, but until hover or
+   focus only the star (and its reason) is visible, with no frame. Visibility never changes the toolbar's geometry, so
+   starring moves no row and no reading anchor. */
+.chat-message-actions:has(> .message-star--set, > .message-star__retry, > .message-star[aria-busy='true']) {
+  opacity: 1;
+  pointer-events: auto;
+}
+@media (hover: hover) and (pointer: fine) and (min-width: 701px) {
+  .chat-action-message:not(:hover, :focus-within)
+    .chat-message-actions:not([data-menu-open], [data-pending]):has(
+      > .message-star--set,
+      > .message-star__retry,
+      > .message-star[aria-busy='true']
+    ) {
+    border-color: transparent;
+    background: transparent;
+  }
+  .chat-action-message:not(:hover, :focus-within)
+    .chat-message-actions:not([data-menu-open], [data-pending]):has(
+      > .message-star--set,
+      > .message-star__retry,
+      > .message-star[aria-busy='true']
+    )
+    > :not(.message-star, .message-star__retry, .brief-visually-hidden) {
+    visibility: hidden;
+  }
+}
+/* React (Slack and WhatsApp) adds one control; the header keeps room for it. */
+.brief-theme
+  .chat-action-message.chat-message:not(
+    .chat-message--compact-reply,
+    .chat-message--inline-actions,
+    .chat-message--actions-above
+  ):has(.chat-message-actions [aria-label='React'])
+  .chat-message__content
+  > header:not(.chat-message--compact-reply *) {
+  padding-right: 196px;
+}
+/* A Not synced reason widens the toolbar; the header keeps room for it. */
+.brief-theme
+  .chat-action-message.chat-message:not(
+    .chat-message--compact-reply,
+    .chat-message--inline-actions,
+    .chat-message--actions-above
+  ):has(.message-star__retry)
+  .chat-message__content
+  > header:not(.chat-message--compact-reply *) {
+  padding-right: 216px;
+}
+.brief-theme
+  .chat-action-message.chat-message:not(
+    .chat-message--compact-reply,
+    .chat-message--inline-actions,
+    .chat-message--actions-above
+  ):has(.message-star__retry):has(.chat-message-actions [aria-label='React'])
+  .chat-message__content
+  > header:not(.chat-message--compact-reply *) {
+  padding-right: 252px;
+}
+@media (max-width: 700px), (hover: none), (pointer: coarse) {
+  .chat-message-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}

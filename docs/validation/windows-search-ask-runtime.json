@@ -1,0 +1,43 @@
+{
+  "schema": 1,
+  "target": "win32-arm64",
+  "baseHead": "4a92ae0cc506d5578b94cd8dfe2fb29fb003e099",
+  "recordedAt": "2026-10-20T21:24:38.682Z",
+  "normalProfileTouched": false,
+  "combinedFocused": {
+    "passed": 245,
+    "failed": 0,
+    "skipped": 2,
+    "skipReason": "Windows file-symlink privilege; junction and traversal checks execute"
+  },
+  "boundary": {
+    "passed": 29,
+    "failed": 0
+  },
+  "e2ePassed": 2,
+  "fullParity": false,
+  "vectorExtension": "actual DLL semantic query and Unicode NTFS reopen; deterministic test embedder",
+  "nativeSearch": "acquisition, lexical fallback, restart and Delete pass",
+  "runtimeProbe": {
+    "target": "win32-arm64",
+    "at": "2026-10-20T21:17:56.518Z",
+    "readOnly": true,
+    "modelsInstalledOrStarted": false,
+    "probes": [
+      {
+        "runtime": "Bonsai llama-server",
+        "ready": false,
+        "error": "ECONNREFUSED"
+      },
+      {
+        "runtime": "Nomic Ollama runtime",
+        "ready": false,
+        "error": "ECONNREFUSED"
+      }
+    ]
+  },
+  "remaining": [
+    "Actual user-run Windows ARM64 Bonsai generation and Nomic model embeddings.",
+    "Real cloud and tool-driven Ask, cancellation/citation/branch acceptance and final Mac gates."
+  ]
+}

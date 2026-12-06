@@ -1,0 +1,40 @@
+/* Hide actions outside the host's read-only attachment capability. */
+#secondaryOpenFile, #secondaryPrint, #secondaryDownload, #printButton,
+#downloadButton, #viewAttachments, #editorModeButtons, #editorModeSeparator {
+  display: none !important;
+}
+
+/* Knowledge keeps navigation below the scrollable document. */
+.brief-pdf-knowledge #toolbarContainer {
+  position: fixed;
+  inset: auto 0 0;
+  height: 36px;
+  padding-block: 0;
+  z-index: 10;
+  border-top: 1px solid var(--toolbar-border-color, #bbb);
+  border-bottom: 0;
+}
+.brief-pdf-knowledge #viewerContainer { bottom: 36px !important; top: 0 !important; }
+.brief-pdf-knowledge #toolbarViewer,
+.brief-pdf-knowledge #sidebarContainer { display: none !important; }
+.brief-pdf-knowledge #briefFooter {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 100%;
+  white-space: nowrap;
+}
+.brief-pdf-knowledge #briefFooter #pageNumber { width: 44px; text-align: center; }
+.brief-pdf-knowledge #briefFooter #numPages { min-width: 32px; }
+.brief-pdf-knowledge #briefFitWidth {
+  min-height: 32px;
+  margin-inline: 6px;
+  padding: 0 10px;
+  color: inherit;
+  background: transparent;
+  border: 1px solid currentColor;
+  border-radius: 5px;
+  cursor: pointer;
+}
+.brief-pdf-knowledge #briefFitWidth:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }

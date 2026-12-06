@@ -1,0 +1,176 @@
+/* One local, semantic reader for source bodies and accumulated Ask answers. */
+.markdown-viewer {
+  min-width: 0;
+  max-width: 78ch;
+  line-height: 1.65;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: var(--brief-ink);
+}
+.markdown-viewer > :first-child {
+  margin-top: 0;
+}
+.markdown-viewer > :last-child {
+  margin-bottom: 0;
+}
+.markdown-viewer :where(p, ul, ol, blockquote, pre, .markdown-table) {
+  margin-block: 0 1em;
+}
+.markdown-viewer :where(h1, h2, h3, h4, h5, h6) {
+  margin: 1.3em 0 0.45em;
+  font-family: var(--brief-font-display, inherit);
+  line-height: 1.25;
+  font-weight: 400;
+}
+/* Inside a body, headings use Title (h1, h2) and Body bold (h3–h6): no sizes beyond the four. */
+.markdown-viewer :where(h1, h2) {
+  font-size: 15pt;
+}
+.markdown-viewer :where(h3, h4, h5, h6) {
+  font-family: var(--brief-font-body);
+  font-size: inherit;
+  font-weight: 700;
+}
+.markdown-viewer :where(ul, ol) {
+  padding-left: 1.6em;
+}
+.markdown-viewer li > :where(ul, ol) {
+  margin-block: 0.3em;
+}
+.markdown-viewer li > p {
+  margin-block: 0.3em;
+}
+.markdown-viewer blockquote {
+  margin-left: 0;
+  padding-left: 1em;
+  border-left: 1px solid var(--brief-outline);
+  color: var(--brief-ink-soft, var(--brief-ink));
+}
+.markdown-viewer :where(code, pre) {
+  font-family: var(--brief-font-mono, monospace);
+  font-size: 10pt;
+}
+.markdown-viewer code {
+  padding: 0.1em 0.25em;
+  background: var(--brief-paper);
+}
+.markdown-viewer pre {
+  box-sizing: border-box;
+  max-width: 100%;
+  overflow-x: auto;
+  white-space: pre;
+  overflow-wrap: normal;
+  padding: 1em;
+  background: var(--brief-paper);
+  border: 1px solid var(--brief-outline);
+}
+.markdown-viewer pre code {
+  padding: 0;
+  font-size: inherit;
+  background: none;
+}
+.markdown-viewer .markdown-table {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.markdown-viewer table {
+  border-collapse: collapse;
+  width: max-content;
+  min-width: 100%;
+}
+.markdown-viewer :where(th, td) {
+  border: 1px solid var(--brief-outline);
+  padding: 0.5em 0.7em;
+  text-align: left;
+}
+.markdown-viewer th {
+  background: var(--brief-paper);
+}
+.markdown-viewer input[type='checkbox'] {
+  width: 1em;
+  height: 1em;
+  margin-right: 0.4em;
+  accent-color: var(--brief-brand, var(--brief-brand-text));
+}
+.markdown-viewer .markdown-link {
+  display: inline;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  background: none;
+  color: var(--brief-brand-text);
+  text-decoration: underline;
+  font: inherit;
+  cursor: pointer;
+  text-align: inherit;
+  overflow-wrap: anywhere;
+}
+.markdown-viewer :where(.markdown-link, .citation-chip, pre, .markdown-table):focus-visible {
+  outline: 2px solid var(--brief-brand, var(--brief-brand-text));
+  outline-offset: 3px;
+}
+/* Obsidian wikilinks and embeds (add-obsidian-source): a link-styled label; an embed a labelled reference, never a loaded file. */
+.markdown-viewer .wikilink {
+  color: var(--brief-brand-text);
+  text-decoration: underline dotted;
+}
+.markdown-viewer .wikiembed {
+  color: var(--brief-muted);
+  font-style: italic;
+}
+/*
+ * A saved custom emoji of a source body (add-slack-custom-emoji-images D6): message content, shown as the source
+ * shows it. It sits on the text line at the size of an emoji character; `contain` keeps a wide image inside its box.
+ */
+.markdown-viewer .markdown-emoji {
+  display: inline-block;
+  width: 1.375em;
+  height: 1.375em;
+  object-fit: contain;
+  vertical-align: -0.3em;
+}
+/* The same emoji on a reaction chip, in Content detail and in Chat. */
+.reaction-emoji {
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  object-fit: contain;
+  vertical-align: middle;
+}
+/* Source bodies (preserve-source-formatting, docs/DESIGN.md "Inbox reader"). */
+/* Nested bullets by level: •, ◦, ▪. */
+.markdown-viewer ul ul {
+  list-style-type: circle;
+}
+.markdown-viewer ul ul ul {
+  list-style-type: square;
+}
+/* An Obsidian callout: Paper, a 1px Outline border, the type in Label and Muted, the title in Body 700. No icon, no type color. */
+.markdown-viewer .markdown-callout {
+  margin-block: 0 1em;
+  padding: var(--brief-space-3) var(--brief-space-4);
+  background: var(--brief-paper);
+  border: 1px solid var(--brief-outline);
+  color: var(--brief-ink);
+}
+.markdown-viewer .markdown-callout > :last-child {
+  margin-bottom: 0;
+}
+.markdown-viewer .markdown-callout__type {
+  margin: 0 0 var(--brief-space-1);
+  font: var(--brief-type-label);
+  letter-spacing: var(--brief-tracking-label);
+  text-transform: uppercase;
+  color: var(--brief-muted);
+}
+.markdown-viewer .markdown-callout__title {
+  margin: 0 0 var(--brief-space-2);
+  font-weight: 700;
+  color: var(--brief-ink);
+}
+/* An Obsidian highlight: Hover Wash behind Ink text. */
+.markdown-viewer mark.markdown-highlight {
+  padding: 0 0.1em;
+  background: var(--brief-hover);
+  color: var(--brief-ink);
+}

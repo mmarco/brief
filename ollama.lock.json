@@ -1,0 +1,12 @@
+{
+  "_comment": "Pinned Ollama runtime for Brief's own search embeddings (self-contained-mac-install D4). Brief starts it only when no Ollama already answers on 127.0.0.1:11434. The version MUST equal EMBEDDING_MODELS['nomic-embed-text-v1.5'].verifiedOllamaVersion in src/shared/web/embeddingModels.ts; sha256 is from the release's sha256sum.txt. Like wacli and slacrawl it needs no macOS privacy grant and is NOT embedded in Brief-Dev.app: dev runs resources/ollama/ollama, packaged builds copy it through extraResources.",
+  "_upgrade": "Change version, url and sha256 together from the release's sha256sum.txt, update verifiedOllamaVersion with it, run `npm run install:ollama`, then re-check that a pull of the Nomic recipe yields the pinned manifest and layer digests.",
+  "name": "ollama",
+  "version": "v0.23.2",
+  "url": "https://github.com/ollama/ollama/releases/download/v0.23.2/ollama-darwin.tgz",
+  "sha256": "87042bbc7973c84b4fa8a6b13c9cf3a3f6dda06e7829714644c43a7f93fc4bb1",
+  "platform": "darwin",
+  "archive": "tar.gz",
+  "binaryRelativePath": "ollama",
+  "skipEnv": "BRIEF_SKIP_OLLAMA_INSTALL"
+}

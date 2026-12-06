@@ -1,0 +1,25 @@
+/* Previous / Next for paged lists (paged-list-views). */
+.page-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0;
+  border-top: 1px solid var(--brief-outline);
+}
+.page-controls__label {
+  margin: 0;
+  min-width: 0;
+  color: var(--brief-muted);
+  font-size: 15px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.page-controls__label strong {
+  color: var(--brief-ink);
+  font-weight: 700;
+}
+/* One page: the label alone (paged-lists). */
+.page-controls--single {
+  justify-content: center;
+}

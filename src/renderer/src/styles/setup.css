@@ -1,0 +1,118 @@
+/* First-run Setup (self-contained-mac-install D6): Settings' ruled sections and app rows in one column capped at
+   760px (docs/DESIGN.md "Layout"), a plain step list, and Back / Continue / Finish at the foot. Tokens only. */
+
+.brief-theme .setup-page__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brief-space-5);
+  max-width: 760px;
+  padding: var(--brief-space-5) 0 var(--brief-space-7);
+}
+.brief-theme .setup-page__standalone {
+  min-height: 0;
+  overflow-y: auto;
+}
+.brief-theme .setup-page__standalone .settings-page__detail {
+  overflow: visible;
+}
+.brief-theme .setup-page__body {
+  padding-top: 0;
+}
+.brief-theme .setup-page__standalone .setup-page__body {
+  padding-top: var(--brief-space-4);
+}
+.brief-theme .settings-page__panes .setup-step__title {
+  font: var(--brief-type-reader-heading);
+  border: none;
+}
+.brief-theme .setup-page .settings-page__panes .settings-page__detail {
+  padding-inline: clamp(16px, 2.8vw, 40px);
+}
+.brief-theme .settings-page__panes .setup-page__body {
+  max-width: 740px;
+}
+.brief-theme .settings-page__panes .setup-step .settings-app__main .settings-note {
+  margin: 0;
+}
+.brief-theme .settings-page__panes .setup-step .settings-account .settings-note {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.brief-theme .settings-page__panes .setup-check {
+  min-height: 20px;
+}
+.brief-theme .settings-page__panes .setup-step .settings-account__head {
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+.brief-theme .setup-page[data-step='sources'] .settings-account {
+  border: none;
+  padding: 0;
+}
+.brief-theme .setup-page[data-step='sources'] .settings-account__title {
+  font: var(--brief-type-body-line);
+  font-weight: 700;
+}
+.brief-theme .setup-page[data-step='sources'] .settings-app {
+  margin-left: 0;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px;
+  min-height: 28px;
+  padding: var(--brief-space-1) 0;
+  border: none;
+}
+.brief-theme .setup-page[data-step='sources'] .settings-app__actions {
+  grid-row: 1;
+  grid-column: 1;
+}
+.brief-theme .setup-page[data-step='sources'] .settings-app__main {
+  grid-column: 2;
+}
+.brief-theme .setup-page[data-step='sources'] .settings-app__logo {
+  display: none;
+}
+.brief-theme .setup-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--brief-space-2) var(--brief-space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--brief-ink-soft);
+  font: var(--brief-type-small);
+}
+.brief-theme .setup-steps__item[aria-current='step'] {
+  color: var(--brief-ink);
+  font: var(--brief-type-label);
+}
+.brief-theme .setup-step {
+  display: grid;
+  gap: var(--brief-space-3);
+}
+.brief-theme .setup-step__title {
+  margin: 0;
+  padding-bottom: var(--brief-space-2);
+  border-bottom: 1px solid var(--brief-outline);
+  font: var(--brief-type-title);
+}
+.brief-theme .setup-check {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+}
+.brief-theme .setup-page__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--brief-space-3);
+  padding-top: var(--brief-space-4);
+  border-top: 1px solid var(--brief-outline);
+}
+.brief-theme .setup-page__nav {
+  display: flex;
+  gap: var(--brief-space-2);
+}

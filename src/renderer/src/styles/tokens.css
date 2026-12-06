@@ -1,0 +1,106 @@
+/* Manuscript roles are scoped to the renderer and body-level Radix portals.
+   The archive's context-theme switch is not a product feature: contexts never
+   change presentation or Ask routing. */
+.brief-theme {
+  color-scheme: light;
+  --brief-paper: #f4f3ee;
+  --brief-surface: #ffffff;
+  /* An original email's own page (native-email-rendering): white in both themes, as the sender designed it. */
+  --brief-email-paper: #ffffff;
+  --brief-sidebar: #f4f3ee;
+  --brief-ink: #1c1c1a;
+  --brief-ink-soft: #4a4a46;
+  --brief-muted: #65645e; /* Darker than reference #878681 for readable metadata. */
+  --brief-outline: #e5e4e0;
+  --brief-input: #d9d8d3;
+  --brief-brand: #d9231a;
+  --brief-brand-text: #a41612; /* Small red text remains readable on tinted Settings badges. */
+  --brief-voice: #2b4c7e;
+  --brief-control: #1c1c1a;
+  --brief-control-ink: #ffffff;
+  --brief-action-hover: #2f5fd0;
+  --brief-action-hover-ink: #ffffff;
+  --brief-hover: #e9eefd;
+  --brief-focus: #2f5fd0;
+  --brief-shadow: 0 8px 24px rgb(28 28 26 / 12%);
+  --brief-font-display: Newsreader, Georgia, serif;
+  --brief-font-body: Lato, system-ui, sans-serif;
+  --brief-font-mono: 'IBM Plex Mono', ui-monospace, monospace;
+
+  /* Six type roles on four sizes (docs/DESIGN.md "Typography"). Nothing is
+     set below 10pt; tests/designTokens.test.ts refuses any other size. */
+  --brief-type-display: 400 30pt/1.1 var(--brief-font-display);
+  --brief-type-title: 400 15pt/1.3 var(--brief-font-display);
+  --brief-type-list-title: 400 24px/30px var(--brief-font-display);
+  --brief-type-reader-heading: 400 28px/1.2 var(--brief-font-display);
+  --brief-type-body: 400 15px/1.55 var(--brief-font-body);
+  --brief-type-body-line: 400 15px/1.35 var(--brief-font-body);
+  --brief-type-small: 400 10pt/1.45 var(--brief-font-body);
+  --brief-type-label: 700 10pt/1.2 var(--brief-font-body);
+  --brief-type-mono: 400 10pt/1.3 var(--brief-font-mono);
+  --brief-tracking-label: 0.08em;
+
+  /* Spacing steps: 4, 8, 12, 16, 24, 32, 48. */
+  --brief-space-1: 4px;
+  --brief-space-2: 8px;
+  --brief-space-3: 12px;
+  --brief-space-4: 16px;
+  --brief-space-5: 24px;
+  --brief-space-6: 32px;
+  --brief-space-7: 48px;
+  /* A main page starts where the Inbox does: 16px from the left nav, and its 30px title line centered in a 55px band. */
+  --brief-page-inset-side: 16px;
+  --brief-page-inset-top: 12.5px;
+
+  /* Owned Radix/shadcn roles. "primary" is ink; "accent" is a quiet surface. */
+  --background: var(--brief-paper);
+  --foreground: var(--brief-ink);
+  --card: var(--brief-surface);
+  --card-foreground: var(--brief-ink);
+  --popover: var(--brief-surface);
+  --popover-foreground: var(--brief-ink);
+  --primary: var(--brief-control);
+  --primary-foreground: var(--brief-control-ink);
+  --secondary: var(--brief-outline);
+  --secondary-foreground: var(--brief-ink);
+  --muted-surface: var(--brief-paper);
+  --muted-foreground: var(--brief-muted);
+  --accent-surface: var(--brief-paper);
+  --accent-foreground: var(--brief-ink);
+  --border-color: var(--brief-outline);
+  --input-color: var(--brief-input);
+  --ring-color: var(--brief-focus);
+
+  /* Link, answer and error roles used by the page styles. */
+  --brief-action: var(--brief-brand-text);
+  --brief-action-ink: #ffffff;
+  --brief-answer: var(--brief-voice);
+  --brief-answer-ink: #ffffff;
+  --error: #a5262e;
+}
+
+.brief-theme[data-theme='dark'] {
+  color-scheme: dark;
+  --brief-paper: #191a18;
+  --brief-surface: #252623;
+  --brief-email-paper: #ffffff;
+  --brief-sidebar: #20211e;
+  --brief-ink: #f4f3ee;
+  --brief-ink-soft: #d9d8d2;
+  --brief-muted: #a8a79f; /* One clear step below Ink Soft (7.2:1 on dark paper). */
+  --brief-outline: #4c4d47;
+  --brief-input: #62635d;
+  --brief-brand: #ff817b;
+  --brief-brand-text: #ffaaa5;
+  --brief-voice: #a9c5f4;
+  --brief-control: #f4f3ee;
+  --brief-control-ink: #1c1c1a;
+  --brief-action-hover: #9cbbff;
+  --brief-action-hover-ink: #151b2a;
+  --brief-hover: #343e54;
+  --brief-focus: #a6c3ff;
+  --brief-shadow: 0 8px 24px rgb(0 0 0 / 38%);
+  --brief-action-ink: #191a18;
+  --brief-answer-ink: #191a18;
+  --error: #ffaaa7;
+}

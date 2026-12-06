@@ -1,0 +1,38 @@
+.brief-theme .content-tabs {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+  background: var(--brief-surface);
+}
+.brief-theme .content-tabs__list {
+  flex: 0 0 auto;
+  padding: 0 var(--brief-space-6);
+  background: var(--brief-surface);
+}
+.brief-theme .content-tabs__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  margin: 0;
+}
+.brief-theme .content-tabs__body > .page {
+  height: 100%;
+}
+@media (max-width: 700px) {
+  .brief-theme .content-tabs__list {
+    padding-inline: var(--brief-space-4);
+    flex-wrap: nowrap;
+    overflow-x: auto;
+  }
+}
+
+/* Source-card lists, one page at a time (paged-list-views). */
+.source-cards__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.source-cards__list:focus {
+  outline: none;
+}

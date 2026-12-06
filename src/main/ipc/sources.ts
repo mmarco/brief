@@ -1,0 +1,48 @@
+import type { WhatsappHistory } from '../../shared/web/sourceStatusMetadata';
+/**
+ * Source requests: status, sync status, Connect/Reimport, Cancel, Disconnect
+ * and deleting retained data. The operations themselves live in
+ * src/main/sourceControl.ts over the SourceModule registry; this file is their
+ * one IPC surface.
+ */
+import type { ConnectorState } from '../../shared/web/types.js';
+import type { SourceSyncSnapshot } from '../../shared/web/sourceSyncStatus.js';
+import type { DomainHandlers } from './registry.js';
+
+/** The requests this module answers, derived from its handler object (no hand-kept list). */
+export type SourcesRequest = keyof ReturnType<typeof createSourcesIpc>;
+
+export interface SourceOperations {
+  retryRetention(operationId: string): Promise<'complete' | 'pending' | 'unavailable'>;
+  statuses(): Promise<ConnectorState[]>;
+  whatsappHistory(): Promise<WhatsappHistory>;
+  syncStatus(): Promise<SourceSyncSnapshot[]>;
+  connect(
+    id: string,
+    options?: {
+      backfillDays?: number;
+      accountKey?: string;
+      context?: 'personal' | 'work' | 'ambiguous';
+      signInId?: string;
+      /** Main-only (Slack's pasted session, D116); connectConnector's contract has no such field. */
+      slackSession?: { token: string; cookie: string };
+    },
+  ): Promise<ConnectorState>;
+  cancel(id: string, options?: { accountId?: string }): ConnectorState;
+  /** A missing retention choice never deletes; the retention rules refuse it. */
+  disconnect(id: string, options?: { retention?: 'keep' | 'delete'; accountId?: string }): Promise<ConnectorState>;
+  deleteRetained(id: string, options?: { accountId?: string }): Promise<ConnectorState>;
+}
+
+export function createSourcesIpc(ops: SourceOperations) {
+  return {
+    retrySourceRetention: (_e, operationId) => ops.retryRetention(operationId),
+    getWhatsappHistory: () => ops.whatsappHistory(),
+    listConnectorStatus: () => ops.statuses(),
+    listSourceSyncStatus: () => ops.syncStatus(),
+    connectConnector: (_e, id, options) => ops.connect(id, options),
+    cancelConnect: (_e, id, options) => ops.cancel(id, options),
+    disconnectConnector: (_e, id, options) => ops.disconnect(id, options),
+    deleteSourceData: (_e, id, options) => ops.deleteRetained(id, options),
+  } satisfies DomainHandlers;
+}

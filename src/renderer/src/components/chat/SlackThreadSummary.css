@@ -1,0 +1,47 @@
+.chat-message__thread-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  min-height: 24px;
+}
+
+.chat-message__thread-people {
+  display: inline-flex;
+  align-items: center;
+  padding-left: 3px;
+}
+
+.chat-message__thread-people > .avatar {
+  width: 24px;
+  height: 24px;
+  margin-left: -3px;
+  border: 1px solid var(--brief-surface);
+  border-radius: 5px;
+  font: var(--brief-type-small);
+}
+
+.chat-message__thread-recency {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  white-space: nowrap;
+  color: var(--brief-muted);
+  font: var(--brief-type-small);
+}
+
+.chat-message__thread-summary > .brief-icon:last-child {
+  margin-left: auto;
+}
+
+.brief-theme .chat-message--slack .chat-message__thread-summary > .chat-message__thread-count {
+  color: var(--brief-voice);
+  font-weight: 700;
+}
+
+.brief-theme :is(.chat-conversation-page, .contact-conversation) .chat-message--current .chat-message__thread-summary {
+  width: 100%;
+  min-height: 36px;
+  border: 1px solid var(--brief-outline);
+  background: var(--brief-surface);
+}

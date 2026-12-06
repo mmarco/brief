@@ -1,0 +1,165 @@
+{
+  "schema": 1,
+  "target": "win32-arm64",
+  "baseHead": "5239538572fea50471b098910a0cd200f75e7191",
+  "recordedAt": "2026-10-20T15:06:42.037Z",
+  "source": {
+    "repository": "mmarco/slacrawl",
+    "commit": "c375da3b112c363926398d50ce485e506c829632",
+    "tree": "b9a2a453a371d83588369f59b182b04358f7b8e4",
+    "baseFiles": 304,
+    "patchedFiles": 317,
+    "patch": {
+      "path": "resources/windows-helpers/slacrawl-win32-arm64.patch",
+      "sha256": "0dc27f488a8f25f339f5e595ed98bc1fc243f110ff3d7f4d7384048822e1aa50"
+    }
+  },
+  "toolchain": {
+    "go": "1.27.3",
+    "sourceMinimum": "1.27.1",
+    "cgo": 0,
+    "architecture": "arm64",
+    "armLevel": "v8.0"
+  },
+  "artifact": {
+    "executableSha256": "6f4f366d56a3bb1fdfe8717180eace0ce98613754fb9792a03104ccf2a3b3290",
+    "archive": {
+      "filename": "slacrawl_0.2.6-brief_windows_arm64_0dc27f48.zip",
+      "sha256": "de7527f0838f71593af284ee38e1e042ba3a30f219ed2e7e23c067b6f674745b",
+      "size": 7262917,
+      "executableSha256": "6f4f366d56a3bb1fdfe8717180eace0ce98613754fb9792a03104ccf2a3b3290",
+      "published": true,
+      "cacheRelativePath": "cache/helpers/slacrawl/6f4f366d56a3bb1fdfe8717180eace0ce98613754fb9792a03104ccf2a3b3290/win32-arm64/slacrawl_0.2.6-brief_windows_arm64_0dc27f48.zip"
+    },
+    "published": true
+  },
+  "nativeGoSuite": {
+    "passed": 3962,
+    "skipped": 16,
+    "failed": 0
+  },
+  "finalTouchedPackages": {
+    "passed": 637,
+    "skipped": 10,
+    "failed": 0
+  },
+  "focusedApp": {
+    "passed": 65,
+    "failed": 0,
+    "skipped": 0
+  },
+  "verification": {
+    "nodeTypes": true,
+    "webTypes": true,
+    "eslint": true,
+    "vet": true,
+    "productionReachability": true,
+    "testReachability": true,
+    "reproduced": true,
+    "wacliBuilderRegression": true
+  },
+  "limitations": [
+    "Final37 clean/stress and deferred Mac native validation."
+  ],
+  "fixtureBoundary": "File-symlink fixtures explicitly skip only ERROR_PRIVILEGE_NOT_HELD when the target is not a directory. Real directory junctions, contained/escaping roots, hardlinks and full Windows file identities are exercised. Mac POSIX assertions remain.",
+  "skippedCases": [
+    {
+      "package": "github.com/openclaw/slacrawl/internal/media",
+      "test": "TestRemoveCachedFileRejectsSymlinkedParent",
+      "reason": "remove_test.go:38: symlink creation requires additional privileges on Windows"
+    },
+    {
+      "package": "github.com/openclaw/slacrawl/internal/media",
+      "test": "TestCachedFileAllowsSymlinkedMediaRoot",
+      "reason": "remove_test.go:56: symlink creation requires additional privileges on Windows"
+    },
+    {
+      "package": "github.com/openclaw/slacrawl/internal/importer",
+      "test": "TestDirectoryExportRejectsEscapingSymlinks/users.json",
+      "reason": "slackexport_test.go:290: file-symlink fixture needs Windows symlink privilege: symlink %USERPROFILE%\\AppData\\Local\\Temp\\brief-slacrawl-native-NjrpOQ\\TestDirectoryExportRejectsEscapingSymlinksusers.json98788731\\001\\users.json %USERPROFILE%\\AppData\\Local\\Temp\\brief-slacrawl-native-NjrpOQ\\TestDirectoryExportRejectsEscapingSymlinksusers.json98788731\\002\\users.json: A required privilege is not held by the client."
+    },
+    {
+      "package": "github.com/openclaw/slacrawl/internal/importer",
+      "test": "TestDirectoryExportRejectsEscapingSymlinks/channels.json",
+      "reason": "slackexport_test.go:290: file-symlink fixture needs Windows symlink privilege: symlink %USERPROFILE%\\AppData\\Local\\Temp\\brief-slacrawl-native-NjrpOQ\\TestDirectoryExportRejectsEscapingSymlinkschannels.json927375286\\001\\channels.json %USERPROFILE%\\AppData\\Local\\Temp\\brief-slacrawl-native-NjrpOQ\\TestDirectoryExportRejectsEscapingSymlinkschannels.json927375286\\002\\channels.json: A required privilege is not held by the client."
+    },
+    {
+      "package": "github.com/openclaw/slacrawl/internal/importer",
+      "test": "TestDirectoryExportRejectsEscapingSymlinks/general/2026-01-01.json",
+      "reason": "slackexport_test.go:290: file-symlink fixture needs Windows symlink privilege: symlink %USERPROFILE%\\AppData\\Local\\Temp\\brief-slacrawl-native-NjrpOQ\\TestDirectoryExportRejectsEscapingSymlinksgeneral2026-01-01.js1187512467\\001\\general\\2026-01-01.json %USERPROFILE%\\AppData\\Local\\Temp\\brief-slacrawl-native-NjrpOQ\\TestDirectoryExportRejectsEscapingSymlinksgeneral2026-01-01.js1187512467\\002\\general\\2026-01-01.json: A required privilege is not held by the client."
+    },
+    {
+      "package": "github.com/openclaw/slacrawl/internal/share",
+      "test": "TestProjectionRejectsUnexpectedFilesystem/file-symlink",
+      "reason": "projection_test.go:407: file-symlink fixture needs Windows symlink privilege: symlink %USERPROFILE%\\AppData\\Local\\Temp\\brief-slacrawl-native-NjrpOQ\\TestProjectionRejectsUnexpectedFilesystemfile-symlink2327415837\\001\\outside %USERPROFILE%\\AppData\\Local\\Temp\\brief-slacrawl-native-NjrpOQ\\TestProjectionRejectsUnexpectedFilesystemfile-symlink2327415837\\001\\projection\\messages.jsonl: A required privilege is not held by the client."
+    },
+    {
+      "package": "github.com/openclaw/slacrawl/internal/share",
+      "test": "TestProjectionRejectsUnexpectedFilesystem/contained-symlink",
+      "reason": "projection_test.go:410: file-symlink fixture needs Windows symlink privilege: symlink manifest.json %USERPROFILE%\\AppData\\Local\\Temp\\brief-slacrawl-native-NjrpOQ\\TestProjectionRejectsUnexpectedFilesystemcontained-symlink1081414005\\001\\projection\\messages.jsonl: A required privilege is not held by the client."
+    },
+    {
+      "package": "github.com/openclaw/slacrawl/internal/share",
+      "test": "TestProjectionRechecksOpenedFileIdentity/symlink",
+      "reason": "projection_test.go:452: file-symlink fixture needs Windows symlink privilege: symlink retained %USERPROFILE%\\AppData\\Local\\Temp\\brief-slacrawl-native-NjrpOQ\\TestProjectionRechecksOpenedFileIdentitysymlink3720696189\\001\\projection\\messages.jsonl: A required privilege is not held by the client."
+    },
+    {
+      "package": "github.com/openclaw/slacrawl/internal/share",
+      "test": "TestProjectionCaptureRejectsIncompleteVerification/symlink",
+      "reason": "projection_test.go:651: file-symlink fixture needs Windows symlink privilege: symlink manifest.json %USERPROFILE%\\AppData\\Local\\Temp\\brief-slacrawl-native-NjrpOQ\\TestProjectionCaptureRejectsIncompleteVerificationsymlink431999267\\001\\projection\\messages.jsonl: A required privilege is not held by the client."
+    },
+    {
+      "package": "github.com/openclaw/slacrawl/internal/share",
+      "test": "TestImportRejectsSymlinkedManifestTableDir",
+      "reason": "share_test.go:884: symlink unavailable: symlink %USERPROFILE%\\AppData\\Local\\Temp\\brief-slacrawl-native-NjrpOQ\\TestImportRejectsSymlinkedManifestTableDir3358952438\\001\\outside-messages %USERPROFILE%\\AppData\\Local\\Temp\\brief-slacrawl-native-NjrpOQ\\TestImportRejectsSymlinkedManifestTableDir3358952438\\001\\share\\tables\\messages: A required privilege is not held by the client."
+    },
+    {
+      "package": "github.com/openclaw/slacrawl/internal/slackdesktop",
+      "test": "TestSnapshotPathRejectsEscapingSymlinkAndRemovesPartialSnapshot",
+      "reason": "desktop_test.go:319: symlink unavailable: symlink %USERPROFILE%\\AppData\\Local\\Temp\\brief-slacrawl-native-NjrpOQ\\TestSnapshotPathRejectsEscapingSymlinkAndRemovesPartialSnapshot521900026\\002\\outside.json %USERPROFILE%\\AppData\\Local\\Temp\\brief-slacrawl-native-NjrpOQ\\TestSnapshotPathRejectsEscapingSymlinkAndRemovesPartialSnapshot521900026\\001\\storage\\root-state.json: A required privilege is not held by the client."
+    },
+    {
+      "package": "github.com/openclaw/slacrawl/internal/cli",
+      "test": "TestExportCLIFileBoundaries/input-symlink",
+      "reason": "export_test.go:337: file-symlink fixture needs Windows symlink privilege: symlink %USERPROFILE%\\AppData\\Local\\Temp\\brief-slacrawl-native-NjrpOQ\\TestExportCLIFileBoundariesinput-symlink1670844578\\001\\selection.json %USERPROFILE%\\AppData\\Local\\Temp\\brief-slacrawl-native-NjrpOQ\\TestExportCLIFileBoundariesinput-symlink1670844578\\001\\link: A required privilege is not held by the client."
+    },
+    {
+      "package": "github.com/openclaw/slacrawl/internal/cli",
+      "test": "TestExportCLIFileBoundaries/output-symlink",
+      "reason": "export_test.go:346: file-symlink fixture needs Windows symlink privilege: symlink %USERPROFILE%\\AppData\\Local\\Temp\\brief-slacrawl-native-NjrpOQ\\TestExportCLIFileBoundariesoutput-symlink3169092590\\001\\selection.json %USERPROFILE%\\AppData\\Local\\Temp\\brief-slacrawl-native-NjrpOQ\\TestExportCLIFileBoundariesoutput-symlink3169092590\\001\\output: A required privilege is not held by the client."
+    },
+    {
+      "package": "github.com/openclaw/slacrawl/internal/cli",
+      "test": "TestPurgeCommandReportsPostCommitCleanupFailure",
+      "reason": "purge_test.go:360: symlink creation requires additional privileges on Windows"
+    },
+    {
+      "package": "github.com/openclaw/slacrawl/internal/cli",
+      "test": "TestPurgeCommandSucceedsWithSymlinkedMediaRoot",
+      "reason": "purge_test.go:404: symlink creation requires additional privileges on Windows"
+    },
+    {
+      "package": "github.com/openclaw/slacrawl/internal/cli",
+      "test": "TestRemovePurgeMediaContinuesAfterFailure",
+      "reason": "purge_test.go:444: symlink creation requires additional privileges on Windows"
+    }
+  ],
+  "hostedRelease": {
+    "name": "slacrawl",
+    "repo": "mmarco/slacrawl",
+    "tag": "brief-v0.2.6-windows-arm64-0dc27f48",
+    "releaseUrl": "https://github.com/mmarco/slacrawl/releases/tag/brief-v0.2.6-windows-arm64-0dc27f48",
+    "version": "0.2.6-brief",
+    "downloads": 1,
+    "warmSameExecutable": true,
+    "executableSha256": "6f4f366d56a3bb1fdfe8717180eace0ce98613754fb9792a03104ccf2a3b3290",
+    "archiveSha256": "de7527f0838f71593af284ee38e1e042ba3a30f219ed2e7e23c067b6f674745b",
+    "recordedAt": "2026-10-21T02:09:18.649Z",
+    "uploadedAssets": 9,
+    "allAssetUploadAndDownloadHashesVerified": true,
+    "prerelease": true,
+    "latest": false,
+    "trustAnchor": "SHA-256 pins; no asset replacement; server-side immutable releases are not claimed",
+    "macNativeValidation": "deferred"
+  }
+}

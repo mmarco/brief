@@ -1,0 +1,71 @@
+{
+  "schema": 1,
+  "target": "win32-arm64",
+  "compiler": {
+    "version": "20261006",
+    "source": "https://github.com/mstorsjo/llvm-mingw/releases/tag/20261006",
+    "url": "https://github.com/mstorsjo/llvm-mingw/releases/download/20261006/llvm-mingw-20261006-ucrt-aarch64.zip",
+    "sha256": "9a835d5179c9f3a5a783c11a7f14062a249b4765dd11add64a66786864e82ab2",
+    "size": 185727081,
+    "host": "win32-arm64",
+    "runtime": "ucrt",
+    "rootRelativePath": "tools/llvm-mingw/20261006/llvm-mingw-20261006-ucrt-aarch64",
+    "ccSha256": "b9d8bae85fff7df611c1ef2f9ad293f42b4b85e1802cc06d39d411ce1582e0cc",
+    "architecture": "arm64",
+    "releaseVersion": "20261006",
+    "clangVersion": "23.1.3"
+  },
+  "buildDrivers": {
+    "rootRelativePath": "tools/msys2/20260927",
+    "architecture": "x64",
+    "reason": "MSYS2 ARM64 docs state Unix build tools use x64 emulation; approved design D1 allows this isolated developer-tool fallback. Compiler and shipped outputs are ARM64.",
+    "evidence": "https://www.msys2.org/docs/arm64/",
+    "base": {
+      "version": "20260927",
+      "url": "https://github.com/msys2/msys2-installer/releases/download/2026-09-27/msys2-base-x86_64-20260927.tar.xz",
+      "sha256": "ea2f31a0b6ade63914ce441ffb022f0f6aa96982bfefa2326460a26d5fb01322"
+    },
+    "packages": [
+      {
+        "name": "make",
+        "version": "4.4.1-3",
+        "sha256": "af0bdba17f06fe037f0194069adaa31a8fe45f1a11381501896aea1fae37bd5d",
+        "url": "https://repo.msys2.org/msys/x86_64/make-4.4.1-3-x86_64.pkg.tar.zst"
+      },
+      {
+        "name": "diffutils",
+        "version": "3.12-1",
+        "sha256": "7902c8ce3d4dd69a0f5e98dc9d5c83c17b23314ba486169db57ef6e2835ce3b6",
+        "url": "https://repo.msys2.org/msys/x86_64/diffutils-3.12-1-x86_64.pkg.tar.zst"
+      },
+      {
+        "name": "perl",
+        "version": "5.42.3-3",
+        "sha256": "6a4dbc38cdcc53d16239904b5c87d2277cffc49ed92c6a7796f8bf6b49517d5b",
+        "url": "https://repo.msys2.org/msys/x86_64/perl-5.42.3-3-x86_64.pkg.tar.zst"
+      }
+    ],
+    "executables": {
+      "usr/bin/bash.exe": {
+        "architecture": "x64",
+        "sha256": "7b4dc5d6878aacdec5d09ca9c5d8e2b43b925a6bbf631873a24c692980b792b2"
+      },
+      "usr/bin/make.exe": {
+        "architecture": "x64",
+        "sha256": "91b7e155590d59db22e5eb0a3ffeec6350149f70f9ed2c242d133e584eb72fee"
+      },
+      "usr/bin/diff.exe": {
+        "architecture": "x64",
+        "sha256": "d64621f766d8910a92cb3d99bd7f23c0b1c736eece0e19dccbccead93aa81854"
+      },
+      "usr/bin/perl.exe": {
+        "architecture": "x64",
+        "sha256": "c0e2fb0e8be3962cdc7aa1391f104df6502191029ec15977a37623afb32c7b36"
+      },
+      "usr/bin/msys-2.0.dll": {
+        "architecture": "x64",
+        "sha256": "957d880559f0bfe7406a4cb27724610e7ce2f367030e299373d7ef37fbbb51b3"
+      }
+    }
+  }
+}

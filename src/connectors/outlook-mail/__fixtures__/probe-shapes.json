@@ -1,0 +1,290 @@
+{
+  "capturedAt": "2026-11-01T21:14:14.029Z",
+  "responses": {
+    "attachmentContent": {
+      "count": 1,
+      "statuses": {
+        "200": 1
+      },
+      "shapes": [
+        {
+          "window": {
+            "start": "string",
+            "end": "string",
+            "lookback": "string"
+          },
+          "corpus": "string",
+          "corpus_stats": {
+            "items_scanned": "number",
+            "latest_item_before_window_end": "string",
+            "stale_export": "boolean",
+            "items_after_window_end": "number"
+          },
+          "counts": {
+            "items": "number",
+            "by_source": {
+              "mapOf": "number"
+            },
+            "likely_bulk": "number",
+            "duplicates": "number",
+            "unassigned": "number"
+          },
+          "people": {
+            "arrayOf": null,
+            "length": 0
+          },
+          "items": {
+            "arrayOf": {
+              "id": "string",
+              "source": "string",
+              "timestamp": "string",
+              "title": "string",
+              "participants": {
+                "arrayOf": null,
+                "length": 0
+              },
+              "deep_link": "string",
+              "path": "string",
+              "snippet": "string",
+              "assigned_topics": {
+                "arrayOf": null,
+                "length": 0
+              }
+            },
+            "length": 2
+          }
+        }
+      ],
+      "links": {}
+    },
+    "attachments": {
+      "count": 5,
+      "statuses": {
+        "200": 5
+      },
+      "shapes": [
+        {
+          "@odata.context": "string",
+          "value": {
+            "arrayOf": null,
+            "length": 0
+          }
+        },
+        {
+          "@odata.context": "string",
+          "value": {
+            "arrayOf": {
+              "@odata.type": "string",
+              "@odata.mediaContentType": "string",
+              "id": "string",
+              "name": "string",
+              "contentType": "string",
+              "size": "number",
+              "isInline": "boolean"
+            },
+            "length": 1
+          }
+        }
+      ],
+      "links": {}
+    },
+    "childFolders": {
+      "count": 1,
+      "statuses": {
+        "200": 1
+      },
+      "shapes": [
+        {
+          "@odata.context": "string",
+          "value": {
+            "arrayOf": null,
+            "length": 0
+          }
+        }
+      ],
+      "links": {}
+    },
+    "mailFolders": {
+      "count": 1,
+      "statuses": {
+        "200": 1
+      },
+      "shapes": [
+        {
+          "@odata.context": "string",
+          "value": {
+            "arrayOf": {
+              "id": "string",
+              "displayName": "string",
+              "parentFolderId": "string",
+              "childFolderCount": "number"
+            },
+            "length": 8
+          }
+        }
+      ],
+      "links": {}
+    },
+    "me": {
+      "count": 1,
+      "statuses": {
+        "200": 1
+      },
+      "shapes": [
+        {
+          "@odata.context": "string",
+          "userPrincipalName": "string",
+          "id": "string",
+          "displayName": "string",
+          "surname": "string",
+          "givenName": "string",
+          "preferredLanguage": "string",
+          "mail": "string",
+          "mobilePhone": "null",
+          "jobTitle": "null",
+          "officeLocation": "null",
+          "businessPhones": {
+            "arrayOf": null,
+            "length": 0
+          },
+          "ageGroup": "string"
+        }
+      ],
+      "links": {}
+    },
+    "message": {
+      "count": 1,
+      "statuses": {
+        "200": 1
+      },
+      "shapes": [
+        {
+          "@odata.context": "string",
+          "@odata.etag": "string",
+          "id": "string",
+          "changeKey": "string",
+          "categories": {
+            "arrayOf": null,
+            "length": 0
+          },
+          "receivedDateTime": "string",
+          "sentDateTime": "string",
+          "hasAttachments": "boolean",
+          "internetMessageId": "string",
+          "subject": "string",
+          "bodyPreview": "string",
+          "parentFolderId": "string",
+          "conversationId": "string",
+          "isRead": "boolean",
+          "isDraft": "boolean",
+          "webLink": "string",
+          "internetMessageHeaders": {
+            "arrayOf": {
+              "name": "string",
+              "value": "string"
+            },
+            "length": 77,
+            "duplicateNames": true
+          },
+          "body": {
+            "contentType": "string",
+            "content": "string"
+          },
+          "sender": {
+            "emailAddress": {
+              "name": "string",
+              "address": "string"
+            }
+          },
+          "from": {
+            "emailAddress": {
+              "name": "string",
+              "address": "string"
+            }
+          },
+          "toRecipients": {
+            "arrayOf": {
+              "emailAddress": {
+                "name": "string",
+                "address": "string"
+              }
+            },
+            "length": 1
+          },
+          "ccRecipients": {
+            "arrayOf": null,
+            "length": 0
+          },
+          "bccRecipients": {
+            "arrayOf": null,
+            "length": 0
+          },
+          "replyTo": {
+            "arrayOf": null,
+            "length": 0
+          },
+          "flag": {
+            "flagStatus": "string"
+          }
+        }
+      ],
+      "links": {}
+    },
+    "messageDelta": {
+      "count": 2,
+      "statuses": {
+        "200": 2
+      },
+      "shapes": [
+        {
+          "@odata.context": "string",
+          "value": {
+            "arrayOf": {
+              "@odata.type": "string",
+              "@odata.etag": "string",
+              "id": "string",
+              "parentFolderId": "string"
+            },
+            "length": 5
+          },
+          "@odata.nextLink": "string"
+        },
+        {
+          "@odata.context": "string",
+          "value": {
+            "arrayOf": {
+              "@odata.type": "string",
+              "@odata.etag": "string",
+              "id": "string",
+              "parentFolderId": "string"
+            },
+            "length": 2
+          },
+          "@odata.deltaLink": "string"
+        }
+      ],
+      "links": {
+        "nextLink": {
+          "allowed": true
+        },
+        "deltaLink": {
+          "allowed": true
+        }
+      }
+    },
+    "wellKnownFolder": {
+      "count": 8,
+      "statuses": {
+        "200": 7,
+        "404": 1
+      },
+      "shapes": [
+        {
+          "@odata.context": "string",
+          "id": "string"
+        }
+      ],
+      "links": {}
+    }
+  }
+}

@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Brief · Source retrieval architecture after increment 8</title>
+  <style>
+    :root { --paper:#fafaf7; --ink:#1a1a1a; --muted:#6b6b6b; --rule:#e5e5e0; --accent:#b35c2e; --tint:#f8ede6; --surface:#fff; }
+    * { box-sizing:border-box; }
+    body { margin:0; padding:48px 32px 72px; background:var(--paper); color:var(--ink); font-family:-apple-system,BlinkMacSystemFont,"Inter",system-ui,sans-serif; }
+    main { max-width:1280px; margin:auto; }
+    .eyebrow,.figure-label,.meta,.footnote { font-family:"SF Mono",Menlo,ui-monospace,monospace; }
+    .eyebrow { color:var(--accent); font-size:11px; letter-spacing:.15em; text-transform:uppercase; margin:0 0 10px; }
+    h1 { font-family:"Iowan Old Style","Charter",Georgia,serif; font-size:clamp(30px,4vw,48px); font-weight:500; letter-spacing:-.035em; line-height:1.08; margin:0 0 12px; }
+    .intro { color:var(--muted); max-width:850px; font-size:16px; line-height:1.5; margin:0 0 42px; }
+    section { margin:0 0 52px; }
+    .section-head { display:flex; align-items:baseline; justify-content:space-between; gap:20px; padding-bottom:12px; border-bottom:1px solid var(--rule); }
+    h2 { font-family:"Iowan Old Style","Charter",Georgia,serif; font-size:26px; font-weight:500; margin:0; }
+    .figure-label { color:var(--muted); font-size:10px; letter-spacing:.1em; text-transform:uppercase; white-space:nowrap; }
+    svg { width:100%; display:block; overflow:visible; }
+    .node-name { fill:var(--ink); font-size:14px; font-weight:600; font-family:-apple-system,BlinkMacSystemFont,"Inter",system-ui,sans-serif; }
+    .node-sub { fill:var(--muted); font-size:10px; font-family:"SF Mono",Menlo,ui-monospace,monospace; }
+    .node-tag { fill:var(--muted); font-size:8px; font-family:"SF Mono",Menlo,ui-monospace,monospace; letter-spacing:.08em; }
+    .axis { fill:var(--muted); font-size:10px; font-family:"SF Mono",Menlo,ui-monospace,monospace; letter-spacing:.12em; }
+    .callout { display:grid; grid-template-columns:1.25fr 1fr; gap:20px; margin:0 40px; }
+    .callout p { border-top:1px solid var(--rule); padding-top:14px; margin:0; color:var(--muted); font-size:13px; line-height:1.55; }
+    .callout strong { color:var(--ink); font-weight:600; }
+    .boundary { border:1px solid var(--rule); border-left:3px solid var(--accent); background:var(--surface); padding:18px 22px; margin:0 40px; font-size:14px; line-height:1.5; }
+    .boundary strong { color:var(--accent); }
+    footer { border-top:1px solid var(--rule); padding-top:16px; color:var(--muted); font-size:11px; line-height:1.5; }
+    @media(max-width:760px) { body{padding:26px 14px 48px} .section-head{display:block} .figure-label{display:block;margin-top:7px} svg{min-width:850px} .scroll{overflow-x:auto} .callout{grid-template-columns:1fr;margin:0 12px} .boundary{margin:0 12px} }
+    @media print { body{padding:0;background:#fff} section{break-inside:avoid} svg{max-height:330px} }
+  </style>
+</head>
+<body>
+<aside aria-label="Version note">Historical design. Current Brief diagram: <a href="../../website/pages/public/diagrams/indexing.html">Two ways to find a passage</a>.</aside>
+<main>
+  <header>
+    <p class="eyebrow">Brief / current architecture / increment 8</p>
+    <h1>Independent sources, one local retrieval layer</h1>
+    <p class="intro">Each connector owns its source records. A separate SQLite keyword layer indexes those records and serves a development preview, while source data stays authoritative.</p>
+  </header>
+
+  <section aria-labelledby="index-heading">
+    <div class="section-head"><h2 id="index-heading">1. From source to keyword index</h2><span class="figure-label">Acquisition → durable projection</span></div>
+    <div class="scroll">
+      <svg viewBox="0 0 1280 340" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="source-index-title source-index-desc">
+        <title id="source-index-title">Brief source acquisition and keyword indexing</title>
+        <desc id="source-index-desc">Eight real sources enter read-only drivers, are stored in independent SQLite source tables, then pass through durable projection work and a retrieval utility worker into a rebuildable keyword index.</desc>
+        <defs>
+          <marker id="index-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0,8 3,0 6" fill="#6b6b6b"/></marker>
+          <marker id="index-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0,8 3,0 6" fill="#b35c2e"/></marker>
+          <marker id="index-arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0,8 3,0 6" fill="#6b6b6b"/></marker>
+        </defs>
+        <rect width="100%" height="100%" fill="#fafaf7"/>
+        <text class="axis" x="40" y="68">ON DEVICE · READ ONLY AT THE ORIGINAL SOURCE</text>
+        <line x1="216" y1="168" x2="264" y2="168" stroke="#6b6b6b" stroke-width="1.4" marker-end="url(#index-arrow)"/>
+        <line x1="448" y1="168" x2="496" y2="168" stroke="#6b6b6b" stroke-width="1.4" marker-end="url(#index-arrow)"/>
+        <line x1="704" y1="168" x2="752" y2="168" stroke="#6b6b6b" stroke-width="1.4" marker-end="url(#index-arrow)"/>
+        <line x1="912" y1="168" x2="960" y2="168" stroke="#6b6b6b" stroke-width="1.4" marker-end="url(#index-arrow)"/>
+        <line x1="1120" y1="168" x2="1144" y2="168" stroke="#b35c2e" stroke-width="1.6" marker-end="url(#index-arrow-accent)"/>
+
+        <rect x="40" y="116" width="176" height="104" rx="6" fill="#fff" stroke="#6b6b6b"/>
+        <text class="node-tag" x="54" y="135">INPUT</text><text class="node-name" x="54" y="161">8 real sources</text>
+        <text class="node-sub" x="54" y="181">mail · messages · notes</text><text class="node-sub" x="54" y="197">calendars · contacts</text>
+
+        <rect x="264" y="116" width="184" height="104" rx="6" fill="#fff" stroke="#1a1a1a"/>
+        <text class="node-tag" x="278" y="135">CONNECTORS</text><text class="node-name" x="278" y="161">Source drivers</text>
+        <text class="node-sub" x="278" y="181">read-only acquisition</text><text class="node-sub" x="278" y="197">source-specific identity</text>
+
+        <rect x="496" y="116" width="208" height="104" rx="6" fill="#fff" stroke="#1a1a1a"/>
+        <text class="node-tag" x="510" y="135">AUTHORITATIVE</text><text class="node-name" x="510" y="161">Independent SQLite stores</text>
+        <text class="node-sub" x="510" y="181">source tables + registry</text><text class="node-sub" x="510" y="197">accounts + checkpoints</text>
+
+        <rect x="752" y="116" width="160" height="104" rx="6" fill="#fff" stroke="#6b6b6b"/>
+        <text class="node-tag" x="766" y="135">DURABLE</text><text class="node-name" x="766" y="161">Work + coverage</text>
+        <text class="node-sub" x="766" y="181">revision · generation</text><text class="node-sub" x="766" y="197">recipe · metadata epoch</text>
+
+        <rect x="960" y="116" width="160" height="104" rx="6" fill="#fff" stroke="#1a1a1a"/>
+        <text class="node-tag" x="974" y="135">UTILITY PROCESS</text><text class="node-name" x="974" y="161">Retrieval worker</text>
+        <text class="node-sub" x="974" y="181">bounded batches</text><text class="node-sub" x="974" y="197">replay + repair</text>
+
+        <rect x="1144" y="116" width="96" height="104" rx="6" fill="#f8ede6" stroke="#b35c2e"/>
+        <text class="node-tag" x="1158" y="135">DERIVED</text><text class="node-name" x="1158" y="161">FTS5</text>
+        <text class="node-sub" x="1158" y="181">IDs</text><text class="node-sub" x="1158" y="197">docs</text>
+
+        <line x1="40" y1="284" x2="1240" y2="284" stroke="#e5e5e0"/>
+        <text class="axis" x="40" y="307">AUTHORITATIVE DATA</text><text class="node-sub" x="204" y="307">source-specific SQLite tables</text>
+        <text class="axis" x="632" y="307">REBUILDABLE DATA</text><text class="node-sub" x="780" y="307">documents · identifiers · FTS5</text>
+      </svg>
+    </div>
+    <div class="callout"><p><strong>Eight stores.</strong> Gmail, Apple Mail, iMessage, Apple Notes, Apple Calendar, Google Calendar, Apple Contacts and Google Contacts keep separate source records. The current index recipe is <span class="meta">keyword-v2</span>.</p><p><strong>Atomic publish.</strong> Index rows and work acknowledgment commit together. Record revision, connection generation, recipe and metadata epoch fence stale work. Apple and Google cards never become canonical Contacts here.</p></div>
+  </section>
+
+  <section aria-labelledby="query-heading">
+    <div class="section-head"><h2 id="query-heading">2. From query to source detail</h2><span class="figure-label">Development preview → validated IPC → SQLite snapshot</span></div>
+    <div class="scroll">
+      <svg viewBox="0 0 1280 520" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="source-query-title source-query-desc">
+        <title id="source-query-title">Brief keyword query and navigation path</title>
+        <desc id="source-query-desc">A development preview sends a bounded query through validated main-process IPC to the retrieval worker. It searches the derived index, hydrates matching source rows in one SQLite snapshot, and opens Content detail or independent contact card views.</desc>
+        <defs>
+          <marker id="query-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0,8 3,0 6" fill="#6b6b6b"/></marker>
+          <marker id="query-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0,8 3,0 6" fill="#b35c2e"/></marker>
+          <marker id="query-arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0,8 3,0 6" fill="#6b6b6b"/></marker>
+        </defs>
+        <rect width="100%" height="100%" fill="#fafaf7"/>
+        <text class="axis" x="40" y="70">DEVELOPMENT UI</text><text class="axis" x="280" y="70">ELECTRON MAIN</text><text class="axis" x="520" y="70">UTILITY PROCESS</text><text class="axis" x="872" y="70">LOCAL SQLITE</text>
+        <line x1="240" y1="252" x2="280" y2="252" stroke="#6b6b6b" stroke-width="1.4" marker-end="url(#query-arrow)"/>
+        <line x1="480" y1="252" x2="520" y2="252" stroke="#6b6b6b" stroke-width="1.4" marker-end="url(#query-arrow)"/>
+        <path d="M 720,236 H 776 Q 784,236 784,228 V 164 Q 784,156 792,156 H 864" fill="none" stroke="#b35c2e" stroke-width="1.6" marker-end="url(#query-arrow-accent)"/>
+        <path d="M 720,272 H 776 Q 784,272 784,280 V 356 Q 784,364 792,364 H 864" fill="none" stroke="#6b6b6b" stroke-width="1.4" marker-end="url(#query-arrow)"/>
+        <line x1="140" y1="296" x2="140" y2="364" stroke="#6b6b6b" stroke-width="1.4" marker-end="url(#query-arrow)"/>
+
+        <rect x="40" y="208" width="200" height="88" rx="6" fill="#fff" stroke="#1a1a1a"/>
+        <text class="node-tag" x="54" y="228">DEV ONLY</text><text class="node-name" x="54" y="254">Keyword preview</text><text class="node-sub" x="54" y="274">query · coverage · rebuild</text>
+
+        <rect x="280" y="208" width="200" height="88" rx="6" fill="#fff" stroke="#1a1a1a"/>
+        <text class="node-tag" x="294" y="228">PRELOAD / IPC</text><text class="node-name" x="294" y="254">Validated requests</text><text class="node-sub" x="294" y="274">bounded input · controls gated</text>
+
+        <rect x="520" y="208" width="200" height="88" rx="6" fill="#fff" stroke="#1a1a1a"/>
+        <text class="node-tag" x="534" y="228">UTILITY PROCESS</text><text class="node-name" x="534" y="254">Retrieval worker</text><text class="node-sub" x="534" y="274">query before next batch</text>
+
+        <rect x="864" y="112" width="240" height="88" rx="6" fill="#f8ede6" stroke="#b35c2e"/>
+        <text class="node-tag" x="878" y="132">CANDIDATES</text><text class="node-name" x="878" y="158">Derived keyword index</text><text class="node-sub" x="878" y="178">FTS5 + exact email / phone</text>
+
+        <rect x="864" y="320" width="240" height="88" rx="6" fill="#fff" stroke="#6b6b6b"/>
+        <text class="node-tag" x="878" y="340">FRESH HYDRATION</text><text class="node-name" x="878" y="366">Independent source rows</text><text class="node-sub" x="878" y="386">current record + metadata</text>
+
+        <rect x="40" y="364" width="200" height="88" rx="6" fill="#fff" stroke="#1a1a1a"/>
+        <text class="node-tag" x="54" y="384">NAVIGATION</text><text class="node-name" x="54" y="410">Content / card detail</text><text class="node-sub" x="54" y="430">stable source record ID</text>
+
+        <line x1="40" y1="484" x2="1240" y2="484" stroke="#e5e5e0"/>
+        <text class="axis" x="40" y="506">RESULT CONTRACT</text><text class="node-sub" x="188" y="506">source · account · record ID · short excerpt · current coverage</text>
+      </svg>
+    </div>
+    <div class="callout"><p><strong>Search semantics.</strong> Exact normalized email and phone matches lead; weighted FTS5 handles terms and final-word prefixes. Source, account, date and participant filters apply before result limits.</p><p><strong>Current views.</strong> Results open existing Content detail or the separate Apple/Google card pages. The index can be rebuilt without changing source rows or checkpoints.</p></div>
+  </section>
+
+  <p class="boundary"><strong>Product boundary today:</strong> the keyword view lives on the development Debug page. Global Search, Ask, Today and person pages still use their existing readers until the later consumer cutover; background Brief generation is suspended.</p>
+  <footer><p>Source: implemented increment 8 in this repository. Colors and type follow <span class="meta">src/renderer/src/styles.css</span>. No personal source records are included.</p></footer>
+</main>
+</body>
+</html>

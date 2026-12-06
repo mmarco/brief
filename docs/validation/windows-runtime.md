@@ -1,0 +1,15 @@
+# Windows credentials, logs and lifecycle
+
+Task14 Windows ARM64 acceptance, 2026-10-19. All app launches used owned temporary profiles. No normal profile, real account, Mac credential or model runtime was imported or started.
+
+The focused run passed **184 tests** across bootstrap, logging, Google/Microsoft/Slack credential ownership and denial/deletion, UtilityClient and actual worker/descendant crash settlement. All **six native E2E checks passed**: two independent profiles; cancellation; too-new-profile refusal with unchanged DB; async safeStorage encryption and decryption across app restart, corrupt-ciphertext rejection and private probe deletion; same-profile single-instance behavior; emitted suspend/resume events and last-window shutdown. Emitted events do not claim an actual machine suspend/resume acceptance.
+
+Windows development logs now use the explicit Electron profile's `logs/main.log`; without an explicit profile they use the user's LocalAppData Brief-Dev log directory. Early bootstrap still imports only Node modules, dotenv and the log owner. Native E2E confirms the explicit-profile path equals Electron's logs path. Mac retains its Library log directory and TCC selection. All forwarded environment values are redacted in initial and rotated boot lines while the D88 forwarding behavior remains intact.
+
+Credential stores and cipher APIs remain unchanged. Native Windows tests inspect DACLs using the system whoami/icacls tools and require access grants to be limited to the current user, SYSTEM and administrators. Mac retains the existing0600 assertions. This replaces inapplicable Windows POSIX-mode assertions without dropping plaintext, account-binding, denial or deletion checks. Electron's async safeStorage uses Windows DPAPI; its security boundary is the user, and it does not promise isolation from other apps running as that user. See [Electron safeStorage](https://www.electronjs.org/docs/latest/api/safe-storage).
+
+The full unit run remains red: **8,408 passed,254 failed,8 pending,8,670 total,87 failed files**. Every failure is in [the inventory](windows-runtime-failures.md). The two newly named crash failures passed unchanged in an isolated rerun. That rerun also exposed the utility fixture's readiness publication race: final PID JSON is now published by same-directory rename, and all9 native process/worker tests passed afterward. The full run preceded this narrow fixture repair and is not represented as green.
+
+Ruling: the user's current Mac-native validation deferral covers the genuine Mac Keychain/native runtime portion of14.4. No actual Mac pass is inferred; the forced-platform bootstrap regression is a selection test. Final full Mac regression and the three product gates remain required by37. The user expressly permits normal explicit Windows launches to use their normal profile; automated setup/checks always pass owned profile arguments.
+
+MCP surface: unchanged. No source record fields, Ask evidence, tool descriptions, query semantics or provider authorization changed. Private CLI/environment values are no longer mirrored into the dev boot log.
