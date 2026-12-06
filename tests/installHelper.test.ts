@@ -225,7 +225,11 @@ describe('install-helper private GitHub releases', () => {
   it('downloads exactly the locked asset through gh', () => {
     expect(
       githubReleaseArgs(
-        { repo: 'mmarco/brief-slacrawl', tag: 'brief-v0.1.0', asset: 'slacrawl_0.1.0-brief_universal_darwin_all.tar.gz' },
+        {
+          repo: 'mmarco/brief-slacrawl',
+          tag: 'brief-v0.1.0',
+          asset: 'slacrawl_0.1.0-brief_universal_darwin_all.tar.gz',
+        },
         '/tmp/x.archive',
       ),
     ).toEqual([
