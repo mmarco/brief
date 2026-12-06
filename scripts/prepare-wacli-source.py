@@ -84,24 +84,35 @@ def write_archive(source, archive, commit):
                     raise ValueError(f"Unexpected source input {file.relative_to(source)}")
 
 
+def fetch_source_input(pin, work):
+    release = pin["githubRelease"]
+    source_input = pin["sourceInput"]
+    upstream = work / "fork.tar.gz"
+    subprocess.run(
+        ["gh", "release", "download", release["tag"], "--repo", release["repo"],
+         "--pattern", source_input["asset"], "--output", str(upstream)],
+        check=True,
+    )
+    with upstream.open("rb") as downloaded:
+        if hashlib.file_digest(downloaded, "sha256").hexdigest() != source_input["sha256"]:
+            raise ValueError("The downloaded wacli source input does not match its pin")
+    with tarfile.open(upstream) as tar:
+        if tar.pax_headers.get("comment") != pin["sourceCommit"]:
+            raise ValueError("The GitHub archive does not identify the pinned source revision")
+        tar.extractall(work, filter="data")
+    return work / source_input["root"]
+
+
 def prepare(target, candidate):
     lock = read_json("wacli.lock.json")
     pin = lock if target == "darwin-arm64" else lock["artifacts"][target]
-    repo = pin["githubRelease"]["repo"]
     commit = pin["sourceCommit"]
     destination = ROOT / "release" / "wacli-sources" / target
     destination.mkdir(parents=True, exist_ok=True)
     # Git must apply the Windows patch outside Brief's checkout.
     with tempfile.TemporaryDirectory(prefix="brief-wacli-source-") as temporary:
         work = Path(temporary)
-        upstream = work / "fork.tar.gz"
-        with upstream.open("wb") as output:
-            subprocess.run(["gh", "api", f"repos/{repo}/tarball/{commit}"], stdout=output, check=True)
-        with tarfile.open(upstream) as tar:
-            if tar.pax_headers.get("comment") != commit:
-                raise ValueError("The GitHub archive does not identify the pinned source revision")
-            tar.extractall(work, filter="data")
-        source = work / f"{repo.replace('/', '-')}-{commit}"
+        source = fetch_source_input(pin, work)
         if target == "win32-arm64":
             instructions = prepare_windows_source(source, pin)
         else:
