@@ -7,8 +7,8 @@ Use this guide when a helper pin changes or you need to validate a local candida
 ## Follow one WhatsApp helper pin
 
 1. Inspect `wacli.lock.json` for the target platform. The macOS and Windows ARM64 pins can refer to different releases. Match the archive, checksum and corresponding source to the binary you will ship.
-2. Run `npm run install:wacli` on the target machine. The installer selects and verifies the pinned artifact. A cold download of wacli or slacrawl requires read access to the corresponding private release. If the asset cannot be fetched, check the platform entry, release access and exact asset name. [Connector access requirements](../platform-setup)
-3. Prepare the corresponding source on a machine with Python 3.12 or later, Git, Node, the Go toolchain declared by the helper and authenticated GitHub CLI access. Run `python3 scripts/prepare-wacli-source.py darwin-arm64` for the Mac package, or `python scripts/prepare-wacli-source.py win32-arm64` for Windows. The package command checks the archive against the lock. A checksum mismatch calls for investigating the pin, inputs and archive recipe.
+2. Run `npm run install:wacli` on the target machine. The installer selects and verifies the pinned artifact. A cold setup downloads the helper over HTTPS from its public release. If the asset cannot be fetched, check the platform entry, release URL and exact asset name. [Connector access requirements](../platform-setup)
+3. Prepare the corresponding source on a machine with Python 3.12 or later, Git, Node and the Go toolchain declared by the helper. Run `python3 scripts/prepare-wacli-source.py darwin-arm64` for the Mac package, or `python scripts/prepare-wacli-source.py win32-arm64` for Windows. The package command checks the archive against the lock. A checksum mismatch calls for investigating the pin, inputs and archive recipe.
 4. Run the target package check below. Inspect the staged resource layout and the package-specific source and license evidence. For a new pin, the reviewed candidate-archive and digest update procedure is in `docs/BUILD.md` under **WhatsApp helper source**.
 
 ## Verify the target package

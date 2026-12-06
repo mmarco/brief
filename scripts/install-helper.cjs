@@ -23,9 +23,8 @@
  *      { version, platform, archive, binaryRelativePath,
  *        artifacts: { "darwin-arm64": { url, sha256 }, "darwin-x64": {…} } }
  *
- * Optional in both: `githubRelease` ({ repo, tag, asset }: a release of a
- * private repository, downloaded through the authenticated `gh` CLI instead of
- * the public `url`; slacrawl, add-slack-source), `skipEnv` (env var that skips this helper),
+ * Optional in both: `githubRelease` ({ repo, tag, asset } for a public release),
+ * `skipEnv` (env var that skips this helper),
  * `stripComponents` (tar --strip-components), `name` (display only).
  *
  * What this script does, per helper:
@@ -475,40 +474,18 @@ async function downloadFile(url, dest) {
   }
 }
 
-/**
- * argv for `gh release download` of one asset of a private repository. The
- * locked sha256 is still checked before extraction; gh only authenticates.
- */
-function githubReleaseArgs(release, dest) {
+function githubReleaseUrl(release) {
   const ok =
     release &&
     /^[\w.-]+\/[\w.-]+$/.test(release.repo ?? '') &&
     /^[\w.-]+$/.test(release.tag ?? '') &&
     /^[\w.+-]+$/.test(release.asset ?? '');
   if (!ok) throw new Error('githubRelease needs repo, tag and asset');
-  return [
-    'release',
-    'download',
-    release.tag,
-    '--repo',
-    release.repo,
-    '--pattern',
-    release.asset,
-    '--output',
-    dest,
-    '--clobber',
-  ];
+  return `https://github.com/${release.repo}/releases/download/${release.tag}/${release.asset}`;
 }
 
-async function downloadGithubRelease(release, dest) {
-  const out = spawnSync('gh', githubReleaseArgs(release, dest), {
-    encoding: 'utf8',
-    timeout: 150_000,
-    maxBuffer: 1024 * 1024,
-  });
-  if (out.error || out.status !== 0) {
-    throw new Error(`gh release download failed (is gh installed and signed in with access to ${release.repo}?)`);
-  }
+function downloadGithubRelease(release, dest) {
+  return downloadFile(githubReleaseUrl(release), dest);
 }
 
 async function downloadWithFetch(url, dest) {
@@ -567,4 +544,4 @@ async function main() {
 
 if (require.main === module) main();
 
-module.exports = { githubReleaseArgs, mainCheckoutRoot, reuseFromMainCheckout, verifyHelperSignature };
+module.exports = { githubReleaseUrl, mainCheckoutRoot, reuseFromMainCheckout, verifyHelperSignature };

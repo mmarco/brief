@@ -4,7 +4,7 @@
 
 ## Positioning
 
-Brief should help you answer two everyday questions. *Where did we leave things?* And, with more coming in than you can read, *which conversation needs me now?*
+Brief is a local-first inbox + assistant built around two everyday questions. *Where did we leave things?* And, with more coming in than you can read, *which conversation needs me now?*
 
 A colleague sends revised contract terms by email, then asks in chat whether they can sign. The terms and the question sit in different places. The question itself is easy to miss among routine updates. Bringing both into one Inbox solves only part of the problem. If your priority is to get the contract signed this week, the request for your approval deserves an early look. You need the earlier exchange to give a good answer.
 

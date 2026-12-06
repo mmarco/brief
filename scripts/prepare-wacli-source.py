@@ -11,6 +11,8 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+from urllib.parse import quote
+from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGETS = ("darwin-arm64", "win32-arm64")
@@ -88,11 +90,11 @@ def fetch_source_input(pin, work):
     release = pin["githubRelease"]
     source_input = pin["sourceInput"]
     upstream = work / "fork.tar.gz"
-    subprocess.run(
-        ["gh", "release", "download", release["tag"], "--repo", release["repo"],
-         "--pattern", source_input["asset"], "--output", str(upstream)],
-        check=True,
-    )
+    asset = quote(source_input["asset"], safe="")
+    tag = quote(release["tag"], safe="")
+    url = f"https://github.com/{release['repo']}/releases/download/{tag}/{asset}"
+    with urlopen(url, timeout=120) as response, upstream.open("wb") as output:
+        shutil.copyfileobj(response, output)
     with upstream.open("rb") as downloaded:
         if hashlib.file_digest(downloaded, "sha256").hexdigest() != source_input["sha256"]:
             raise ValueError("The downloaded wacli source input does not match its pin")

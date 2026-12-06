@@ -1,6 +1,6 @@
 # Brief
 
-Brief is a local-first assistant for the conversations that run through your work and personal life. The details of one decision can be scattered across email, chat, and notes. By the time someone asks for your answer, their message may be buried under a day’s updates.
+Brief is a local-first inbox + assistant for the conversations that run through your work and personal life. The details of one decision can be scattered across email, chat, and notes. By the time someone asks for your answer, their message may be buried under a day’s updates.
 
 Start with the person to pick up where you left off. When you need to decide what to handle next, set priorities in your own words. With priority matching enabled, Brief brings relevant conversations forward in your Inbox. Open the exchange to see what was said and decide how to respond.
 
@@ -17,7 +17,7 @@ Start with the person to pick up where you left off. When you need to decide wha
 
 Brief uses Electron, TypeScript and SQLite. macOS has the established development workflow. Windows ARM64 is in validation.
 
-Start with [platform setup and connector access](website/pages/platform-setup.md). A fresh desktop setup needs read access to the private WhatsApp and Slack helper releases. For your first app run, use an [isolated development profile](website/pages/isolated-profile.md).
+Start with [platform setup and connector access](website/pages/platform-setup.md). Desktop setup downloads the pinned WhatsApp and Slack helpers from public releases. No GitHub sign-in is required. For your first app run, use an [isolated development profile](website/pages/isolated-profile.md).
 
 Follow a note from import to search in the [codebase tour](website/pages/codebase.md). Find shipped UI components and full-screen examples in the [Storybook guide](website/pages/contribute/storybook.md). See the [technical guides](website/pages/technical/features.md) for ingestion, indexing, priorities and Ask’s read-only MCP tools.
 
