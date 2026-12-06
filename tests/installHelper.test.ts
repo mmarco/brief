@@ -225,7 +225,7 @@ describe('install-helper private GitHub releases', () => {
   it('downloads exactly the locked asset through gh', () => {
     expect(
       githubReleaseArgs(
-        { repo: 'mmarco/slacrawl', tag: 'brief-v0.1.0', asset: 'slacrawl_0.1.0-brief_universal_darwin_all.tar.gz' },
+        { repo: 'mmarco/brief-slacrawl', tag: 'brief-v0.1.0', asset: 'slacrawl_0.1.0-brief_universal_darwin_all.tar.gz' },
         '/tmp/x.archive',
       ),
     ).toEqual([
@@ -233,7 +233,7 @@ describe('install-helper private GitHub releases', () => {
       'download',
       'brief-v0.1.0',
       '--repo',
-      'mmarco/slacrawl',
+      'mmarco/brief-slacrawl',
       '--pattern',
       'slacrawl_0.1.0-brief_universal_darwin_all.tar.gz',
       '--output',
@@ -253,11 +253,15 @@ describe('install-helper private GitHub releases', () => {
     }
   });
 
-  it('pins the slacrawl lock to a sha256 and a release asset', () => {
-    const lock = JSON.parse(readFileSync(join(__dirname, '..', 'slacrawl.lock.json'), 'utf-8'));
+  it.each(['wacli', 'slacrawl'])('pins both %s downloads to its Brief release repository', (name) => {
+    const lock = JSON.parse(readFileSync(join(__dirname, '..', name + '.lock.json'), 'utf-8'));
     expect(lock.sha256).toMatch(/^[0-9a-f]{64}$/);
     expect(lock.githubRelease.tag).toBe(lock.version);
-    expect(lock.url.endsWith(lock.githubRelease.asset)).toBe(true);
+    for (const pin of [lock, lock.artifacts['win32-arm64']]) {
+      const { repo, tag, asset } = pin.githubRelease;
+      expect(repo).toBe('mmarco/brief-' + name);
+      expect(pin.url).toBe(`https://github.com/${repo}/releases/download/${tag}/${asset}`);
+    }
     expect(lock.teamId).toBeUndefined();
   });
 });
