@@ -217,34 +217,10 @@ describe('install-helper reuse from the main checkout', () => {
   });
 });
 
-describe('install-helper private GitHub releases', () => {
-  const { githubReleaseArgs } = require('../scripts/install-helper.cjs') as {
-    githubReleaseArgs: (r: object, dest: string) => string[];
+describe('install-helper public GitHub releases', () => {
+  const { githubReleaseUrl } = require('../scripts/install-helper.cjs') as {
+    githubReleaseUrl: (release: object) => string;
   };
-
-  it('downloads exactly the locked asset through gh', () => {
-    expect(
-      githubReleaseArgs(
-        {
-          repo: 'mmarco/brief-slacrawl',
-          tag: 'brief-v0.1.0',
-          asset: 'slacrawl_0.1.0-brief_universal_darwin_all.tar.gz',
-        },
-        '/tmp/x.archive',
-      ),
-    ).toEqual([
-      'release',
-      'download',
-      'brief-v0.1.0',
-      '--repo',
-      'mmarco/brief-slacrawl',
-      '--pattern',
-      'slacrawl_0.1.0-brief_universal_darwin_all.tar.gz',
-      '--output',
-      '/tmp/x.archive',
-      '--clobber',
-    ]);
-  });
 
   it('refuses a malformed release reference', () => {
     for (const bad of [
@@ -253,7 +229,7 @@ describe('install-helper private GitHub releases', () => {
       { repo: 'a/b', tag: 't; rm -rf', asset: 'x' },
       { repo: 'a/b', tag: 't', asset: '*' },
     ]) {
-      expect(() => githubReleaseArgs(bad, '/tmp/x')).toThrow();
+      expect(() => githubReleaseUrl(bad)).toThrow();
     }
   });
 
@@ -264,6 +240,7 @@ describe('install-helper private GitHub releases', () => {
     for (const pin of [lock, lock.artifacts['win32-arm64']]) {
       const { repo, tag, asset } = pin.githubRelease;
       expect(repo).toBe('mmarco/brief-' + name);
+      expect(githubReleaseUrl(pin.githubRelease)).toBe(pin.url);
       expect(pin.url).toBe(`https://github.com/${repo}/releases/download/${tag}/${asset}`);
     }
     expect(lock.teamId).toBeUndefined();

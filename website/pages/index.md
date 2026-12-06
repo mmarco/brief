@@ -1,6 +1,6 @@
 # What is Brief?
 
-Use Brief when you remember the person but have forgotten where you discussed something, or when too many messages have arrived to read them all. Open a Contact to pick up a conversation across accounts. Open Prioritized Inbox to decide where to spend your attention.
+Brief is a local-first inbox + assistant. Use it when you remember the person but have forgotten where you discussed something, or when too many messages have arrived to read them all. Open a Contact to pick up a conversation across accounts. Open Prioritized Inbox to decide where to spend your attention.
 
 - **Connect your accounts.** [Run Setup and choose an account mode](./first-run) to control which sources appear.
 - **Decide what to read first.** Write a priority such as **Get the Orchid contract signed**. With matching enabled, a request to approve the final terms can appear under that priority in **Inbox → Prioritized**. [Set up priority matching](./technical/priorities) or [choose attention rules for people and conversations](./people-inbox).
