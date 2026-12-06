@@ -4,22 +4,22 @@ Brief is a local-first inbox + assistant for the conversations that run through 
 
 Start with the person to pick up where you left off. When you need to decide what to handle next, set priorities in your own words. With priority matching enabled, Brief brings relevant conversations forward in your Inbox. Open the exchange to see what was said and decide how to respond.
 
-**[Read the Brief documentation](website/pages/index.md)** · [Product vision](docs/PRODUCT.md)
+**[Read the Brief documentation](https://mmarco.github.io/brief/)** · [Product vision](docs/PRODUCT.md)
 
 ## Use Brief
 
-- Connect your accounts and choose what appears in Work and Personal modes. [First-run guide](website/pages/first-run.md)
-- Choose what deserves your attention and see how Brief uses those choices in Inbox. [Set your priorities](website/pages/technical/priorities.md)
-- Import a note from an Obsidian vault and find it in Search. [Find your first note](website/pages/first-search.md)
-- Check what stays on your device and what goes to a provider. For example, a cloud Ask backend receives your question and supporting records. [Privacy and provider actions](website/pages/privacy.md)
+- Connect your accounts and choose what appears in Work and Personal modes. [First-run guide](https://mmarco.github.io/brief/first-run.html)
+- Choose what deserves your attention and see how Brief uses those choices in Inbox. [Set your priorities](https://mmarco.github.io/brief/technical/priorities.html)
+- Import a note from an Obsidian vault and find it in Search. [Find your first note](https://mmarco.github.io/brief/first-search.html)
+- Check what stays on your device and what goes to a provider. For example, a cloud Ask backend receives your question and supporting records. [Privacy and provider actions](https://mmarco.github.io/brief/privacy.html)
 
 ## Contribute
 
 Brief uses Electron, TypeScript and SQLite. macOS has the established development workflow. Windows ARM64 is in validation.
 
-Start with [platform setup and connector access](website/pages/platform-setup.md). Desktop setup downloads the pinned WhatsApp and Slack helpers from public releases. No GitHub sign-in is required. For your first app run, use an [isolated development profile](website/pages/isolated-profile.md).
+Start with [platform setup and connector access](https://mmarco.github.io/brief/platform-setup.html). Desktop setup downloads the pinned WhatsApp and Slack helpers from public releases. No GitHub sign-in is required. For your first app run, use an [isolated development profile](https://mmarco.github.io/brief/isolated-profile.html).
 
-Follow a note from import to search in the [codebase tour](website/pages/codebase.md). Find shipped UI components and full-screen examples in the [Storybook guide](website/pages/contribute/storybook.md). See the [technical guides](website/pages/technical/features.md) for ingestion, indexing, priorities and Ask’s read-only MCP tools.
+Follow a note from import to search in the [codebase tour](https://mmarco.github.io/brief/codebase.html). Find shipped UI components and full-screen examples in the [Storybook guide](https://mmarco.github.io/brief/contribute/storybook.html). See the [technical guides](https://mmarco.github.io/brief/technical/features.html) for ingestion, indexing, priorities and Ask’s read-only MCP tools.
 
 ## Preview the documentation
 
