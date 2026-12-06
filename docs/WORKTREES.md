@@ -8,7 +8,7 @@ Codex, Conductor or a plain `git worktree add`). Background is in
 
 Use a fresh native PowerShell terminal inheriting the installed tool PATH. Run `pwsh -NoProfile -File scripts/setup-worktree.ps1 -Mode Full` in the worktree, then `pwsh -NoProfile -File scripts/windows/worktree-action.ps1 -Action Doctor`. Full setup and Doctor passed in two independent worktrees with separate dependencies/resources and indexes; exact commits are in [the worktree evidence](validation/windows-worktrees.md). Reuse the managed tool/cache root, and install dependencies within each checkout. Profiles, credentials and provider stores stay outside setup.
 
-`npm run dev` selects the native launcher. Local package validation uses `npm run package:win:arm64:dir` and `npm run package:win:arm64`; both target ARM64 and disable publication/signing. The packaged/native smoke passes with System32-only PATH. Both approved private Windows helper prereleases are published and verified. Current explicit Full/warm setup, Doctor and lock-drift checks pass in the fresh managed worktree. Source/model participation, automatic managed setup and final Windows/Mac gates remain open. See [the current development handoff](validation/windows-native-candidate.md). See [packaging](validation/windows-packaging.md) and [parity](validation/windows-arm64.md). The remainder of this guide describes macOS's shared bundle.
+`npm run dev` selects the native launcher. Local package validation uses `npm run package:win:arm64:dir` and `npm run package:win:arm64`; both target ARM64 and disable publication/signing. The packaged/native smoke passes with System32-only PATH. Both public Windows helper prereleases are published and verified. Current explicit Full/warm setup, Doctor and lock-drift checks pass in the fresh managed worktree. Source/model participation, automatic managed setup and final Windows/Mac gates remain open. See [the current development handoff](validation/windows-native-candidate.md). See [packaging](validation/windows-packaging.md) and [parity](validation/windows-arm64.md). The remainder of this guide describes macOS's shared bundle.
 
 ## TL;DR
 
@@ -48,7 +48,7 @@ npm ci
   version and sha256 and whose code is signed by the helper's upstream team
   (instant, offline, no extra disk on APFS), and downloads only otherwise.
   `slacrawl` (Brief's Slack fork) has no upstream team, so every worktree
-  downloads its own copy through the authenticated `gh` CLI
+  downloads its own copy from the public release over HTTPS
   (`BRIEF_SKIP_SLACRAWL_INSTALL=1` skips it). `npm test` (`pretest`), `npm run dev` and `npm run test:e2e`
   run the same installer, so a worktree whose `node_modules` was copied in
   rather than installed still gets its helpers the first time it runs one.
