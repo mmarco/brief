@@ -140,7 +140,7 @@ it('lists a connected Outlook Mail account by its address, and the guide names i
   const key = microsoftAccountKey(tenantId, 'me@contoso.com');
   upsertMicrosoftAccount(
     db,
-    { key, address: 'me@contoso.com', tenantId, type: 'work', tenantDomain: 'contoso.com', homeAccountId: 'home' },
+    { key, address: 'me@contoso.com', tenantId, type: 'work', tenantDomain: 'contoso.com' },
     [],
     1,
   );

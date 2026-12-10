@@ -209,7 +209,7 @@ it('summarizes email recipients in one line, naming Contacts and the user', asyn
   const parties = [
     party('sender', 'ana@studio.test', { matchedHere: true }),
     party('to', 'me@example.test', { self: true }),
-    party('cc', 'luis@studio.test', { name: 'Luis Ferreira' }),
+    party('cc', 'luis@studio.test', { name: 'Luis Ferreira', contactId: 'luis' }),
     party('cc', 'legal@hartwell.test'),
   ];
   await show(
@@ -227,6 +227,7 @@ it('summarizes email recipients in one line, naming Contacts and the user', asyn
   expect(host.querySelector('.contact-conversation__recipients')?.textContent).toBe(
     'To you · Cc Luis Ferreira, legal@hartwell.test',
   );
+  expect(host.querySelector('.contact-conversation__recipients [data-contact-profile-trigger="luis"]')).not.toBeNull();
   const many = [
     party('to', 'me@example.test', { self: true }),
     ...['b', 'c', 'd', 'e', 'f'].map((x) => party('to', `${x}@x.test`)),

@@ -315,13 +315,7 @@ export function knowledgeSources(db: Db): KnowledgeSource[] {
           ? getSourceAccount(db, s.accountId).label?.trim() || 'Apple Notes'
           : s.label,
       count: byAccount.get(s.accountId) ?? 0,
-      status: s.linkLost
-        ? 'Reconnect needed'
-        : !s.enabled
-          ? 'Disconnected'
-          : s.phase === 'idle'
-            ? 'Connected'
-            : s.phase,
+      status: !s.enabled ? 'Disconnected' : s.phase === 'idle' ? 'Connected' : s.phase,
       checkedAt: s.lastSuccess,
     }));
   result.push({

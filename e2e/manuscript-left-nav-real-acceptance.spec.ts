@@ -1,5 +1,5 @@
 /** Sidebar-only acceptance on an owned real-data snapshot; never submits Ask or acquires provider data. */
-import { test, expect } from '@playwright/test';
+import { test, expect, _electron as electron } from '@playwright/test';
 import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,6 +8,22 @@ import Database from 'better-sqlite3';
 import { launchServices } from './helpers/launchServices';
 import { expectContextGeometry, expectBriefHeadingGeometry } from './helpers/sidebarGeometry';
 const snapshot = process.env.BRIEF_MANUSCRIPT_PROFILE;
+/**
+ * Stock Electron on macOS and Linux; the Windows launcher on Windows. launchServices opens the shared Brief-Dev.app on
+ * macOS, which a test never launches (add-browser-session-sources task 17).
+ */
+const launch = (dir: string, env: Record<string, string>) =>
+  process.platform === 'win32'
+    ? launchServices(dir, env)
+    : electron.launch({
+        args: ['.', `--user-data-dir=${dir}`],
+        env: Object.fromEntries(
+          Object.entries({ ...process.env, ...env }).filter(
+            (entry): entry is [string, string] => entry[1] !== undefined,
+          ),
+        ),
+        timeout: 30_000,
+      });
 test('real sidebar keeps complete context bounds, Brief launch selection and the newest 15 locally named DMs', async () => {
   test.skip(!snapshot, 'Owned consistent real-data snapshot required');
   test.setTimeout(240000);
@@ -37,14 +53,14 @@ test('real sidebar keeps complete context bounds, Brief launch selection and the
   expect(before).toBeTruthy();
   const run = mkdtempSync(join(tmpdir(), 'brief-left-nav-real-run-')),
     evidence = join(prepared, 'evidence');
-  let app: Awaited<ReturnType<typeof launchServices>> | undefined;
+  let app: Awaited<ReturnType<typeof launch>> | undefined;
   try {
     copyFileSync(join(prepared, 'brief.db'), join(run, 'brief.db'));
     copyFileSync(join(prepared, 'preferences.json'), join(run, 'preferences.json'));
     const db = new Database(join(run, 'brief.db'));
     db.prepare('UPDATE source_connections SET enabled=0').run();
     db.close();
-    app = await launchServices(run, { BRIEF_NOTESTORE_PATH: join(run, 'absent') });
+    app = await launch(run, {});
     const page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief, null, { timeout: 120000 });
     await page.setViewportSize({ width: 1440, height: 900 });

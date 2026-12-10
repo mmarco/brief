@@ -8,16 +8,14 @@ import { GOOGLE_ACCOUNT_STATE } from './googleAccountStates.js';
 
 type MicrosoftAccount = NonNullable<ConnectorState['accounts']>[number];
 
-export type MicrosoftAccountAction =
-  'cancel' | 'reimport' | 'copy-approval' | 'try-again' | 'reconnect' | 'connect' | 'delete';
+export type MicrosoftAccountAction = 'cancel' | 'reimport' | 'reconnect' | 'connect' | 'delete';
 
 export const MICROSOFT_ACCOUNT_STATE: Record<MicrosoftAccount['state'], string> = {
   ...GOOGLE_ACCOUNT_STATE,
   connected: 'Connected',
   importing: 'Importing…',
-  'admin-approval-needed': 'Needs admin approval',
   'reconnect-needed': 'Reconnect needed',
-  'scope-missing': 'Permission missing',
+  available: 'Signed in, not imported',
   paused: 'Paused',
   'disconnected-retained': 'Disconnected; imported data kept',
   'cleanup-pending': 'Deleting imported data…',
@@ -39,11 +37,11 @@ export function microsoftAccountActions(
     case 'connected':
     case 'interrupted':
       return ['reimport'];
-    case 'admin-approval-needed':
-      return ['copy-approval', 'try-again'];
     case 'reconnect-needed':
+    case 'sign-in-needed':
+    case 'sign-in-again':
       return ['reconnect'];
-    case 'scope-missing':
+    case 'available':
     case 'paused':
       return ['connect'];
     case 'disconnected-retained':
@@ -59,10 +57,6 @@ export function microsoftActionLabel(action: MicrosoftAccountAction): string {
       return 'Cancel';
     case 'reimport':
       return 'Reimport';
-    case 'copy-approval':
-      return 'Copy approval link';
-    case 'try-again':
-      return 'Try again';
     case 'reconnect':
       return 'Reconnect';
     case 'connect':

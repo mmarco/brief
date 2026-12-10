@@ -10,119 +10,34 @@ See also: [Slack design](../designs/slack-source-storage.md).
   `src/main/sources/slack/`, migration 055. Design and D115–D122:
   [docs/designs/slack-source-storage.md](../designs/slack-source-storage.md).
 - **An account is the signed-in user in one workspace** (`slack:<team>:<user>`,
-  from Slack's `auth.test`; `src/db/slack/slackAccounts.ts`), read through a
-  Brief-owned store of Brief's slacrawl fork at
-  `<userData>/slack/stores/<storeId>/`. Several workspaces run side by side,
-  each with its own run slots (`slack:<id>`, `slack:files:<id>`); one
-  `slack:sign-in` slot. A message is `message:<conversation>:<ts>`, a profile
-  card `profile:<user>`, a party the handle `slack:<team>:<user>`. Sign in
-  again reuses `connectConnector('slack', { accountKey, signInId })` and
-  refuses another user or workspace (`wrong-account`).
-- **D116: the session is the user's own, read in a Brief window and kept only
-  through safeStorage.** `signInWindow.ts` opens app.slack.com in an in-memory
-  partition (never `persist:`), sandboxed, with no preload; navigation is
-  https-only (SSO crosses hosts), popups open as child windows, permissions
-  and downloads are refused. The "paste a sign-in link" field loads only an
-  `isSlackLink` URL (`signIn.ts`: https on slack.com or a subdomain, no
-  credentials or port). At `app.slack.com/client/<team>` main reads the `d`
-  cookie and the team's `xoxc` token from `localConfig_v2`; `runSlackSignIn`
-  closes the window (its session storage is cleared on close) and only then
-  returns them to `module.ts`'s `connect`, which runs the helper's
-  `auth-test` and checks team and user before anything is stored. The credential
-  (`connector-state/slack-accounts/<sha256(key)>.bin`, async `safeStorage`,
-  `credential.ts`) is prepared in a temp file, fenced against a Disconnect
-  that began meanwhile (`signInFence`, `module.ts`), committed and the account
-  activated in one synchronous turn; boot deletes credential files of no
-  enabled workspace (`sweepSlackCredentials`). It reaches the backfill worker
-  in the run spec and the helper only as `SLACK_TOKEN`/`SLACK_COOKIE` in its
-  environment (the gog rule). Main never sends the `xoxc` token or `d` cookie
-  to the renderer (only a pasted session goes the other way, once; below).
-  The pasted sign-in link, which may carry a sign-in token, goes
-  renderer → main once (`brief:slackSignInLink`) and is never echoed back,
-  logged or stored; `onSlackSignIn` carries states and fixed codes only. Slack needs no exception
-  to the safeStorage rule (unlike D88). Never install a Slack app or bot,
-  decrypt Chrome's cookie store or use remote debugging.
-- **A pasted session is a supported sign-in (D116, owner's decision
-  2026-10-04)**, for identity providers that refuse every embedded browser
-  (Entra Conditional Access error 53003: passkey required). The dialog's
-  "Sign in with a session token" part takes the `xoxc` token and `d` cookie
-  the user copies from their own browser; Brief never reads another app's
-  cookie or credential store. They cross renderer → main exactly once,
-  `brief:slackSignInWithSession` (zod: `SLACK_TOKEN_PATTERN`, bounded
-  cookie; the shape rules have one owner, `src/shared/web/slack.ts`,
-  `normalizeSlackSession`: `d=` and anything from `;` dropped), are never
-  echoed, logged or kept in renderer state (uncontrolled password inputs,
-  emptied on submit), and reach `connect` as the main-only
-  `ConnectOptions.slackSession` through the shared Connect path (retention
-  fence, epoch), then take the window path's steps unchanged. The encrypted
-  credential records its `origin` (`window` | `pasted`; a payload without
-  one reads as `window`). **Dev only:** `SLACK_USER_TOKEN` and
-  `SLACK_USER_COOKIE` in `.env` (gitignored; a plaintext dev convenience like
-  the API keys, `.env_local_template`) make the dialog offer "Use the Slack
-  session from .env (dev)" (`brief:getSlackDevSession` returns only a
-  boolean; `brief:slackSignInWithDevSession` has main read them,
-  `devSession.ts`, origin `pasted`) only when the main bundle was compiled by
-  `electron-vite dev` (`import.meta.env.DEV`, a build-time literal) AND
-  `isDevBuild()` holds: BRIEF_DEV_PROJECT_DIR alone, which any launch
-  environment can set, is not enough. A packaged build never reads them: its
-  build has no development switches, so `isDevBuild()` is false and the two
-  names are removed at start (`development-switches` spec). `slack.env` is retired.
-- **Browser sign-in on macOS (D116, slack-sign-in-macos-sheet).** The dialog's
-  first option on macOS, "Sign in with your browser", is
-  `brief:slackSignInWithBrowser` (`{ signInId, accountKey?, backfillDays? }`,
-  refused off macOS by `requireSourceRequest`) → `ConnectOptions.slackBrowser`.
-  Main opens macOS's sign-in sheet (`webAuth.ts`, the `brief-mac-web-auth-native`
-  addon) on `https://slack.com/ssb/redirect`, sharing the user's browser
-  sign-ins, with callback scheme `slack` (nothing registers `slack://`). The
-  hand-off `slack://<team>/magic-login/<key>` passes `slackHandoff` or fails
-  `handoff-refused`; a hidden sign-in window redeems it with
-  `auth.loginMagicBulk` (`slackRedeemUrl`) and then reads `/client/<team>` as
-  any window sign-in. The hand-off never leaves main; a missing or failed
-  sheet is `browser-unavailable`. Origin `window`: Disconnect signs it out.
-- **The helper owns reads, explicit text sends, the user's own reactions and own-session sign-out** (D115, D121): `slacrawl-client.ts` is the one
-  spawner, with fixed reviewed shapes in `SLACRAWL_COMMANDS` (`slacrawl brief
-  auth-test|auth-signout|erase-message|boot|counts|suggest|sync|files-fetch|threads
-  [--until-ts]|replies|sweep|send|send-status|emoji|emoji-fetch|react|reaction-status`; read commands also have private `--yield-file` shapes; `assertAllowed`
-  refuses anything else; the fork's `init-store` serves only
-  `scripts/capture-slacrawl-schema.mjs`), a minimal env (`HOME` inside the
-  store; `HTTPS_PROXY` from `session.defaultSession.resolveProxy`, `proxy.ts`;
-  only `SLACRAWL_STUB_*` knobs pass, in fixture mode) and `lines.ts` framing.
-  The fork refuses any Slack method outside its compiled allowlist (reads plus
-  `auth.signout` for Disconnect, `chat.postMessage` only for one explicit durable dispatch, and
-  `reactions.add` or `reactions.remove` only for one explicit reaction, read back with `reactions.get`;
-  `internal/brief/transport.go`, tested by
-  `TestTransportRefusesMethodsOutsideAllowlist`, in the fork at the pinned
-  tag) and names Brief in its User-Agent. Brief's tree checks only the command
-  shapes and the binary's sha256, not the methods. Only `store-reader.ts`
-  opens `slacrawl.db`, read-only; the client, `schema.ts`, `store-reader.ts`
-  and `source-mapper.ts` isolate the store schema and mapping. A helper
-  replacement also touches `slackSourceDriver.ts` (command order, walk file,
-  pace), `slackFileStore.ts` (the `files-fetch` staging and `.part` output),
-  `sources/slack/checks.ts`, `files.ts` and `binary.ts`, the installer and the lock.
-- **The store schema is pinned** (`SLACRAWL_SCHEMA_VERSION = 8`, upstream's
-  `user_version`, and `SLACK_EXT_VERSION = 7`, the fork's `brief_ext`; 7 adds the `react` and `reaction-status` commands and no table (`brief-v0.2.9`), 6 adds `brief_emoji` (the custom emoji list, `brief-v0.2.8`), 5 adds `brief_erasures` (Delete from Brief's local erase), 4 the durable `brief_send_ledger`, 2
-  added the followed-threads view and the thread-reply sweep, 3
-  `client.counts`' threads section, `brief-v0.2.1`); any
-  other version is `slack-schema-drift` and nothing is read. One exception: the
-  reader also opens a store at extension 5 (`SLACK_EXT_MIN_VERSION`), because the
-  Windows helper is a separate pinned source build that can lag the macOS
-  release. Such a store has no `brief_emoji`; every other read works, and only
-  `emoji()` is refused. A store below extension 7 (`SLACK_REACTIONS_EXT_VERSION`)
-  cannot take reactions: React is unavailable, and reading and text sending do
-  not change. Upgrading the
-  fork: tag `brief-vX.Y.Z` in the fork, bump `slacrawl.lock.json` (`version`,
-  `url`, `githubRelease`, `sha256` together), `npm run install:slacrawl`,
-  `node scripts/capture-slacrawl-schema.mjs`, update both versions and
-  `schema.test.ts`, `npm run probe:slack -- --store <owned store>`.
-- **Catalog progress (fork `brief-v0.2.7`, show-import-progress D7):** `boot`
-  emits `progress {phase:"catalog",channels,direct_messages}`, `counts`
-  `progress {phase:"counts",conversations,unread}`, and `suggest`
-  `progress {phase:"suggest",reached_ts}` then `{phase:"suggest",suggested}`:
-  counts and a reached time only. `SlacrawlClient` parses them
-  (`onCatalogProgress`); main forwards them on the sign-in's `reading-catalog`
-  events, and the dialog shows the steps with *Choose conversations* as its one
-  Primary. An older helper sends none, and the steps then move on the sign-in's
-  own events with no counts.
+  from what the page reports; `src/db/slack/slackAccounts.ts`). Several
+  workspaces run side by side, each with its own run slots (`slack:<id>`,
+  `slack:files:<id>`); one `slack:sign-in` slot. A message is
+  `message:<conversation>:<ts>`, a profile card `profile:<user>`, a party the
+  handle `slack:<team>:<user>`. Sign in again reuses
+  `connectConnector('slack', { accountKey })` and refuses another user or
+  workspace (`wrong-account`).
+- **The browser session is the only path** (add-browser-session-sources,
+  tasks 17.5 and 17.6). The user signs in to Slack in Brief's own Chrome
+  profile ([browser-session sources](../designs/browser-session-sources.md)).
+  Brief keeps no Slack token or cookie: the session stays in that Chrome
+  profile. `src/main/sources/slack/connection.ts` runs the sign-in, checks the
+  team and user, and activates the account. The sign-in window, the pasted
+  session, the `.env` development session, the macOS sign-in sheet
+  (`brief-mac-web-auth-native`) and the `slacrawl` helper are removed.
+- **Reads and writes go through the page source.** `SlackWorkspaceSource`
+  (`src/connectors/slack/workspace-source.ts`) is the seam. Its one
+  implementation, `src/connectors/slack/browser/`, calls the reviewed Slack web
+  API methods with the page's own token: `workspaceSource.ts` reads,
+  `writeClient.ts` posts and reacts. What a read brings is held in the
+  worker's memory (`SlackHeldWorkspace`, `held-workspace.ts`) and mapped by
+  `source-mapper.ts`. The account's work folder
+  `<userData>/slack/stores/<accountId>/` holds only the read's yield marker.
+  Errors are `SlackError` (`src/connectors/slack/errors.ts`).
+- The bullets below keep the names of the steps of the former helper
+  (`boot`, `counts`, `suggest`, `sync`, `threads`, `replies`, `sweep`,
+  `files-fetch`, `emoji`, `react`). The page source runs each step with the
+  same rules.
 - **Pace (D119):** `SLACK_PACE` (`slackSourceDriver.ts`), one request in
   flight: first import history 40/min and files 20; steady 20 and 10; search
   10 and metadata 30 in both. `counts` every 30 s
@@ -134,16 +49,9 @@ See also: [Slack design](../designs/slack-source-storage.md).
   the pause's end, with no failure count and no `last_success_at` change
   (`sourceSyncScheduler.ts`, `sourceSyncRuntime.ts`, outcome `deferred` in
   `src/db/source/sourceSyncSchedule.ts`). `invalid-auth` marks the session lost
-  (`reconnect-needed`, "Sign in again"; records stay). A credential file
-  macOS secure storage will not decrypt (`slack-session-unreadable`, a
-  re-signed bundle) reads the same to the user: the check is blocked
-  `reconnect-required` and the row says secure storage refused it, not
-  Slack; main remembers it in memory only (never `session_lost_at`) and asks
-  secure storage again only after Sign in again or a relaunch. The schedule's
-  `reconnect-required` block for that code is lifted (`clearSourceSyncBlock`,
-  `src/db/source/sourceSyncSchedule.ts`, that error code only) as soon as a later
-  launch decrypts the session or Sign in again writes a fresh one, even if
-  that check is then offline. A pause shows
+  (`reconnect-needed`, "Sign in again"; records stay). A workspace whose page
+  is not connected is blocked `reconnect-required` (`slack-session-missing`)
+  and Slack is asked nothing. A pause shows
   as `interrupted`. Wording in code and docs is about load and courtesy, never
   about avoiding notice: the use is sanctioned by the user's employer.
 - **What is walked.** No message history is read until the picker is saved
@@ -309,7 +217,7 @@ See also: [Slack design](../designs/slack-source-storage.md).
     target as a send does, then queues the work through `runSlackWork` with the
     `send` kind, so reactions keep the account's pace and order. The worker
     (`src/main/workers/slackReactionWorker.ts`) claims the request and runs
-    `react`. On a fresh mirror it reads the one message from the helper store,
+    `react`. On a fresh mirror it reads the one message from the worker's held workspace,
     maps it with the existing mapper and ingests it through `SourceIngestion`.
     No code writes `reactions_json` directly.
   - **Names:** a standard emoji goes by its Slack name (`slackNameOf`), a
@@ -324,19 +232,16 @@ See also: [Slack design](../designs/slack-source-storage.md).
     account's next successful Slack work and at launch. Only the read repeats.
     A request claimed before a relaunch is not confirmed. A request that was
     never claimed fails as not sent.
-  - **Disclosure:** the sign-in dialog says that Brief adds or removes the
-    user's own reaction only when the user chooses it. Workspaces that are
-    already signed in are not asked to sign in again (design D8).
+  - **Disclosure:** Brief adds or removes the user's own reaction only when
+    the user chooses it (design D8).
   - **Limits:**
-    - A reaction on a message that the helper store does not hold, for example
+    - A reaction on a message that the worker's held workspace does not hold, for example
       the user's own message just sent from Brief, is sent and settles, but
       shows in Brief only after that conversation is read again. A
       conversation that is held but not selected for import, and possibly a
       thread reply, is not read again by itself (TODOS.md).
     - An interrupted reaction shows as not confirmed, with Dismiss, and is
       never sent again automatically.
-    - Windows has no reactions until its helper is rebuilt: its store stays
-      below extension 7 (TODOS.md, `add-windows-parity`).
     - The picker has no skin tone choice. A skin-toned chip that Slack stored
       can still be joined or removed from its details.
     - Reactions are for Slack and WhatsApp only. iMessage gets no reaction
@@ -362,35 +267,14 @@ See also: [Slack design](../designs/slack-source-storage.md).
   again. A reaction shows its emoji (`reactionLabel`, `SlackDetail.tsx`), from
   the same table as the body (`slackEmojiData.ts`). A custom or unknown emoji
   code stays as typed, in a body and in a reaction.
-- **Delete from Brief erases the message from the workspace's store while it
-  stays connected** (erase-helper-cached-records, fork `brief-v0.2.6`, extension
-  5): the purge's `helper-store:slack` receipt names the message (team,
-  conversation, ts), main asks the backfill worker (`slack-erase-message`,
-  `src/main/workers/helperErase.ts`), and the worker runs `slacrawl brief
-  erase-message --db --team --conversation --ts` in the workspace's helper turn
-  (D119) with no session or proxy in its environment. Offline, in one
-  `BEGIN IMMEDIATE` with secure delete (and FTS5 `secure-delete`), the helper
-  removes the message, its edit history, file and mention rows, search rows,
-  thread keys, sweep hits and channel preview, clears `raw_message` of its send
-  receipt (receipt kept), records `brief_erasures(channel_id, ts)` so no later
-  sync, replies or sweep stores it again, re-checks every holder and reports
-  nothing left; only then is the receipt done and the job complete. A failure
-  keeps `helper-cache-retained` and is retried (same-session backoff, then
-  the next launch); Disconnect's quiesce ends and awaits an in-flight erase first. A profile card is not erased (slacrawl re-reads profiles from Slack on
-  every check): its receipt waits for Disconnect, and the window says so
-  (`gstack-shortcut(dec-slack-profile-helper-cache)`, TODOS.md).
-- **D121: Disconnect, in both modes,** runs `auth-signout` (best effort,
-  25 s; only Brief's own session), deletes the credential and removes the
-  whole helper store; boot replays it, then removes store directories no
-  account holds (`afterReplay`). An unconfirmed sign-out says the session may
-  still be listed in Slack (`SLACK_SIGNOUT_UNCONFIRMED`); one whose credential
-  secure storage would not open never asked Slack, and the row says so
-  (`SLACK_SIGNOUT_UNREADABLE`). A browser sign-in is Brief's own session
-  (origin `window`) and is signed out like one. A pasted session
-  (origin `pasted`) is never signed out: it is the user's browser session and
-  signing it out would end their browser's Slack. Its credential and store
-  are deleted all the same, and the row says it was left signed in
-  (`SLACK_SESSION_LEFT_SIGNED_IN`).
+- **Delete from Brief needs no erase at Slack's side.** Brief holds no
+  helper store for Slack. The purge removes the record from Brief, and a
+  legacy `helper-store:slack` receipt settles as done
+  (`src/db/source/sourceRecordPurge.ts`).
+- **D121: Disconnect, in both modes,** ends nothing at Slack and removes the
+  account's work folder. Boot replays it, then removes work folders no account
+  holds (`afterReplay`). Several workspaces share the `slack.com` site data,
+  so Disconnect of 1 workspace keeps that data while another stays connected.
 - **Profile cards (D117) are cards by record, not by kind:**
   `src/db/cardRecords.ts` is the ONE owner (`slackProfileSql`,
   `cardRecordSql`, `unaskedCardsSql`). Content and Inbox read `slack_messages`
@@ -412,8 +296,8 @@ See also: [Slack design](../designs/slack-source-storage.md).
   group DM profiles due (`markSlackProfilesDue`, which never moves an existing
   due time) in two modes. `'all'` marks every held DM and group DM: on a
   catalog read (Connect, the picker's catalog step, a check whose catalog is
-  6 h old) and on a check where the helper store's newest profile update
-  (`max(users.updated_at)`, `SlackStoreReader.profilesUpdatedAt`) moved, or
+  6 h old) and on a check where the workspace source's newest profile update
+  (`SlackWorkspaceView.profilesUpdatedAt`) moved, or
   the store's epoch changed, since the last profile pass. Otherwise `'new'`
   marks only conversations new to the catalog or whose counterpart or members
   changed (`slackDmNamingEvidence`). The last stamp is kept per account in the
@@ -428,79 +312,35 @@ See also: [Slack design](../designs/slack-source-storage.md).
   catalog counterpart, so a quiet check re-delivers no profile. A rename the
   helper writes without moving `updated_at` waits for the 6-hour catalog
   refresh.
-- **Fixture:** `BRIEF_SLACK_FIXTURE=1` (dev builds only; with
-  `BRIEF_SLACRAWL_BINARY` and the plaintext fixture cipher it is honored only
-  by `slackDevSwitches()` in `binary.ts`: unpackaged Electron, as e2e runs, or
-  a main bundle compiled by `electron-vite dev` with `isDevBuild()`, so a
-  packaged Brief ignores all three whatever its environment): the fake sign-in
-  `slackSession()` in `src/main/devFixtures.ts` (through `devFixturePort.ts`)
-  skips the window, and `binary.ts` (reading the flag directly) runs
-  `seeds/slacrawl-fixture/slacrawl-stub.sh`; the stub and the in-process fake
-  share `runSlacrawlFixture` (`src/connectors/slack/fixture-core.mjs`). Knobs:
-  `SLACRAWL_STUB_SCENARIO` (default, invalid-auth, rate-paused, schema-drift,
-  ext-drift, malformed, stall, offline, file-gone, wrong-user, long-channel,
-  long-channel-stall, and the test-only corpora below),
-  `SLACRAWL_STUB_ACCOUNT=second`, `SLACRAWL_STUB_NOW`, and
-  `SLACRAWL_STUB_REFUSE=<ids>` / `SLACRAWL_STUB_REFUSE_THREADS=<ids>` /
-  `SLACRAWL_STUB_REFUSE_AFTER_PAGE=<ids>` /
-  `SLACRAWL_STUB_REFUSE_WALK_THREADS=<ids>` / `SLACRAWL_STUB_REFUSE_CODE`
-  (Slack refuses those conversations, only their threads in `replies`, a
-  conversation after its first history page, or its threads inside `sync`'s
-  walk as fork 0.2.4 does: `conversation_error`, `thread_error`). Sending
-  (`src/connectors/slack/fixture-send.mjs`; every post adds one to `posts` in
-  the store's `.fixture-state.json`, the dispatch counter tests assert):
-  `SLACRAWL_STUB_SEND_STOP=before-dispatch` exits after claiming the ledger row
-  and before posting (Brief cannot tell, so it reports Delivery uncertain),
-  `after-acceptance` posts and exits with the reply lost (the ledger keeps the
-  native message, so a check confirms it only when its ts, stamped from
-  `SLACRAWL_STUB_NOW`, lies within -60 s/+300 s of Brief's dispatch time), and
-  `after-receipt` posts, records the receipt and exits before reporting it (a
-  local check or Keep mirrors it); `SLACRAWL_STUB_SEND_RESULT=accepted`
-  (default), `rejected` (Not sent, `rate-paused`, retry-after the stub clock
-  plus 2 s) or `uncertain` (an ambiguous `server-unknown` error after posting).
-  Both apply to every send of the process; `e2e/slack-send-crash.spec.ts`
-  uses them. Reactions (`runSlackReactionFixture`; Slack's side lives in the
-  fixture-only `fixture_reactions` table, apart from the mirror row):
-  `SLACRAWL_STUB_REACT=<slack code>` refuses with that code (`ratelimited` adds
-  `retry_after: 30`), `=lost` reaches Slack and exits with no `done`, `=stale`
-  confirms without the mirror write, and `SLACRAWL_STUB_REACTION_STATUS=unavailable`
-  makes the read fail. `.fixture-state.json` counts `reacts` (writes that
-  reached Slack) and `reactionReads`. `npm run dev`
-  forwards `SLACRAWL_STUB_SCENARIO`, `_ACCOUNT`, `_NOW`, `_REFUSE`,
-  `_REFUSE_THREADS`, `_REFUSE_CODE`, `_SEND_STOP` and `_SEND_RESULT` (`FORWARD`
-  in `scripts/dev-launch.cjs`); the other knobs reach only tests that spawn the
-  helper themselves. The fixture's Anna is
-  the iMessage fixture's Anna (+14155551234) and the Gmail fixture's
-  anna@example.com; `e2e/slack.spec.ts`.
-- **Test-only corpora** (each adds to the default corpus; dev builds only, the
-  default corpus is unchanged without them):
-  - `chat-threads`: 125 paged #design discussions by Anna with Dev's replies
-    (the first has 122 replies, the others 3; each first reply carries
-    @channel, @here or @everyone in turn), plus 10 unrelated subscribed
-    discussions with no mention; `e2e/chat-threads.spec.ts`.
-  - `catalog-naming`: 55 group DMs (`GCATALOG1…55`, the first starred), a
-    direct message with a profile-only partner and group DMs with partial,
-    missing, unknown and custom names; `e2e/slack-catalog-naming.spec.ts`.
-  - `recent-rail`: 20 named DMs and 60 catalog channels for sidebar
-    acceptance; from the second walk on, a new message promotes an older DM;
-    `e2e/left-nav-recent.spec.ts`.
-  - `inbox-conversations`: #design originals with 2, 2 and 3 replies, a
-    120-reply original and 55 DMs from Anna (more than 50 Inbox groups);
-    `e2e/inbox-conversations.spec.ts`.
-  - `ws03-threads` (WS-03 Threads membership, `FIXTURE_WS03` in
-    `fixture-core.mjs`): #design-ws03 (`C5WS03`) holds R1, the user's own
-    original nobody answered; R2, the user's original Anna answered without a
-    mention; R3, Dev's discussion with two replies from Priya and no mention
-    (the Follow target); and R4, Anna's original mentioning the user with
-    Dev's reply (the Unfollow target, the channel's newest original). From the
-    second walk on (the corpus's `syncs` counter, as
-    `FIXTURE_ARRIVED_DURING_WALK` uses it) Anna replies in R4 mentioning the
-    user, so Unfollow can be checked against new relevance. With
-    `SLACRAWL_STUB_ACCOUNT=second` the channel and timestamps are the same,
-    authored by and mentioning that workspace's own user (`U0ME2`).
-- **Two fixture workspaces in one profile** only work where the environment
-  can change between helper runs (the module harness, as
-  `src/main/sources/slack/module.test.ts` does): the stub picks its workspace
-  from `SLACRAWL_STUB_ACCOUNT` per process, so one Brief launch answers every
-  account's checks as the same workspace. A UAT row needing two Slack accounts
-  checking side by side in one launch stays blocked on that.
+- **Fixture:** `BRIEF_SLACK_FIXTURE=1` (development builds only) serves
+  the fixture Slack web client
+  (`src/connectors/slack/browser/__fixtures__/slackWeb.ts`) to the browser
+  path. It has 2 workspaces: Acme (`T0001`, user `U0001`: `#general`
+  starred, `#random` not joined, a DM with Ana Costa and a Slackbot DM) and
+  Other (`T0002`, user `U0009`: `#ops`). Its state lives in main's memory and
+  is reset on relaunch. e2e specs control it through
+  `e2e/helpers/slackBrowserFixture.ts` (sign-in, sign-out, posts, reactions
+  and the outcome of the next post).
+
+## Browser-session path
+
+The browser path is the only Slack path since tasks 17.5 and 17.6 of `add-browser-session-sources`. Reference: [browser-session sources](../designs/browser-session-sources.md).
+
+- A Slack workspace signs in in Chrome. Several workspaces share the `slack.com` site data, so Disconnect of 1 workspace keeps that data while another stays connected.
+- The channel picker opens before any history read.
+- Reads call the reviewed Slack web API methods with the page's own token (`src/connectors/slack/browser/`). Sends and reactions run in the backfill worker and read the conversation back before each post.
+- The checks measured no change of Slack's unread state. The owner accepted that loading the Slack client can show the user as online; that effect is not measured (record).
+- Disconnect ends nothing at Slack. Settings links to Slack's account settings.
+
+## Set-aside messages and conversations
+
+Make-source-imports-resilient group 9 (`src/connectors/slack/browser/workspaceSource.ts`, `src/main/slackSourceDriver.ts`, `src/db/slack/slackSetAside.ts`):
+
+- Slack sets aside 1 `message` in the shared table, and a `conversation` in its own columns. The container kind is `conversation`. A refused thread stays in its own columns too.
+- A history or replies page is checked message by message. A message of another form (`slack-message-unreadable`) is set aside as 1 message, and the walk goes on.
+- A conversation whose history repeats its cursor (`slack-conversation-unreadable`), or answers 5xx after the session retries (`slack-conversation-unavailable`), is a failure of that conversation. It goes into Slack's own refusal columns with its item code and its own backoff, and the walk goes on with the next conversation. Slack keeps its own threshold of 3 refusals (`SLACK_REFUSED_SET_ASIDE`).
+- 5 such failures in a row end the run as `slack-offline`. Many messages of another form stop the account as a changed page. Then nothing is set aside.
+- `importWalk` saves the walk's marks and imports the conversations that it finished before it rethrows any other error.
+- Retry units: a message is read again at its own timestamp, at most 20 for each check. A message that Slack no longer gives leaves the list, and nothing is deleted. A conversation or a thread comes back by its own backoff in its own columns.
+- Settings counts and lists the refused conversations and threads with the shared set-aside items, through the Slack adapter (`slackSetAside.ts`). The reason of a refusal that Slack names is `slack-forbidden`.
+- Files: a file read with no answer in time, or with 2 server failures, fails that file only (`slack-file-read-failed`). 5 in a row stop the download pass as `slack-offline`.

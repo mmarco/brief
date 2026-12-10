@@ -3,7 +3,7 @@ import { open } from '../../db/index';
 import { activateGoogleDrive } from '../../db/google/googleDriveAccounts';
 import { setSourceEnabled } from '../../db/source/sourceAccounts';
 import { driveQuery, searchGoogleDriveOnline } from './googleDriveOnlineSearch';
-import type { GoogleDriveClient } from '../../connectors/google-drive/api-client';
+import type { GoogleDriveLiveClient } from './googleDriveLiveClient';
 
 describe('online Drive search', () => {
   // Value: protects=online search stops after a fixed provider request budget and reports incomplete coverage; fails_when=hundreds of empty shared drives cause unbounded sequential requests or falsely report complete; why_new=result cap tests stop only after 50 hits and do not bound empty corpora; seam=none
@@ -18,7 +18,7 @@ describe('online Drive search', () => {
           nextPageToken: null,
         }),
         listFiles,
-      } as unknown as GoogleDriveClient;
+      } as unknown as GoogleDriveLiveClient;
       const result = await searchGoogleDriveOnline(db, 'project', () => client, new AbortController().signal);
       expect(listFiles.mock.calls.length).toBeLessThan(100);
       expect(result).toEqual({ status: 'partial', hits: [] });
@@ -43,13 +43,40 @@ describe('online Drive search', () => {
       const client = {
         listDrives: async () => ({ drives: [{ id: 'team', name: 'Team' }], nextPageToken: null }),
         listFiles,
-      } as unknown as GoogleDriveClient;
+      } as unknown as GoogleDriveLiveClient;
       const result = await searchGoogleDriveOnline(db, 'project', () => client, new AbortController().signal);
       expect(result.status).toBe('partial');
       expect(result.hits).toHaveLength(50);
       expect(result.hits.filter((hit) => hit.fileId === 'shared')).toHaveLength(1);
       expect(result.hits.at(-1)?.fileId).toBe('last');
       expect(listFiles).toHaveBeenCalledTimes(2);
+    } finally {
+      db.close();
+    }
+  });
+  it('answers from a fake GoogleDriveLiveClient (add-browser-session-sources task 6.4)', async () => {
+    const db = open(':memory:');
+    try {
+      activateGoogleDrive(db, 'a@example.com');
+      const unused = async () => {
+        throw new Error('not used by search');
+      };
+      const live: GoogleDriveLiveClient = {
+        listFiles: async () => ({
+          files: [{ id: 'f1', name: 'Budget', mimeType: 'application/pdf' }],
+          nextPageToken: null,
+          incompleteSearch: false,
+        }),
+        listDrives: async () => ({ drives: [], nextPageToken: null }),
+        getFile: unused,
+        exportText: unused,
+        downloadText: unused,
+        thumbnail: unused,
+        firstSlideImage: unused,
+        firstSheetCells: unused,
+      };
+      const result = await searchGoogleDriveOnline(db, 'budget', () => live, new AbortController().signal);
+      expect(result).toMatchObject({ status: 'ok', hits: [{ fileId: 'f1', title: 'Budget' }] });
     } finally {
       db.close();
     }
@@ -103,7 +130,7 @@ describe('online Drive search', () => {
               incompleteSearch: false,
             };
           },
-        }) as unknown as GoogleDriveClient;
+        }) as unknown as GoogleDriveLiveClient;
       const result = await searchGoogleDriveOnline(db, 'launch', makeClient, new AbortController().signal);
       expect(result.status).toBe('ok');
       expect(result.hits[0]).toMatchObject({ fileId: 'slide', title: 'Launch', recordId: null });
@@ -141,7 +168,7 @@ describe('online Drive search', () => {
       const client = {
         listDrives: async () => ({ drives: [], nextPageToken: null }),
         listFiles,
-      } as unknown as GoogleDriveClient;
+      } as unknown as GoogleDriveLiveClient;
       const result = await searchGoogleDriveOnline(db, 'board', () => client, new AbortController().signal);
       expect(result.hits[0]).toMatchObject({
         fileId: 'deck',
@@ -166,7 +193,7 @@ describe('online Drive search', () => {
           nextPageToken: null,
           incompleteSearch: false,
         }),
-      } as unknown as GoogleDriveClient;
+      } as unknown as GoogleDriveLiveClient;
       const result = await searchGoogleDriveOnline(db, 'project', () => client, new AbortController().signal);
       expect(result).toMatchObject({ status: 'partial', hits: [{ fileId: 'mine' }] });
     } finally {
@@ -184,7 +211,7 @@ describe('online Drive search', () => {
         listFiles: async () => {
           throw new Error('offline');
         },
-      } as unknown as GoogleDriveClient;
+      } as unknown as GoogleDriveLiveClient;
       expect((await searchGoogleDriveOnline(db, 'project', () => offline, new AbortController().signal)).status).toBe(
         'unavailable',
       );
@@ -198,7 +225,7 @@ describe('online Drive search', () => {
             incompleteSearch: false,
           };
         },
-      } as unknown as GoogleDriveClient;
+      } as unknown as GoogleDriveLiveClient;
       const result = await searchGoogleDriveOnline(db, 'project', () => changed, new AbortController().signal);
       expect(result).toEqual({ status: 'unavailable', hits: [] });
     } finally {

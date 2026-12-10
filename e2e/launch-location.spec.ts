@@ -47,7 +47,7 @@ async function launch(dir: string, env: Record<string, string> = {}): Promise<La
   const app = await electron.launch({
     args: ['.', `--user-data-dir=${dir}`],
     timeout: 30_000,
-    env: { ...process.env, BRIEF_NOTESTORE_PATH: join(dir, 'absent'), ...env },
+    env: { ...process.env, ...env },
   });
   const lines: string[] = [];
   const collect = (chunk: Buffer): void => {
@@ -169,7 +169,7 @@ test('a restored Inbox message stays unread until the user acts', async () => {
     const inboxLink = first.page.locator('aside.sidebar a.sidebar__inbox-link');
     await expect(inboxLink).toHaveAccessibleName(/^Inbox(\s*, [\d,]+ unread)?$/);
     await inboxLink.click();
-    // The link opens Prioritized, where the fixture's unknown senders sit in the closed Muted by rule section.
+    // The link opens Prioritized. Standard exposes the fixture's unknown senders for this read test.
     await first.page.getByRole('tab', { name: 'Standard', exact: true }).click();
     await expect(first.page.getByTestId('inbox-row').first()).toBeVisible();
     await go(first, `/inbox?record=${encodeURIComponent(target.id)}`);

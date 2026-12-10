@@ -92,7 +92,6 @@ beforeEach(async () => {
       },
     },
     accounts: async () => [{ accountId: account.accountId, provider: account.provider, address: account.address }],
-    enableMailSending: async () => ({ allowed: true }),
     pickFiles: async () => [],
     emit: () => {},
     quitAnswer: () => {},
@@ -280,7 +279,7 @@ it('quit without a window still drains a pending send', async () => {
   expect(latestEmailAttemptForDraft(db, edited.composeId)?.state).toBe('accepted');
 });
 // Value: protects=REV-32/D4 for a Send clicked just before Quit (WS-08 final review I3): a Send request that reached
-// main before the drain began counts as pending while its provider flush and verify run, so the drain admits it, keeps
+// main before the drain began counts as pending while its provider flush runs, so the drain admits it, keeps
 // the quit waiting, and it reaches its Undo countdown (with the quitting note) and dispatches exactly once;
 // fails_when=the drain refuses or cancels the in-flight request (the old silent cancel), quits before it dispatches, or
 // dispatches it twice; why_new=WS-08 final I3 (replaces the refused-and-cancelled pin); seam=operations.send → sender
@@ -352,4 +351,47 @@ it('a Send arriving after the drain began is recorded Not sent', async () => {
   const reopened = await runtime.operations.open({ kind: 'resume', composeId: second.composeId });
   expect(reopened.status).toMatchObject({ state: 'not-sent', code: 'email-compose-quitting' });
   expect(sends).toBe(1);
+});
+// Value: protects=the owner decision of 2026-12-08 (TODOS.md P2, removal review 17.13): a Send of a provider-saved
+// draft starts its 5 s Undo at once, also while another write holds the account's page; only the dispatch waits for the
+// page, revalidates and dispatches once; fails_when=the Send reads the provider before its countdown starts (the Undo
+// waits for the page), the dispatch skips its revalidation, or it dispatches before the page is free;
+// why_new=owner decision 2026-12-08; seam=operations.send → providerFor
+it('a Send starts its Undo at once while the account page is busy and waits for the page only at dispatch', async () => {
+  await runtime.stop();
+  // The account's page: another write (the check after an unconfirmed send) holds it until free() runs.
+  let busy: Promise<void> | null = null;
+  runtime = createEmailComposeRuntime({
+    ...options,
+    providerFor: async () => {
+      if (busy) await busy;
+      return provider;
+    },
+  });
+  const edited = await sendable();
+  let free: () => void = () => {};
+  busy = new Promise<void>((resolve) => (free = resolve));
+  let reads = 0;
+  const read = provider.readDraft;
+  provider.readDraft = async (binding, signal) => {
+    reads++;
+    return read(binding, signal);
+  };
+  const sending = runtime.operations.send(edited.composeId, edited.revision);
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    const pending = await Promise.race([sending, Promise.resolve(null)]);
+    expect(pending?.status.state).toBe('undo');
+    expect(reads).toBe(0);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(sends).toBe(0);
+    expect(latestEmailAttemptForDraft(db, edited.composeId)?.state).toBe('prepared');
+  } finally {
+    busy = null;
+    free();
+  }
+  await vi.advanceTimersByTimeAsync(0);
+  expect(reads).toBe(1);
+  expect(sends).toBe(1);
+  expect(runtime.service.session(edited.composeId)?.status.state).toBe('accepted');
 });

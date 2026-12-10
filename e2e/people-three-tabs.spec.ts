@@ -75,7 +75,6 @@ test('People has the Review, Priority rules and All contacts tabs', async () => 
   try {
     app = await launchServices(profile.profileDir, {
       BRIEF_GMAIL_FIXTURE: '1',
-      BRIEF_NOTESTORE_PATH: join(profile.root, 'absent'),
       BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
     });
     const page = await app.firstWindow();

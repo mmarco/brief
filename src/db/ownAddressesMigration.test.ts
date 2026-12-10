@@ -34,7 +34,12 @@ describe("migration 040: the Contact projection's own-address set", () => {
       expect(LATEST_SCHEMA_VERSION).toBeGreaterThanOrEqual(40);
       expect(db.prepare('SELECT count(*) n FROM schema_migrations WHERE version=40').get()).toEqual({ n: 1 });
       expect(db.prepare('SELECT count(*) n FROM contact_own_addresses').get()).toEqual({ n: 0 });
-      expect(before(db)).toEqual(snapshot);
+      // Migration 107 adds last_committed_at, null for a connection that has committed no page since.
+      expect(before(db)).toEqual({
+        ...snapshot,
+        gmail: { ...snapshot.gmail, last_committed_at: null },
+        cal: { ...snapshot.cal, last_committed_at: null },
+      });
       expect(db.pragma('foreign_key_check')).toEqual([]);
     } finally {
       db.close();

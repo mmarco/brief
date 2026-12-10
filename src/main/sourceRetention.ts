@@ -10,6 +10,7 @@
  *
  *   validate ─▶ disable (+ mark deleting) in one transaction ─▶ quiesce the run
  *     ─▶ release helpers and local credentials (both modes)
+ *     ─▶ release the browser session of each account no source of its provider still uses (both modes)
  *     ─▶ keep:   done; records, files and checkpoints stay browsable
  *     ─▶ delete: records page by page (worker) ─▶ files ─▶ reset progress
  *
@@ -31,7 +32,8 @@ import { writeWithoutHolding } from '../db/writeRetry';
 import { enabledGoogleCalendarAccounts } from '../db/google/googleCalendarAccounts';
 import { enabledGoogleContactsAccounts } from '../db/google/googleContactsAccounts';
 import { googleDriveAccounts } from '../db/google/googleDriveAccounts';
-import type { GmailTokens } from '../connectors/gmail/auth';
+import type { BrowserAccountKey } from '../shared/web/browserSession';
+import { browserAccountsToRelease } from './browser-session/disconnect';
 import {
   acceptSourceRetention,
   adoptRetentionOperations,
@@ -71,6 +73,12 @@ export interface RetentionPorts {
    * operation: a job that still waits says so itself.
    */
   afterRelease?(source: MigratedSource, scope: RetentionScope): Promise<void>;
+  /**
+   * After a successful release (Keep or Delete): release the browser session of an account that no source of its
+   * provider still has enabled (add-browser-session-sources D11). It deletes the browser account after its leases
+   * settle, and removes the provider's site data or the whole profile when no account needs them.
+   */
+  releaseBrowserSession?(account: BrowserAccountKey): Promise<void>;
 }
 export interface RetentionResult {
   cleanup: 'complete' | 'pending';
@@ -85,35 +93,16 @@ export interface RetentionScope {
 }
 
 /**
- * A Google account's Calendar, Contacts or Drive may still be imported while that
- * account's disconnected Gmail data is being deleted: they share the account's
- * credential. Other Google accounts never keep it alive.
+ * A Google account's Calendar, Contacts or Drive may still be imported while that account's disconnected Gmail data
+ * is being deleted: they share the account's sign-in. Other Google accounts never count.
  */
-export function googleSiblingCredentialNeeded(db: Db, key: string): boolean {
+export function googleSiblingEnabled(db: Db, key: string): boolean {
   return (
     enabledGoogleCalendarAccounts(db).some((a) => a.account_key === key) ||
     enabledGoogleContactsAccounts(db).some((a) => a.account_key === key) ||
     googleDriveAccounts(db).some((a) => a.account_key === key && getSourceConnection(db, a.id).enabled === 1)
   );
 }
-/** Release one Google account's credential unless its own siblings still need it; best-effort remote revocation outside fixtures. */
-export function releaseGoogleCredential(
-  db: Db,
-  credential: {
-    load(key: string): GmailTokens | null;
-    revoke(tokens: GmailTokens): Promise<boolean>;
-    forget(key: string): void;
-  },
-  key: string,
-  fixtureMode: boolean,
-): boolean {
-  if (googleSiblingCredentialNeeded(db, key)) return false;
-  const tokens = credential.load(key);
-  if (tokens && !fixtureMode) void credential.revoke(tokens);
-  credential.forget(key);
-  return true;
-}
-
 export async function disconnectSource(
   db: Db,
   source: unknown,
@@ -216,6 +205,11 @@ async function executeRetention(db: Db, id: string, ports: RetentionPorts): Prom
         // replay must not skip preference cleanup on the assumption it did.
         const scope = { accountIds: op.accountIds, allAccounts: op.allAccounts, accountKeys };
         await ports.release(op.source, op.mode, false, scope);
+        if (ports.releaseBrowserSession) {
+          const keys = op.accountIds.map((id) => sourceAccountKey(db, id)).filter((k): k is string => k !== undefined);
+          for (const account of browserAccountsToRelease(db, op.source, keys))
+            await ports.releaseBrowserSession(account);
+        }
         stage = op.mode === 'keep' ? 'complete' : 'delete';
         updateRetentionStage(db, op, stage);
         await ports.afterRelease?.(op.source, scope).catch(() => {});

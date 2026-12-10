@@ -1,20 +1,15 @@
 /**
- * Increment 11 — Apple Mail connector via the in-process Envelope Index fixture.
- *
- * One scope: fixture wiring (always-on, always-deterministic). Boot with
- * BRIEF_APPLE_MAIL_FIXTURE=1; Connect should flip status → connected;
- * backfill should land the fixture messages. Source keyword indexing includes
- * their subjects immediately, even if an .emlx body was not downloaded.
- *
- * No real-binary TCC scope yet — Mail uses FDA rather than a per-category
- * prompt, so the TCC inheritance signal is already covered by the
- * Increment 9 iMessage spec (both connectors share full_disk_access).
+ * Increment 11: Apple Mail fixture wiring. Boot with BRIEF_APPLE_MAIL_FIXTURE=1; Connect signs in to the fixture
+ * iCloud (add-browser-session-sources task 17.10) and flips the status to connected; the import lands the fixture
+ * messages, and source keyword search finds their subjects, also after a relaunch. iCloud needs no macOS access, so
+ * Disconnect returns no System Settings link.
  */
 
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { mkdtempSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { connectAppleFixture } from './helpers/appleBrowserFixture';
 
 const ON_DARWIN = process.platform === 'darwin';
 
@@ -34,7 +29,7 @@ async function searchUntil(
   window: Page,
   q: string,
   wantAppleMail: boolean,
-  timeoutMs = 20_000,
+  timeoutMs = 120_000,
 ): Promise<SearchResults> {
   const deadline = Date.now() + timeoutMs;
   let last: SearchResults = { hits: [], indexing: true };
@@ -109,33 +104,24 @@ test.describe('Apple Mail fixture wiring', () => {
     expect(statuses.map((s) => s.id)).toContain('apple-mail');
   });
 
-  test('Connect via IPC flips status to connected and lands fixture content', async () => {
-    const state = await window.evaluate(() =>
-      (
-        window as unknown as {
-          brief: {
-            connectConnector(id: string, opts?: unknown): Promise<ConnectorState>;
-          };
-        }
-      ).brief.connectConnector('apple-mail', { backfillDays: 365 }),
-    );
-    expect(state.id).toBe('apple-mail');
-    expect(state.status).toBe('connected');
+  test('Connect signs in to the fixture iCloud and flips status to connected', async () => {
+    const state = await connectAppleFixture(app, window, userDataDir);
+    expect(state.status, state.error).toBe('connected');
   });
 
   test('a fixture mail subject is searchable without a downloaded body', async () => {
-    const results = await searchUntil(window, 'quarterly', true);
+    const results = await searchUntil(window, 'unread', true);
     expect(results.hits.map((r) => r.source)).toContain('apple-mail');
   });
 
   test('source keyword search survives a relaunch without corpus conversion', async () => {
     await app.close();
     await launchApp();
-    const results = await searchUntil(window, 'quarterly', true, 30_000);
+    const results = await searchUntil(window, 'unread', true);
     expect(results.hits.map((r) => r.source)).toContain('apple-mail');
   });
 
-  test('Disconnect wipes the apple-mail rows and surfaces revokeUrl', async () => {
+  test('Disconnect wipes the apple-mail rows and returns no System Settings link', async () => {
     const result = await window.evaluate(() =>
       (
         window as unknown as {
@@ -149,10 +135,10 @@ test.describe('Apple Mail fixture wiring', () => {
       ).brief.disconnectConnector('apple-mail', { retention: 'delete' }),
     );
     expect(result.status).toBe('not-connected');
-    expect(result.revokeUrl).toContain('Privacy_AllFiles');
+    expect(result.revokeUrl ?? '').toBe('');
 
     // Post-disconnect: search shouldn't return any apple-mail rows.
-    const after = await searchUntil(window, 'quarterly', false);
+    const after = await searchUntil(window, 'unread', false);
     const sources = after.hits.map((r) => r.source);
     expect(sources).not.toContain('apple-mail');
   });

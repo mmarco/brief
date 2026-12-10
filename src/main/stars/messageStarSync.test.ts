@@ -17,15 +17,8 @@ import type { StarFailure } from '../../shared/web/messageStars';
 import { MessageStarSync, type StarWriter } from './messageStarSync';
 import { setConversationStar } from '../../db/inbox/conversationStar';
 import { gmailStarSyncGranted, gmailStarWriter, type GmailStarDeps } from './gmailStars';
-import {
-  outlookStarSyncGranted,
-  outlookStarTokenFailure,
-  outlookStarWriter,
-  type OutlookStarDeps,
-} from './outlookStars';
+import { outlookStarSyncGranted, outlookStarWriter, type OutlookStarDeps } from './outlookStars';
 import { upsertMicrosoftAccount } from '../../db/microsoft/microsoftAccounts';
-import { MicrosoftAuthError } from '../microsoft/authPort';
-import { MicrosoftSignInCancelledError } from '../microsoft/microsoftConnection';
 
 let db: Db;
 beforeEach(() => (db = open(':memory:')));
@@ -394,13 +387,12 @@ describe('Gmail star sync (complete-uat-ws03-chat-threads-stars D7)', () => {
   const keyOf = (accountId: string) =>
     db.prepare('SELECT account_key FROM source_accounts WHERE id=?').pluck().get(accountId) as string;
 
-  it('gmail dispatches through the registered writer when granted', async () => {
+  it('gmail dispatches through the registered writer for a held account', async () => {
     const record = gmail('granted');
     const key = keyOf(record.account_id);
     const writes: Array<{ key: string; nativeMessageId: string; starred: boolean }> = [];
     const deps: GmailStarDeps = {
       db: () => db,
-      granted: (k) => new Set(k === key ? (['gmail', 'gmailCompose', 'gmailModify'] as const) : []),
       writer: (k) => ({
         write: async (target, starred) => {
           writes.push({ key: k, nativeMessageId: target.nativeMessageId, starred });
@@ -424,19 +416,17 @@ describe('Gmail star sync (complete-uat-ws03-chat-threads-stars D7)', () => {
     expect(state(record.id)).toMatchObject({ starred: true, sync: 'synced' });
   });
 
-  it('read and compose alone are not the star-sync grant; a missing credential is consent', async () => {
-    const record = gmail('no-modify');
+  it('an unknown account is not granted; no browser session at write time is consent', async () => {
+    const record = gmail('no-session');
     const deps: GmailStarDeps = {
       db: () => db,
-      granted: () => new Set(['gmail', 'gmailCompose'] as const),
       writer: () => {
         throw new Error('reconnect-needed');
       },
     };
-    expect(gmailStarSyncGranted(deps, record.account_id)).toBe(false);
     // Not a Google account: never granted.
     expect(gmailStarSyncGranted(deps, 'nope')).toBe(false);
-    // Granted when asked, but the credential is gone by the time it writes: consent, nothing sent.
+    // Granted when asked, but main has no browser session by the time it writes: consent, nothing sent.
     const s = new MessageStarSync({
       db: () => db,
       writers: { gmail: gmailStarWriter(deps) },
@@ -451,9 +441,9 @@ describe('Gmail star sync (complete-uat-ws03-chat-threads-stars D7)', () => {
   });
 });
 
-// Value: protects=Outlook's stars reach Graph only through the registered writer for an account whose Microsoft
-// credential allows star sync, with the account's own sign-in and the Graph message id; fails_when=Outlook dispatches
-// without the grant, to another account, or a missing credential claims anything but consent;
+// Value: protects=Outlook's stars reach Outlook only through the registered writer for a held Microsoft account, with
+// the account's own session and the Outlook message id; fails_when=Outlook dispatches for an account Brief does not
+// hold, to another account, or a writer that cannot be built claims anything but consent;
 // why_new=complete-uat-ws03-chat-threads-stars 5.3; seam=the writer factory
 describe('Outlook star sync (complete-uat-ws03-chat-threads-stars D7)', () => {
   const outlook = (key: string) => {
@@ -471,7 +461,6 @@ describe('Outlook star sync (complete-uat-ws03-chat-threads-stars D7)', () => {
         tenantId: '9188040d-6c67-4c5b-b112-36a304b66dad',
         type: 'personal',
         tenantDomain: null,
-        homeAccountId: 'home',
       },
       [],
       1,
@@ -479,12 +468,11 @@ describe('Outlook star sync (complete-uat-ws03-chat-threads-stars D7)', () => {
     return { record, accountKey };
   };
 
-  it('outlook dispatches through the registered writer when granted', async () => {
+  it('outlook dispatches through the registered writer for a held account', async () => {
     const { record, accountKey } = outlook('granted');
     const writes: Array<{ key: string; nativeMessageId: string; starred: boolean }> = [];
     const deps: OutlookStarDeps = {
       db: () => db,
-      granted: (key) => key === accountKey,
       writer: (account) => ({
         write: async (target, starred) => {
           writes.push({ key: account.key, nativeMessageId: target.nativeMessageId, starred });
@@ -511,17 +499,15 @@ describe('Outlook star sync (complete-uat-ws03-chat-threads-stars D7)', () => {
     expect(state(record.id)).toMatchObject({ starred: true, sync: 'synced' });
   });
 
-  it('without the grant nothing is sent; a credential gone by write time is consent', async () => {
-    const { record } = outlook('no-grant');
+  it('an account Brief does not hold allows no star sync; a session gone by write time is consent', async () => {
+    const { record } = outlook('no-session');
     const deps: OutlookStarDeps = {
       db: () => db,
-      granted: () => false,
       writer: () => {
-        throw new Error('no_tokens_found');
+        throw new Error('reconnect-needed');
       },
     };
-    expect(outlookStarSyncGranted(deps, record.account_id)).toBe(false);
-    expect(outlookStarSyncGranted({ ...deps, granted: () => true }, 'nope')).toBe(false);
+    expect(outlookStarSyncGranted(deps, 'nope')).toBe(false);
     const s = new MessageStarSync({
       db: () => db,
       writers: { 'outlook-mail': outlookStarWriter(deps) },
@@ -533,15 +519,5 @@ describe('Outlook star sync (complete-uat-ws03-chat-threads-stars D7)', () => {
     s.enqueue(record.id);
     await s.idle();
     expect(state(record.id)).toMatchObject({ starred: true, sync: 'not-synced', failure: 'consent' });
-  });
-
-  it("maps a star write's token failures: refusals and a lost credential are consent, the rest network", () => {
-    expect(outlookStarTokenFailure(new MicrosoftAuthError('AADSTS65001'))).toBe('consent');
-    expect(outlookStarTokenFailure(new MicrosoftAuthError('invalid_grant'))).toBe('consent');
-    expect(outlookStarTokenFailure(new MicrosoftAuthError('access_denied'))).toBe('consent');
-    expect(outlookStarTokenFailure(new MicrosoftAuthError('no_tokens_found'))).toBe('consent');
-    expect(outlookStarTokenFailure(new MicrosoftSignInCancelledError())).toBe('consent');
-    expect(outlookStarTokenFailure(new MicrosoftAuthError('server_error'))).toBe('network');
-    expect(outlookStarTokenFailure(new TypeError('fetch failed'))).toBe('network');
   });
 });

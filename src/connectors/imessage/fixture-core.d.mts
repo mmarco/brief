@@ -44,8 +44,16 @@ export interface ImsgFixtureCorpus {
     >
   >;
 }
+/** Faults a test can switch on and off (make-source-imports-resilient 15.3). */
+export interface ImsgFixtureFaults {
+  /** The chats whose history request never gets an answer. */
+  silentChats: Set<number>;
+  /** The chat list answers with a `chats` field that is not a list. */
+  chatListForm: boolean;
+}
 export interface ImsgFixtureServer {
   corpus: ImsgFixtureCorpus;
+  faults: ImsgFixtureFaults;
   handle(line: string): Promise<{ lines: string[]; exit?: number; hold?: boolean }>;
   historyCalls(): number;
 }

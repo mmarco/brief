@@ -45,7 +45,6 @@ function environment(profile: Profile): Record<string, string> {
     LLMAPI_API_KEY: '',
     ANTHROPIC_API_KEY: '',
     BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
-    BRIEF_NOTESTORE_PATH: join(profile.root, 'absent'),
   };
 }
 
@@ -201,9 +200,12 @@ run('written, dragged and marked priorities are the same after a restart', async
     await test.step("set a Today mark: Clear today's focus shows only while a mark exists", async () => {
       const clear = page.getByRole('button', { name: "Clear today's focus" });
       await expect(clear).toHaveCount(0);
+      // dnd-kit keeps a document capture click listener for 50 ms after a pointer drop. Until it is removed, a
+      // checkbox can toggle natively while the captured click never reaches React's onChange or the save request.
+      await page.waitForTimeout(75);
       await todayMark(page, 'Charlie').click();
-      await expect(todayMark(page, 'Charlie')).toBeChecked();
       await expect(clear).toBeVisible();
+      await expect(todayMark(page, 'Charlie')).toBeChecked();
       await expect(todayMark(page, 'Alpha')).not.toBeChecked();
       await expect(todayMark(page, 'Bravo')).not.toBeChecked();
     });

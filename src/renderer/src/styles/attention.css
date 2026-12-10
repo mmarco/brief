@@ -127,16 +127,27 @@
     padding-left: var(--brief-space-3);
   }
 }
-/* The sender card's opt-in layout (AttentionSetting `fullWidth`; docs/DESIGN.md "Prioritized rows"): three segments
-   across the card in sentence case and Small type, the middle one 1.2 times as wide, so "By priority" keeps
-   one line in the 364 px card. A long label wraps inside its segment. */
-.brief-theme .brief-attention-setting--full .brief-segmented {
+/* The sender's attention controls span the card in three equal segments. */
+.brief-theme .brief-attention-setting__heading {
   display: flex;
-  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--brief-space-3);
+  margin-bottom: 10px;
+  font: var(--brief-type-small);
+  --brief-inline-action-ink: var(--brief-ink);
+}
+.brief-theme .brief-attention-setting__heading h3 {
+  margin: 0;
+  font: inherit;
+  font-weight: 700;
+}
+.brief-theme .brief-attention-setting--full .brief-segmented {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   width: 100%;
 }
 .brief-theme .brief-attention-setting--full .brief-segmented > .brief-segmented__option {
-  flex: 1 1 0;
   justify-content: center;
   min-width: 0;
   height: auto;
@@ -147,7 +158,4 @@
   text-align: center;
   text-transform: none;
   white-space: normal;
-}
-.brief-theme .brief-attention-setting--full .brief-segmented > .brief-segmented__option:nth-child(2) {
-  flex-grow: 1.2;
 }

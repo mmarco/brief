@@ -9,7 +9,6 @@ import { normalizeContent } from '../../shared/node/contentNormalization';
 import { enqueueProjection, projectionStatus } from '../source/sourceProjection';
 import { CONTACT_TARGET, stepContactProjection, contactProjectionStatus } from './contactProjection';
 import { getContactComposition } from './contactComposition';
-import { contactOrganization } from './contactCardFields';
 import { getContact } from './contacts';
 import { mergeContacts, splitContactIdentity, undoContactDecision } from './contactDecisions';
 import { setContactKind } from './contactEntityKind';
@@ -317,8 +316,7 @@ it('names the organization from the Contact’s own Apple or Google card, trimme
     await drain(db);
 
     expect(getContact(db, contactOf(db, appleRecord))!.organization).toBe('Northwind');
-    expect(contactOrganization(db, contactOf(db, appleRecord))).toBe('Northwind');
-    expect(getContact(db, contactOf(db, googleRecord))!.organization).toBe('Acme');
+    expect(getContact(db, contactOf(db, googleRecord))).toMatchObject({ organization: 'Acme', jobTitle: 'Designer' });
   } finally {
     db.close();
   }

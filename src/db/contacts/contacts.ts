@@ -33,7 +33,7 @@ import { allDayOfRecordSql } from '../allDayRecords.js';
 import { allDayKey, dateOfAllDayKey } from '../../shared/web/allDayDate.js';
 import { civilDateAt } from '../../shared/node/time.js';
 import { resolveContactId } from './contactClustering.js';
-import { contactOrganization } from './contactCardFields.js';
+import { contactWorkDetails } from './contactCardFields.js';
 import { contactKindSql } from './contactEntityKind.js';
 import { hasContactManagement } from './contactIdentities.js';
 import {
@@ -681,7 +681,7 @@ export function getContact(db: Db, requestedId: string): ContactDetail | null {
     identityCount: row.identity_count,
     metadataJson: row.metadata_json,
     identifiers,
-    organization: contactOrganization(db, id),
+    ...contactWorkDetails(db, id),
     ...managedDetails(db, id, row.kind),
     detailsRevision: contactDetailsRevision(db, id),
   };

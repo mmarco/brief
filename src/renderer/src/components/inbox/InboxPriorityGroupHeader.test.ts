@@ -93,8 +93,8 @@ it('a Today group starts with "Today:" and keeps its full text in the title', ()
   const heading = head.querySelector('h3')!;
   expect(heading.textContent).toBe('Today: Hire a platform lead');
   expect(heading.getAttribute('title')).toBe('Today: Hire a platform lead');
-  expect(head.querySelector('.brief-inbox__group-today')?.textContent).toBe('Today:');
-  expect(head.querySelector('button, [tabindex], a')).toBeNull();
+  expect(heading.tabIndex).toBe(-1);
+  expect(head.querySelector('button, [tabindex="0"], a')).toBeNull();
 });
 
 it('a group with no Today mark shows its text only, and the Always group says "Always"', () => {
@@ -108,7 +108,7 @@ it('a group with no Today mark shows its text only, and the Always group says "A
 // Value: protects=the seam for task 6.4: the band's end holds what the page passes, outside the heading, and nothing by
 // default; fails_when=a trailing control lands in the heading's name, or an empty slot draws; why_new=6.3
 it('draws a trailing slot after the heading only when one is passed', () => {
-  expect(show(ship).children).toHaveLength(1);
+  expect(show(ship).querySelector('button')).toBeNull();
   const head = show(ship, React.createElement('button', { type: 'button' }, '2 done'));
   expect(head.querySelector('h3')!.textContent).toBe('Ship the release');
   expect(head.lastElementChild?.textContent).toBe('2 done');
@@ -121,18 +121,14 @@ it('is a quiet one-line band cut with an ellipsis', () => {
     expect(at).toBeGreaterThan(-1);
     return css.slice(at, css.indexOf('}', at));
   };
-  // Exactly 30px in every case (follow-up 1): a fixed border box, so the title's line box never sets the height. The
-  // title is centered in the 25px under a 4px top inset, so it sits 1.5px below the middle, as the mock places it.
   const head = rule('.brief-inbox__group-head');
   for (const part of [
-    'box-sizing: border-box;',
-    'height: 30px;',
+    'min-height: 32px;',
     'align-items: center;',
-    'padding: var(--brief-space-1) 22px 0 20px;',
+    'padding-inline: 12px;',
     'border-bottom: 1px solid var(--brief-outline);',
   ])
     expect(head, part).toContain(part);
-  expect(head).not.toContain('min-height');
   const title = rule('.brief-inbox__group-title');
   expect(title).toContain('white-space: nowrap;');
   expect(title).toContain('text-overflow: ellipsis;');

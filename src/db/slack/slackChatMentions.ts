@@ -19,9 +19,7 @@ export function slackChatMentionSequence(db: Db, accountId: string): number {
 export function fenceSlackChatMentions(db: Db, account: SlackSourceAccount, epoch: string): void {
   const connection = getSourceConnection(db, account.id);
   requireSource(
-    connection.enabled &&
-      connection.generation === account.generation &&
-      slackAccount(db, account.id)?.store_epoch === epoch,
+    connection.enabled && connection.generation === account.generation && slackAccount(db, account.id)?.epoch === epoch,
     'stale-slack-request',
   );
 }

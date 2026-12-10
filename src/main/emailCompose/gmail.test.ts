@@ -1,18 +1,20 @@
 import { describe, expect, it, vi } from 'vitest';
-import { GogGmailWriter, type GmailDraft, type GmailSentMessageRead } from '../../connectors/gmail/gog-writer';
-import type { GogSpawnFn } from '../../connectors/gmail/gog-process';
 import {
-  createGmailFixture,
-  fixtureTokens,
-  type GmailFixtureComposeOutcome,
-  type GmailFixtureOptions,
-} from '../../connectors/gmail/test-fixtures';
+  GmailSendOutcomeUnknownError,
+  GmailWriteNotStartedError,
+  type GmailDraft,
+  type GmailDraftFields,
+  type GmailDraftRef,
+  type GmailDraftWriter,
+  type GmailSentMessageRead,
+} from '../../connectors/gmail/draft-writer';
 import type { ProviderAttemptRef, ProviderEvidence, RenderedEmail } from '../../shared/node/emailComposeProvider';
 import { createGmailComposeProvider } from './gmail';
 
+const SELF = 'fixture-user@gmail.com';
 const owner = { provider: 'gmail' as const, accountId: 'gmail:fixture', generation: 1 };
 const message = (subject: string): RenderedEmail => ({
-  from: 'fixture-user@gmail.com',
+  from: SELF,
   to: [],
   cc: [],
   bcc: [],
@@ -36,20 +38,146 @@ const materialize = async (draft: GmailDraft): Promise<RenderedEmail> => ({
   thread: null,
 });
 
+/** The response Gmail did not return after it made the change: the provider cannot know the outcome. */
+class LostResponseError extends Error {
+  constructor() {
+    super('connection lost after provider mutation');
+    this.name = 'LostResponseError';
+  }
+}
+
+/** A message that a send put in Sent. */
+interface FakeSentMessage {
+  id: string;
+  threadId: string;
+  labelIds: string[];
+  messageIdHeader: string | null;
+}
+
+/**
+ * How a fake write ends after Gmail made its change:
+ *   create     the create writes the draft, then its response is lost.
+ *   send       the send puts the message in Sent, then its outcome is not confirmed.
+ *   send-gone  the send removes the draft and sends nothing, then its outcome is not confirmed.
+ */
+type LostWrite = 'create' | 'send' | 'send-gone';
+
+/**
+ * An in-memory Gmail draft writer. Each create, reply, forward and update writes a new revision of the draft with a new
+ * message id and RFC Message-ID. A send removes the draft and puts a new message in Sent that keeps the draft's RFC
+ * Message-ID. `calls` records every call with the draft or message id it names.
+ */
+function fakeDraftWriter(lost?: LostWrite) {
+  const drafts = new Map<string, GmailDraft>();
+  const sent: FakeSentMessage[] = [];
+  const calls: Array<{ method: keyof GmailDraftWriter; id: string | null }> = [];
+  let next = 0;
+  const revise = (
+    draftId: string,
+    threadId: string,
+    fields: GmailDraftFields,
+    inReplyTo: string | null,
+  ): GmailDraftRef => {
+    const messageId = `fxd${++next}`;
+    drafts.set(draftId, {
+      draftId,
+      messageId,
+      threadId,
+      to: [...fields.to],
+      cc: [...fields.cc],
+      bcc: [...fields.bcc],
+      subject: fields.subject,
+      bodyText: fields.text ?? fields.body,
+      bodyHtml: fields.html ?? '',
+      bodyHtmlOnly: false,
+      attachments: [],
+      from: SELF,
+      inReplyTo,
+      references: inReplyTo ? [inReplyTo] : [],
+      messageIdHeader: `<${messageId}@fixture.example>`,
+    });
+    return { draftId, messageId, threadId };
+  };
+  const held = (draftId: string): GmailDraft => {
+    const draft = drafts.get(draftId);
+    if (!draft) throw new GmailWriteNotStartedError('draft-gone');
+    return draft;
+  };
+  const writer: GmailDraftWriter = {
+    async readSentMessage(messageId) {
+      calls.push({ method: 'readSentMessage', id: messageId });
+      const found = sent.find((m) => m.id === messageId);
+      return found ? { id: found.id, labelIds: [...found.labelIds], messageIdHeader: found.messageIdHeader } : 'gone';
+    },
+    async createDraft(fields) {
+      calls.push({ method: 'createDraft', id: null });
+      const draftId = `r${++next}`;
+      const ref = revise(draftId, `t${draftId}`, fields, null);
+      if (lost === 'create') throw new LostResponseError();
+      return ref;
+    },
+    async replyDraft(parentId, fields) {
+      calls.push({ method: 'replyDraft', id: parentId });
+      return revise(`r${++next}`, parentId, fields, `<${parentId}@fixture.example>`);
+    },
+    async forwardDraft(parentId, fields) {
+      calls.push({ method: 'forwardDraft', id: parentId });
+      const draftId = `r${++next}`;
+      return revise(draftId, `t${draftId}`, fields, null);
+    },
+    async updateDraft(draftId, fields) {
+      calls.push({ method: 'updateDraft', id: draftId });
+      const draft = held(draftId);
+      return revise(draftId, draft.threadId, fields, draft.inReplyTo);
+    },
+    async getDraft(draftId) {
+      calls.push({ method: 'getDraft', id: draftId });
+      const draft = drafts.get(draftId);
+      return draft ? structuredClone(draft) : 'gone';
+    },
+    async findDraftByMessageId(messageId) {
+      calls.push({ method: 'findDraftByMessageId', id: messageId });
+      return [...drafts.values()].find((d) => d.messageId === messageId)?.draftId;
+    },
+    async sendDraft(draftId) {
+      calls.push({ method: 'sendDraft', id: draftId });
+      const draft = held(draftId);
+      drafts.delete(draftId);
+      if (lost === 'send-gone') throw new GmailSendOutcomeUnknownError();
+      const message = {
+        id: `fxs${++next}`,
+        threadId: draft.threadId,
+        labelIds: ['SENT'],
+        messageIdHeader: draft.messageIdHeader,
+      };
+      sent.push(message);
+      if (lost === 'send') throw new GmailSendOutcomeUnknownError();
+      return { messageId: message.id, threadId: message.threadId };
+    },
+    async deleteDraft(draftId) {
+      calls.push({ method: 'deleteDraft', id: draftId });
+      held(draftId);
+      drafts.delete(draftId);
+    },
+  };
+  return { writer, calls, sent };
+}
+
 function harness(
-  lostResponse?: 'create' | 'send',
+  lost?: LostWrite,
   readSentEvidence: () => ProviderEvidence | null = () => null,
-  fixture: GmailFixtureOptions = {},
   direct: { acceptedSentMessageId?: () => string | null; now?: () => number } = {},
 ) {
-  const fx = createGmailFixture(fixture);
+  const fake = fakeDraftWriter(lost);
+  const { writer } = fake;
   let injectAfterUpdate = false;
-  let writer: GogGmailWriter;
-  const spawnFn: GogSpawnFn = async (args, env, signal, stdin) => {
-    const result = await fx.spawnFn(args, env, signal, stdin);
-    if (injectAfterUpdate && args[2] === 'update') {
+  const update = writer.updateDraft.bind(writer);
+  // An edit in Gmail that lands right after the provider's own update.
+  writer.updateDraft = async (draftId, fields) => {
+    const ref = await update(draftId, fields);
+    if (injectAfterUpdate) {
       injectAfterUpdate = false;
-      await writer.updateDraft(args[3] ?? '', {
+      await update(draftId, {
         to: [],
         cc: [],
         bcc: [],
@@ -59,17 +187,8 @@ function harness(
         text: 'Changed during update',
       });
     }
-    return args[2] === lostResponse
-      ? { code: 1, stdout: '', stderr: 'connection lost after provider mutation' }
-      : result;
+    return ref;
   };
-  writer = new GogGmailWriter({
-    credentials: { clientId: 'c', clientSecret: 's' },
-    tokens: fixtureTokens(),
-    binaryPath: '/fixture/gog',
-    gogHome: '/fixture/home',
-    spawnFn,
-  });
   const observed: string[] = [];
   const provider = createGmailComposeProvider({
     writerFor: () => writer,
@@ -99,11 +218,13 @@ function harness(
       new AbortController().signal,
     );
   return {
-    fx,
+    fake,
     writer,
     provider,
     observed,
     save,
+    /** How many calls of `method` the writer had. */
+    count: (method: keyof GmailDraftWriter) => fake.calls.filter((call) => call.method === method).length,
     injectAfterNextUpdate: () => {
       injectAfterUpdate = true;
     },
@@ -111,6 +232,27 @@ function harness(
 }
 
 describe('Gmail formatted compose provider', () => {
+  // Value: protects=a draft that the removed Gmail API path saved can still be read, saved, sent and discarded after
+  // the upgrade; fails_when=the provider asks the browser writer for the API draft id, which it cannot parse, so the
+  // draft is unavailable for good; why_new=removal review 17.13 finding 2
+  it('finds a draft of the removed API path again by its message, and binds the browser draft id', async () => {
+    const h = harness();
+    const first = await h.save('Before the upgrade');
+    if (first.kind !== 'saved' || first.snapshot.binding.provider !== 'gmail') throw new Error('not saved');
+    const browserId = first.snapshot.binding.draftId;
+    // The browser writer names drafts by their sync ids; an API id (here "r-8432") is found again by its message.
+    h.writer.currentDraftId = async (draftId, messageId) =>
+      draftId === 'r-8432' ? h.writer.findDraftByMessageId(messageId) : draftId;
+    const legacy = { ...first.snapshot.binding, draftId: 'r-8432' };
+    const read = await h.provider.readDraft(legacy, new AbortController().signal);
+    expect(read.kind === 'found' && read.snapshot.binding.provider === 'gmail' && read.snapshot.binding.draftId).toBe(
+      browserId,
+    );
+    const saved = await h.save('After the upgrade', legacy, first.snapshot.revision);
+    expect(saved.kind).toBe('saved');
+    expect(h.fake.calls.filter((c) => c.method === 'updateDraft').map((c) => c.id)).toEqual([browserId]);
+  });
+
   it('saves a recipient-free formatted draft and verifies the provider read-back', async () => {
     const h = harness();
     const saved = await h.save('First');
@@ -152,7 +294,7 @@ describe('Gmail formatted compose provider', () => {
     const result = await h.save('Second', first.snapshot.binding, first.snapshot.revision);
     expect(result.kind).toBe('conflict');
     if (result.kind === 'conflict') expect(result.current?.message.subject).toBe('Changed during update');
-    expect(h.fx.calls.filter((call) => call.command === 'gmail drafts update')).toHaveLength(2);
+    expect(h.count('updateDraft')).toBe(2);
   });
 
   it('saves a rich reply with one quote across the native reply and a later update', async () => {
@@ -192,7 +334,7 @@ describe('Gmail formatted compose provider', () => {
     if (second.kind !== 'saved') return;
     expect(second.snapshot.message.html).toBe(quoted);
     expect(second.snapshot.message.html.split('Original text')).toHaveLength(2);
-    expect(h.fx.calls.filter((call) => call.command === 'gmail drafts reply')).toHaveLength(1);
+    expect(h.count('replyDraft')).toBe(1);
   });
 
   it('creates a native forward once then replaces its body with complete HTML', async () => {
@@ -249,8 +391,8 @@ describe('Gmail formatted compose provider', () => {
     if (next.kind !== 'saved' || next.snapshot.binding.provider !== 'gmail') throw new Error('missing-update');
     expect(next.snapshot.binding.messageId).not.toBe(result.snapshot.binding.messageId);
     expect(next.snapshot.binding.forwardOrigin).toEqual(result.snapshot.binding.forwardOrigin);
-    expect(h.fx.calls.filter((call) => call.command === 'gmail drafts forward')).toHaveLength(1);
-    expect(h.fx.calls.filter((call) => call.command === 'gmail drafts update')).toHaveLength(2);
+    expect(h.count('forwardDraft')).toBe(1);
+    expect(h.count('updateDraft')).toBe(2);
     expect(h.observed).toHaveLength(2);
   });
 
@@ -258,10 +400,10 @@ describe('Gmail formatted compose provider', () => {
     const h = harness('create');
     const result = await h.save('Uncertain');
     expect(result.kind).toBe('unknown');
-    expect(h.fx.calls.filter((call) => call.command === 'gmail drafts create')).toHaveLength(1);
+    expect(h.count('createDraft')).toBe(1);
   });
 
-  // Value: protects=a draft save that ends as "unknown" leaves a line in the development log; fails_when=the provider swallows the error with no trace (2026-12-04: an unknown gog flag showed "Outcome unknown" and nothing in main.log); why_new=no test read the log; seam=console.warn
+  // Value: protects=a draft save that ends as "unknown" leaves a line in the development log; fails_when=the provider swallows the error with no trace (2026-12-04: a failed save showed "Outcome unknown" and nothing in main.log); why_new=no test read the log; seam=console.warn
   it('logs the failure class of an unknown save, without the provider text', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     try {
@@ -269,7 +411,7 @@ describe('Gmail formatted compose provider', () => {
       expect((await h.save('Uncertain')).kind).toBe('unknown');
       const line = warn.mock.calls.map((call) => call.join(' ')).find((text) => text.includes('[gmail-compose]'));
       expect(line).toContain('draft save outcome unknown');
-      expect(line).toContain('GogProcessError');
+      expect(line).toContain('LostResponseError');
       expect(line).not.toContain('connection lost');
     } finally {
       warn.mockRestore();
@@ -297,7 +439,7 @@ describe('Gmail formatted compose provider', () => {
     );
     expect(result.kind).toBe('unknown');
     expect(await h.provider.checkOutcome(common, new AbortController().signal)).toEqual({ kind: 'unknown' });
-    expect(h.fx.calls.filter((call) => call.command === 'gmail drafts send')).toHaveLength(1);
+    expect(h.count('sendDraft')).toBe(1);
   });
 
   it('confirms an accepted receipt only from exact acquired Sent evidence, without another provider command', async () => {
@@ -306,7 +448,7 @@ describe('Gmail formatted compose provider', () => {
     const saved = await h.save('Ready');
     expect(saved.kind).toBe('saved');
     if (saved.kind !== 'saved') return;
-    const commandsBefore = h.fx.calls.length;
+    const callsBefore = h.fake.calls.length;
     const result = await h.provider.checkOutcome(
       {
         ...owner,
@@ -321,21 +463,20 @@ describe('Gmail formatted compose provider', () => {
       new AbortController().signal,
     );
     expect(result).toEqual({ kind: 'sent-confirmed', evidence });
-    expect(h.fx.calls).toHaveLength(commandsBefore);
+    expect(h.fake.calls).toHaveLength(callsBefore);
   });
 });
 
 /**
- * complete-uat-ws08-compose-sending 1.2: the shipped Gmail send rules (REV-07, D1) against main's Gmail fake under its
- * BRIEF_GMAIL_FIXTURE_COMPOSE outcomes. Every test counts `gmail drafts send`; Check again issues no gog command.
+ * complete-uat-ws08-compose-sending 1.2: the shipped Gmail send rules (REV-07, D1) against a send whose outcome Gmail
+ * did not confirm. Every test counts the sends; Check again makes no writer call.
  */
 describe('Gmail send outcomes (REV-07 characterization)', () => {
-  const sends = (h: ReturnType<typeof harness>) =>
-    h.fx.calls.filter((call) => call.command === 'gmail drafts send').length;
-  const sentMessages = (h: ReturnType<typeof harness>) => h.fx.messages.filter((m) => m.id.startsWith('fxs'));
-  /** Saves a ready draft, then dispatches it once under `outcomes`; returns the attempt reference Check again uses. */
-  async function lostSend(outcomes: GmailFixtureComposeOutcome[], evidence: () => ProviderEvidence | null) {
-    const h = harness(undefined, evidence, { composeOutcomes: new Set(outcomes) });
+  const sends = (h: ReturnType<typeof harness>) => h.count('sendDraft');
+  const sentMessages = (h: ReturnType<typeof harness>) => h.fake.sent;
+  /** Saves a ready draft, then dispatches it once with `lost`; returns the attempt reference Check again uses. */
+  async function lostSend(lost: 'send' | 'send-gone', evidence: () => ProviderEvidence | null) {
+    const h = harness(lost, evidence);
     const saved = await h.save('Ready');
     if (saved.kind !== 'saved' || saved.snapshot.binding.provider !== 'gmail') throw new Error('not-saved');
     const ref = {
@@ -356,51 +497,51 @@ describe('Gmail send outcomes (REV-07 characterization)', () => {
   }
 
   it('a send whose response is lost stays unknown and Check again reads only', async () => {
-    const { h, ref, result } = await lostSend(['send-lost'], () => null);
+    const { h, ref, result } = await lostSend('send', () => null);
     expect(result).toEqual({ kind: 'unknown' });
     expect(sends(h)).toBe(1);
-    // The fake did send: the lost reply alone leaves the outcome unknown.
+    // The fake did send: the unconfirmed outcome alone leaves it unknown.
     expect(sentMessages(h)).toHaveLength(1);
-    const commandsBefore = h.fx.calls.length;
+    const callsBefore = h.fake.calls.length;
     expect(await h.provider.checkOutcome(ref, new AbortController().signal)).toEqual({ kind: 'unknown' });
     expect(await h.provider.checkOutcome(ref, new AbortController().signal)).toEqual({ kind: 'unknown' });
-    expect(h.fx.calls).toHaveLength(commandsBefore);
+    expect(h.fake.calls).toHaveLength(callsBefore);
     expect(sends(h)).toBe(1);
     expect(sentMessages(h)).toHaveLength(1);
   });
 
   it('a gone draft at Check again without Sent evidence stays unknown', async () => {
-    const { h, ref, result, draftId } = await lostSend(['send-lost-gone'], () => null);
+    const { h, ref, result, draftId } = await lostSend('send-gone', () => null);
     expect(result).toEqual({ kind: 'unknown' });
     expect(sends(h)).toBe(1);
     expect(await h.writer.getDraft(draftId)).toBe('gone');
     expect(sentMessages(h)).toHaveLength(0);
-    const commandsBefore = h.fx.calls.length;
+    const callsBefore = h.fake.calls.length;
     expect(await h.provider.checkOutcome(ref, new AbortController().signal)).toEqual({ kind: 'unknown' });
-    expect(h.fx.calls).toHaveLength(commandsBefore);
+    expect(h.fake.calls).toHaveLength(callsBefore);
     expect(sends(h)).toBe(1);
   });
 
   it('matching Sent evidence confirms the attempt', async () => {
     let acquired: ProviderEvidence | null = null;
-    const { h, ref, result } = await lostSend(['send-lost'], () => acquired);
+    const { h, ref, result } = await lostSend('send', () => acquired);
     expect(result).toEqual({ kind: 'unknown' });
     expect(await h.provider.checkOutcome(ref, new AbortController().signal)).toEqual({ kind: 'unknown' });
     const [sent] = sentMessages(h);
     if (!sent) throw new Error('nothing-sent');
     // Acquisition now holds the exact Sent message: only that evidence confirms.
     acquired = { nativeMessageId: sent.id, observedAt: 300 };
-    const commandsBefore = h.fx.calls.length;
+    const callsBefore = h.fake.calls.length;
     expect(await h.provider.checkOutcome(ref, new AbortController().signal)).toEqual({
       kind: 'sent-confirmed',
       evidence: acquired,
     });
-    expect(h.fx.calls).toHaveLength(commandsBefore);
+    expect(h.fake.calls).toHaveLength(callsBefore);
     expect(sends(h)).toBe(1);
   });
 
   it('binds the saved draft RFC Message-ID that a lost send Sent message carries (BUG-016)', async () => {
-    const { h, ref, result } = await lostSend(['send-lost'], () => null);
+    const { h, ref, result } = await lostSend('send', () => null);
     expect(result).toEqual({ kind: 'unknown' });
     if (ref.binding.provider !== 'gmail') throw new Error('not-gmail');
     const [sent] = sentMessages(h);
@@ -435,7 +576,7 @@ describe('Gmail direct read of the accepted Sent message', () => {
     opts: { receipt?: string | null; acquired?: ProviderEvidence | null } = {},
   ) {
     const readSentMessage = vi.fn(read);
-    const writerFor = vi.fn(() => ({ readSentMessage }) as unknown as GogGmailWriter);
+    const writerFor = vi.fn(() => ({ readSentMessage }) as unknown as GmailDraftWriter);
     const provider = createGmailComposeProvider({
       writerFor,
       materialize,
@@ -449,10 +590,10 @@ describe('Gmail direct read of the accepted Sent message', () => {
   const check = (provider: ReturnType<typeof direct>['provider'], attempt = ref()) =>
     provider.checkOutcome(attempt, new AbortController().signal);
 
-  // Value: protects=Gmail shows "Message sent" within seconds while a composer holds acquisition (2026-12-04: accepted for 9+ minutes); fails_when=checkOutcome waits for an acquired row only; why_new=the direct read is new; seam=createGmailFixture spawnFn through GogGmailWriter
+  // Value: protects=Gmail shows "Message sent" within seconds while a composer holds acquisition (2026-12-04: accepted for 9+ minutes); fails_when=checkOutcome waits for an acquired row only; why_new=the direct read is new; seam=the in-memory GmailDraftWriter
   it('confirms from the direct read when acquisition has no row: the same id with SENT and no DRAFT', async () => {
     let receipt: string | null = null;
-    const h = harness(undefined, () => null, {}, { acceptedSentMessageId: () => receipt, now: () => 700 });
+    const h = harness(undefined, () => null, { acceptedSentMessageId: () => receipt, now: () => 700 });
     const saved = await h.save('Ready');
     if (saved.kind !== 'saved' || saved.snapshot.binding.provider !== 'gmail') throw new Error('not-saved');
     const attempt = {
@@ -468,14 +609,13 @@ describe('Gmail direct read of the accepted Sent message', () => {
     if (dispatched.kind !== 'accepted' || !dispatched.evidence) throw new Error('not-accepted');
     receipt = dispatched.evidence.nativeMessageId;
     expect(saved.snapshot.binding.rfcMessageId).toMatch(/^<.+@.+>$/);
-    const before = h.fx.calls.length;
+    const before = h.fake.calls.length;
     expect(await h.provider.checkOutcome(attempt, new AbortController().signal)).toEqual({
       kind: 'sent-confirmed',
       evidence: { nativeMessageId: receipt, observedAt: 700 },
     });
-    expect(h.fx.calls.slice(before).map((call) => call.command)).toEqual(['gmail raw']);
-    expect(h.fx.invocations.at(-1)?.args.slice(0, 5)).toEqual(['gmail', 'raw', receipt, '--format', 'metadata']);
-    expect(h.fx.calls.filter((call) => call.command === 'gmail drafts send')).toHaveLength(1);
+    expect(h.fake.calls.slice(before)).toEqual([{ method: 'readSentMessage', id: receipt }]);
+    expect(h.count('sendDraft')).toBe(1);
   });
 
   // Value: protects=a real Gmail send is confirmed although the Sent message's Message-ID header differs from the draft's bound one; fails_when=the direct read requires the bound RFC Message-ID (2026-12-04 live: same id, SENT, no DRAFT, another header of the same length, and the send stayed accepted); why_new=the first version required the header; seam=readSentMessage stub
@@ -559,5 +699,93 @@ describe('Gmail direct read of the accepted Sent message', () => {
       return SENT;
     });
     expect(await provider.checkOutcome(ref(), controller.signal)).toEqual({ kind: 'unknown' });
+  });
+});
+
+describe('GmailDraftWriter seam (add-browser-session-sources task 5.1)', () => {
+  it('saves 1 draft through a fake GmailDraftWriter', async () => {
+    const drafts = new Map<string, GmailDraft>();
+    const sends: Array<{ id: string; expected: unknown }> = [];
+    const fake: GmailDraftWriter = {
+      readSentMessage: async () => 'gone',
+      replyDraft: async () => {
+        throw new Error('not used');
+      },
+      forwardDraft: async () => {
+        throw new Error('not used');
+      },
+      createDraft: async (fields) => {
+        const draft: GmailDraft = {
+          draftId: 'r-fake-1',
+          messageId: 'm-fake-1',
+          threadId: 't-fake-1',
+          to: [...fields.to],
+          cc: [...fields.cc],
+          bcc: [...fields.bcc],
+          subject: fields.subject,
+          bodyText: fields.text ?? fields.body,
+          bodyHtml: fields.html ?? '',
+          bodyHtmlOnly: false,
+          attachments: [],
+          from: 'fixture-user@gmail.com',
+          inReplyTo: null,
+          references: [],
+          messageIdHeader: '<m-fake-1@fixture.example>',
+        };
+        drafts.set(draft.draftId, draft);
+        return { draftId: draft.draftId, messageId: draft.messageId, threadId: draft.threadId };
+      },
+      updateDraft: async () => {
+        throw new Error('not used');
+      },
+      getDraft: async (id) => drafts.get(id) ?? 'gone',
+      findDraftByMessageId: async () => undefined,
+      sendDraft: async (id, expected) => {
+        sends.push({ id, expected });
+        return { messageId: 's-fake-1', threadId: 't-fake-1' };
+      },
+      deleteDraft: async (id) => void drafts.delete(id),
+    };
+    const provider = createGmailComposeProvider({
+      writerFor: () => fake,
+      materialize,
+      recordObserved: async () => undefined,
+      readSentEvidence: async () => null,
+      acceptedSentMessageId: async () => null,
+    });
+    const saved = await provider.saveDraft(
+      {
+        ...owner,
+        logicalDraftId: 'logical-fake',
+        operationId: 'save-fake',
+        localRevision: 1,
+        binding: null,
+        expectedRevision: null,
+        message: { ...message('Seam'), to: ['ana@example.com'], cc: ['cy@example.org'] },
+      },
+      new AbortController().signal,
+    );
+    expect(saved.kind).toBe('saved');
+    expect([...drafts.keys()]).toEqual(['r-fake-1']);
+    if (saved.kind !== 'saved') return;
+    // The send step gets the attempt's own recipients, to compare in the page just before Send (review 14.1, 7).
+    const attempt = saved.snapshot.message;
+    const sent = await provider.dispatch(
+      {
+        ...owner,
+        logicalDraftId: 'logical-fake',
+        operationId: 'send-fake',
+        localRevision: 1,
+        attemptId: 'attempt-fake',
+        authorizationId: 'auth-fake',
+        binding: saved.snapshot.binding,
+        expectedRevision: saved.snapshot.revision,
+        messageFingerprint: attempt.semanticFingerprint,
+        message: attempt,
+      },
+      new AbortController().signal,
+    );
+    expect(sent.kind).toBe('accepted');
+    expect(sends).toEqual([{ id: 'r-fake-1', expected: { to: ['ana@example.com'], cc: ['cy@example.org'], bcc: [] } }]);
   });
 });

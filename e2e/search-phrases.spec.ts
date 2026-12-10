@@ -35,7 +35,7 @@ test('Search: quoted phrases, broad words, accents and non-Latin text', async ()
     app = await electron.launch({
       args: ['.', `--user-data-dir=${join(dir, 'profile')}`],
       timeout: 30_000,
-      env: { ...process.env, BRIEF_OBSIDIAN_FIXTURE: vault, BRIEF_NOTESTORE_PATH: join(dir, 'absent') },
+      env: { ...process.env, BRIEF_OBSIDIAN_FIXTURE: vault },
     });
     const page: Page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief);

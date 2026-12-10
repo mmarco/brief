@@ -1,13 +1,13 @@
 import { getSourceConnection } from '../../../db/source/sourceAccounts.js';
 import { retentionOperations } from '../../../db/source/sourceRetentionOperations.js';
 import { slackAccount, type SlackSourceAccount } from '../../../db/slack/slackAccounts.js';
-import { pendingSlackFile, slackCleanupPage } from '../../../db/slack/slackFiles.js';
+import { pendingSlackFile, slackCleanupPage, slackFileEngine } from '../../../db/slack/slackFiles.js';
 import { SourceContractError } from '../../../source/contract.js';
 import { sourceFilesRoot } from '../../env.js';
 import { freeSlackSpace } from '../../storage/slackFileStore.js';
 import { safeSyncError } from '../../sourceSyncErrors.js';
 import { settleBounded } from '../context.js';
-import { drainFiles } from '../drainFiles.js';
+import { drainFiles, fileBatch } from '../drainFiles.js';
 import type { SlackRuntime } from './runtime.js';
 import { filesSlot } from './runtime.js';
 export function createSlackFiles(r: SlackRuntime) {
@@ -38,9 +38,18 @@ export function createSlackFiles(r: SlackRuntime) {
       batch: async (signal) => {
         const s = await spec(account(a.id), 'files', { maxFileJobs: 1 });
         if (!s) return;
-        const result = (await ctx.backfill(s, signal, 'boot')) as { pausedUntil?: number };
-        // Slack paused the workspace mid-download: Settings says so.
-        if (result.pausedUntil) ctx.statusChanged?.();
+        // The drain learns the item code of a file that Slack did not give (make-source-imports-resilient D9).
+        return fileBatch(
+          {
+            next: () => (ctx.db ? pendingSlackFile(ctx.db, a.id)?.id : undefined),
+            tryOf: (id) => (ctx.db ? slackFileEngine.tryOf(ctx.db, id) : undefined),
+          },
+          async () => {
+            const result = (await ctx.backfill(s, signal, 'boot')) as { pausedUntil?: number };
+            // Slack paused the workspace mid-download: Settings says so.
+            if (result.pausedUntil) ctx.statusChanged?.();
+          },
+        );
       },
     });
   }
@@ -51,8 +60,8 @@ export function createSlackFiles(r: SlackRuntime) {
   /**
    * Free up space (D120): the user confirmed in Settings. A workspace that
    * imports frees through the worker, beside its downloads. A disconnected one
-   * whose data was kept has no session and no store, and needs neither: the
-   * cleanup is local, so it runs here. Refused while a Disconnect of it is
+   * whose data was kept has no session, and needs none: the cleanup is local,
+   * so it runs here. Refused while a Disconnect of it is
    * pending or its data is being deleted.
    */
   async function freeFiles(accountId: string): Promise<{ files: number; bytes: number }> {
@@ -72,9 +81,8 @@ export function createSlackFiles(r: SlackRuntime) {
     try {
       runs.abort(filesSlot(accountId));
       await settleBounded(runs.running(filesSlot(accountId)));
-      // A credential that cannot be decrypted is no session either.
       const s = await spec(account(accountId), 'free-files').catch(() => null);
-      // No readable session (or no store): the cleanup is local and needs neither, so it runs here, downloads held.
+      // No connected page: the cleanup is local and needs none, so it runs here, downloads held.
       if (!s) return await freeSlackSpace(d, sourceFilesRoot('slack'), accountId, now());
       for (let attempt = 0; ; attempt++) {
         try {

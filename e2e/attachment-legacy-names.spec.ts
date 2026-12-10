@@ -23,7 +23,6 @@ test('legacy retained copies: local refusal, repeat Reveal, header recognition a
       ? launchServices(dir, {
           BRIEF_IMESSAGE_FIXTURE: '1',
           IMSG_STUB_ATTACHMENTS_ROOT: originals,
-          BRIEF_NOTESTORE_PATH: join(dir, 'absent'),
         })
       : electron.launch({
           args: ['.', `--user-data-dir=${dir}`],
@@ -32,7 +31,6 @@ test('legacy retained copies: local refusal, repeat Reveal, header recognition a
             ...process.env,
             BRIEF_IMESSAGE_FIXTURE: '1',
             IMSG_STUB_ATTACHMENTS_ROOT: originals,
-            BRIEF_NOTESTORE_PATH: join(dir, 'absent'),
           },
         });
   try {

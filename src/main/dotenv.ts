@@ -4,8 +4,7 @@
  * The checkout's own `.env` always wins. When there is none AND the checkout
  * is a linked git worktree, the main checkout's `.env` is used instead.
  * `.env` is gitignored, so `git worktree add` never copies it, and every new
- * worktree used to boot with no Gmail OAuth client and no ANTHROPIC_API_KEY
- * ("Gmail not configured").
+ * worktree used to boot with no OAuth client and no ANTHROPIC_API_KEY.
  *
  * A fallback, never a merge. process.loadEnvFile only fills missing keys, so
  * layering both files would let the main checkout's ANTHROPIC_API_KEY into a

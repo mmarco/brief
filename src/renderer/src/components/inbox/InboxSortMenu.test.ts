@@ -100,3 +100,10 @@ it('maps a saved order to the order each list requests', () => {
   expect(inboxListSort('unread', 'oldest')).toBe('oldest');
   expect(inboxListSort('all', 'newest')).toBe('newest');
 });
+
+it('records an explicit choice of the displayed default on All', async () => {
+  await render('all', 'newest');
+  const options = await openMenu();
+  await act(async () => optionNamed(options, 'Newest').click());
+  expect(onChoose).toHaveBeenCalledWith('newest');
+});

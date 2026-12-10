@@ -98,7 +98,6 @@ function copyInputs(scratch) {
     'scripts/check-new-source-kind.d.mts',
     'scripts/select-e2e.d.mts',
     'scripts/probe-hot-reads.ts',
-    'scripts/probe-outlook-mail.ts',
   ]) {
     mkdirSync(dirname(join(scratch, path)), { recursive: true });
     cpSync(join(ROOT, path), join(scratch, path), { recursive: true });

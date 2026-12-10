@@ -109,6 +109,15 @@ describe('placeOf for Slack (add-slack-source)', () => {
     ).toEqual({ kind: 'group', name: '#design › thread', firstNames: [], members: 12 });
   });
 
+  it('carries the resolved sender Contact without changing the source name', () => {
+    const parties = [handle('sender', 'slack:T:U2', 'Dev Patel', { contactId: 'dev' })];
+    expect(placeOf(slack('incoming', '#design', 'channel'), parties, none, account).sender).toEqual({
+      self: false,
+      name: 'Dev Patel',
+      contacts: [{ id: 'dev', displayName: 'Dev Patel' }],
+    });
+  });
+
   it('says DM with the other person when the user sent it, and only DM when they did', () => {
     const sent = placeOf(
       slack('outgoing', 'Ana Costa', 'im'),
@@ -428,7 +437,7 @@ describe('attachPlaces over real records', () => {
     });
     await settle();
     const [first] = attachPlaces(db, [hit(message.id, message.account_id)]);
-    expect(first?.place).toEqual({
+    expect(first?.place).toMatchObject({
       sender: { self: false, name: 'Ana Costa' },
       where: { kind: 'dm', with: null },
       people: null,
@@ -438,11 +447,13 @@ describe('attachPlaces over real records', () => {
         .prepare("SELECT contact_id FROM contact_identities WHERE identity_value=? AND identity_kind='phone'")
         .pluck()
         .get(value) as string;
+    expect(first?.place?.sender?.contacts).toEqual([{ id: contactOf('+15555550100'), displayName: 'Ana Costa' }]);
     expect(attachPlaces(db, [hit(other.id, other.account_id)])[0]?.place?.sender?.name).not.toBe('Ana Costa');
     mergeContacts(db, contactOf('+15555550100'), contactOf('+15555550199'), Date.now());
-    expect(attachPlaces(db, [hit(other.id, other.account_id)])[0]?.place?.sender).toEqual({
+    expect(attachPlaces(db, [hit(other.id, other.account_id)])[0]?.place?.sender).toMatchObject({
       self: false,
       name: 'Ana Costa',
+      contacts: [{ id: contactOf('+15555550100'), displayName: 'Ana Costa' }],
     });
   });
 
@@ -470,7 +481,7 @@ describe('attachPlaces over real records', () => {
     const key = microsoftAccountKey(tenantId, 'me@contoso.com');
     upsertMicrosoftAccount(
       db,
-      { key, address: 'me@contoso.com', tenantId, type: 'work', tenantDomain: 'contoso.com', homeAccountId: 'home' },
+      { key, address: 'me@contoso.com', tenantId, type: 'work', tenantDomain: 'contoso.com' },
       [],
       1,
     );
@@ -499,7 +510,7 @@ describe('attachPlaces over real records', () => {
     });
     await settle();
     const place = attachPlaces(db, [hit(message.id, message.account_id)])[0]?.place;
-    expect(place).toEqual({
+    expect(place).toMatchObject({
       sender: null,
       where: { kind: 'label', label: 'me@contoso.com' },
       people: { names: ['Dev Patel'], total: 1 },

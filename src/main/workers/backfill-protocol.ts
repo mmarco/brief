@@ -11,6 +11,8 @@
  *   {id, type:'backfill-source-versions'} ─▶ backfillSourceVersionsPageRetrying(ownDb, 50)
  *   {id, type:'cancel'}                 ──▶ (abort, any kind)
  *                            ◀── {id, type:'done'|'error', …}
+ *                            ◀── {type:'browser-lease-request'|'browser-lease-release', requestId, …}
+ *   {type:'browser-lease-grant'|'browser-lease-denied', requestId, …} ──▶ withWorkerAccountPage
  *
  * WHY A SPEC INSTEAD OF A CONNECTOR. Connectors are class instances holding
  * native bindings, open SQLite handles and a spawned helper's stdio. None of
@@ -18,16 +20,6 @@
  * connector — it has to build its own from a plain, serializable description.
  * `BackfillSpec` is that description, and it is deliberately the ONLY thing
  * that crosses the boundary.
- *
- * WHY GMAIL IS DIFFERENT. `safeStorage` exists only in the main process, so
- * the worker can neither decrypt nor persist tokens. Main decrypts once and
- * passes the token pair over; the worker refreshes in-flight as it always
- * did, and reports any new pair back (`tokens-updated`) for main to encrypt
- * and write. The invariant safeStorage actually provides is encryption AT
- * REST — tokens already sit in main's memory in plaintext, and handing them
- * to a child process of the same app under the same user does not weaken
- * that. What must never happen is a token reaching disk by any path other
- * than main's safeStorage write, and this keeps that true.
  */
 
 import type { MigratedSource } from '../../db/source/sourceRetention.js';
@@ -38,9 +30,10 @@ import type { SourceKind } from '../../source/kinds.js';
 import { DEFAULT_BACKFILL_DAYS } from '../../shared/web/backfillWindow.js';
 
 import type { ContentSource } from '../../shared/web/types.js';
-import type { GmailCredentials, GmailTokens } from '../../connectors/gmail/auth.js';
 import type { ChatScope, ChatReadJob } from '../../shared/web/chat.js';
 import type { InboxSourceChoice } from '../../shared/web/inboxConversations.js';
+import { BROWSER_PROVIDERS, type BrowserAccountKey } from '../../shared/web/browserSession.js';
+import type { ProviderOriginSet } from '../../shared/node/browser-session/providerOrigins.js';
 
 /** Everything a run needs, fully serializable: what crosses into the backfill worker. */
 export interface ImessageSourceSpec {
@@ -65,8 +58,7 @@ export interface ImessageSourceSpec {
 export interface WhatsappSourceSpec {
   kind: 'whatsapp';
   sourceAccount: WhatsappSourceAccount;
-  binaryPath: string;
-  /** The account's Brief-owned wacli store. */
+  /** The account's Brief-owned folder: the run's work folder. */
   storeDir: string;
   storeEpoch: string;
   ownJid: string;
@@ -76,39 +68,34 @@ export interface WhatsappSourceSpec {
   reconcile?: boolean;
   maxFileJobs?: number;
   historyChats?: number;
-  /** false: import what the store holds without running the helper sync first. */
+  /** false: import what the reads of this worker hold without reading the page first. */
   sync?: boolean;
-  /** Dev fixture knobs (WACLI_STUB_*), set by main only in fixture mode. */
-  fixtureEnv?: Record<string, string>;
+  /** The account's WhatsApp Web page in the one Brief-owned Chrome (add-browser-session-sources task 9.2). */
+  browser: BrowserSessionSpec;
 }
 
 /** Everything a run needs, fully serializable: what crosses into the backfill worker. */
 export interface SlackSourceSpec {
   kind: 'slack';
   sourceAccount: SlackSourceAccount;
-  binaryPath: string;
-  /** The workspace's Brief-owned slacrawl store. */
+  /** The workspace's run work folder (yield signal, emoji staging). */
   storeDir: string;
   storeEpoch: string;
-  /** Main decrypts the safeStorage credential and hands it over, as Gmail's tokens; it reaches the helper only through its environment. */
-  session: { token: string; cookie: string };
-  /** The proxy main resolved for https://slack.com (`http://host:port`), or none. */
-  proxy?: string;
   /** `emoji` reads the custom emoji list; `emoji-files` downloads one batch of images (add-slack-custom-emoji-images). */
   step: 'catalog' | 'suggest' | 'check' | 'files' | 'free-files' | 'emoji' | 'emoji-files';
   maxConversations?: number;
   maxFileJobs?: number;
-  /** Dev fixture knobs (SLACRAWL_STUB_*), set by main only in fixture mode. */
-  fixtureEnv?: Record<string, string>;
+  /** The workspace's page in the one Brief-owned Chrome (add-browser-session-sources task 8.5). No token and no helper. */
+  browser: BrowserSessionSpec;
 }
 
 /** Everything the worker needs to build one connector, fully serializable. */
 export type BackfillSpec =
   | {
       kind: 'apple-notes';
-      noteStorePath: string;
-      /** `skipWhenUnchanged`: scheduled checks only (stop-unchanged-source-rewrites D3). */
-      sourceModel: { activate: boolean; controlGeneration: number; skipWhenUnchanged?: boolean };
+      sourceModel: { activate: boolean; controlGeneration: number };
+      /** The Apple Account's iCloud page in the one Brief-owned Chrome (add-browser-session-sources task 11.4). */
+      browser: BrowserSessionSpec;
     }
   /**
    * One Obsidian vault (add-obsidian-source): a check walks and reads it; a
@@ -119,94 +106,79 @@ export type BackfillSpec =
   | {
       kind: 'apple-mail';
       sourceModel: { activate: boolean; controlGeneration: number; step?: 'metadata' | 'files'; maxFileJobs?: number };
-      mailIndexPath: string;
       backfillDays?: number;
       workDomains: readonly string[];
+      /** The Apple Account's iCloud Mail page in the one Brief-owned Chrome (add-browser-session-sources task 10.2). */
+      browser: BrowserSessionSpec;
     }
   | {
       kind: 'apple-contacts';
-      sourceModel: {
-        accountId: string;
-        generation: number;
-        fixture: boolean;
-        fixtureScenario?: 'default' | 'slow' | 'empty' | 'error' | 'oversize' | 'groups';
-      };
+      sourceModel: { accountId: string; generation: number };
+      /** The Apple Account's iCloud page in the one Brief-owned Chrome (add-browser-session-sources task 11.2). */
+      browser: BrowserSessionSpec;
     }
-  /**
-   * Apple Calendar: the account and generation; the worker loads the EventKit
-   * binding itself. No fixture: the real binding only.
-   */
+  /** Apple Calendar: the account and generation. No fixture (D10). */
   | {
       kind: 'apple-calendar';
       sourceAccount: { id: string; key: string; label: string | null; generation: number };
       workDomains?: readonly string[];
       selfEmail?: string | null;
+      /** The Apple Account's iCloud page in the one Brief-owned Chrome (add-browser-session-sources task 11.3). */
+      browser: BrowserSessionSpec;
     }
-  /** Discovery for Settings: the calendar accounts this launch's store exposes. Metadata only. */
-  | { kind: 'apple-calendar-accounts' }
   /**
    * The iMessage source path (master increment 4): account, generation, the
    * probed chat.db and the attachments root. No Address Book access, so the
    * old `useAddressBook` flag is gone with the legacy writer.
    */
   | ImessageSourceSpec
-  /** WhatsApp (add-whatsapp-source): the account's Brief-owned wacli store and the step to run. */
+  /** WhatsApp (add-whatsapp-source): the account's WhatsApp Web page and the step to run. */
   | WhatsappSourceSpec
-  /** Slack (add-slack-source): the workspace's Brief-owned slacrawl store, its session (env only) and the step to run. */
+  /** Slack (add-slack-source): the workspace's Brief-owned work folder, its browser session and the step to run. */
   | SlackSourceSpec
   /**
-   * Google Calendar (master increment 6). Like Gmail, main decrypts the shared
-   * Google credential and passes it over; the worker reports refreshes as
-   * `tokens-updated` with source 'google-calendar'. No fixture: the real API only.
+   * Google Calendar, Google Contacts, Google Drive and Gmail (add-browser-session-sources D1, D5): the account's page
+   * in the one Brief-owned Chrome. No token and no helper.
    */
   | {
       kind: 'google-calendar';
       sourceAccount: { id: string; key: string; generation: number };
-      credentials: GmailCredentials;
-      tokens: GmailTokens;
       workDomains: readonly string[];
+      browser: BrowserSessionSpec;
     }
   | {
       kind: 'google-contacts';
       sourceAccount: { id: string; key: string; generation: number };
-      credentials: GmailCredentials;
-      tokens: GmailTokens;
       forceFull?: boolean;
+      browser: BrowserSessionSpec;
     }
   | {
       kind: 'google-drive';
       sourceAccount: { id: string; key: string; generation: number };
-      credentials: GmailCredentials;
-      tokens: GmailTokens;
+      browser: BrowserSessionSpec;
     }
   | {
       kind: 'gmail';
       sourceAccount: { id: string; key: string; generation: number };
-      fixture?: boolean;
-      credentials: GmailCredentials;
-      tokens: GmailTokens;
-      gogBinaryPath: string;
-      gogHome: string;
       workDomains: readonly string[];
       backfillDays?: number;
       step?: 'metadata' | 'files';
       maxFileJobs?: number;
+      browser: BrowserSessionSpec;
     }
   /**
-   * Outlook Mail (add-microsoft-outlook-mail): one Microsoft account's mailbox. Main acquires the Graph access
-   * token (MSAL's cache never leaves main) and passes only it; the worker never refreshes it.
+   * Outlook Mail (add-microsoft-outlook-mail): one Microsoft account's mailbox, read through the account's Outlook web
+   * app page in the one Brief-owned Chrome (add-browser-session-sources task 7.4).
    */
   | {
       kind: 'outlook-mail';
       sourceAccount: { id: string; key: string; generation: number };
       address: string;
-      fixture?: boolean;
-      accessToken: string;
-      expiresAtMs: number;
       workDomains: readonly string[];
       backfillDays?: number;
       step?: 'metadata' | 'files';
       maxFileJobs?: number;
+      browser: BrowserSessionSpec;
     };
 
 /**
@@ -225,7 +197,7 @@ export function specWindowStartMs(spec: BackfillSpec, now: number = Date.now()):
 }
 
 /** Filesystem locations the worker cannot derive (no `app` module there). */
-/** Discovery is an extra spec; every stored source kind must still have a run spec. */
+/** Every stored source kind must have a run spec. */
 export const BACKFILL_SPEC_COVERS_SOURCE_KINDS: Exclude<SourceKind, BackfillSpec['kind']> extends never ? true : never =
   true;
 
@@ -322,6 +294,102 @@ export interface GmailReadHoldMessage {
   untilMs: number;
 }
 
+/**
+ * What a run of a browser-session source needs (add-browser-session-sources D1): the account and the provider
+ * origins. `endpoint` is the DevTools endpoint of the one Brief-owned Chrome when main built the spec. Chrome can
+ * restart between the spec and the lease (idle stop, a visible sign-in), so each lease grant names the endpoint
+ * that is current for that lease, and the worker attaches to that one.
+ */
+export interface BrowserSessionSpec {
+  endpoint: string;
+  account: BrowserAccountKey;
+  origins: ProviderOriginSet;
+  /**
+   * `check`: the run is the recovery check of an account that shows "Brief needs an update" (D7,
+   * `browser-session/checkRuns.ts`). Its lease requests ask for the purpose `check`. Main sets it; main grants it only
+   * while that account's check runs.
+   */
+  purpose?: 'check';
+}
+
+/**
+ * The page-lease messages (D1). Main keeps 1 page lease for each account. The worker asks for the lease of an
+ * account before it uses that account's page and releases it after. They carry no request `id`: a lease belongs to
+ * the worker that asked, and main releases every lease of a worker that exits.
+ */
+export interface BrowserLeaseRequestMessage {
+  type: 'browser-lease-request';
+  requestId: string;
+  account: BrowserAccountKey;
+  /** The purpose of the run spec (D7). Absent for an ordinary run. */
+  purpose?: 'check';
+}
+export interface BrowserLeaseReleaseMessage {
+  type: 'browser-lease-release';
+  requestId: string;
+}
+export interface BrowserLeaseGrantMessage {
+  type: 'browser-lease-grant';
+  requestId: string;
+  targetId: string;
+  /** The endpoint of the Chrome that runs now. It stays the same while the lease is held. */
+  endpoint: string;
+}
+export interface BrowserLeaseDeniedMessage {
+  type: 'browser-lease-denied';
+  requestId: string;
+  reason: 'not-usable' | 'aborted';
+}
+/**
+ * Another request waits for the granted lease: the run that holds it ends at its next committed page and releases it.
+ * With `signIn`, a sign-in waits (D3): the run ends at its next request after a short time.
+ */
+export interface BrowserLeaseYieldMessage {
+  type: 'browser-lease-yield';
+  requestId: string;
+  signIn?: true;
+}
+export type WorkerLeaseMessage = BrowserLeaseRequestMessage | BrowserLeaseReleaseMessage;
+export type MainLeaseMessage = BrowserLeaseGrantMessage | BrowserLeaseDeniedMessage | BrowserLeaseYieldMessage;
+
+const isRecord = (raw: unknown): raw is Record<string, unknown> => typeof raw === 'object' && raw !== null;
+const isText = (value: unknown): value is string => typeof value === 'string' && value.length > 0;
+
+function browserAccountKey(raw: unknown): BrowserAccountKey | null {
+  if (!isRecord(raw) || !isText(raw.accountKey)) return null;
+  const provider = BROWSER_PROVIDERS.find((p) => p === raw.provider);
+  return provider ? { provider, accountKey: raw.accountKey } : null;
+}
+
+/** A lease message from the worker, or null for anything else. Main reads these from the worker's side channel. */
+export function parseWorkerLeaseMessage(raw: unknown): WorkerLeaseMessage | null {
+  if (!isRecord(raw) || !isText(raw.requestId)) return null;
+  if (raw.type === 'browser-lease-release') return { type: 'browser-lease-release', requestId: raw.requestId };
+  if (raw.type !== 'browser-lease-request') return null;
+  const account = browserAccountKey(raw.account);
+  if (!account) return null;
+  return {
+    type: 'browser-lease-request',
+    requestId: raw.requestId,
+    account,
+    ...(raw.purpose === 'check' ? { purpose: 'check' as const } : {}),
+  };
+}
+
+/** A lease reply from main, or null for anything else. */
+export function parseMainLeaseMessage(raw: unknown): MainLeaseMessage | null {
+  if (!isRecord(raw) || !isText(raw.requestId)) return null;
+  if (raw.type === 'browser-lease-grant') {
+    if (!isText(raw.targetId) || !isText(raw.endpoint)) return null;
+    return { type: 'browser-lease-grant', requestId: raw.requestId, targetId: raw.targetId, endpoint: raw.endpoint };
+  }
+  if (raw.type === 'browser-lease-denied' && (raw.reason === 'not-usable' || raw.reason === 'aborted'))
+    return { type: 'browser-lease-denied', requestId: raw.requestId, reason: raw.reason };
+  if (raw.type === 'browser-lease-yield')
+    return { type: 'browser-lease-yield', requestId: raw.requestId, ...(raw.signIn === true ? { signIn: true } : {}) };
+  return null;
+}
+
 export interface ProjectContactsRequest {
   id: number;
   type: 'project-contacts';
@@ -359,22 +427,7 @@ export interface MaintainStorageRequest {
   paths: BackfillPaths;
 }
 
-/**
- * Delete from Brief's helper erase (erase-helper-cached-records): one purged message erased from the account's own
- * helper store, offline, under that account's helper ownership; answered `helper-erased` with the helper's confirmed
- * result, or an error (the purge stays pending).
- */
-export type HelperEraseRequest =
-  | {
-      id: number;
-      type: 'whatsapp-erase-message';
-      paths: BackfillPaths;
-      work: import('./helperErase').WhatsappEraseWork;
-    }
-  | { id: number; type: 'slack-erase-message'; paths: BackfillPaths; work: import('./helperErase').SlackEraseWork };
-
 export type MainToWorker =
-  | HelperEraseRequest
   | SlackSendRequest
   | SlackReactionWorkRequest
   | WhatsappReactionWorkRequest
@@ -392,7 +445,8 @@ export type MainToWorker =
   | ContactClusterRequest
   | MaintainStorageRequest
   | CancelRequest
-  | GmailReadHoldMessage;
+  | GmailReadHoldMessage
+  | MainLeaseMessage;
 
 /** Main sends paths only after the system picker returns them. The renderer never supplies a path. */
 export type KnowledgeFileWork =
@@ -474,7 +528,7 @@ export interface WhatsappReactionWorkRequest {
 export interface SlackSendRequest {
   id: number;
   type: 'slack-send';
-  request: SlackSendWork | { action: 'mirror'; accountId: string; storeDir: string };
+  request: SlackSendWork;
   context?: SlackSourceSpec;
   paths: BackfillPaths;
 }
@@ -505,22 +559,10 @@ export type WhatsappSendRequest =
     }
   | {
       id: number;
-      type: 'whatsapp-send-mirror';
-      paths: BackfillPaths;
-      context: import('./whatsappSendWorker').WhatsappExecutionContext;
-    }
-  | {
-      id: number;
       type: 'whatsapp-send-recover';
       paths: BackfillPaths;
       context: import('./whatsappSendWorker').WhatsappExecutionContext;
       input: { cutoff: number; highWater: number; batchLimit: 50; networkChecksPerAccount: 4 };
-    }
-  | {
-      id: number;
-      type: 'whatsapp-store-release';
-      paths: BackfillPaths;
-      input: import('./whatsappStoreRelease').WhatsappStoreReleaseInput;
     }
   | {
       id: number;
@@ -670,18 +712,6 @@ export interface ContactsProjectedMessage {
   result: { status: 'current' | 'indexing' | 'unavailable'; pendingIdentifiers: number; namingChanged?: boolean };
 }
 
-/**
- * The calendar accounts this launch's EventKit store exposes, with the raw
- * access status. Metadata only — titles and counts, never an event — and it
- * enables nothing: Settings offers these accounts, the user connects one.
- */
-export interface CalendarAccountsMessage {
-  id: number;
-  type: 'calendar-accounts';
-  status: 'fullAccess' | 'writeOnly' | 'denied' | 'restricted' | 'notDetermined';
-  accounts: Array<{ sourceIdentifier: string; title: string; calendars: number }>;
-}
-
 export interface ErrorMessage {
   id: number;
   type: 'error';
@@ -692,8 +722,6 @@ export interface ErrorMessage {
   gmailDiagnostic?: import('../../shared/node/gmailDiagnostics').GmailFailureDiagnostic;
   code?: string;
   retryAfterMs?: number | null;
-  /** A fixed enum (EventKit authorization status), never free text. */
-  detail?: 'fullAccess' | 'writeOnly' | 'denied' | 'restricted' | 'notDetermined';
   /** Where the error was thrown in the worker (class and one frame, never message text), for main's log. */
   origin?: import('../sourceSyncErrors.js').ErrorOrigin;
   accountOutcomes?: AccountSyncOutcome[];
@@ -702,37 +730,17 @@ export interface ErrorMessage {
   chatCatalogAccounts?: string[];
 }
 
-/**
- * The worker refreshed the Google credential mid-run (Gmail or Google
- * Calendar share it). Main must encrypt and persist it — this is the ONLY
- * path by which a token reaches disk — and only behind its fence: the
- * source's account still enabled at the request's generation, and `basis`
- * (credentialBasis of the refresh token the request started from) still the
- * stored credential's. The refresh token itself is never echoed back.
- */
-export interface TokensUpdatedMessage {
-  id: number;
-  type: 'tokens-updated';
-  source: 'gmail' | 'google-calendar' | 'google-contacts' | 'google-drive';
-  basis: string;
-  tokens: GmailTokens;
-}
-
 export type WorkerToMain =
   | { id: number; type: 'slack-send-progress'; state: import('../../shared/web/slackSend').SlackSendState }
   | { id: number; type: 'imessage-send-done'; result: import('../../shared/web/imessageSend').ImessageSendPart }
   | { id: number; type: 'imessage-send-recovered'; result: { pages: number; checks: number } }
   | { id: number; type: 'whatsapp-send-done'; result: import('../../shared/web/whatsappSend').WhatsappOperation }
-  | { id: number; type: 'whatsapp-send-mirrored'; result: { mirrored: number } }
-  | { id: number; type: 'helper-erased'; result: { erased: boolean } }
   | { id: number; type: 'whatsapp-send-recovered'; result: { pages: number; checks: number } }
-  | { id: number; type: 'whatsapp-store-released'; result: { confirmed: boolean } }
   | {
       id: number;
       type: 'whatsapp-recipient-checked';
       result: import('../../connectors/whatsapp/send-protocol').WhatsappRecipientCheckResult;
     }
-  | { id: number; type: 'slack-send-mirrored'; result: { mirrored: number } }
   | { id: number; type: 'slack-send-done'; result: import('../../shared/web/slackSend').SlackSendAttempt }
   | { id: number; type: 'slack-react-done'; result: SlackReactionResult }
   | { id: number; type: 'whatsapp-react-done'; result: WhatsappReactionResult }
@@ -750,6 +758,4 @@ export type WorkerToMain =
   | ContactsProjectedMessage
   | ContactsClusteredMessage
   | StorageMaintainedMessage
-  | CalendarAccountsMessage
-  | ErrorMessage
-  | TokensUpdatedMessage;
+  | ErrorMessage;

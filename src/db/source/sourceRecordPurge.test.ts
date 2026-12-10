@@ -19,8 +19,6 @@ import { getCurrentSourceVersion } from './sourceVersions';
 import {
   acceptRecordDeletion,
   accountRetainsRecords,
-  confirmHelperCacheErase,
-  helperEraseTarget,
   PURGE_HELPER_CACHES,
   PURGE_PAGE_LIMIT,
   previewRecordDeletion,
@@ -37,7 +35,6 @@ import {
   removeSourceRecords,
   removeSourceRecordsPage,
 } from './sourceRetention';
-import { forgetWhatsappStore } from '../whatsapp/whatsappAccounts';
 import { SOURCE_KINDS, type SourceMutation, type SourcePayload } from '../../source/contract';
 import { inspectContent } from './sourceInspection';
 import { fingerprint } from '../../source/fingerprint';
@@ -616,26 +613,13 @@ describe('Review fixes', () => {
     expect(runRecordPurgePages(h.db, job.id).status).toBe('complete');
   });
 
-  it('keeps a Slack purge pending while the workspace helper store that holds the message exists', () => {
+  it('completes a Slack purge with no helper store to wait on', () => {
     h = createRetentionFixture('slack', { now: clock });
-    h.db
-      .prepare(
-        `INSERT OR IGNORE INTO slack_accounts(account_id,store_id,store_epoch,team_id,user_id,team_name,team_url,window_days,created_at)
-         VALUES(?,'slack-store-1','e1','T1','U1','Team','https://team.slack.com',30,?)`,
-      )
-      .run(h.accountId, NOW);
-    const store = (
-      h.db.prepare('SELECT store_id FROM slack_accounts WHERE account_id=?').get(h.accountId) as {
-        store_id: string;
-      }
-    ).store_id;
-    const ref = h.deliver('a', 'slack helper held secret');
+    const ref = h.deliver('a', 'slack held secret');
     const job = acceptRecordDeletion(h.db, previewRecordDeletion(h.db, ref.recordId)!, NOW);
-    expect(runRecordPurgePages(h.db, job.id)).toMatchObject({ status: 'pending', errorCode: 'helper-cache-retained' });
+    expect(runRecordPurgePages(h.db, job.id)).toMatchObject({ status: 'complete', errorCode: null });
     expect(count(h.db, 'SELECT count(*) n FROM slack_messages WHERE record_id=?', ref.recordId)).toBe(0);
     expect(h.versionCount(ref.recordId)).toBe(0);
-    h.db.prepare('DELETE FROM slack_accounts WHERE store_id=?').run(store);
-    expect(runRecordPurgePages(h.db, job.id)).toMatchObject({ status: 'complete', errorCode: null });
   });
 
   const PRIVATE_WORK = [
@@ -702,141 +686,40 @@ describe('Review fixes', () => {
 });
 
 describe('Helper caches', () => {
-  it('names every source’s Brief-owned record-bearing helper cache', () => {
+  it('names every source and keeps no record-bearing helper cache', () => {
     expect(Object.keys(PURGE_HELPER_CACHES).sort()).toEqual([...SOURCE_KINDS].sort());
-    const bearing = Object.entries(PURGE_HELPER_CACHES)
-      .filter(([, c]) => c.kind === 'helper-store')
-      .map(([s]) => s)
-      .sort();
-    expect(bearing).toEqual(['slack', 'whatsapp']);
+    expect(Object.values(PURGE_HELPER_CACHES).every((c) => c.kind === 'none')).toBe(true);
   });
 
-  it('keeps a WhatsApp purge pending while the helper store that holds the message exists', async () => {
+  it('completes a WhatsApp purge with no helper receipt, also while the account folder exists', () => {
     h = createRetentionFixture('whatsapp', { now: clock });
     h.db
       .prepare(
-        "INSERT INTO whatsapp_stores(store_id,account_id,store_epoch,own_jid,link_state,created_at) VALUES('store-1',?,'e1','1@s.whatsapp.net','linked',?)",
+        "INSERT INTO whatsapp_stores(account_id,epoch,own_jid,link_state,created_at) VALUES(?,'e1','1@s.whatsapp.net','linked',?)",
       )
       .run(h.accountId, NOW);
-    const ref = h.deliver('a', 'helper held secret');
+    const ref = h.deliver('a', 'page held text');
     const job = acceptRecordDeletion(h.db, previewRecordDeletion(h.db, ref.recordId)!, NOW);
-
-    const status = runRecordPurgePages(h.db, job.id);
-    // Brief's own copy is gone, but completion waits for the helper store holding the message.
-    expect(status).toMatchObject({ status: 'pending', phase: 'files', errorCode: 'helper-cache-retained' });
-    expect(h.versionCount(ref.recordId)).toBe(0);
-    expect(count(h.db, 'SELECT count(*) n FROM whatsapp_messages WHERE record_id=?', ref.recordId)).toBe(0);
-    expect(h.db.prepare('SELECT purge_state FROM source_record_lifecycle WHERE record_id=?').get(ref.recordId)).toEqual(
-      {
-        purge_state: 'pending',
-      },
+    expect(runRecordPurgePages(h.db, job.id)).toMatchObject({ status: 'complete', errorCode: null });
+    expect(count(h.db, "SELECT count(*) n FROM source_record_purge_receipts WHERE owner LIKE 'helper-store:%'")).toBe(
+      0,
     );
-    h.reopen();
-    expect(runRecordPurgePages(h.db, job.id)).toMatchObject({ status: 'pending', errorCode: 'helper-cache-retained' });
-
-    // The account's existing store retirement (Disconnect release) settles the receipt.
-    forgetWhatsappStore(h.db, 'store-1');
-    expect(runRecordPurgePages(h.db, job.id)).toMatchObject({ status: 'complete', errorCode: null });
   });
 
-  // erase-helper-cached-records: the helper's confirmed local erase completes the purge while connected.
-  it('names the WhatsApp message to erase and completes once the helper confirms the erase', () => {
-    h = createRetentionFixture('whatsapp', { now: clock });
-    h.db
-      .prepare(
-        "INSERT INTO whatsapp_stores(store_id,account_id,store_epoch,own_jid,link_state,created_at) VALUES('store-1',?,'e1','1@s.whatsapp.net','linked',?)",
-      )
-      .run(h.accountId, NOW);
-    const ref = h.deliver('m-1', 'erase me from the helper');
-    const job = acceptRecordDeletion(h.db, previewRecordDeletion(h.db, ref.recordId)!, NOW);
-    // Nothing to erase before the records phase ran (no helper receipt yet).
-    expect(helperEraseTarget(h.db, job.id)).toBeNull();
-    expect(runRecordPurgePages(h.db, job.id)).toMatchObject({ status: 'pending', errorCode: 'helper-cache-retained' });
-
-    expect(helperEraseTarget(h.db, job.id)).toEqual({
-      source: 'whatsapp',
-      jobId: job.id,
-      accountId: h.accountId,
-      storeId: 'store-1',
-      chatJid: '14155552671@s.whatsapp.net',
-      messageId: 'm-1',
-    });
-    expect(recordPurgeProgress(h.db, ref.recordId)).toMatchObject({
-      errorCode: 'helper-cache-retained',
-      helperCleanup: 'erasing',
-    });
-    // Brief's own send of that message still unsettled: the erase waits for it, and the window says so.
-    h.db
-      .prepare(
-        `INSERT INTO whatsapp_send_batches(id,account_id,draft_id,draft_revision,action,account_jid,account_generation,store_binding,target_jid,snapshot_json,created_at)
-         VALUES('b1',?,'d1',1,'send','1@s.whatsapp.net',0,'e1','14155552671@s.whatsapp.net','{}',?)`,
-      )
-      .run(h.accountId, NOW);
-    h.db
-      .prepare(
-        `INSERT INTO whatsapp_send_operations(id,batch_id,part_index,kind,request_digest,part_json,state,native_message_id,created_at,updated_at)
-         VALUES('o1','b1',0,'text','x','{}','uncertain','m-1',?,?)`,
-      )
-      .run(NOW, NOW);
-    expect(recordPurgeProgress(h.db, ref.recordId)).toMatchObject({ helperCleanup: 'waiting-for-send' });
-    h.db.prepare("UPDATE whatsapp_send_operations SET state='sent' WHERE id='o1'").run();
-    expect(confirmHelperCacheErase(h.db, job.id, 'store-1', NOW)).toBe(true);
-    expect(helperEraseTarget(h.db, job.id)).toBeNull();
-    expect(runRecordPurgePages(h.db, job.id)).toMatchObject({ status: 'complete', errorCode: null });
-    // The store stays: the account is still linked.
-    expect(count(h.db, 'SELECT count(*) n FROM whatsapp_stores WHERE store_id=?', 'store-1')).toBe(1);
-  });
-
-  it('names the Slack message to erase by team, conversation and timestamp', () => {
-    h = createRetentionFixture('slack', { now: clock });
-    h.db
-      .prepare(
-        `INSERT OR IGNORE INTO slack_accounts(account_id,store_id,store_epoch,team_id,user_id,team_name,team_url,window_days,created_at)
-         VALUES(?,'slack-store-1','e1','T1','U1','Team','https://team.slack.com',30,?)`,
-      )
-      .run(h.accountId, NOW);
-    const ref = h.deliver('s-1', 'slack erase me');
-    const native = getSourceRecord(h.db, ref.recordId)!.native_key;
-    const job = acceptRecordDeletion(h.db, previewRecordDeletion(h.db, ref.recordId)!, NOW);
-    runRecordPurgePages(h.db, job.id);
-    const team = (
-      h.db.prepare('SELECT team_id FROM slack_accounts WHERE account_id=?').get(h.accountId) as { team_id: string }
-    ).team_id;
-    expect(helperEraseTarget(h.db, job.id)).toEqual({
-      source: 'slack',
-      jobId: job.id,
-      accountId: h.accountId,
-      storeId: 'slack-store-1',
-      teamId: team,
-      conversationId: native.split(':')[1],
-      ts: native.split(':')[2],
-    });
-    // A confirmation for another store changes nothing.
-    expect(confirmHelperCacheErase(h.db, job.id, 'other-store', NOW)).toBe(false);
-    expect(runRecordPurgePages(h.db, job.id)).toMatchObject({ status: 'pending', errorCode: 'helper-cache-retained' });
-    expect(confirmHelperCacheErase(h.db, job.id, 'slack-store-1', NOW)).toBe(true);
-    expect(runRecordPurgePages(h.db, job.id)).toMatchObject({ status: 'complete', errorCode: null });
-  });
-
-  it('has no erase target for a Slack profile card, another source or a released store', () => {
-    h = createRetentionFixture('slack', { now: clock });
-    h.db
-      .prepare(
-        `INSERT OR IGNORE INTO slack_accounts(account_id,store_id,store_epoch,team_id,user_id,team_name,team_url,window_days,created_at)
-         VALUES(?,'slack-store-1','e1','T1','U1','Team','https://team.slack.com',30,?)`,
-      )
-      .run(h.accountId, NOW);
-    const ref = h.deliver('s-2', 'slack profile stand-in');
-    const job = acceptRecordDeletion(h.db, previewRecordDeletion(h.db, ref.recordId)!, NOW);
-    runRecordPurgePages(h.db, job.id);
-    // The registry keeps the native key; a profile card's key names a user, not a message.
-    h.db.prepare("UPDATE source_records SET native_key='profile:U9' WHERE id=?").run(ref.recordId);
-    expect(helperEraseTarget(h.db, job.id)).toBeNull();
-    expect(recordPurgeProgress(h.db, ref.recordId)).toMatchObject({ helperCleanup: 'at-disconnect' });
-    h.db.prepare('DELETE FROM slack_accounts WHERE store_id=?').run('slack-store-1');
-    expect(helperEraseTarget(h.db, job.id)).toBeNull();
-    expect(runRecordPurgePages(h.db, job.id)).toMatchObject({ status: 'complete' });
-  });
+  it.each(['whatsapp', 'slack'] as const)(
+    'settles a %s helper-store receipt of an earlier version: that store went with its helper',
+    (source) => {
+      h = createRetentionFixture(source, { now: clock });
+      const ref = h.deliver('s-1', 'erase me');
+      const job = acceptRecordDeletion(h.db, previewRecordDeletion(h.db, ref.recordId)!, NOW);
+      h.db
+        .prepare(
+          "INSERT INTO source_record_purge_receipts(purge_id,owner,item_id,state,updated_at) VALUES(?,?,?,'pending',?)",
+        )
+        .run(job.id, `helper-store:${source}`, `${source}-store-1`, NOW);
+      expect(runRecordPurgePages(h.db, job.id)).toMatchObject({ status: 'complete', errorCode: null });
+    },
+  );
 });
 
 describe('Record-bearing storage inventory', () => {
@@ -931,6 +814,10 @@ describe('Record-bearing storage inventory', () => {
     // (removePriorityAnswersOfRecord). The registry keeps a tombstone row, so their source_records cascade fires only
     // when account Delete removes the account. A late answer for a tombstone is dropped (writePriorityAnswers).
     inbox_priority_answers: 'acceptance',
+    // Scores contain no source text. Acceptance removes this row before the registry tombstone remains.
+    inbox_priority_decision_cache: 'acceptance',
+    // Saved row wording is removed at acceptance and by account Delete before a registry tombstone remains.
+    inbox_priority_row_summaries: 'acceptance',
     // The vault walk's file list: the note's row (its vault path is its title) is purged with it.
     obsidian_files: 'purge',
     // The user's own email preparation (unify-email-compose): a Reply or Forward names the message it answers, and its

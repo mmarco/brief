@@ -30,12 +30,7 @@ import { getSourceAccount, getSourceConnection, phaseHidden } from '../source/so
 import { currentRecordSql, getSourceRecord } from '../source/sourceRecords';
 import { retainedDeletedContent } from '../source/sourceVersions';
 import { requireSource } from '../../source/contract';
-import {
-  whatsappAccountCoverage,
-  whatsappAccounts,
-  whatsappHistorySummary,
-  whatsappStoreFor,
-} from './whatsappAccounts';
+import { whatsappAccountCoverage, whatsappAccounts, whatsappHistorySummary } from './whatsappAccounts';
 import { decodeCursor } from '../_cursor';
 import { readStateParams, UNREAD_SQL } from '../inbox/recordReadState';
 import {
@@ -102,7 +97,6 @@ export function whatsappSummaries(db: Db): InspectionSummary[] {
       onDemandAttachments: number;
     };
     const coverage = whatsappAccountCoverage(db, account.id);
-    const store = whatsappStoreFor(db, account.id);
     return {
       source: 'whatsapp',
       accountId: account.id,
@@ -118,7 +112,6 @@ export function whatsappSummaries(db: Db): InspectionSummary[] {
             : 'not-imported',
       lastSuccess: coverage?.last_success_at ?? null,
       lowerBound: coverage?.lower_bound ?? null,
-      linkLost: !hidden && store?.link_state === 'logged-out',
       history: whatsappHistorySummary(db, account.id),
     };
   });
@@ -316,6 +309,7 @@ export function inspectWhatsapp(db: Db, id: string): WhatsappDetail | null {
       name: x.self === 1 ? null : cleanTextOrNull(x.name),
       address: clean(x.value),
       contact: x.self === 1 ? null : contacts.contactOf(x.value),
+      shared: x.self === 1 ? undefined : (contacts.sharedOf(x.value) ?? undefined),
     })),
     quoted,
     forwarded: m.forwarded === 1,

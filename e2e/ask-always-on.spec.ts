@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { launchServices } from './helpers/launchServices';
 
-const ENV = { BRIEF_NOTESTORE_PATH: '/nonexistent', BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1' };
+const ENV = { BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1' };
 const sidebar = (page: Page) => page.locator('aside.sidebar');
 
 test('Ask and Chats are always on, with no switch, and chats survive a relaunch', async () => {

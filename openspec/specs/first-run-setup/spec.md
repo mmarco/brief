@@ -78,3 +78,10 @@ Setup SHALL end with an Ask step and a search step. The Ask step SHALL offer the
 #### Scenario: Finishing without models
 - **WHEN** the user finishes Setup without a key or any model
 - **THEN** Search works lexically, Ask shows its missing-backend guidance, and Setup is recorded as finished
+
+### Requirement: Setup shows the same sign-in phases as Settings
+When Setup connects a source that signs in through the browser, it SHALL show the connect block of settings-brand-accounts with the same 4 steps, the same phases and the same result texts. Setup SHALL go to the next source only after the block states a result. A result that connected no account SHALL leave the source unchecked as not connected, SHALL offer "Try again" and SHALL let the user go on without it.
+
+#### Scenario: A sign-in in Setup that connects nothing
+- **WHEN** the user closes the browser window in Setup without a sign-in
+- **THEN** Setup shows that the source is not connected with its reason, offers "Try again", and lets the user continue to the next source

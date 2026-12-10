@@ -162,9 +162,7 @@ export function AppleSourceCardsPage({ scopeAccountId }: { scopeAccountId?: stri
     <main className="page">
       <header className="page__header">
         <h2 className="content-section__title">Apple Contacts cards</h2>
-        <p className="muted">
-          Cards imported from this Mac’s Contacts store. Search and Contact interactions use these cards.
-        </p>
+        <p className="muted">Cards imported from iCloud Contacts. Search and Contact interactions use these cards.</p>
         <Button
           variant="secondary"
           onClick={() => {

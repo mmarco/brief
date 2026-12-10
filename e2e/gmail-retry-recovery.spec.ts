@@ -1,31 +1,58 @@
-import { expect, test } from '@playwright/test';
+/**
+ * A transient Gmail failure after a restart (add-browser-session-sources task 17.1): Gmail goes through the browser
+ * session and the fixture Gmail web app. A new start has no signed-in fixture session, so the user reconnects. While
+ * the fixture Gmail answers 503 (`__briefBrowserFixture.gmail.setFailure`), the reconnect's read fails; when Gmail
+ * answers again, Brief recovers on its own and keeps every held record. `BRIEF_GMAIL_FIXTURE_STATE` keeps the fixture
+ * mailbox through the restart, so the held records do not change.
+ */
+import { _electron as electron, expect, test, type Page } from '@playwright/test';
 
 import Database from 'better-sqlite3';
 
-import { writeFileSync, unlinkSync } from 'node:fs';
+import { realpathSync } from 'node:fs';
 
 import { join } from 'node:path';
 
+import { signInInWindow } from './helpers/browserSessionWindow';
+import { connectGoogleFixture, GOOGLE_FIXTURE_EMAIL } from './helpers/googleBrowserFixture';
 import { launchServices } from './helpers/launchServices';
 
 import { createTestProfile } from './helpers/profileOwnership';
 
-test('a transient Gmail boot failure replaces stale health and automatically recovers with held mail', async () => {
-  test.setTimeout(180000);
+type FixtureApp = { evaluate: Awaited<ReturnType<typeof launchServices>>['evaluate'] };
+
+/** Every later fixture Gmail data call answers `status`, until null. */
+const setGmailFailure = (app: FixtureApp, status: number | null) =>
+  app.evaluate(
+    (_electron, s) =>
+      (
+        globalThis as unknown as { __briefBrowserFixture: { gmail: { setFailure(status: number | null): void } } }
+      ).__briefBrowserFixture.gmail.setFailure(s),
+    status,
+  );
+
+test('a transient Gmail failure replaces stale health and automatically recovers with held mail', async () => {
+  test.setTimeout(240000);
 
   const profile = createTestProfile();
 
-  const failureFile = join(profile.root, 'gmail-read-failure');
+  const env = {
+    BRIEF_GMAIL_FIXTURE: '1',
+    BRIEF_GMAIL_FIXTURE_STATE: join(profile.root, 'gmail-fixture-state.json'),
+    BRIEF_BACKFILL_IN_PROCESS: '0',
+  };
 
-  let app: Awaited<ReturnType<typeof launchServices>> | undefined;
+  /** Stock Electron on macOS and Linux; the Windows launcher on Windows. */
+  const launch = async () =>
+    process.platform === 'win32'
+      ? launchServices(profile.profileDir, env)
+      : electron.launch({
+          args: ['.', `--user-data-dir=${profile.profileDir}`],
+          env: { ...process.env, ...env },
+          timeout: 30000,
+        });
 
-  const launch = () =>
-    launchServices(profile.profileDir, {
-      BRIEF_GMAIL_FIXTURE: '1',
-      BRIEF_GMAIL_FIXTURE_READ_FAILURE_FILE: failureFile,
-      BRIEF_BACKFILL_IN_PROCESS: '0',
-      BRIEF_NOTESTORE_PATH: join(profile.root, 'absent'),
-    });
+  let app: Awaited<ReturnType<typeof launch>> | undefined;
 
   const health = () => {
     const db = new Database(join(profile.profileDir, 'brief.db'), { readonly: true });
@@ -47,18 +74,26 @@ test('a transient Gmail boot failure replaces stale health and automatically rec
     }
   };
 
+  const heldRecords = (db: Database.Database) =>
+    db
+      .prepare(
+        "SELECT id,revision,payload_hash FROM source_records WHERE account_id IN (SELECT id FROM source_accounts WHERE source='gmail') ORDER BY id",
+      )
+      .all();
+
   try {
     app = await launch();
-    let page = await app.firstWindow();
+    let page: Page = await app.firstWindow();
 
     await page.waitForFunction(() => !!window.brief);
 
-    await page.evaluate(() => window.brief.connectConnector('gmail'));
+    await connectGoogleFixture(app, page, profile.profileDir);
 
     const count = () =>
       page.evaluate(async () => (await window.brief.inspectionSummaries()).find((r) => r.source === 'gmail')?.count);
 
-    await expect.poll(count, { timeout: 30000 }).toBe(6);
+    // The fixture mailbox: 4 messages.
+    await expect.poll(count, { timeout: 60000 }).toBe(4);
 
     await expect.poll(() => health()?.last_success_at, { timeout: 15000 }).toBeGreaterThan(0);
 
@@ -74,9 +109,9 @@ test('a transient Gmail boot failure replaces stale health and automatically rec
               pendingAttachments: summary?.pendingAttachments,
             };
           }),
-        { timeout: 30000 },
+        { timeout: 60000 },
       )
-      .toEqual({ count: 6, pendingBodies: 0, pendingAttachments: 0 });
+      .toEqual({ count: 4, pendingBodies: 0, pendingAttachments: 0 });
 
     await app.close();
     app = undefined;
@@ -89,11 +124,7 @@ test('a transient Gmail boot failure replaces stale health and automatically rec
     const previousSuccess = health().last_success_at;
 
     try {
-      held = db
-        .prepare(
-          "SELECT id,revision,payload_hash FROM source_records WHERE account_id IN (SELECT id FROM source_accounts WHERE source='gmail') ORDER BY id",
-        )
-        .all();
+      held = heldRecords(db);
 
       accounts = db.prepare('SELECT id,source,account_key FROM source_accounts ORDER BY id').all();
 
@@ -104,53 +135,75 @@ test('a transient Gmail boot failure replaces stale health and automatically rec
       db.close();
     }
 
-    writeFileSync(failureFile, '503');
-
     app = await launch();
-    page = await app.firstWindow();
+    const relaunched = app;
+    page = await relaunched.firstWindow();
 
     await page.waitForFunction(() => !!window.brief);
 
+    // A new start has no signed-in fixture session. Gmail is out of reach while the user reconnects.
     await expect
       .poll(
         () =>
           page.evaluate(
-            async () =>
-              (await window.brief.listConnectorStatus()).find((r) => r.id === 'gmail')?.accounts?.[0]?.message,
+            async () => (await window.brief.listConnectorStatus()).find((r) => r.id === 'gmail')?.accounts?.[0]?.state,
           ),
         { timeout: 60000 },
       )
-      .toBe('Gmail is temporarily unavailable — imported messages are kept; Brief will retry.');
+      .toBe('sign-in-needed');
+    await setGmailFailure(relaunched, 503);
+    const reconnected = page.evaluate(
+      (key) => window.brief.connectConnector('gmail', { accountKey: key }),
+      GOOGLE_FIXTURE_EMAIL,
+    );
+    await signInInWindow(realpathSync(profile.profileDir), () =>
+      relaunched.evaluate(
+        (_electron, email) =>
+          (
+            globalThis as unknown as {
+              __briefBrowserFixture: { complete(provider: string, who: { email: string; name?: string }): void };
+            }
+          ).__briefBrowserFixture.complete('google', { email, name: 'Fixture User' }),
+        GOOGLE_FIXTURE_EMAIL,
+      ),
+    );
+    await reconnected;
+
+    // The read fails: the account is interrupted, the stale block is gone, and a retry is due.
+    await expect
+      .poll(
+        () =>
+          page.evaluate(
+            async () => (await window.brief.listConnectorStatus()).find((r) => r.id === 'gmail')?.accounts?.[0]?.state,
+          ),
+        { timeout: 60000 },
+      )
+      .toBe('interrupted');
 
     const failed = health();
 
     expect(failed).toMatchObject({
       blocked_reason: null,
-      error_code: 'gmail-unavailable',
+      error_code: 'source-check-failed',
       failure_count: 1,
       last_success_at: previousSuccess,
     });
 
     expect(failed.next_eligible_at).toBeGreaterThan(failed.last_attempt_at);
 
-    unlinkSync(failureFile);
+    // Gmail answers again: the scheduled retry reads it without the user.
+    await setGmailFailure(relaunched, null);
 
-    await expect.poll(() => health().last_success_at, { timeout: 60000 }).toBeGreaterThan(previousSuccess);
+    await expect.poll(() => health().last_success_at, { timeout: 120000 }).toBeGreaterThan(previousSuccess);
 
     expect(health()).toMatchObject({ blocked_reason: null, error_code: null, failure_count: 0 });
 
-    expect(await count()).toBe(6);
+    expect(await count()).toBe(4);
 
     const after = new Database(join(profile.profileDir, 'brief.db'), { readonly: true });
 
     try {
-      expect(
-        after
-          .prepare(
-            "SELECT id,revision,payload_hash FROM source_records WHERE account_id IN (SELECT id FROM source_accounts WHERE source='gmail') ORDER BY id",
-          )
-          .all(),
-      ).toEqual(held);
+      expect(heldRecords(after)).toEqual(held);
 
       expect(after.prepare('SELECT id,source,account_key FROM source_accounts ORDER BY id').all()).toEqual(accounts);
     } finally {

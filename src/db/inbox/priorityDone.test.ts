@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { open, type Db } from '../index';
 import { seedRecord } from '../rag/testing';
 import { setDefaultLevels } from '../contacts/contactGroups';
+import { setConversationAttention } from './attentionConversationRules';
 import { inboxConversationOfRecord, listInboxConversations } from './inboxConversations';
 import { setConversationDone, undoConversationDone } from './conversationDone';
 import { addPriority, answerPriorityDayPrompt, setPriorityMatchingOn } from './priorities';
@@ -35,9 +36,9 @@ const mail = (key: string, thread: string, timestamp: number, unread = false, ac
       }
     },
   }).id;
-/** An incoming iMessage chat: a direct message, which waits by an Always fact. */
-const alwaysChat = (key: string, timestamp: number) =>
-  seedRecord(db, 'imessage', key, {
+/** An incoming iMessage chat with an explicit Always conversation rule. */
+const alwaysChat = (key: string, timestamp: number) => {
+  const id = seedRecord(db, 'imessage', key, {
     edit: (p) => {
       if (p.source === 'imessage') {
         p.chatKey = `${key}-chat`;
@@ -45,6 +46,9 @@ const alwaysChat = (key: string, timestamp: number) =>
       }
     },
   }).id;
+  setConversationAttention(db, inboxConversationOfRecord(db, id)!, 'always', 2);
+  return id;
+};
 const match = (record: string, priority: Priority) =>
   writePriorityAnswers(
     db,

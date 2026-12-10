@@ -8,14 +8,10 @@
  *
  * A side-effect module that index.ts imports right after devBoot, so it runs
  * before the single-instance lock, any window, the profile or the network.
- * better-sqlite3 opens an in-memory database only; Apple Contacts and
- * Calendar are loaded, never asked for access. Keep its imports to the bindings it checks
- * and the import-free ./devSwitches.js.
+ * better-sqlite3 opens an in-memory database only. Keep its imports to the
+ * bindings it checks and the import-free ./devSwitches.js.
  */
 import { app } from 'electron';
-import { loadNative as loadCalendarNative } from '../connectors/apple-calendar/native/index.js';
-import { loadNative as loadContactsNative } from '../connectors/apple-contacts/native/index.js';
-import { loadWebAuthNative } from './sources/slack/webAuth.js';
 import { probeSqlite, probeSqliteVec } from '../db/bindingSmoke.js';
 import { loadSqliteVec } from './sqliteVecExtension.js';
 import { devSwitchesCompiled, hasDevelopmentName } from './devSwitches.js';
@@ -68,20 +64,12 @@ export function runBriefSmoke(
   return failed ? 1 : 0;
 }
 
-/** The bindings a packaged build must load; on macOS, every Apple native binding (APPLE_NATIVE_BINDINGS). */
-export function packagedChecks(platform: NodeJS.Platform = process.platform): SmokeCheck[] {
-  const checks: SmokeCheck[] = [
+/** The bindings a packaged build must load, on every platform. */
+export function packagedChecks(): SmokeCheck[] {
+  return [
     { name: 'better-sqlite3', run: probeSqlite },
     { name: 'sqlite-vec', run: () => probeSqliteVec(loadSqliteVec) },
   ];
-  if (platform === 'darwin')
-    checks.push(
-      { name: 'apple-contacts', run: () => void loadContactsNative() },
-      { name: 'apple-calendar', run: () => void loadCalendarNative() },
-      // The Slack sign-in sheet's binding: loaded, never started.
-      { name: 'mac-web-auth', run: () => void loadWebAuthNative() },
-    );
-  return checks;
 }
 
 if (briefSmokeRequested(process.argv)) {

@@ -85,7 +85,7 @@ export function InboxFiltersRow({
           variant="ghost"
           size="compact"
           className={`brief-inbox__source-trigger brief-inbox__filter${attachments.on && !attachments.unavailableReason ? ' brief-inbox__filter--active' : ''}`}
-          aria-label="Attachments"
+          aria-label="Attached"
           aria-pressed={attachments.on && !attachments.unavailableReason}
           data-testid="inbox-attachments"
           title={attachments.unavailableReason}
@@ -93,15 +93,30 @@ export function InboxFiltersRow({
           onClick={attachments.onToggle}
         >
           <Icon name="attach_file" size={16} />
-          <span className="brief-inbox__source-text">Attachments</span>
+          <span className="brief-inbox__source-text">Attached</span>
         </Button>
       ) : null}
-      {children}
-      {active ? (
-        <Button variant="ghost" size="compact" className="brief-inbox__clear-filters" onClick={onClear}>
-          Clear filters
-        </Button>
-      ) : null}
+      <span className="brief-inbox__range-actions">
+        {children}
+        {active ? (
+          <Button
+            variant="ghost"
+            size="compact"
+            className="brief-inbox__clear-filters"
+            title="Clear filters"
+            aria-label="Clear filters"
+            onClick={(event) => {
+              const picker = event.currentTarget.parentElement?.querySelector<HTMLButtonElement>(
+                '[data-testid="inbox-date-range"]',
+              );
+              picker?.focus();
+              onClear();
+            }}
+          >
+            <Icon name="close" size={16} />
+          </Button>
+        ) : null}
+      </span>
     </div>
   );
 }

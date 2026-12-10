@@ -7,7 +7,6 @@
  *                                      ├─ postMessage {id, backfill|delete-source-data|project-contacts|contact-cluster, …}
  *                                      └─ await {id, done|error}
  *
- *   worker ── {tokens-updated} ──▶ onGoogleTokens  side channel, settles nothing
  *   worker ── {progress}       ──▶ onSourceProgress side channel, and the run's last progress
  *
  * PROGRESS DEADLINE (refactoring-roadmap-2026-10 D9). A `backfill` request
@@ -53,8 +52,8 @@ import type {
   KnowledgeFileResult,
 } from './backfill-protocol.js';
 import type { ContactDecisionWork } from '../../db/contacts/contactDecisions.js';
-import type { GmailTokens } from '../../connectors/gmail/auth.js';
 import { UtilityClient, type ForkFn, type Settlement, type WorkerHandle } from './utility-client.js';
+import { createWorkerLeaseBroker, type BrowserLeaseSource, type WorkerLeaseBroker } from '../sourceBackfillLeases.js';
 import { safeGmailDiagnostic } from '../../shared/node/gmailDiagnostics';
 import { safeOrigin } from '../sourceSyncErrors.js';
 import type { ChatReadJob, ChatScope } from '../../shared/web/chat.js';
@@ -138,30 +137,12 @@ interface Watched {
   kind: string;
 }
 
-/** The only `detail` values an error may carry back: EventKit's authorization states. */
-const CALENDAR_ACCESS_DETAILS = new Set<string>(['fullAccess', 'writeOnly', 'denied', 'restricted', 'notDetermined']);
-
 export interface BackfillClientOptions {
   /** Absolute path to the built `backfill-worker.js`. */
   workerPath: string;
   /** DI seam for tests. Defaults to Electron's utilityProcess.fork. */
   fork?: ForkFn;
   paths: BackfillPaths;
-  /**
-   * Called when the worker refreshed Gmail tokens. Main must encrypt and
-   * persist them; this is the only path by which a token reaches disk.
-   */
-  /**
-   * A refreshed Google credential from a Gmail or Google Calendar request,
-   * with the account and generation the request ran for and the basis of the
-   * credential it started from. Main applies its fence before storing it.
-   */
-  onGoogleTokens?: (update: {
-    source: 'gmail' | 'google-calendar' | 'google-contacts' | 'google-drive';
-    tokens: GmailTokens;
-    basis: string;
-    account?: { id: string; key: string; generation: number };
-  }) => void;
   /** A run's progress, with the spec it runs, since the message names no account (show-import-progress D1). */
   onSourceProgress?: (progress: {
     spec: BackfillSpec;
@@ -175,6 +156,11 @@ export interface BackfillClientOptions {
     | DeadlineClock
     | undefined; /** Test seam: wall-clock epoch milliseconds, against which a Gmail read hold's `untilMs` lapses. */
   wallNow?: (() => number) | undefined;
+  /**
+   * Main's browser session, for the worker's page leases (add-browser-session-sources D1). Called on the first
+   * lease request only. Without it the worker's lease requests are refused.
+   */
+  browserLeases?: (() => BrowserLeaseSource | Promise<BrowserLeaseSource>) | undefined;
 }
 
 export class BackfillClient {
@@ -183,10 +169,6 @@ export class BackfillClient {
   private readonly opts: BackfillClientOptions;
   /** Each live backfill run's spec, by request id, for its progress reports. */
   private runSpecs = new Map<number, BackfillSpec>();
-  private gmailRequests = new Map<
-    number,
-    { account?: { id: string; key: string; generation: number }; signal: AbortSignal | undefined }
-  >();
   private chatReads = new Map<number, (job: ChatReadJob) => void>();
   private chatFiles = new Map<number, (progress: import('./chatDraftFileWorker.js').DraftFileProgress) => void>();
   private readonly imessageRoots = new Map<string, string>();
@@ -203,9 +185,15 @@ export class BackfillClient {
   /** D10: Gmail read holds in force, by Gmail account id, with when each lapses; a newly forked worker gets them. */
   private readonly gmailHolds = new Map<string, number>();
   private readonly wallNow: () => number;
+  /** The worker's page leases (add-browser-session-sources D1). */
+  private readonly leases: WorkerLeaseBroker;
 
   constructor(opts: BackfillClientOptions) {
     this.opts = opts;
+    this.leases = createWorkerLeaseBroker(() => {
+      if (!opts.browserLeases) throw new Error('this client has no browser session');
+      return opts.browserLeases();
+    });
     this.deadlineMs = opts.progressDeadlineMs ?? backfillProgressDeadlineMs(process.env);
     this.clock = opts.clock ?? realClock;
     this.wallNow = opts.wallNow ?? Date.now;
@@ -216,6 +204,8 @@ export class BackfillClient {
       fork: opts.fork,
       route: (msg) => this.route(msg),
       onFork: (child) => this.sendGmailHolds(child),
+      onChannelMessage: (msg, child) => this.leases.receive(msg, child),
+      onExit: (child) => this.leases.releaseOwner(child),
     });
   }
 
@@ -236,13 +226,9 @@ export class BackfillClient {
       case 'imessage-send-recovered':
       case 'slack-send-done':
       case 'slack-react-done':
-      case 'slack-send-mirrored':
       case 'whatsapp-send-done':
       case 'whatsapp-react-done':
-      case 'whatsapp-send-mirrored':
-      case 'helper-erased':
       case 'whatsapp-send-recovered':
-      case 'whatsapp-store-released':
       case 'whatsapp-recipient-checked':
         return { id: msg.id, value: msg.result };
       case 'chat-read-progress':
@@ -250,18 +236,6 @@ export class BackfillClient {
         return null;
       case 'chat-read-done':
         return { id: msg.id, value: msg.job };
-      case 'tokens-updated':
-        {
-          const request = this.gmailRequests.get(msg.id);
-          if (request && !request.signal?.aborted)
-            this.opts.onGoogleTokens?.({
-              source: msg.source,
-              tokens: msg.tokens,
-              basis: msg.basis,
-              ...(request.account ? { account: request.account } : {}),
-            });
-        }
-        return null;
       case 'progress': {
         const spec = this.runSpecs.get(msg.id);
         if (spec && (msg.accountOutcome || msg.imports))
@@ -281,10 +255,6 @@ export class BackfillClient {
       case 'contacts-clustered':
       case 'storage-maintained':
         return { id: msg.id, value: msg.result };
-      case 'calendar-accounts':
-        // Discovery answers with its own shape: the accounts and the raw
-        // access status, so a refusal is distinguishable from "none".
-        return { id: msg.id, value: { status: msg.status, accounts: msg.accounts } };
       case 'error': {
         const origin = safeOrigin(msg.origin);
         const gmailDiagnostic = safeGmailDiagnostic(msg.gmailDiagnostic);
@@ -295,7 +265,6 @@ export class BackfillClient {
             ...(msg.category ? { category: msg.category } : {}),
             ...(msg.code ? { code: msg.code } : {}),
             ...(msg.retryAfterMs !== undefined ? { retryAfterMs: msg.retryAfterMs } : {}),
-            ...(msg.detail && CALENDAR_ACCESS_DETAILS.has(msg.detail) ? { detail: msg.detail } : {}),
             // The worker-side origin, so main's log names the frame that threw, not this one.
             ...(origin ? { origin } : {}),
             ...(gmailDiagnostic ? { gmailDiagnostic } : {}),
@@ -341,21 +310,9 @@ export class BackfillClient {
       phoneRegion: opts?.phoneRegion ?? '',
       ...(opts?.maxCommittedPages ? { maxCommittedPages: opts.maxCommittedPages } : {}),
     }));
-    // Every Google source may report a refreshed credential behind its account fence.
-    if (spec.kind === 'gmail')
-      this.gmailRequests.set(id, {
-        ...(spec.sourceAccount ? { account: spec.sourceAccount } : {}),
-        signal: opts?.signal,
-      });
-    if (spec.kind === 'google-calendar')
-      this.gmailRequests.set(id, { account: spec.sourceAccount, signal: opts?.signal });
-    if (spec.kind === 'google-contacts')
-      this.gmailRequests.set(id, { account: spec.sourceAccount, signal: opts?.signal });
-    if (spec.kind === 'google-drive') this.gmailRequests.set(id, { account: spec.sourceAccount, signal: opts?.signal });
     this.runSpecs.set(id, spec);
     void result
       .finally(() => {
-        this.gmailRequests.delete(id);
         this.runSpecs.delete(id);
       })
       .catch(() => {});
@@ -709,61 +666,6 @@ export class BackfillClient {
     });
   }
 
-  async whatsappMirror(
-    context: import('./whatsappSendWorker').WhatsappExecutionContext,
-    signal: AbortSignal = new AbortController().signal,
-  ): Promise<{ mirrored: number }> {
-    const { runWhatsappWork } = await import('./whatsappWork');
-    return runWhatsappWork(context.accountId, 'status', signal, async () => {
-      const { id, result } = this.client.request<{ mirrored: number }>((id) => ({
-        id,
-        type: 'whatsapp-send-mirror',
-        context,
-        paths: this.opts.paths,
-      }));
-      this.watch(id, 'whatsapp-send-mirror', result);
-      return this.cancellable(id, result, signal);
-    });
-  }
-
-  /**
-   * Delete from Brief's helper erase of one WhatsApp message (erase-helper-cached-records), queued as the account's
-   * WhatsApp work like a status read; the worker's helper takes the store's exclusive lease.
-   */
-  async whatsappEraseMessage(
-    work: import('./helperErase').WhatsappEraseWork,
-    signal: AbortSignal = new AbortController().signal,
-  ): Promise<{ erased: boolean }> {
-    const { runWhatsappWork } = await import('./whatsappWork');
-    return runWhatsappWork(work.context.accountId, 'status', signal, async () => {
-      const { id, result } = this.client.request<{ erased: boolean }>((id) => ({
-        id,
-        type: 'whatsapp-erase-message',
-        work,
-        paths: this.opts.paths,
-      }));
-      // Not under the progress deadline: the helper prints nothing while it erases, and its own bounds end it
-      // (wacli's stall check and lock wait). A deadline here would retire a worker that is still syncing.
-      return this.cancellable(id, result, signal);
-    });
-  }
-
-  /** Delete from Brief's helper erase of one Slack message; the worker takes the workspace's helper turn (D119). */
-  async slackEraseMessage(
-    work: import('./helperErase').SlackEraseWork,
-    signal: AbortSignal = new AbortController().signal,
-  ): Promise<{ erased: boolean }> {
-    const { id, result } = this.client.request<{ erased: boolean }>((id) => ({
-      id,
-      type: 'slack-erase-message',
-      work,
-      paths: this.opts.paths,
-    }));
-    // Not under the progress deadline: it may wait behind a long check for the workspace's turn (D119), and the first
-    // erase on a store rebuilds it silently; its own 30-minute deadline (ERASE_DEADLINE_MS) bounds the helper.
-    return this.cancellable(id, result, signal);
-  }
-
   async whatsappRecover(
     context: import('./whatsappSendWorker').WhatsappExecutionContext,
     input: { cutoff: number; highWater: number; batchLimit: 50; networkChecksPerAccount: 4 },
@@ -779,23 +681,6 @@ export class BackfillClient {
         paths: this.opts.paths,
       }));
       this.watch(id, 'whatsapp-send-recover', result);
-      return this.cancellable(id, result, signal);
-    });
-  }
-
-  async whatsappReleaseStore(
-    input: import('./whatsappStoreRelease').WhatsappStoreReleaseInput,
-    signal: AbortSignal = new AbortController().signal,
-  ): Promise<{ confirmed: boolean }> {
-    const { runWhatsappWork } = await import('./whatsappWork');
-    return runWhatsappWork(input.context?.accountId ?? input.storeDir, 'status', signal, async () => {
-      const { id, result } = this.client.request<{ confirmed: boolean }>((id) => ({
-        id,
-        type: 'whatsapp-store-release',
-        input,
-        paths: this.opts.paths,
-      }));
-      this.watch(id, 'whatsapp-store-release', result);
       return this.cancellable(id, result, signal);
     });
   }
@@ -833,15 +718,6 @@ export class BackfillClient {
         }
       }
     });
-  }
-  async mirrorSlackSendReceipts(context: import('./slackSendWorker').SlackSendMirrorContext): Promise<void> {
-    const { result } = this.client.request<{ mirrored: number }>((id) => ({
-      id,
-      type: 'slack-send',
-      request: { action: 'mirror', ...context },
-      paths: this.opts.paths,
-    }));
-    await result;
   }
   chatDraftFiles(
     action:

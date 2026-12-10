@@ -3,14 +3,18 @@
  * sources, with no embedding model (lexical, labeled "Keyword search only"),
  * shows two-line rows and opens full results on Enter (search-ask-together),
  * opens source details, lists a card as its Contact, drops a deleted source at once, and
- * rebuilds only the derived index.
+ * rebuilds only the derived index. Gmail signs in through the browser-session fixture with the removed gog fixture's
+ * default six; Apple Mail and Apple Contacts are earlier local data, seeded as retained records
+ * (add-browser-session-sources task 17.10); Messages keeps its stub.
  */
 import { test, expect, type Page } from '@playwright/test';
 import { join, resolve } from 'node:path';
 import Database from 'better-sqlite3';
-import { launchServices } from './helpers/launchServices';
 import { createTestProfile } from './helpers/profileOwnership';
 import { seedRetainedAppleFixtures } from './helpers/retainedAppleFixtures';
+import { connectGoogleFixture } from './helpers/googleBrowserFixture';
+import { addGmailMessages, defaultSixGmailMessages } from './helpers/gmailFixtureMail';
+import { launchStockElectron } from './helpers/stockElectronLaunch';
 
 /** The engine's lexical hits for a query, as the dev preview asks for them. */
 const hits = (page: Page, query: string) =>
@@ -27,22 +31,27 @@ test('Search finds, opens and forgets fixture records through the basic engine',
   test.setTimeout(120_000);
   const ownedProfile = createTestProfile();
   const dir = ownedProfile.profileDir;
-  if (process.platform === 'win32')
-    await seedRetainedAppleFixtures(dir, { imessage: true, contacts: true, appleMail: true });
-  let app: Awaited<ReturnType<typeof launchServices>> | undefined;
+  // The earlier local Apple Mail messages and Contacts cards (Sam and Jo Park) as retained records.
+  await seedRetainedAppleFixtures(dir, {
+    contacts: true,
+    appleMail: true,
+    ...(process.platform === 'win32' ? { imessage: true } : {}),
+  });
+  let app: Awaited<ReturnType<typeof launchStockElectron>> | undefined;
   try {
-    app = await launchServices(dir, {
-      BRIEF_CONTACTS_FIXTURE: '1',
-      BRIEF_APPLE_MAIL_FIXTURE: '1',
+    app = await launchStockElectron(dir, {
       BRIEF_GMAIL_FIXTURE: '1',
       BRIEF_IMESSAGE_FIXTURE: '1',
       BRIEF_IMSG_BINARY: resolve('seeds/imsg-fixture/imsg-stub.sh'),
-      BRIEF_NOTESTORE_PATH: join(dir, 'absent'),
     });
     const page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief);
-    for (const source of ['gmail', 'apple-mail', 'imessage', 'apple-contacts'] as const) {
-      if (process.platform === 'win32' && source !== 'gmail') {
+    const running = app;
+    await connectGoogleFixture(running, page, dir, undefined, {
+      beforeSignIn: () => addGmailMessages(running, defaultSixGmailMessages()),
+    });
+    for (const source of ['imessage'] as const) {
+      if (process.platform === 'win32') {
         await expect(page.evaluate((source) => window.brief.connectConnector(source), source)).rejects.toThrow(
           'source-platform-unsupported',
         );

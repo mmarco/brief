@@ -4,17 +4,89 @@ All notable changes to Brief are documented here. Format follows [Keep a Changel
 
 ## Unreleased
 
+- Settings now groups multiple accounts under each provider. Expand the group to inspect an account. Retired local Apple accounts no longer appear in the list.
+- Each account shows its connection state once. Its app rows show counts, import progress, and the last completed check. Slack uses the same import-window buttons as the other providers.
+- Settings identifies retained counts with “kept” and uses compact import-window and time labels. Open the iCloud Mail row’s More menu to disconnect it.
+- Brief waits for WhatsApp to acknowledge an outgoing message before importing it. Changing the Inbox sort returns the list to page 1.
+
+### Imports go on when 1 item fails (make-source-imports-resilient, v1.110.0.0)
+
+- **Changed:** 1 message, event, contact, file, note or chat that a service cannot give no longer stops the account. Brief reads it again once, then sets it aside and imports the rest. A whole calendar, shared drive, mail folder, Slack conversation or WhatsApp chat that fails is set aside in the same way, and the other parts still import. This applies to all 13 sources.
+- **Changed:** "Brief needs an update" now shows only when a whole page of a service changed, or when many items of 1 import fail in the same way.
+- **New:** Each app row counts its set-aside parts, for example "5,424 messages imported. 2 conversations set aside." The account stays connected. Brief tries each set-aside part again at a later check: first after 1 hour, then with a longer wait each time, and at least once a day. A part that Brief cannot try again leaves the list after 30 days.
+- **Changed:** Failure texts are in plain words and say what stopped: the account, the source or 1 part. No error code shows. A source of a stopped account says that it waits for the account, and does not ask you to sign in again when a sign-in does not help.
+- **Fixed:** A row no longer keeps an old failure after a later import went on. A failure of Connect, Reimport or the first import after the start of Brief now clears in the same way as a failure of a scheduled check, with no restart.
+- **Fixed:** 1 file that keeps failing no longer blocks the other files of WhatsApp, Slack or Apple Mail. It waits behind the other files. The row shows the failed files apart from the files that wait, for example "Files: 5 waiting to copy, 3 need attention".
+- **Fixed:** A large iCloud address book now finishes its import across several checks. After 1 failed run, a finished Apple Mail or Apple Notes import no longer shows as importing again.
+- **New:** A stopped Apple Account offers **Check again**, as the other providers do.
+
+### Clearer connection settings (clarify-source-connection-settings, v1.110.0.0)
+
+- **New:** Google, Microsoft, Slack, WhatsApp and Apple each have 1 connect block in Settings, in Setup and in **Repair sign-ins**. It shows 4 steps: Chrome opens, you sign in, you close the window, Brief checks. Each step shows when it waits, runs, is done or failed.
+- **New:** After a sign-in, the connect block says the result. If no account connected, it says why: nobody signed in, another account signed in, the account limit, Chrome is not installed, another sign-in window is open, you cancelled, or the window stayed open too long. **Try again** shows when a new sign-in can help.
+- **Changed:** Each account shows in 1 account block: its name, 1 line for the connection, and 1 row for each app with what Brief holds, for example "5,424 messages" and the last check. The connection and the import are 2 separate lines. A count that Brief does not know yet reads "Counting…", never 0.
+- **New:** **Show the 2** on an app row opens the list of its set-aside parts, with the reason, the first failure and the next try of each.
+- **Changed:** The sign-in facts, the passkey hints, the terms and the limits of each source are behind **What to know**. The Drive notice still shows before a Google sign-in.
+
+### Contact profiles
+
+- Select the Contact's avatar, name or identity in a profile hover card to open their profile. The name underlines on hover or focus. Shared identities offer a link for each holder; unavailable profiles have no link. The separate View profile text is gone.
+- Open a Contact profile from a tagged mention in Search or Assistant, a message participant, or the Inbox sender card. Shared addresses offer a choice of profiles.
+- Contact detail starts with the next meeting collapsed. Select its title and time to see the details.
+
+### Contact messages
+
+- Message actions now sit beside the sender or the first line of a grouped message. Clicking a message or photo no longer leaves its actions visible when you hover over another message.
+
+### Prioritized Inbox
+
+- The sender card now leads with the Contact profile. Source and account details sit below it. Attention rules has its own section, with Reset beside its heading when you made a personal choice. A matching message shows its priorities under Matched priority.
+
+- New profiles use OpenRouter’s free NVIDIA Nemotron 3.5 Lightning for Ask and Inbox AI summaries.
+
+- Each priority group opens newest first by default, including conversations you have already read.
+
+- Background syncs and app restarts reuse completed priority checks when their inputs still match. Inbox restores valid AI summaries immediately after a restart. It reuses wording for the same message text and summary model, and shows each new batch as soon as it is ready. Hover or focus a row to see one line of original wording without changing its height.
+
+- Longer messages can show an Assistant summary with a sparkles icon. Inbox previews use a smaller font, and summaries switch to compact wording when the pane is narrow. Hover over the row or focus it with the keyboard to read the original wording. Rows open while summaries are being prepared.
+
+- Slack priority matching can use earlier messages to interpret a reply. Turn on Slack history in AI provider settings. Including your sent replies requires a separate choice.
+
+- See conversations that match your active priorities, followed by Always. Each row previews the message that put it there.
+- Prioritized starts with the last 14 days. Matching ranks eligible messages for active priorities, then checks the first two shortlist waves. Inbox shows ranking and matching progress and adds results as they arrive.
+- Read each priority under a gray subheading. Hover or use the keyboard to see its done items.
+- Open **For your information** and **Muted by rule** from the bottom of Inbox. Conversations that qualify only through a message-type rule appear in For your information.
+- Clear active filters with the × beside the date picker. The expanded sidebar shows the full All accounts label.
+
 ### Message attachments
 
 - Brief downloads message attachments under 25 MB automatically. Choose Download for larger files or files without a known size. Standalone Drive files stay online.
 - Conversations show compact file previews. Knowledge lists attachments by the message that shared them. Hover or focus the source icon to identify the account. The file pane shows a short excerpt and a link to the source message.
 
-### One AI provider for Ask and priority matching
+### Setup order
 
-- **Changed:** Settings › Search and Assistant now has two tabs, Search and AI provider. On AI provider you choose one provider (Claude, LLM API, OpenRouter, OpenAI or Bonsai) and save its key once. Ask, Inbox priority matching and group suggestions all use it. Links to the old Ask and Inbox priority matching tabs open AI provider.
-- **New:** OpenAI is a provider. Ask uses `gpt-6-sol` by default, and priority matching uses `gpt-6-luna` through OpenAI's Decisions API.
-- **New:** You pick the Ask model and the decision model for matching separately. The decision model list shows only models that answer decisions: LLM API and OpenRouter list theirs, and OpenAI shows `gpt-6-luna` when your account has it.
-- **Changed:** Priority matching follows the provider instead of always using llmapi.ai. Claude and Bonsai have no decision models, so matching is off with them, and the Priorities page says why. After this update, a profile keeps its current Ask provider. If that was Claude or Bonsai, matching stays off until you choose LLM API, OpenRouter or OpenAI. Saved keys and stored matches are kept.
+- **Changed:** Setup now connects your sources in this order: Google, Microsoft, Slack, WhatsApp, Apple, Messages, then Obsidian.
+
+### Sign in through Google Chrome
+
+Gmail, Google Calendar, Google Contacts, Google Drive, Outlook Mail, Slack, WhatsApp, Apple Mail, Apple Contacts, Apple Calendar and Apple Notes now connect through a sign-in in Google Chrome. Brief no longer uses its own Google and Microsoft apps or the earlier Slack, WhatsApp and Apple readers. Messages and Obsidian do not change.
+
+- **New:** You sign in yourself in a Google Chrome window, then close the window. Brief uses its own Chrome profile and never reads your own Chrome profile. Brief opens the window only when you select an action. Google Chrome is necessary for these sources.
+- **New:** **Repair sign-ins** in Settings and in the Inbox Sources menu signs in again every account that needs it, in 1 window with 1 tab for each account.
+- **New:** After the update, accounts that you connected before show **Sign in again**. Select **Repair sign-ins** to sign in to all of them at once. Your imported records stay.
+- **Changed:** Apple Mail, Apple Contacts, Apple Calendar and Apple Notes read iCloud through 1 Apple Account sign-in. They need no Full Disk Access, Contacts or Calendars access. After a notice, Brief removes the records that it read on this Mac and imports them again from iCloud. The apps on your Mac do not change.
+- **Changed:** Brief connects at most 1 WhatsApp number and 1 Apple Account. Several WhatsApp numbers no longer import side by side. Mail accounts of the Mail app that are not iCloud no longer appear.
+- **Changed:** 1 Google sign-in connects Gmail, Google Calendar, Google Contacts and Google Drive. The Drive notice shows before the sign-in. You can still disconnect Drive alone.
+- **Changed:** An import does not change which Slack conversations or WhatsApp chats show as unread. Loading WhatsApp Web or the Slack client can still show you as online and send read receipts. The sign-in notice says so.
+- **Changed:** WhatsApp imports only the history that WhatsApp Web loads from your phone, and the first import is slow. WhatsApp documents do not download. Apple sources import only iCloud data. The attachments of an unread iCloud message download after you read it.
+- **Changed:** On this path, Brief does not create WhatsApp groups, and iCloud Mail offers no forward.
+
+### Independent priority matching routes
+
+- **Changed:** Choose a **Reranker** and a **Classifier** for Inbox priority matching independently of Ask. Matching starts after you accept the new two-stage disclosure and save keys for both selected routes. An upgrade keeps stored matches and the matching switch.
+- **New:** The default reranker uses Voyage 2.5 Lite through OpenRouter. The default classifier uses Jev through OpenRouter. Classification can also use supported decision models on LLM API or OpenAI, or supported structured chat models on OpenRouter or direct Anthropic.
+- **Changed:** Matching ranks the complete eligible set for each active priority. It checks ranks 1–40 first, then 41–80, and adds each valid match as it arrives. A complete negative removes an existing match only when that target ranks within 80 for the same priority. If the reranker cannot score the full set, existing matches remain.
+- **Changed:** Ask and Contact Group suggestions keep the Ask provider. A change to either matching route starts a new ranking run without clearing stored matches.
 
 ### Prioritized Inbox
 

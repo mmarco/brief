@@ -16,7 +16,7 @@ test('Windows Obsidian picker, Unicode vault, case rename, edit and Keep/Delete 
   writeFileSync(join(vault, 'Other.md'), 'Other owned note');
   let app: Awaited<ReturnType<typeof launchServices>> | undefined;
   try {
-    app = await launchServices(profile.profileDir, { BRIEF_NOTESTORE_PATH: join(profile.root, 'absent') });
+    app = await launchServices(profile.profileDir);
     const page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief);
     await app.evaluate(({ dialog }, vault) => {

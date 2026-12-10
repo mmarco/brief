@@ -1,4 +1,10 @@
-/** Shared authoring and private Drafts recovery across the three isolated mail fixtures. */
+/**
+ * Shared authoring and private Drafts recovery across the three isolated mail fixtures. Gmail goes through the browser
+ * session and the fixture Gmail web app (add-browser-session-sources task 17.1): the user signs in to Google in the
+ * visible window, and `BRIEF_GMAIL_FIXTURE_STATE` keeps the fixture's Gmail in the profile's state file, where the spec
+ * reads its drafts and its send count. A new start has no signed-in fixture session: the user reconnects before Gmail
+ * writes.
+ */
 import { test, expect } from '@playwright/test';
 import {
   composeRegion,
@@ -22,6 +28,9 @@ import {
   recipientInput,
 } from './helpers/emailComposeFixture';
 import { holdRequest } from './helpers/heldRequest';
+import { connectGoogleFixture, GOOGLE_FIXTURE_EMAIL, reconnectGoogleFixture } from './helpers/googleBrowserFixture';
+import { OUTLOOK_PERSONAL, restoreMicrosoftSessions } from './helpers/outlookBrowserFixture';
+import { APPLE_FIXTURE_EMAIL, connectAppleFixture, holdAppleCalendarBack } from './helpers/appleBrowserFixture';
 import { closeSenderCard, emailTargetPlaced, openSenderCard, readerBody, settledInboxFixtures } from './helpers/inbox';
 import { readonlyCount, readonlyRows } from './helpers/readonlySql';
 import type { MailProvider } from '../src/shared/web/emailCompose';
@@ -45,20 +54,13 @@ test(
     let launched: Awaited<ReturnType<typeof launchEmailFixture>> | null = null;
     try {
       launched = await launchEmailFixture(profile);
-      const { page } = launched;
-      const accounts = await connectFixtureMail(page);
+      const { page, app } = launched;
+      const accounts = await connectFixtureMail(page, app, profile);
       for (const provider of mailFixtureProviders) {
         const account = accounts[provider]!;
         const subject = `Fixture ${label[provider]} private draft`;
         const body = `A formatted note for ${label[provider]}.`;
         await navigateMail(page, `/inbox/compose?source=${provider}&account=${encodeURIComponent(account.accountId)}`);
-        if (provider === 'outlook-mail') {
-          const grant = page.getByRole('dialog', { name: 'Enable sending' });
-          await expect(grant).toBeVisible();
-          await expect(grant).toContainText(account.address);
-          await grant.getByRole('button', { name: 'Enable sending' }).click();
-          await expect(grant).toHaveCount(0);
-        }
         const composer = composeRegion(page);
         await expect(composer).toBeVisible();
         await expect(composer).toContainText(account.address);
@@ -102,44 +104,6 @@ test(
   },
 );
 
-test('Open in Apple Mail in the Inbox heading targets the selected message', async () => {
-  test.skip(process.platform !== 'darwin', 'Opening Apple Mail requires macOS');
-  const profile = fixtureProfile('apple-heading-link');
-  let launched: Awaited<ReturnType<typeof launchEmailFixture>> | null = null;
-  try {
-    launched = await launchEmailFixture(profile);
-    const { page, app } = launched;
-    await app.evaluate(({ shell }) => {
-      const opened: string[] = [];
-      Object.assign(globalThis, { opened });
-      shell.openExternal = async (uri) => {
-        opened.push(uri);
-      };
-    });
-    await page.evaluate(() => window.brief.connectConnector('apple-mail'));
-    await navigateMail(page, '/inbox?mode=standard&source=apple-mail');
-    const reader = page.getByTestId('conversation-reader-frame');
-    const button = reader.getByRole('button', { name: 'Open in Apple Mail', exact: true });
-    const headingButton = reader.getByTestId('reader-source-link').getByRole('button', { name: 'Open in Apple Mail' });
-    const expected: string[] = [];
-    for (const [subject, id] of [
-      ['Q3 launch sync', 'fixture-anna-1'],
-      ['Lunch this week?', 'fixture-tomas-1'],
-    ] as const) {
-      await page.getByTestId('inbox-row').filter({ hasText: subject }).first().click();
-      await expect(reader.getByRole('heading', { name: subject, exact: true })).toBeVisible();
-      await expect(headingButton).toBeVisible();
-      await expect(button).toHaveCount(1);
-      await headingButton.click();
-      expected.push('message:%3C' + id + '%40example.com%3E');
-      await expect.poll(() => app.evaluate(() => (globalThis as { opened: string[] }).opened)).toEqual(expected);
-    }
-  } finally {
-    if (launched) await closeEmailFixture(launched);
-    removeFixtureProfile(profile);
-  }
-});
-
 test('Apple Mail Inbox reply, reply all and forward use the selected message beside Assistant', async () => {
   test.skip(process.platform !== 'darwin', 'Apple Mail composition requires macOS');
   test.setTimeout(120_000);
@@ -147,18 +111,21 @@ test('Apple Mail Inbox reply, reply all and forward use the selected message bes
   let launched: Awaited<ReturnType<typeof launchEmailFixture>> | null = null;
   try {
     launched = await launchEmailFixture(profile);
-    const { page } = launched;
-    await page.evaluate(() => window.brief.connectConnector('apple-mail'));
+    const { page, app } = launched;
+    // The fixture iCloud's read message comes from eve@example.com to the fixture Apple Account.
+    const connected = await connectAppleFixture(app, page, profile);
+    expect(connected.status, connected.error).toBe('connected');
+    await holdAppleCalendarBack(page, profile);
     const target = () =>
       page.evaluate(
         async () =>
           (await window.brief.listInboxConversations({ source: 'apple-mail', limit: 50 })).rows.find(
-            (row) => row.representative.title === 'Q3 launch sync',
+            (row) => row.representative.title === 'Fixture read note',
           )?.targetId ?? null,
       );
     await expect.poll(target, { timeout: 30_000 }).not.toBeNull();
     await navigateMail(page, '/inbox?mode=standard&source=apple-mail&record=' + encodeURIComponent((await target())!));
-    const email = page.getByTestId('inbox-row').filter({ hasText: 'Q3 launch sync' }).first();
+    const email = page.getByTestId('inbox-row').filter({ hasText: 'Fixture read note' }).first();
     const item = email.locator('..');
     const sender = item.getByTestId('inbox-row-sender');
     const slot = email.locator('.inbox-row__sender-slot');
@@ -179,7 +146,7 @@ test('Apple Mail Inbox reply, reply all and forward use the selected message bes
       await actions.getByRole('button', { name: mode, exact: true }).click();
       await expect(box).toHaveAccessibleName(mode);
       await expect(box.getByLabel('Subject', { exact: true })).toHaveValue(
-        mode === 'Forward' ? /^Fw(d)?: Q3 launch sync$/i : 'Re: Q3 launch sync',
+        mode === 'Forward' ? /^Fw(d)?: Fixture read note$/i : 'Re: Fixture read note',
       );
       await expect
         .poll(() => recipientAddresses(box, 'To'))
@@ -187,13 +154,14 @@ test('Apple Mail Inbox reply, reply all and forward use the selected message bes
           mode === 'Forward'
             ? []
             : mode === 'Reply'
-              ? ['anna.lopez@example.com']
-              : expect.arrayContaining(['anna.lopez@example.com']),
+              ? ['eve@example.com']
+              : expect.arrayContaining(['eve@example.com']),
         );
       if (mode === 'Reply all') {
+        // Reply all leaves out the account's own address.
         await expect
           .poll(async () => [...(await recipientAddresses(box, 'To')), ...(await recipientAddresses(box, 'Cc'))])
-          .toContain('team@example.com');
+          .not.toContain(APPLE_FIXTURE_EMAIL);
       }
       await inline.getByRole('button', { name: 'Collapse reply' }).click();
     }
@@ -207,25 +175,27 @@ test('Apple Mail Inbox reply, reply all and forward use the selected message bes
     await expect(box.locator('.mail-composer__send')).toBeEnabled();
     await box.getByRole('button', { name: 'Write for me' }).click();
     const assistant = page.getByRole('complementary', { name: 'Assistant' });
-    await expect(assistant.getByRole('button', { name: 'Remove Q3 launch sync' })).toBeVisible();
+    await expect(assistant.getByRole('button', { name: 'Remove Fixture read note' })).toBeVisible();
     await expect(assistant.getByRole('textbox', { name: 'Question for Assistant' })).toHaveValue(
       'Help me draft a reply to this email.',
     );
     await page.getByRole('button', { name: 'Collapse Assistant', exact: true }).click();
     await expect(body).toContainText('Apple Mail draft paragraph 40');
-    await expect.poll(() => recipientAddresses(box, 'To')).toEqual(['anna.lopez@example.com']);
+    await expect.poll(() => recipientAddresses(box, 'To')).toEqual(['eve@example.com']);
     await body.fill('Brief follow-up');
     await expect.poll(() => body.evaluate((el) => el.clientHeight)).toBeLessThanOrEqual(shortHeight + 1);
-    await expect(box.locator('.mail-composer__status')).toContainText('Saved to Apple Mail');
+    // iCloud Mail saves through the leased page, which takes longer than a local write.
+    await expect(box.locator('.mail-composer__status')).toContainText('Saved to Apple Mail', { timeout: 60_000 });
     await box.getByRole('button', { name: 'Send', exact: true }).click();
+    // The fixture iCloud confirms the send from its Sent Messages.
     await expect
       .poll(
         () =>
           readonlyCount(
             join(profile, 'brief.db'),
-            "SELECT count(*) AS n FROM email_compose_attempts WHERE state='accepted'",
+            "SELECT count(*) AS n FROM email_compose_attempts WHERE state IN ('accepted','sent-confirmed')",
           ),
-        { timeout: UNDO_SEND_MS + 20_000 },
+        { timeout: UNDO_SEND_MS + 60_000 },
       )
       .toBe(1);
   } finally {
@@ -246,7 +216,50 @@ test('the reader reply box of a Gmail thread: Send with Undo, toolbar Reply targ
   try {
     launched = await launchEmailFixture(profile);
     let page = launched.page;
-    await page.evaluate(() => window.brief.connectConnector('gmail'));
+    const { app } = launched;
+    // "Q3 launch sync", in the fixture's Gmail before the first import: Anna's newest message, and the user's own
+    // older reply.
+    await connectGoogleFixture(app, page, profile, GOOGLE_FIXTURE_EMAIL, {
+      beforeSignIn: () =>
+        app.evaluate((_electron, email) => {
+          const fixture = (
+            globalThis as unknown as {
+              __briefBrowserFixture: {
+                addGmailMessage(
+                  email: string,
+                  o: {
+                    id: string;
+                    threadId: string;
+                    subject: string;
+                    from: string;
+                    to: string;
+                    text: string;
+                    minutesAgo: number;
+                  },
+                ): void;
+              };
+            }
+          ).__briefBrowserFixture;
+          fixture.addGmailMessage(email, {
+            id: '18c00000000000b1',
+            threadId: '18c00000000000b1',
+            subject: 'Re: Q3 launch sync',
+            from: `Me <${email}>`,
+            to: 'Anna Lopez <anna@example.com>',
+            text: "Thursday works 'great'. I'll move the invite and re-send.",
+            minutesAgo: 2,
+          });
+          fixture.addGmailMessage(email, {
+            id: '18c00000000000b2',
+            threadId: '18c00000000000b1',
+            subject: 'Q3 launch sync',
+            from: 'Anna Lopez <anna@example.com>',
+            to: email,
+            text: 'Can we move the Q3 launch sync to Thursday?',
+            minutesAgo: 1,
+          });
+        }, GOOGLE_FIXTURE_EMAIL),
+    });
     await expect
       .poll(
         () =>
@@ -397,8 +410,8 @@ test('the reader reply box of a Gmail thread: Send with Undo, toolbar Reply targ
 });
 
 // edit-email-recipients: To, Cc and Bcc are chip fields in every mail composer, and the reader's reply box shows its
-// real recipients (the reply preview, a local read) before any draft exists. The Gmail fixture's "Contract draft" is
-// from Carol to the user and Anna, with Bob in Cc. Fixture writes only.
+// real recipients (the reply preview, a local read) before any draft exists. "Contract draft", which the fixture's
+// Gmail holds before the first import, is from Carol to the user and Anna, with Bob in Cc. Fixture writes only.
 test('editable email recipients: the reply preview, chip edits, a pasted list and keyboard suggestions', async () => {
   test.setTimeout(300_000);
   const profile = fixtureProfile('edit-email-recipients');
@@ -407,8 +420,40 @@ test('editable email recipients: the reply preview, chip edits, a pasted list an
   let launched: Awaited<ReturnType<typeof launchEmailFixture>> | null = null;
   try {
     launched = await launchEmailFixture(profile);
-    const { page } = launched;
-    await page.evaluate(() => window.brief.connectConnector('gmail'));
+    const { page, app } = launched;
+    await connectGoogleFixture(app, page, profile, GOOGLE_FIXTURE_EMAIL, {
+      beforeSignIn: () =>
+        app.evaluate(
+          (_electron, email) =>
+            (
+              globalThis as unknown as {
+                __briefBrowserFixture: {
+                  addGmailMessage(
+                    email: string,
+                    o: {
+                      id: string;
+                      subject: string;
+                      from: string;
+                      to: string;
+                      cc: string;
+                      text: string;
+                      minutesAgo: number;
+                    },
+                  ): void;
+                };
+              }
+            ).__briefBrowserFixture.addGmailMessage(email, {
+              id: '18c00000000000c1',
+              subject: 'Contract draft',
+              from: 'Carol Diaz <carol@partner.example>',
+              to: `${email}, Anna Lopez <anna@example.com>`,
+              cc: 'bob@icloud.com',
+              text: 'Please review section 4 of the contract draft.',
+              minutesAgo: 45,
+            }),
+          GOOGLE_FIXTURE_EMAIL,
+        ),
+    });
     await expect
       .poll(
         () =>
@@ -543,14 +588,51 @@ for (const provider of ['gmail', 'outlook-mail'] as const) {
       'Before the image.\n\n![Company logo](https://quote-resource.invalid/logo.png)\n\nAfter the image.\n\n> Nested **quote**\n\n| A | B |\n| --- | --- |\n| One | Two |';
     try {
       launched = await launchEmailFixture(profile);
-      const accounts = await connectFixtureMail(launched.page);
+      const accounts = await connectFixtureMail(launched.page, launched.app, profile);
       await settledInboxFixtures(launched.page, [provider]);
       const account = accounts[provider]!;
       const rows = await launched.page.evaluate(
         async (source) => (await window.brief.listInboxConversations({ source, limit: 50 })).rows,
         provider,
       );
-      const recordId = rows[0]!.targetId;
+      // Gmail: a read thread. A reply in a thread with unread mail marks that thread read (accepted on 2026-12-08),
+      // so the spec leaves the newest Gmail conversation, "Friday" (unread), untouched.
+      const recordId = (
+        provider === 'gmail' ? rows.find((row) => row.representative.title === 'Weekly digest') : rows[0]
+      )!.targetId;
+      /**
+       * After a restart: the user reconnects Gmail before Gmail writes. The fixture holds the Outlook session in main's
+       * memory, so it is signed in again at once (task 17.3). The fixture Outlook mailbox is in main's memory too, so the
+       * first Outlook check after a restart imports its messages again and replaces the test body of the parent. This
+       * waits for that check and puts the test body back.
+       */
+      const reconnect = async (): Promise<void> => {
+        if (provider === 'gmail') {
+          await reconnectGoogleFixture(launched!.app, launched!.page, profile);
+          return;
+        }
+        const relaunchedAt = Date.now();
+        await restoreMicrosoftSessions(launched!.app, [OUTLOOK_PERSONAL]);
+        await expect
+          .poll(
+            () =>
+              launched!.page.evaluate(
+                async (id) =>
+                  (await window.brief.listSourceSyncStatus()).find((row) => row.accountId === id)?.lastSuccessAt ?? 0,
+                account.accountId,
+              ),
+            { timeout: 60_000 },
+          )
+          .toBeGreaterThanOrEqual(relaunchedAt);
+        const writer = new Database(join(profile, 'brief.db'));
+        try {
+          writer
+            .prepare("UPDATE outlook_mail_messages SET normalized_body=?,normalized_status='ok' WHERE record_id=?")
+            .run(original, recordId);
+        } finally {
+          writer.close();
+        }
+      };
       await closeEmailFixture(launched);
       launched = null;
       const db = new Database(join(profile, 'brief.db'));
@@ -588,6 +670,7 @@ for (const provider of ['gmail', 'outlook-mail'] as const) {
       }
       launched = await launchEmailFixture(profile);
       const { page } = launched;
+      await reconnect();
       const resourceRequests: string[] = [];
       page.on('request', (request) => {
         if (request.url().includes('quote-resource.invalid')) resourceRequests.push(request.url());
@@ -599,11 +682,6 @@ for (const provider of ['gmail', 'outlook-mail'] as const) {
       await toolbarReply(page, page.locator(`[data-inbox-email="${recordId}"]`));
       await box.getByRole('textbox', { name: 'editable markdown' }).click();
       await page.keyboard.insertText('My editable reply.');
-      const grant = page.getByRole('dialog', { name: 'Enable sending' });
-      if (provider === 'outlook-mail') {
-        await expect(grant).toBeVisible();
-        await grant.getByRole('button', { name: 'Enable sending', exact: true }).click();
-      }
       const editor = box.getByRole('textbox', { name: 'editable markdown' });
       await expect(editor).toContainText('Image omitted: Company logo');
       await expect(editor).toContainText('Before the image.');
@@ -684,6 +762,7 @@ for (const provider of ['gmail', 'outlook-mail'] as const) {
       });
       await closeEmailFixture(launched);
       launched = await launchEmailFixture(profile);
+      await reconnect();
       // Reopen through the original source target, rather than only the Drafts route.
       await navigateMail(launched.page, `/inbox?source=${provider}&account=${account.accountId}&record=${recordId}`);
       await toolbarReply(launched.page, launched.page.locator(`[data-inbox-email="${recordId}"]`));

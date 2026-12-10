@@ -2,6 +2,7 @@ import { openContent } from './helpers/settings';
 import { createTestProfile } from './helpers/profileOwnership';
 import { seedRetainedAppleFixtures } from './helpers/retainedAppleFixtures';
 import { closeInboxViews, openInboxViews, inboxViewMenu } from './helpers/inbox';
+import { connectGmailDefaultSix } from './helpers/fixtureMailSources';
 /**
  * move-list-reads-off-main: Content, Inbox, People and a Contact page are
  * answered by the reader utilityProcess, none of their requests holds the
@@ -14,6 +15,22 @@ import { closeInboxViews, openInboxViews, inboxViewMenu } from './helpers/inbox'
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import Database from 'better-sqlite3';
 import { join, resolve } from 'node:path';
+
+/**
+ * Connects the fixture sources: Gmail signs in to the fixture Gmail web app over the removed gog fixture's default six
+ * (browser session), and iMessage connects its local fixture (not on Windows). Returns the connected sources.
+ */
+async function connectFixtureSources(
+  app: ElectronApplication,
+  page: Page,
+  dir: string,
+): Promise<('gmail' | 'imessage')[]> {
+  await connectGmailDefaultSix(app, page, dir);
+  if (process.platform === 'win32') return ['gmail'];
+  const state = await page.evaluate(() => window.brief.connectConnector('imessage'));
+  expect(state.status, `imessage: ${state.error ?? ''}`).toBe('connected');
+  return ['gmail', 'imessage'];
+}
 
 const MOVED = [
   'inspectionSummaries',
@@ -39,7 +56,6 @@ test("the window's Content and Contacts reads run in the reader, and a dead read
         BRIEF_GMAIL_FIXTURE: '1',
         BRIEF_IMESSAGE_FIXTURE: '1',
         BRIEF_IMSG_BINARY: resolve('seeds/imsg-fixture/imsg-stub.sh'),
-        BRIEF_NOTESTORE_PATH: join(dir, 'absent'),
         BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
       },
     });
@@ -54,12 +70,7 @@ test("the window's Content and Contacts reads run in the reader, and a dead read
       );
     const page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief);
-    for (const source of (process.platform === 'win32' ? ['gmail'] : ['gmail', 'imessage']) as (
-      'gmail' | 'imessage'
-    )[]) {
-      const state = await page.evaluate((id) => window.brief.connectConnector(id), source);
-      expect(state.status, `${source}: ${state.error ?? ''}`).toBe('connected');
-    }
+    await connectFixtureSources(app, page, dir);
 
     await openContent(page);
     await expect(page.locator('[data-testid="content-list"] > li').first()).toBeVisible();
@@ -141,18 +152,13 @@ async function launchLanes(dir: string): Promise<{ app: ElectronApplication; pag
       BRIEF_GMAIL_FIXTURE: '1',
       BRIEF_IMESSAGE_FIXTURE: '1',
       BRIEF_IMSG_BINARY: resolve('seeds/imsg-fixture/imsg-stub.sh'),
-      BRIEF_NOTESTORE_PATH: join(dir, 'absent'),
       BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
     },
   });
   const page = await app.firstWindow();
   await page.waitForFunction(() => !!window.brief);
   await page.setViewportSize({ width: 1440, height: 900 });
-  const sources = (process.platform === 'win32' ? ['gmail'] : ['gmail', 'imessage']) as ('gmail' | 'imessage')[];
-  for (const source of sources) {
-    const state = await page.evaluate((id) => window.brief.connectConnector(id), source);
-    expect(state.status, `${source}: ${state.error ?? ''}`).toBe('connected');
-  }
+  const sources = await connectFixtureSources(app, page, dir);
   // Imports finished, so the rows a lane failure must not move are settled.
   await expect
     .poll(

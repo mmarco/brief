@@ -24,7 +24,6 @@ export const COMPOSE_HOLD_IDLE_MS = 10 * 60_000;
 export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 
 export type ComposeErrorCode =
-  | 'compose-not-allowed' // credential lacks gmail.compose, or Gmail answered 403
   | 'draft-gone' // Gmail no longer has the draft (404)
   | 'rate-limited' // 429 after the allowed retries
   | 'helper-unavailable' // gog missing, crashed or unparseable
@@ -63,21 +62,6 @@ export interface ComposeAttachmentPick {
   attachments: ComposeAttachment[];
   refused: number;
   unreadable: number;
-}
-/** Enable sending's outcome: `busy` when another Google sign-in was under way and nothing was asked (R35). */
-export interface EnableSendingResult {
-  allowed: boolean;
-  busy?: true;
-}
-/**
- * The line Enable sending's answer leaves, in the compose-grant dialog and on the Settings entry alike (R64): none
- * after a grant, the busy line when another Google sign-in held the consent (R35: nothing was asked), else that sending
- * is not allowed. `null` is a request that failed.
- */
-export function enableSendingNotice(result: EnableSendingResult | null, address: string): string | null {
-  if (result?.allowed) return null;
-  if (result?.busy) return 'Another Google sign-in is in progress. Try again when it finishes.';
-  return `Sending is not allowed for ${address}.`;
 }
 export interface ComposeAccount {
   accountId: string;

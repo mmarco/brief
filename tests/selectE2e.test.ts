@@ -45,7 +45,7 @@ describe('targeted e2e selection', () => {
   it('always includes qa-quick and excludes real-project specs', () => {
     const result = select([], {
       'e2e/ordinary.spec.ts': '',
-      'e2e/qa-real-gmail.spec.ts': 'BRIEF_GMAIL_FIXTURE',
+      'e2e/qa-real-llm.spec.ts': 'BRIEF_GMAIL_FIXTURE',
       'e2e/manuscript-acceptance.spec.ts': '',
       'e2e/sqlite-consumer-real-calendar.spec.ts': '',
     });

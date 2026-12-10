@@ -82,7 +82,8 @@ it('clears only receipt-matched default Nevers once, keeping every other choice'
   });
   const before = profiles(old);
   expect(applyMigrations(old, MIGRATIONS)).toEqual([
-    80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101,
+    80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106,
+    107, 108, 109,
   ]);
   const after = profiles(old);
   expect(after['local-a']).toEqual({ ...(before['local-a'] as object), attention_override: null });
@@ -178,7 +179,8 @@ it('decides by the latest receipt of the current holder and never clears another
   addReceipt(old, 'receipt-s', 'contact-s', 'local-s1', 100);
   const before = overrides(old);
   expect(applyMigrations(old, MIGRATIONS)).toEqual([
-    80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101,
+    80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106,
+    107, 108, 109,
   ]);
   expect(overrides(old)).toEqual({ ...before, 'local-x': null });
   old.close();

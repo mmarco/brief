@@ -32,6 +32,10 @@ function lineFor(status: PriorityMatchingStatus): Line | null {
     // No saved key: the page shows its description, not a request for a key. Settings › AI provider has the key field.
     case 'no-key':
       return null;
+    case 'ranking-limit':
+      return said('The selected reranker cannot rank this many messages in one run.', true);
+    case 'ranking':
+      return said(`Ranking messages for priorities · ${status.done} of ${status.total}`);
     case 'matching':
       return {
         announced: 'Matching messages to your priorities.',

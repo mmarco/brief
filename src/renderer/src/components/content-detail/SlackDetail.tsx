@@ -37,7 +37,12 @@ const party = (p: SlackDetailParty): PartyRow => [
   p.role === 'sender' ? 'From' : 'To',
   p.self
     ? { text: 'Me', hint: p.address || null }
-    : { text: p.name ? `${p.name} · ${p.address}` : p.address, contact: p.contact, note: p.bot ? 'App' : null },
+    : {
+        text: p.name ? `${p.name} · ${p.address}` : p.address,
+        contact: p.contact,
+        shared: p.shared,
+        note: p.bot ? 'App' : null,
+      },
 ];
 
 const KIND: Record<SlackDetail['conversation']['kind'], string> = {
@@ -103,7 +108,8 @@ export function SlackFiles({
                 {a.state === 'unavailable' ? (
                   <p>{(a.error && UNAVAILABLE[a.error]) ?? 'Not available from Slack.'}</p>
                 ) : a.error && a.error !== 'slack-space-freed' ? (
-                  <p>{FAILED[a.error] ?? `Download failed (${a.error}).`}</p>
+                  // A code that has no text gives the general text: a code never reaches the page (review S12).
+                  <p>{FAILED[a.error] ?? 'Download failed.'}</p>
                 ) : null}
               </>
             }

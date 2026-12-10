@@ -1,7 +1,9 @@
-import { test, expect, type Page, type Locator, type TestInfo } from '@playwright/test';
-import { join } from 'node:path';
-import { createTestProfile, launchBriefForTest, launchSlackFixtureForTest } from './helpers/platformLaunch';
+import { test, expect, type ElectronApplication, type Page, type Locator, type TestInfo } from '@playwright/test';
+import { createTestProfile, launchSlackFixtureForTest } from './helpers/platformLaunch';
 import { openSettings } from './helpers/settings';
+import { connectGoogleFixture } from './helpers/googleBrowserFixture';
+import { SLACK_ACME, signInSlackFixture, slackKeyOf } from './helpers/slackBrowserFixture';
+import { launchStockElectron } from './helpers/stockElectronLaunch';
 import type { ConnectorState } from '../src/shared/web/types';
 
 async function appearance(page: Page, theme: 'light' | 'dark'): Promise<void> {
@@ -57,7 +59,6 @@ test('Settings keeps native defaults, keyboard menus and explicit fixture action
       BRIEF_OUTLOOK_MAIL_FIXTURE: '1',
       BRIEF_WHATSAPP_FIXTURE: '1',
       BRIEF_SLACK_FIXTURE: '1',
-      BRIEF_NOTESTORE_PATH: join(owned.root, 'absent'),
     },
   });
   try {
@@ -65,17 +66,17 @@ test('Settings keeps native defaults, keyboard menus and explicit fixture action
     await page.waitForFunction(() => !!window.brief);
     await page.setViewportSize({ width: 1440, height: 900 });
     await openSettings(page, 'google');
-    const select = page.getByTestId('gmail-backfill-days');
-    await expect(select).toHaveAccessibleName('Import');
-    await expect(select).toHaveValue('365');
+    // The first import window of a new account is a group of buttons under the connect block (CSCS D6).
+    const windowGroup = page.getByTestId('gmail-backfill-days');
+    const option = (days: number) => page.getByTestId(`gmail-backfill-days-${days}`);
+    await expect(windowGroup).toHaveAccessibleName('First import reaches back');
+    await expect(option(365)).toHaveAttribute('aria-pressed', 'true');
+    // The keyboard chooses a window: Enter on a focused button.
+    const select = option(90);
     await select.focus();
-    // A closed native select takes Home on Windows. On macOS it changes only through the system menu, which is outside the page.
-    if (process.platform === 'darwin') await select.selectOption('90');
-    else {
-      await select.press('Home');
-      await select.press('Enter');
-    }
-    await expect(select).toHaveValue('90');
+    await select.press('Enter');
+    await expect(option(90)).toHaveAttribute('aria-pressed', 'true');
+    await expect(option(365)).toHaveAttribute('aria-pressed', 'false');
     expect(
       await page.evaluate(
         async () => (await window.brief.listConnectorStatus()).find((s) => s.id === 'gmail')?.accounts ?? [],
@@ -84,9 +85,9 @@ test('Settings keeps native defaults, keyboard menus and explicit fixture action
     await captureMatrix(page, select, info, 'settings-select');
     await page.reload();
     await page.waitForFunction(() => !!window.brief);
-    await expect(select).toHaveValue('365');
+    await expect(option(365)).toHaveAttribute('aria-pressed', 'true');
 
-    await page.evaluate(() => window.brief.connectConnector('gmail', { backfillDays: 365 }));
+    await connectGoogleFixture(app, page, owned.profileDir, undefined, { backfillDays: 365 });
     const more = page.getByTestId('more-gmail-fixture-user@gmail.com');
     await expect(more).toBeEnabled({ timeout: 60_000 });
     await expect(more).toHaveAccessibleName('More actions for Gmail, fixture-user@gmail.com');
@@ -188,24 +189,27 @@ test('Settings keeps Slack workspace window persistence separate from the new-wo
     fixtureEnv: {
       ...process.env,
       BRIEF_SLACK_FIXTURE: '1',
-      BRIEF_NOTESTORE_PATH: join(owned.root, 'absent'),
     },
   });
   try {
     const page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief);
     await openSettings(page, 'slack');
-    const newDefault = page.getByTestId('slack-backfill-days');
-    await newDefault.selectOption('90');
-    await page.getByTestId('add-slack-workspace').click();
-    await page.getByTestId('slack-sign-in-start').click();
-    await page.getByTestId('slack-sign-in-choose').click({ timeout: 30_000 });
-    await page.getByTestId('slack-picker-save').click();
-    const workspace = page.getByTestId('slack-window-slack:T0FIXTURE:U0ME');
-    await expect(workspace).toBeEnabled({ timeout: 60_000 });
-    await expect(workspace).toHaveAccessibleName('Import');
-    await expect(workspace).toHaveValue('90');
-    await workspace.selectOption('730');
+    // The window of a new workspace is a group of buttons under the connect block (CSCS D6).
+    const newDefault = (days: number) => page.getByTestId(`slack-backfill-days-${days}`);
+    await newDefault(90).click();
+    await expect(newDefault(90)).toHaveAttribute('aria-pressed', 'true');
+    // Add opens the visible sign-in window; the user signs in to Acme and closes it. The picker opens; Save.
+    await signInSlackFixture(app as ElectronApplication, owned.profileDir, SLACK_ACME, () =>
+      page.getByTestId('add-slack-workspace').click(),
+    );
+    const key = slackKeyOf(SLACK_ACME);
+    await page.getByTestId('slack-picker').getByTestId('slack-picker-save').click({ timeout: 30_000 });
+    const workspace = page.getByTestId(`slack-window-${key}`);
+    await expect(workspace).toHaveAccessibleName(/^Import window for /);
+    const choice = (days: number) => workspace.getByTestId(`slack-window-${key}-${days}`);
+    await expect(choice(90)).toHaveAttribute('aria-pressed', 'true', { timeout: 60_000 });
+    await choice(730).click();
     await expect
       .poll(() =>
         page.evaluate(
@@ -214,11 +218,11 @@ test('Settings keeps Slack workspace window persistence separate from the new-wo
         ),
       )
       .toBe(730);
-    await expect(newDefault).toHaveValue('90');
+    await expect(newDefault(90)).toHaveAttribute('aria-pressed', 'true');
     await page.reload();
     await page.waitForFunction(() => !!window.brief);
-    await expect(workspace).toHaveValue('730');
-    await expect(newDefault).toHaveValue('365');
+    await expect(choice(730)).toHaveAttribute('aria-pressed', 'true');
+    await expect(newDefault(365)).toHaveAttribute('aria-pressed', 'true');
   } finally {
     await app.close();
     owned.cleanup();
@@ -228,18 +232,11 @@ test('Settings keeps Slack workspace window persistence separate from the new-wo
 test('Settings keeps a long fixture account label and its More menu reachable at compact widths', async ({}, info) => {
   test.setTimeout(90_000);
   const owned = createTestProfile();
-  const app = await launchBriefForTest({
-    profileDir: owned.profileDir,
-    fixtureEnv: {
-      ...process.env,
-      BRIEF_GMAIL_FIXTURE: '1',
-      BRIEF_NOTESTORE_PATH: join(owned.root, 'absent'),
-    },
-  });
+  const app = await launchStockElectron(owned.profileDir, { BRIEF_GMAIL_FIXTURE: '1' });
   try {
     const page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief);
-    await page.evaluate(() => window.brief.connectConnector('gmail'));
+    await connectGoogleFixture(app, page, owned.profileDir);
     const label = 'a.very.long.fixture.account.label.for.settings.acceptance@a-long-fixture-domain.example.test';
     // Decorate only the fixture's readonly presentation. Do not change stored accounts or source state.
     await app.evaluate(({ ipcMain }, fixtureLabel) => {

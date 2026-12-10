@@ -37,8 +37,107 @@
   padding: var(--brief-space-3) 0 0;
 }
 
+/* The account block (clarify-source-connection-settings D3, Subframe "Per source · Status and what is imported"): the
+   name in Body 700 and the status line with its action on the left, the labelled actions on the right, then the app
+   rows at the full width. The selectors name both classes: settings.css loads after this file. */
+.brief-theme .settings-account.account-block {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 20px;
+}
+
+.brief-theme .account-block > .settings-account__head,
+.brief-theme .account-block > .account-block__status {
+  grid-column: 1;
+}
+
+.brief-theme .account-block > .settings-account__head {
+  margin-bottom: var(--brief-space-1);
+}
+
+.brief-theme .account-block .settings-account__title {
+  font: var(--brief-type-body-line);
+  font-weight: 700;
+}
+
+.brief-theme .account-block > .account-block__apps {
+  grid-column: 1 / -1;
+  margin-top: var(--brief-space-2);
+}
+
+.brief-theme .settings-account.account-block .settings-app {
+  margin-left: 0;
+}
+
+.brief-theme .account-block__status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--brief-space-2) var(--brief-space-3);
+  min-height: 32px;
+}
+
+.brief-theme .account-block__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--brief-space-2);
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: center;
+  justify-content: flex-end;
+}
+
 @media (max-width: 700px) {
   .brief-theme .settings-account__actions {
     width: 100%;
   }
+  /* On a narrow screen the labelled actions go under the status line. */
+  .brief-theme .settings-account.account-block {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .brief-theme .account-block__actions {
+    grid-column: 1;
+    grid-row: auto;
+    justify-content: flex-start;
+    padding-top: var(--brief-space-2);
+  }
+}
+
+/* The set-aside list (clarify-source-connection-settings D7): 1 line for each part, in a Sheet on the right. */
+.brief-theme .set-aside-sheet {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  width: min(400px, 90vw);
+}
+.brief-theme .set-aside-sheet__title {
+  margin: 0;
+  padding-right: 32px;
+  color: var(--brief-ink);
+  font: var(--brief-type-body-line);
+  font-weight: 700;
+}
+.brief-theme .set-aside-sheet__list {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.brief-theme .set-aside-sheet__part {
+  display: grid;
+  gap: 2px;
+  padding: 12px 0;
+  border-top: 1px solid var(--brief-outline);
+}
+.brief-theme .set-aside-sheet__kind {
+  margin: 0;
+  color: var(--brief-ink);
+  font: var(--brief-type-body-line);
+  font-weight: 700;
+}
+.brief-theme .set-aside-sheet__reason {
+  margin: 0;
+  color: var(--brief-ink);
+  font: var(--brief-type-body);
 }

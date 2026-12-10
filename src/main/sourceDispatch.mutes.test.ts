@@ -3,10 +3,11 @@ import { open, type Db } from '../db';
 import { ensureSourceAccount } from '../db/source/sourceAccounts';
 import { gmailMuteCoverageGeneration, publishGmailThreadMutes } from '../db/gmail/gmailThreadMutes';
 import type { BackfillSpec } from './workers/backfill-protocol';
+import { PROVIDER_ORIGINS } from '../shared/node/browser-session/providerOrigins';
 
 const state = vi.hoisted(() => ({
   changed: false,
-  failure: null as 'abort' | 'revoked' | 'later' | null,
+  failure: null as 'abort' | 'sign-in' | 'later' | null,
   accountId: '',
 }));
 vi.mock('./gmailSourceDriver.js', () => ({
@@ -17,7 +18,7 @@ vi.mock('./gmailSourceDriver.js', () => ({
         publishGmailThreadMutes(db, state.accountId, '1', ['new-muted'], true);
       } else db.prepare('DELETE FROM gmail_mute_state WHERE account_id=?').run(state.accountId);
       const error = new Error(state.failure);
-      error.name = state.failure === 'abort' ? 'AbortError' : 'GmailAuthRevokedError';
+      error.name = state.failure === 'abort' ? 'AbortError' : 'BrowserSignInNeededError';
       if (state.failure === 'later') Object.assign(error, { gmailMutesChanged: true });
       throw error;
     }
@@ -30,7 +31,13 @@ vi.mock('./gmailSourceDriver.js', () => ({
     };
   },
 }));
-vi.mock('../connectors/gmail/gog-client.js', () => ({ GogGmailClient: class {} }));
+// The account's page lease and the browser client: the run gets a page at once and reads nothing through it.
+vi.mock('./workers/browserLeaseClient.js', async (importOriginal) => ({
+  runYieldingBrowserWork: (await importOriginal<typeof import('./workers/browserLeaseClient.js')>())
+    .runYieldingBrowserWork,
+  withWorkerAccountPage: async (_spec: unknown, run: (page: unknown) => Promise<unknown>) => run('fake-page'),
+}));
+vi.mock('../connectors/gmail/browser/client.js', () => ({ createGmailBrowserClient: () => ({}) }));
 const { runTrackedSourceSpec } = await import('./sourceDispatch');
 
 let db: Db;
@@ -44,29 +51,17 @@ function setup() {
   const spec: BackfillSpec = {
     kind: 'gmail',
     sourceAccount: { id: account.id, key: account.account_key, generation: 1 },
-    gogBinaryPath: '/unused',
-    gogHome: '/unused',
     workDomains: [],
-    credentials: { clientId: 'c', clientSecret: 's' },
-    tokens: {
-      accessToken: 'a',
-      refreshToken: 'r',
-      expiresAtMs: 0,
-      refreshTokenExpiresAtMs: null,
-      scope: 'https://www.googleapis.com/auth/gmail.readonly',
+    browser: {
+      endpoint: 'ws://127.0.0.1:1/devtools/browser/none',
+      account: { provider: 'google', accountKey: account.account_key },
+      origins: PROVIDER_ORIGINS.google,
     },
   };
   const env = {
     signal: new AbortController().signal,
     phoneRegion: 'US',
-    onTokens: () => {},
-    fetchFor: () => fetch,
-    loadCalendarNative: () => {
-      throw new Error('not used');
-    },
-    loadContactsNative: () => {
-      throw new Error('not used');
-    },
+    log: () => undefined,
   } as never;
   return { account, spec, env };
 }
@@ -82,7 +77,7 @@ it('reports a Gmail mute-only replacement as a changed account', async () => {
   expect(changed.type === 'backfill' && changed.result.changedAccounts).toEqual([account.id]);
 });
 
-it.each(['abort', 'revoked'] as const)(
+it.each(['abort', 'sign-in'] as const)(
   'announces a committed coverage withdrawal before %s propagates',
   async (failure) => {
     const { account, spec, env } = setup();

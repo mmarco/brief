@@ -1,12 +1,10 @@
 // @vitest-environment jsdom
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { WhatsappPairDialog, qrPath } from './WhatsappPairDialog';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { whatsappAccountActions } from './WhatsappAccountRows';
 import { WhatsappDetailView } from '../content-detail/WhatsappDetail';
 import type { WhatsappDetail } from '../../../../shared/web/sourceInspection';
-import type { WhatsappPairingEvent } from '../../../../shared/web/whatsappPairing';
 import { setBriefForTests } from '../../lib/brief.js';
 import { AttachmentAutoFetchContext } from '../content-detail/attachmentAutoFetch';
 
@@ -23,62 +21,19 @@ function render(node: React.ReactElement): void {
   });
 }
 
-describe('WhatsappPairDialog', () => {
-  it('shows the unofficial-client notice first, then draws each code as SVG and swaps it on rotation', () => {
-    let emit: (e: WhatsappPairingEvent) => void = () => undefined;
-    setBriefForTests({
-      onWhatsappPairing: (cb: typeof emit) => {
-        emit = cb;
-        return () => undefined;
-      },
-    });
-    const onCancel = vi.fn();
-    render(React.createElement(WhatsappPairDialog, { onCancel, onClose: () => undefined }));
-    expect(container.querySelector('[data-testid="whatsapp-unofficial-notice"]')?.textContent).toMatch(
-      /not affiliated with WhatsApp or Meta/,
-    );
-    expect(container.querySelector('[data-testid="whatsapp-qr"]')).toBeNull();
-    const modules = [
-      [true, false],
-      [false, true],
-    ];
-    act(() => emit({ pairingId: 'p', state: 'code', modules }));
-    const path = container.querySelector('[data-testid="whatsapp-qr"] path')?.getAttribute('d');
-    expect(path).toBe(qrPath(modules));
-    expect(container.innerHTML).not.toMatch(/<script|fixture-qr/);
-    act(() =>
-      emit({
-        pairingId: 'p',
-        state: 'code',
-        modules: [
-          [false, true],
-          [true, false],
-        ],
-      }),
-    );
-    expect(container.querySelector('[data-testid="whatsapp-qr-rotated"]')).not.toBeNull();
-    (container.querySelector('[data-testid="whatsapp-pair-cancel"]') as HTMLButtonElement).click();
-    expect(onCancel).toHaveBeenCalled();
-    act(() => emit({ pairingId: 'p', state: 'connected' }));
-    expect(container.querySelector('[data-testid="whatsapp-qr"]')).toBeNull();
-    expect(container.querySelector('[data-testid="whatsapp-connected"]')).not.toBeNull();
-    act(() => emit({ pairingId: 'p', state: 'failed', error: 'account-mismatch', expectedNumber: '+14155552699' }));
-    expect(container.querySelector('[data-testid="whatsapp-pair-error"]')?.textContent).toContain('+14155552699');
-    expect(document.activeElement?.getAttribute('data-testid')).toBe('whatsapp-pair-close');
-  });
-});
-
 describe('WhatsApp account actions', () => {
   it('offers only what each state allows', () => {
     expect(whatsappAccountActions({ id: 'a', state: 'connected', count: 3 })).toEqual(['disconnect']);
     expect(whatsappAccountActions({ id: 'a', state: 'importing', count: 3 })).toEqual(['cancel', 'disconnect']);
-    expect(whatsappAccountActions({ id: 'a', state: 'link-lost', count: 3 })).toEqual(['relink', 'disconnect']);
+    expect(whatsappAccountActions({ id: 'a', state: 'sign-in-needed', count: 3 })).toEqual(['relink', 'disconnect']);
     expect(whatsappAccountActions({ id: 'a', state: 'disconnected-retained', count: 3 })).toEqual(['relink', 'delete']);
     expect(whatsappAccountActions({ id: 'a', state: 'cleanup-pending', count: 3 })).toEqual([]);
   });
 });
 
 describe('WhatsappDetailView', () => {
+  // The detail view subscribes to connector status; these tests change no status.
+  beforeEach(() => setBriefForTests({ onConnectorStatusChanged: () => () => undefined }));
   const base: WhatsappDetail = {
     id: 'r',
     source: 'whatsapp',

@@ -19,8 +19,7 @@ export const whatsappStartDraftSchema = z.discriminatedUnion('mode', [
     .object({
       mode: z.literal('selected'),
       accountId: id,
-      recipients: z.array(CHAT_SCHEMA.recipient).min(1).max(32),
-      groupName: z.string().trim().min(1).max(100).nullable(),
+      recipients: z.array(CHAT_SCHEMA.recipient).length(1),
     })
     .strict(),
 ]);

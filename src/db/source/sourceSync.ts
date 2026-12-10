@@ -79,6 +79,27 @@ export function commitReceipt(db: Db, e: SourceEnvelope, digest: string, termina
   );
   return result;
 }
+/**
+ * For each Db: true when `source_connections` has the `last_committed_at` column of migration 107. Only a found
+ * column is kept: a test can apply the later migrations to the same handle, and then the next call sees the column.
+ */
+const commitMarkColumn = new WeakMap<Db, boolean>();
+function hasCommitMarkColumn(db: Db): boolean {
+  if (commitMarkColumn.get(db)) return true;
+  const columns = db.prepare('PRAGMA table_info(source_connections)').all() as Array<{ name: string }>;
+  const has = columns.some((c) => c.name === 'last_committed_at');
+  if (has) commitMarkColumn.set(db, true);
+  return has;
+}
+/**
+ * Records that a page of the account was committed at `at` (make-source-imports-resilient D10). The caller runs it in
+ * the transaction of the page. `last_sequence` cannot serve: each operation resets it. A profile from before migration
+ * 107 has no column for the mark. Only a test holds a profile at such a migration; there the call does nothing.
+ */
+export function markSourceCommitted(db: Db, accountId: string, at: number): void {
+  if (!hasCommitMarkColumn(db)) return;
+  stmt(db, 'UPDATE source_connections SET last_committed_at=? WHERE account_id=?').run(at, accountId);
+}
 export function sourceCheckpoint(db: Db, accountId: string, streamId: string): JsonValue {
   const row = stmt(db, 'SELECT checkpoint_json FROM source_checkpoints WHERE account_id=? AND stream_id=?').get(
     accountId,

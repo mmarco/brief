@@ -1,22 +1,14 @@
 /**
- * Increment 6 — Apple Contacts + Apple Notes connectors.
+ * Increment 6: Apple Contacts and Apple Notes connectors.
  *
  * Acceptance criteria (per docs/INCREMENT_6.md "Definition of done"):
- *   1. App boots in seed mode by default. Settings page is reachable.
- *   2. The mode toggle round-trips: seed → real → seed without crashing.
- *   3. The connector status surface lists apple-contacts + apple-notes in
- *      real mode and reflects the result of clicking Connect.
+ *   1. Settings page is reachable.
+ *   2. The connector status surface lists apple-contacts and apple-notes.
+ *   3. Preferences round-trip through IPC.
  *   4. Console error budget: zero across the routes visited.
  *
- * The native Contacts.framework binding is loaded only on darwin and only
- * when rebuilt for the current Electron ABI. In CI / dev where the binding
- * isn't rebuilt the connector status reports `error` ("Native binding
- * unavailable; rebuild required.") — that's the "rebuild required" failure
- * mode the spec asserts is surfaced cleanly. The Apple Notes connector
- * separately reports `permission-denied` when run without Full Disk Access
- * (which is the universal case in headless CI).
- *
- * Both errors are non-fatal: the rest of Brief still works.
+ * The Apple sources read iCloud in the browser (add-browser-session-sources task 17.10): no native binding and no
+ * macOS permission prompt. Full Disk Access is the only macOS permission preference left, for Messages.
  */
 
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
@@ -96,15 +88,15 @@ test('connector status list includes apple-contacts and apple-notes', async () =
 test('setPreferences persists round-trip', async () => {
   const round = await window.evaluate(async () => {
     await window.brief.setPreferences({
-      permissions: { contacts: 'denied' },
+      permissions: { full_disk_access: 'denied' },
     } as any);
     return window.brief.getPreferences();
   });
-  expect(round.permissions.contacts).toBe('denied');
+  expect(round.permissions.full_disk_access).toBe('denied');
   // Restore for any later tests.
   await window.evaluate(() =>
     window.brief.setPreferences({
-      permissions: { contacts: 'unprompted' },
+      permissions: { full_disk_access: 'unprompted' },
     } as any),
   );
 });

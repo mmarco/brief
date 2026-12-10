@@ -21,8 +21,7 @@ import {
   disconnectSources,
   deleteRetainedSourceData,
   replaySourceRetention,
-  googleSiblingCredentialNeeded,
-  releaseGoogleCredential,
+  googleSiblingEnabled,
   type RetentionPorts,
   type RetentionScope,
 } from './sourceRetention';
@@ -286,22 +285,20 @@ describe('migrated-source Disconnect', () => {
   });
 });
 
-describe('the Google group: Gmail, Calendar and Contacts share one credential', () => {
-  // Value: protects=deleting retained Gmail cannot revoke the credential of live Drive on the same Google account; fails_when=Drive is omitted from the sibling guard; why_new=existing sibling tests cover Calendar and Contacts only; seam=none
-  it('keeps a live Drive credential while deleting retained Gmail', async () => {
+describe('the Google group: Gmail, Calendar and Contacts share one sign-in', () => {
+  // Value: protects=deleting retained Gmail keeps the live row state of live Drive on the same Google account; fails_when=Drive is omitted from the sibling guard; why_new=existing sibling tests cover Calendar and Contacts only; seam=none
+  it('counts a live Drive as an enabled sibling while deleting retained Gmail', async () => {
     const db = open(':memory:');
     try {
       const gmail = activateGmail(db, 'me@example.com', 0);
       ingest(db, 'gmail', gmail.id, ['old-mail']);
       await disconnectSource(db, 'gmail', 'keep', ports(db), gmail.id);
       const drive = activateGoogleDrive(db, 'me@example.com');
-      const credential = { load: vi.fn(() => null), revoke: vi.fn(async () => true), forget: vi.fn() };
-      expect(googleSiblingCredentialNeeded(db, 'me@example.com')).toBe(true);
-      expect(releaseGoogleCredential(db, credential, 'me@example.com', true)).toBe(false);
+      expect(googleSiblingEnabled(db, 'me@example.com')).toBe(true);
+      expect(googleSiblingEnabled(db, 'me@example.com')).toBe(true);
       expect(await deleteRetainedSourceData(db, 'gmail', ports(db), gmail.id)).toEqual({ cleanup: 'complete' });
       expect(getSourceConnection(db, drive.id).enabled).toBe(1);
-      expect(releaseGoogleCredential(db, credential, 'me@example.com', true)).toBe(false);
-      expect(credential.forget).not.toHaveBeenCalled();
+      expect(googleSiblingEnabled(db, 'me@example.com')).toBe(true);
     } finally {
       db.close();
     }
@@ -317,7 +314,7 @@ describe('the Google group: Gmail, Calendar and Contacts share one credential', 
   }
   const events = (db: Db) => count(db, 'google_calendar_events');
 
-  it('disables all three before any run stops or the credential is released, and keep retains all', async () => {
+  it('disables all three before any run stops or the account is released, and keep retains all', async () => {
     const db = open(':memory:');
     try {
       const { gmail, cal, contacts } = google(db);
@@ -351,10 +348,7 @@ describe('the Google group: Gmail, Calendar and Contacts share one credential', 
       expect(events(db)).toBe(2);
       expect(count(db, 'google_contacts_cards')).toBe(2);
       expect(retainedSourceData(db, 'google-calendar')).toBe(true);
-      const credential = { load: vi.fn(() => null), revoke: vi.fn(async () => true), forget: vi.fn() };
-      expect(releaseGoogleCredential(db, credential, 'me@example.com', true)).toBe(true);
-      expect(credential.forget).toHaveBeenCalledWith('me@example.com');
-      expect(credential.forget).toHaveBeenCalledTimes(1);
+      expect(googleSiblingEnabled(db, 'me@example.com')).toBe(false);
     } finally {
       db.close();
     }
@@ -400,12 +394,12 @@ describe('the Google group: Gmail, Calendar and Contacts share one credential', 
     }
   });
 
-  it('deletes retained Contacts alone without releasing a new sibling credential', async () => {
+  it('deletes retained Contacts alone without releasing a new sibling sign-in', async () => {
     const db = open(':memory:');
     try {
       const { gmail, cal } = google(db);
       await disconnectSources(db, ['gmail', 'google-calendar', 'google-contacts'], 'keep', ports(db));
-      // A new shared credential has since enabled sibling sources again.
+      // A new sign-in has since enabled sibling sources again.
       activateGmail(db, 'me@example.com', 0);
       activateGoogleCalendar(db, 'me@example.com');
       const later = ports(db);
@@ -421,19 +415,17 @@ describe('the Google group: Gmail, Calendar and Contacts share one credential', 
     }
   });
 
-  it('deletes old retained Gmail without signing out a newer Calendar/Contacts credential', async () => {
+  it('deletes old retained Gmail while a newer Calendar/Contacts sign-in stays enabled', async () => {
     const db = open(':memory:');
     try {
       const { gmail, cal, contacts } = google(db);
       await disconnectSources(db, ['gmail', 'google-calendar', 'google-contacts'], 'keep', ports(db));
-      expect(googleSiblingCredentialNeeded(db, 'me@example.com')).toBe(false);
+      expect(googleSiblingEnabled(db, 'me@example.com')).toBe(false);
       activateGoogleCalendar(db, 'me@example.com');
       activateGoogleContacts(db, 'me@example.com');
-      expect(googleSiblingCredentialNeeded(db, 'me@example.com')).toBe(true);
-      expect(googleSiblingCredentialNeeded(db, 'other@example.com')).toBe(false);
-      const credential = { load: vi.fn(() => null), revoke: vi.fn(async () => true), forget: vi.fn() };
-      expect(releaseGoogleCredential(db, credential, 'me@example.com', true)).toBe(false);
-      expect(credential.forget).not.toHaveBeenCalled();
+      expect(googleSiblingEnabled(db, 'me@example.com')).toBe(true);
+      expect(googleSiblingEnabled(db, 'other@example.com')).toBe(false);
+      expect(googleSiblingEnabled(db, 'me@example.com')).toBe(true);
       const later = ports(db);
       expect(await deleteRetainedSourceData(db, 'gmail', later)).toEqual({ cleanup: 'complete' });
       expect(later.bySource).toEqual(['quiesce:gmail', 'release:gmail']);
@@ -443,8 +435,7 @@ describe('the Google group: Gmail, Calendar and Contacts share one credential', 
       expect(getSourceConnection(db, gmail.id).enabled).toBe(0);
       expect(getSourceConnection(db, cal.id).enabled).toBe(1);
       expect(getSourceConnection(db, contacts.id).enabled).toBe(1);
-      expect(releaseGoogleCredential(db, credential, 'me@example.com', true)).toBe(false);
-      expect(credential.forget).not.toHaveBeenCalled();
+      expect(googleSiblingEnabled(db, 'me@example.com')).toBe(true);
     } finally {
       db.close();
     }
@@ -460,7 +451,7 @@ describe('the Google group: Gmail, Calendar and Contacts share one credential', 
       return { gmail, cal };
     }
 
-    it('delete of one Google account removes only its records and releases only its credential', async () => {
+    it('delete of one Google account removes only its records and releases only that account', async () => {
       const db = open(':memory:');
       try {
         const me = google(db);
@@ -486,16 +477,14 @@ describe('the Google group: Gmail, Calendar and Contacts share one credential', 
         ]);
         expect(p.quiesce).toHaveBeenCalledWith('gmail', w.gmail.id);
         expect(p.quiesce).not.toHaveBeenCalledWith('gmail', me.gmail.id);
-        const credential = { load: vi.fn(() => null), revoke: vi.fn(async () => true), forget: vi.fn() };
-        expect(releaseGoogleCredential(db, credential, 'me@example.com', true)).toBe(false);
-        expect(releaseGoogleCredential(db, credential, 'me@work.com', true)).toBe(true);
-        expect(credential.forget).toHaveBeenCalledWith('me@work.com');
+        expect(googleSiblingEnabled(db, 'me@example.com')).toBe(true);
+        expect(googleSiblingEnabled(db, 'me@work.com')).toBe(false);
       } finally {
         db.close();
       }
     });
 
-    it('a Calendar-only Google account still hands its key to the Gmail member, which owns the credential release', async () => {
+    it('a Calendar-only Google account still hands its key to the Gmail member, which owns the account release', async () => {
       const db = open(':memory:');
       try {
         google(db);
@@ -810,6 +799,46 @@ describe('the launch location', () => {
       setLaunchLocation(db, `/chat/conversation/${encodeURIComponent(a.id)}/chat-1`, 1);
       await disconnectSource(db, 'imessage', 'delete', ports(db));
       expect(saved(db)).toBe('/');
+    } finally {
+      db.close();
+    }
+  });
+});
+
+// Value: protects=Disconnect releases the account's browser session after its sources stop, in both retention modes,
+// and never while another source of that account still imports; fails_when=a Drive-only Disconnect drops the Google
+// session, or Keep leaves it bound; why_new=add-browser-session-sources task 3.7; seam=RetentionPorts.releaseBrowserSession
+describe('browser session release at Disconnect', () => {
+  for (const mode of ['keep', 'delete'] as const)
+    it(`releases the browser account after the release stage (${mode})`, async () => {
+      const db = open(':memory:');
+      try {
+        const account = activateGmail(db, 'ada@example.com', 0);
+        ingest(db, 'gmail', account.id, ['g1']);
+        const p = ports(db);
+        const released: string[] = [];
+        p.releaseBrowserSession = async (key) => {
+          released.push(`${key.provider}:${key.accountKey}`);
+          expect(p.calls).toContain('release');
+        };
+        expect(await disconnectSource(db, 'gmail', mode, p)).toEqual({ cleanup: 'complete' });
+        expect(released).toEqual(['google:ada@example.com']);
+        expect(count(db, 'gmail_messages')).toBe(mode === 'keep' ? 1 : 0);
+      } finally {
+        db.close();
+      }
+    });
+
+  it('keeps the browser account while another source of that Google account is enabled', async () => {
+    const db = open(':memory:');
+    try {
+      activateGmail(db, 'ada@example.com', 0);
+      activateGoogleDrive(db, 'ada@example.com');
+      const p = ports(db);
+      const released: string[] = [];
+      p.releaseBrowserSession = async (key) => void released.push(key.accountKey);
+      expect(await disconnectSource(db, 'google-drive', 'keep', p)).toEqual({ cleanup: 'complete' });
+      expect(released).toEqual([]);
     } finally {
       db.close();
     }

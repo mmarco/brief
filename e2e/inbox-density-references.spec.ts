@@ -4,7 +4,9 @@
  *
  *   BRIEF_REFERENCE_CAPTURE=1 npx playwright test e2e/inbox-density-references.spec.ts --project=references
  *
- * On an owned temporary profile with the Gmail fixture's reference corpus (`BRIEF_GMAIL_FIXTURE_CORPUS=references`),
+ * On an owned temporary profile with the reference corpus of the removed gog fixture in the fixture Gmail web app, in
+ * place of its own mail (e2e/helpers/gmailFixtureMail.ts; Gmail and Slack go through the browser session,
+ * add-browser-session-sources tasks 17.1 and 17.5),
  * it drives the real UI at a 1440 × 1100 content viewport in the light theme to the five Subframe reference states and
  * the open People popup, and writes one PNG for each to docs/validation/inbox-density/. Scoring against the handoff's
  * 20 checks is manual (docs/validation/inbox-density.md). The geometry of each state goes to the test's output folder
@@ -13,11 +15,24 @@
  * Test-only seeds, in this spec's own profile: the Gmail account's label "Work", five Contacts (Anna Lindqvist on
  * Always; Maya Patel and Riley Chen Favorites; Tomás Ortega and Jonas Berg) and Unknown on Never. Fixture data only.
  */
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import Database from 'better-sqlite3';
-import { createTestProfile, launchBriefForTest, launchSlackFixtureForTest } from './helpers/platformLaunch';
+import { createTestProfile, launchBriefForTest } from './helpers/platformLaunch';
+import { connectGoogleFixture } from './helpers/googleBrowserFixture';
+import {
+  addGmailMessages,
+  clearFixtureMailbox,
+  gmailImportComplete,
+  referenceGmailMessages,
+} from './helpers/gmailFixtureMail';
+import {
+  chooseSlackConversations,
+  connectSlackFixture,
+  SLACK_ACME,
+  slackAccountId,
+} from './helpers/slackBrowserFixture';
 import {
   closeInboxViews,
   openInboxSources,
@@ -28,7 +43,6 @@ import {
   settledInboxFixtures,
 } from './helpers/inbox';
 import { seedRetainedAppleFixtures } from './helpers/retainedAppleFixtures';
-import { openSettings } from './helpers/settings';
 import type { SourceSyncSnapshot } from '../src/shared/web/sourceSyncStatus';
 
 const OUT = resolve('docs/validation/inbox-density');
@@ -38,6 +52,26 @@ test.skip(
   process.env.BRIEF_REFERENCE_CAPTURE !== '1',
   'Opt-in capture: BRIEF_REFERENCE_CAPTURE=1 with --project=references',
 );
+
+/** Stock Electron on macOS and Linux; the Windows launcher on Windows. */
+async function launch(profileDir: string, fixtureEnv: Record<string, string>) {
+  if (process.platform === 'win32') return launchBriefForTest({ profileDir, fixtureEnv });
+  const env = Object.fromEntries(
+    Object.entries({ ...process.env, ...fixtureEnv }).filter((entry): entry is [string, string] => entry[1] != null),
+  );
+  return electron.launch({ args: ['.', `--user-data-dir=${profileDir}`], env, timeout: 30_000 });
+}
+
+/** Signs in to Google over the reference corpus alone (the fixture's own mail removed first). */
+async function connectReferenceGmail(app: Pick<ElectronApplication, 'evaluate'>, page: Page, profile: string) {
+  await connectGoogleFixture(app, page, profile, undefined, {
+    beforeSignIn: async () => {
+      await clearFixtureMailbox(app);
+      await addGmailMessages(app, referenceGmailMessages());
+    },
+  });
+  await gmailImportComplete(page);
+}
 
 const go = (page: Page, hash: string) =>
   page.evaluate((h) => {
@@ -146,14 +180,9 @@ test('capture the five inbox density references and the open People popup', asyn
   test.setTimeout(240_000);
   const owned = createTestProfile();
   const profile = owned.profileDir;
-  const app = await launchBriefForTest({
-    profileDir: profile,
-    fixtureEnv: {
-      BRIEF_GMAIL_FIXTURE: '1',
-      BRIEF_GMAIL_FIXTURE_CORPUS: 'references',
-      BRIEF_NOTESTORE_PATH: join(profile, 'absent'),
-      BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
-    },
+  const app = await launch(profile, {
+    BRIEF_GMAIL_FIXTURE: '1',
+    BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
   });
   mkdirSync(OUT, { recursive: true });
   const measured: Record<string, unknown> = {};
@@ -169,7 +198,7 @@ test('capture the five inbox density references and the open People popup', asyn
     });
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
 
-    await page.evaluate(() => window.brief.connectConnector('gmail'));
+    await connectReferenceGmail(app, page, profile);
     await settledInboxFixtures(page, ['gmail']);
     // Test-only seeds: the account label and the Contacts the references name.
     {
@@ -453,17 +482,11 @@ test('capture the streamlined Inbox references', async ({}, info) => {
   const owned = createTestProfile();
   const profile = owned.profileDir;
   if (process.platform === 'win32') await seedRetainedAppleFixtures(profile, { appleMail: true, imessage: true });
-  const app = await launchSlackFixtureForTest({
-    profileDir: profile,
-    fixtureEnv: {
-      BRIEF_GMAIL_FIXTURE: '1',
-      BRIEF_GMAIL_FIXTURE_CORPUS: 'references',
-      BRIEF_APPLE_MAIL_FIXTURE: '1',
-      BRIEF_IMESSAGE_FIXTURE: '1',
-      BRIEF_SLACK_FIXTURE: '1',
-      SLACRAWL_STUB_NOW: String(Date.now()),
-      BRIEF_NOTESTORE_PATH: join(profile, 'absent'),
-    },
+  const app = await launch(profile, {
+    BRIEF_GMAIL_FIXTURE: '1',
+    BRIEF_APPLE_MAIL_FIXTURE: '1',
+    BRIEF_IMESSAGE_FIXTURE: '1',
+    BRIEF_SLACK_FIXTURE: '1',
   });
   try {
     const page = await app.firstWindow();
@@ -479,17 +502,14 @@ test('capture the streamlined Inbox references', async ({}, info) => {
       await expect(page.locator('html')).toHaveAttribute('data-theme', scheme);
     };
     await theme('light');
-    await page.evaluate(() => window.brief.connectConnector('gmail'));
+    await connectReferenceGmail(app, page, profile);
     if (process.platform === 'darwin') {
       for (const source of ['apple-mail', 'imessage'] as const)
         await page.evaluate((value) => window.brief.connectConnector(value), source);
     }
-    await openSettings(page, 'slack');
-    await page.getByTestId('add-slack-workspace').click();
-    await page.getByTestId('slack-sign-in-start').click();
-    await page.getByTestId('slack-sign-in-choose').click({ timeout: 30_000 });
-    await page.getByTestId('slack-picker-C1DESIGN').check();
-    await page.getByTestId('slack-picker-save').click();
+    // The fixture Slack web client's #general (the stock launch on macOS and Linux is an ElectronApplication).
+    await connectSlackFixture(app as ElectronApplication, page, profile, SLACK_ACME);
+    await chooseSlackConversations(page, slackAccountId(profile, SLACK_ACME), ['C1001']);
     await settledInboxFixtures(page, ['gmail', 'slack']);
     await page.evaluate(async () => {
       const slack = await window.brief.listInboxConversations({ source: 'slack', limit: 25 });

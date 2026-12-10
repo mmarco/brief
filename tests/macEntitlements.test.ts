@@ -1,7 +1,6 @@
 /**
- * The packaged Mac app's entitlements and bundle layout (self-contained-mac-install D1, task 2.1). Under the hardened
- * runtime, an app without the personal-information entitlements is denied Calendars and Contacts before macOS ever
- * prompts, so the file and its wiring are pinned here rather than left to electron-builder's defaults.
+ * The packaged Mac app's entitlements and bundle layout (self-contained-mac-install D1, task 2.1). The file and its
+ * wiring are pinned here, so a new entitlement is a reviewed change.
  */
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
@@ -16,13 +15,11 @@ function trueKeys(xml: string): string[] {
 }
 
 describe('the Mac entitlements', () => {
-  it("declares electron-builder's three defaults plus Calendars and Contacts", () => {
+  it("declares electron-builder's 3 defaults and nothing else", () => {
     expect(trueKeys(readFileSync(PLIST, 'utf8')).sort()).toEqual([
       'com.apple.security.cs.allow-jit',
       'com.apple.security.cs.allow-unsigned-executable-memory',
       'com.apple.security.cs.disable-library-validation',
-      'com.apple.security.personal-information.addressbook',
-      'com.apple.security.personal-information.calendars',
     ]);
   });
 

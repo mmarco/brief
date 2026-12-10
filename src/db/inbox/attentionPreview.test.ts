@@ -57,16 +57,16 @@ it('counts the three sections for incoming messages inside the 7-day window only
   await drain();
   const preview = attentionPreview(db, { now: NOW, limit: 50 });
   expect(preview.windowStart).toBe(NOW - 168 * 60 * 60 * 1000);
-  expect(preview.counts).toEqual({ attention: 2, 'caught-up': 1, muted: 1 });
+  expect(preview.counts).toEqual({ attention: 0, 'caught-up': 3, muted: 1 });
   expect(preview.capped).toBe(false);
   expect(preview.buckets).toEqual([
-    [fresh, 'attention'],
+    [fresh, 'caught-up'],
     [group, 'caught-up'],
     [stranger, 'muted'],
-    [edge, 'attention'],
+    [edge, 'caught-up'],
   ]);
   expect(preview.items.map((item) => item.id)).toEqual([fresh, group, stranger, edge]);
-  expect(preview.items[0]).toMatchObject({ source: 'gmail', at: NOW - 1_000, bucket: 'attention' });
+  expect(preview.items[0]).toMatchObject({ source: 'gmail', at: NOW - 1_000, bucket: 'caught-up' });
   expect(preview.items[0]!.senderName).toBeTruthy();
   expect(typeof preview.items[0]!.snippet).toBe('string');
   expect(preview.nextCursor).toBeNull();
@@ -96,7 +96,7 @@ it('returns only the asked rows for ids, and refuses a malformed cursor', async 
   await drain();
   const picked = attentionPreview(db, { now: NOW, limit: 50, ids: [c, a, 'gmail:not-in-window'] });
   expect(picked.items.map((item) => item.id)).toEqual([a, c]);
-  expect(picked.counts.attention).toBe(3);
+  expect(picked.counts['caught-up']).toBe(3);
   expect(picked.nextCursor).toBeNull();
   expect(() => attentionPreview(db, { now: NOW, limit: 50, cursor: 'nonsense' })).toThrow('invalid-preview-cursor');
 });
@@ -107,7 +107,7 @@ it('caps the compared list and keeps exact counts', async () => {
   const preview = attentionPreview(db, { now: NOW, limit: 3 }, 5);
   expect(preview.capped).toBe(true);
   expect(preview.buckets).toHaveLength(5);
-  expect(preview.counts.attention).toBe(6);
+  expect(preview.counts['caught-up']).toBe(6);
   expect(attentionPreview(db, { now: NOW, limit: 3 }, 6).capped).toBe(false);
 });
 
@@ -118,7 +118,7 @@ it('agrees with the Prioritized counts, and a personal Never choice moves that s
   const before = attentionPreview(db, { now: NOW, limit: 3 });
   const inbox = inboxAttentionCounts(db, { source: 'gmail' }, NOW)[0]!;
   expect(before.counts).toEqual({ attention: inbox.count, 'caught-up': inbox.caughtUp, muted: inbox.muted });
-  expect(before.counts).toEqual({ attention: 2, 'caught-up': 0, muted: 0 });
+  expect(before.counts).toEqual({ attention: 0, 'caught-up': 2, muted: 0 });
   setContactAttention(db, ana, 'never', 2);
   const after = attentionPreview(db, { now: NOW, limit: 3 });
   expect(after.counts).toEqual({ attention: 0, 'caught-up': 0, muted: 2 });

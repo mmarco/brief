@@ -103,6 +103,20 @@ export const screens = {
   ),
   'screens-diagnostics--diagnostics': screen('DebugPage', '/__debug', '[data-testid="app-shell"]', 'Index debug'),
   'screens-inbox--inbox': screen('InboxPage', '/inbox', '[data-testid="inbox-row"]', 'Inbox'),
+  'screens-inbox--matching-priorities': screen('InboxPage', '/inbox', '[data-testid="inbox-page"]', 'Inbox'),
+  'screens-inbox--ranking-priorities': screen('InboxPage', '/inbox', '[data-testid="inbox-page"]', 'Inbox'),
+  'screens-inbox--unread-filters': screen(
+    'InboxPage',
+    '/inbox/unread?mode=prioritized',
+    '[data-testid="inbox-page"]',
+    'Inbox',
+  ),
+  'screens-inbox--filters-cleared': screen(
+    'InboxPage',
+    '/inbox?mode=prioritized',
+    '[data-testid="inbox-page"]',
+    'Inbox',
+  ),
   'screens-inbox--starred': screen('InboxPage', '/inbox/starred', '[data-testid="inbox-page"]', 'Inbox'),
   'screens-inbox--mail-reader': screen(
     'InboxPage',
@@ -203,6 +217,42 @@ export const screens = {
     'Inbox priority matching',
   ),
   'screens-setup--mac': screen('SetupPage', '/setup', '[data-testid="setup-page"]', 'Set up Brief'),
+  'screens-setup--browser-sign-in-google': screen(
+    'SetupPage',
+    '/setup',
+    '[data-testid="connect-block-google"]',
+    'Connect Google',
+  ),
+  'screens-setup--browser-sign-in-google-open': screen(
+    'SetupPage',
+    '/setup',
+    '[data-testid="setup-cancel-google"]',
+    'Connect Google',
+  ),
+  'screens-setup--browser-sign-in-microsoft': screen(
+    'SetupPage',
+    '/setup',
+    '[data-testid="connect-block-microsoft"]',
+    'Connect Outlook Mail',
+  ),
+  'screens-setup--browser-sign-in-slack': screen(
+    'SetupPage',
+    '/setup',
+    '[data-testid="connect-block-slack"]',
+    'Connect Slack',
+  ),
+  'screens-setup--browser-sign-in-whatsapp': screen(
+    'SetupPage',
+    '/setup',
+    '[data-testid="connect-block-whatsapp"]',
+    'Connect WhatsApp',
+  ),
+  'screens-setup--browser-sign-in-apple': screen(
+    'SetupPage',
+    '/setup',
+    '[data-testid="connect-block-apple"]',
+    'Connect Apple Account',
+  ),
   'screens-inbox--windows-first-launch': screen('InboxPage', '/setup', '[data-testid="inbox-page"]', 'Inbox'),
   'screens-updating--updating': screen('UpdatingPage', null, '[data-testid="updating"]', 'Updating your data…'),
 };

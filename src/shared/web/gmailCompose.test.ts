@@ -4,7 +4,6 @@ import {
   MAX_ATTACHMENT_BYTES,
   SAVE_RETRY_DELAYS_MS,
   UNDO_SEND_MS,
-  enableSendingNotice,
   parseAddressList,
 } from './gmailCompose';
 
@@ -49,19 +48,5 @@ describe('parseAddressList', () => {
 
   it('accepts an address in angle brackets with no name', () => {
     expect(parseAddressList('<ana@x.com>')).toEqual({ valid: ['ana@x.com'], invalid: [] });
-  });
-});
-
-// Value: protects=R64, Enable sending's answer reads the same in the compose-grant dialog and on the Settings entry,
-// from one copy of the words; fails_when=the busy or withheld lines change in one place only; why_new=final fix wave
-// D5; seam=none
-describe('enableSendingNotice', () => {
-  it("words Enable sending's answer: nothing after a grant, the busy line, else not allowed", () => {
-    expect(enableSendingNotice({ allowed: true }, 'me@gmail.com')).toBeNull();
-    expect(enableSendingNotice({ allowed: false }, 'me@gmail.com')).toBe('Sending is not allowed for me@gmail.com.');
-    expect(enableSendingNotice({ allowed: false, busy: true }, 'me@gmail.com')).toBe(
-      'Another Google sign-in is in progress. Try again when it finishes.',
-    );
-    expect(enableSendingNotice(null, 'me@gmail.com')).toBe('Sending is not allowed for me@gmail.com.');
   });
 });

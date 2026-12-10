@@ -340,6 +340,12 @@
   }
 }
 
+.brief-theme .settings-list > .settings-notes {
+  flex: none;
+  grid-template-columns: minmax(0, 1fr);
+  padding: var(--brief-space-3) var(--brief-space-4);
+  overflow-wrap: anywhere;
+}
 .brief-theme .settings-note {
   margin: 0;
   max-width: 68ch;
@@ -636,6 +642,30 @@
 .brief-theme .settings-list__row--account .settings-list__item {
   padding-left: 48px;
 }
+.brief-theme .settings-accounts-toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--brief-space-2);
+  width: 100%;
+  min-height: 34px;
+  padding: var(--brief-space-1) var(--brief-space-4);
+  border: 0;
+  background: transparent;
+  color: var(--brief-muted);
+  font: var(--brief-type-small);
+  text-align: left;
+  cursor: pointer;
+}
+.brief-theme .settings-accounts-toggle:hover {
+  background: var(--brief-hover);
+}
+.brief-theme .settings-accounts-toggle:focus-visible {
+  outline: 2px solid var(--brief-focus);
+  outline-offset: -2px;
+}
+.brief-theme .settings-account-group {
+  min-width: 0;
+}
 .brief-theme .settings-list__row small {
   grid-column: -2 / -1;
   color: var(--error);
@@ -688,7 +718,8 @@
 }
 .brief-theme .settings-health :is([data-status='err'], [data-status='need']) i::after {
   content: '⚠';
-  font: 16px/1 sans-serif;
+  font: var(--brief-type-body-line);
+  line-height: 1;
   color: var(--error);
 }
 .brief-theme .settings-list__footer {

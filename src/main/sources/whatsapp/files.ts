@@ -1,10 +1,11 @@
 /** WhatsApp media drain and Content's Retry entry point. */
 import { getSourceConnection } from '../../../db/source/sourceAccounts.js';
-import { pendingWhatsappFile, whatsappCleanupPage } from '../../../db/whatsapp/whatsappFiles.js';
+import { pendingWhatsappFile, whatsappCleanupPage, whatsappFileEngine } from '../../../db/whatsapp/whatsappFiles.js';
 import type { WhatsappSourceAccount } from '../../../db/whatsapp/whatsappAccounts.js';
-import { drainFiles } from '../drainFiles.js';
+import { drainFiles, fileBatch } from '../drainFiles.js';
 import type { WhatsappRuntime } from './runtime.js';
 import { filesSlot } from './runtime.js';
+import { runWhatsappWork } from '../../workers/whatsappWork.js';
 
 export function createWhatsappFiles(r: WhatsappRuntime) {
   const { ctx, account, spec } = r;
@@ -24,8 +25,17 @@ export function createWhatsappFiles(r: WhatsappRuntime) {
         return next || removal ? `${next}|${removal}` : '';
       },
       batch: async (signal) => {
-        const s = spec(account(a.id), 'files', { maxFileJobs: 1 });
-        if (s) await ctx.backfill(s, signal, 'boot');
+        const s = await spec(account(a.id), 'files', { maxFileJobs: 1 });
+        if (!s) return;
+        // Each download is 1 turn of the account's page, so a queued send gets the next turn (task 9.4). The drain
+        // learns the item code of a file that the page could not read (make-source-imports-resilient D9).
+        return fileBatch(
+          {
+            next: () => (ctx.db ? pendingWhatsappFile(ctx.db, a.id)?.id : undefined),
+            tryOf: (id) => (ctx.db ? whatsappFileEngine.tryOf(ctx.db, id) : undefined),
+          },
+          () => runWhatsappWork(a.id, 'acquisition', signal, () => ctx.backfill(s, signal, 'boot')),
+        );
       },
     });
   }

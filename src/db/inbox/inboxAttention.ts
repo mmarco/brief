@@ -210,9 +210,8 @@ export function attentionSql(
   const promoted = `(${incoming} AND (${conversation.level}='always' OR ${sourceFacts.messageStar}=1
     ${source === 'slack' ? `OR ${sender}='always' OR ${matched('always')}` : ''}))`;
   const candidate = `(${liveSql} AND ((${INBOX_WHERE[source]}) OR ${promoted}))`;
-  // At least one effective Always: the sender, the conversation, an exact-message star or a message type (D5).
-  const always = `(${sender}='always' OR coalesce(${conversation.level}='always',0) OR coalesce(${sourceFacts.messageStar},0)=1
-    OR ${matched('always')})`;
+  // At least one effective Always: the sender, the conversation, an exact-message star (message-type rules affect candidacy and Never vetoes).
+  const always = `(${sender}='always' OR coalesce(${conversation.level}='always',0) OR coalesce(${sourceFacts.messageStar},0)=1)`;
   const incomplete = [
     `NOT EXISTS(SELECT 1 FROM source_participant_identifiers p JOIN source_records sr ON sr.id=p.record_id AND sr.revision=p.source_revision WHERE p.record_id=m.record_id AND p.role='sender' AND (p.self=1 OR EXISTS(SELECT 1 FROM contact_identity_holders known WHERE known.identity_kind=p.identity_kind AND known.identity_value=p.identity_value)))`,
   ];
@@ -630,7 +629,9 @@ function recordAttentions(
     ];
     // The reasons hold every effective setting (sender, conversation, star, matched types), as attentionSql's
     // `muted` and `always` read them.
-    const levels = reasons.map((r) => r.level);
+    const levels = reasons
+      .filter((r) => r.level !== 'always' || ['sender', 'conversation', 'message-star'].includes(r.type))
+      .map((r) => r.level);
     // Each match with an active priority, in group order: the priority path (add-inbox-priorities D6). By priority,
     // so it is neither an Always nor a Never fact.
     const active = matched.filter((m) => m.groupPosition !== null);

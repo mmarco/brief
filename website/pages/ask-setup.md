@@ -1,6 +1,6 @@
 # Configure and troubleshoot Ask
 
-Open **Settings → Search and Assistant → AI provider** and select the provider that should answer your questions. The same provider also runs [priority matching](./technical/priorities) and group suggestions. Check its readiness before sending sensitive source material. Brief uses the selected provider for the question and the supporting records its tools return. A missing credential stops the request.
+Open **Settings → Search and Assistant → AI provider** and select the provider that should answer your questions. Group suggestions use the same provider. [Priority matching](./technical/priorities) has separate Reranker and Classifier controls. Check the selected route before sending sensitive source material. Brief uses the Ask provider for your question and the supporting records its tools return. A missing credential stops the request.
 
 | Provider | What to configure | What receives the request |
 | --- | --- | --- |
@@ -22,4 +22,4 @@ Start with a question whose answer you can check against one held record. Inspec
 | Ask runs but finds no evidence | Check the account mode, import status and text coverage. Inspect the tool result and search for a known word. A functioning model can receive an empty result set. |
 | Keyword search works but meaning search is unavailable | Check the separate embedding setting. Nomic embeddings use local Ollama. They can be unavailable while Ask works, and keyword search can work while both models are unavailable. |
 
-Switching the provider also moves [priority matching](./technical/priorities) to it. Matching needs a provider with decision models: LLM API, OpenRouter or OpenAI. With Claude or Bonsai, matching is off. For what leaves the device, see [privacy and provider actions](./privacy). For follow-ups, citations and saved versions, see [Ask conversations and evidence](./ask-evidence). The backend contract is `openspec/specs/ask-backends/spec.md`.
+Changing the Ask provider leaves [priority matching](./technical/priorities) routes intact. Matching can classify through a decision model on LLM API, OpenRouter or OpenAI, or a supported structured chat model on OpenRouter or direct Anthropic. For what leaves the device, see [privacy and provider actions](./privacy). For follow-ups, citations and saved versions, see [Ask conversations and evidence](./ask-evidence). The backend contract is `openspec/specs/ask-backends/spec.md`.

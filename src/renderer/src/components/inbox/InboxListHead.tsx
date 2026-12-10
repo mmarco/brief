@@ -1,11 +1,3 @@
-/**
- * The Inbox list head (consolidate-inbox-filters): the open view's name in the Title role, then the source choice
- * and what the list holds in its own units, then the view's one action (Unread's Mark all read). Its heading is the
- * list's focus target after a sidebar visit. Unread's line first says, in words, that it lists only unread messages in
- * Inbox for its mode (Prioritized or Standard, which apply on Unread) and choice (REV-34): a held unread message outside
- * Inbox stays in its conversation, so the count is never "everything unread". Check Status and Refresh end the title line
- * (harmonize-inbox-view-controls D1): they describe the list, and the toolbar has no room for them.
- */
 import type { ReactNode, Ref } from 'react';
 import type { InboxView } from '../../../../shared/web/inboxConversations';
 import type { InboxSource } from '../../../../shared/web/sourceInspection';
@@ -20,8 +12,6 @@ const TITLES: Record<InboxView, string> = {
   drafts: 'Drafts & Sent',
   sent: 'Drafts & Sent',
 };
-
-const MODE_LABELS = { prioritized: 'Prioritized', standard: 'Standard' } as const;
 
 const counted = (n: number, one: string, many: string): string => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
@@ -45,7 +35,7 @@ export function InboxListTitle({
 
 export function InboxListHead({
   view,
-  mode,
+  unread,
   choiceLabel,
   conversations,
   messages,
@@ -54,39 +44,26 @@ export function InboxListHead({
   action,
 }: {
   view: InboxView;
-  /** The Inbox mode; named on Unread only, the one filtered view it applies to. */
-  mode: keyof typeof MODE_LABELS;
+  mode: 'prioritized' | 'standard';
+  unread?: boolean;
   choiceLabel: string;
   conversations?: number | null | undefined;
   messages?: number | null | undefined;
   items?: { count: number | null; noun: string } | null | undefined;
   unknownSources?: readonly InboxSource[] | undefined;
   action?: ReactNode;
-  /** Check Status and Refresh, at the end of the title line. */
 }): JSX.Element | null {
-  // Prioritized has no whole-mode distinct conversation count (a mixed conversation sits in both buckets), so its
-  // Unread names Needs your attention's own total, labelled by that bucket (inbox-membership: Prioritized labels its
-  // bucket counts separately).
-  const prioritizedUnread = view === 'unread' && mode === 'prioritized';
+  const compact = unread || view === 'all' || view === 'unread';
   const parts = [
-    ...(view === 'unread' ? ['Only unread messages in Inbox', MODE_LABELS[mode]] : []),
     choiceLabel,
-    conversations == null
-      ? null
-      : prioritizedUnread
-        ? counted(conversations, 'conversation needs attention', 'conversations need attention')
-        : counted(conversations, 'conversation', 'conversations'),
-    messages != null
-      ? view === 'unread'
-        ? counted(messages, 'unread message', 'unread messages')
-        : counted(messages, 'message', 'messages')
-      : null,
+    conversations == null ? null : counted(conversations, 'conversation', 'conversations'),
+    messages == null ? null : counted(messages, 'message', 'messages'),
     items && items.count !== null ? `${items.count.toLocaleString()} ${items.noun}` : null,
   ].filter((part): part is string => part !== null);
-  if (view === 'all' && !action && !unknownSources.length) return null;
+  if (compact && !action && !unknownSources.length) return null;
   return (
     <div className="brief-inbox__list-summary" data-testid="inbox-list-summary">
-      {view !== 'all' ? <p className="brief-inbox__list-scope">{parts.join(' · ')}</p> : null}
+      {!compact ? <p className="brief-inbox__list-scope">{parts.join(' · ')}</p> : null}
       {action}
       {unknownSources.length ? (
         <p className="brief-inbox__list-scope" role="status">

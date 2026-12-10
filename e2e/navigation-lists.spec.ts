@@ -12,7 +12,18 @@ import { join, resolve } from 'node:path';
 import Database from 'better-sqlite3';
 import { conversationHref } from '../src/shared/web/chat';
 import { launchServices } from './helpers/launchServices';
-import { openSettings } from './helpers/settings';
+import { connectGmailDefaultSix } from './helpers/fixtureMailSources';
+import { createTestProfile } from './helpers/profileOwnership';
+import { seedRetainedAppleFixtures } from './helpers/retainedAppleFixtures';
+import { chooseSlackConversations, SLACK_ACME, slackAccountId } from './helpers/slackBrowserFixture';
+import {
+  addSlackConversation,
+  addSlackCorpus,
+  connectSlackFixtureWith,
+  engCorpus,
+  INBOX_CONVERSATIONS_IDS,
+  inboxConversationsCorpus,
+} from './helpers/slackFixtureConversations';
 
 const history = (page: Page) => page.getByTestId('navigation-history');
 const back = (page: Page) => history(page).getByRole('button', { name: /^Back(?: to |$)/ });
@@ -43,25 +54,31 @@ const rowGeometry = (row: Locator) =>
   });
 
 test('filtered Search and a Contact conversation restore the result, message tab, and reading position', async () => {
-  test.skip(process.platform !== 'darwin', 'Apple Contacts and iMessage fixtures are macOS-only');
-  test.setTimeout(180_000);
-  const profile = mkdtempSync(join(tmpdir(), 'brief-navigation-lists-'));
-  let app: Awaited<ReturnType<typeof launchServices>> | undefined;
+  test.setTimeout(300_000);
+  // The earlier local Apple Contacts cards (task 17.10) seeded into the profile, the fixture Gmail with the removed
+  // default six (task 17.1) and the iMessage fixture. Stock Electron on macOS and Linux.
+  const owned = createTestProfile();
+  const profile = owned.profileDir;
+  await seedRetainedAppleFixtures(profile, { contacts: true, imessage: process.platform === 'win32' });
+  let app: ElectronApplication | Awaited<ReturnType<typeof launchServices>> | undefined;
   try {
-    app = await launchServices(profile, {
-      BRIEF_CONTACTS_FIXTURE: '1',
+    const env = {
       BRIEF_GMAIL_FIXTURE: '1',
       BRIEF_IMESSAGE_FIXTURE: '1',
       BRIEF_IMSG_BINARY: resolve('seeds/imsg-fixture/imsg-stub.sh'),
-      BRIEF_NOTESTORE_PATH: join(profile, 'absent'),
       BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
-    });
+    };
+    app =
+      process.platform === 'win32'
+        ? await launchServices(profile, env)
+        : await electron.launch({ args: ['.', `--user-data-dir=${profile}`], env: { ...process.env, ...env } });
     const page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief);
     await page.setViewportSize({ width: 1280, height: 860 });
-    for (const source of ['apple-contacts', 'imessage', 'gmail'] as const) {
-      const result = await page.evaluate((kind) => window.brief.connectConnector(kind), source);
-      expect(result.status, `${source}: ${result.error ?? ''}`).toBe('connected');
+    await connectGmailDefaultSix(app as ElectronApplication, page, profile);
+    if (process.platform !== 'win32') {
+      const result = await page.evaluate(() => window.brief.connectConnector('imessage'));
+      expect(result.status, `imessage: ${result.error ?? ''}`).toBe('connected');
     }
     await expect
       .poll(
@@ -135,12 +152,11 @@ test('filtered Search and a Contact conversation restore the result, message tab
     }
   } finally {
     await app?.close();
-    rmSync(profile, { recursive: true, force: true });
+    owned.cleanup();
   }
 });
 
 test('Chat keeps an older loaded window across Open record and local Reply', async () => {
-  test.skip(process.platform !== 'darwin', 'The Slack fixture runs in the macOS dev app');
   test.setTimeout(150_000);
   const profile = mkdtempSync(join(tmpdir(), 'brief-navigation-chat-'));
   let app: ElectronApplication | undefined;
@@ -150,22 +166,18 @@ test('Chat keeps an older loaded window across Open record and local Reply', asy
       env: {
         ...process.env,
         BRIEF_SLACK_FIXTURE: '1',
-        SLACRAWL_STUB_NOW: String(Math.floor(Date.now() / 86400000) * 86400000),
-        BRIEF_NOTESTORE_PATH: join(profile, 'absent'),
         BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
       },
     });
     const page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief);
     await page.setViewportSize({ width: 1280, height: 860 });
-    await openSettings(page, 'slack');
-    await page.getByTestId('add-slack-workspace').click();
-    await page.getByTestId('slack-sign-in-start').click();
-    // The picker opens when the user chooses it (show-import-progress D7).
-    await page.getByTestId('slack-sign-in-choose').click({ timeout: 30_000 });
-    await expect(page.getByTestId('slack-picker')).toBeVisible({ timeout: 30_000 });
-    await page.getByTestId('slack-picker-C3ENG').check();
-    await page.getByTestId('slack-picker-save').click();
+    // The fixture Slack web client (add-browser-session-sources task 17.5) with #eng of the removed Slack helper corpus.
+    const launched = app;
+    await connectSlackFixtureWith(launched, page, profile, () =>
+      addSlackConversation(launched, SLACK_ACME.team, engCorpus(Date.now())),
+    );
+    await chooseSlackConversations(page, slackAccountId(profile, SLACK_ACME), ['C3ENG']);
     await expect
       .poll(
         () =>
@@ -268,8 +280,7 @@ test('Chat keeps an older loaded window across Open record and local Reply', asy
 });
 
 test('Inbox keeps an expanded older reply window through record and Reply drill-downs', async () => {
-  test.skip(process.platform !== 'darwin', 'The Slack fixture runs in the macOS dev app');
-  test.setTimeout(180_000);
+  test.setTimeout(480_000);
   const profile = mkdtempSync(join(tmpdir(), 'brief-navigation-inbox-'));
   let app: ElectronApplication | undefined;
   try {
@@ -278,21 +289,19 @@ test('Inbox keeps an expanded older reply window through record and Reply drill-
       env: {
         ...process.env,
         BRIEF_SLACK_FIXTURE: '1',
-        SLACRAWL_STUB_SCENARIO: 'inbox-conversations',
-        BRIEF_NOTESTORE_PATH: join(profile, 'absent'),
         BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
       },
     });
     const page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief);
     await page.setViewportSize({ width: 1280, height: 860 });
-    await openSettings(page, 'slack');
-    await page.getByTestId('add-slack-workspace').click();
-    await page.getByTestId('slack-sign-in-start').click();
-    // The picker opens when the user chooses it (show-import-progress D7).
-    await page.getByTestId('slack-sign-in-choose').click({ timeout: 90_000 });
-    await expect(page.getByTestId('slack-picker')).toBeVisible({ timeout: 90_000 });
-    await page.getByTestId('slack-picker-save').click();
+    // The fixture Slack web client (add-browser-session-sources task 17.5) with the removed Slack helper
+    // `inbox-conversations` scenario.
+    const launched = app;
+    await connectSlackFixtureWith(launched, page, profile, () =>
+      addSlackCorpus(launched, SLACK_ACME.team, inboxConversationsCorpus(Date.now())),
+    );
+    await chooseSlackConversations(page, slackAccountId(profile, SLACK_ACME), INBOX_CONVERSATIONS_IDS);
     await expect
       .poll(
         () => {
@@ -306,7 +315,7 @@ test('Inbox keeps an expanded older reply window through record and Reply drill-
             db.close();
           }
         },
-        { timeout: 90_000 },
+        { timeout: 300_000 },
       )
       .toBe(1);
     const db = new Database(join(profile, 'brief.db'), { readonly: true });
@@ -501,8 +510,11 @@ test('Inbox keeps an expanded older reply window through record and Reply drill-
       throw error;
     }
     await expect(channel).toBeHidden();
-    await restored.hover();
-    await restored.getByRole('button', { name: 'Reply', exact: true }).click();
+    // A reply in the Thread has no Reply of its own (refine-dock-citations-and-inbox-controls D5): the original's Reply
+    // focuses the Thread's field.
+    const original = pane.locator('.inbox-thread-original');
+    await original.hover();
+    await original.getByRole('button', { name: 'Reply', exact: true }).click();
     // Reply stays in the Inbox reader: the Thread's field takes focus and is named "Reply in thread…"
     // (inbox-conversations).
     const box = page.getByRole('region', { name: 'Reply box', exact: true });

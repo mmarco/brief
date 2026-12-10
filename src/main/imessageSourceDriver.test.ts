@@ -182,10 +182,32 @@ describe('iMessage walk', () => {
     expect(count(s.db, "SELECT count(*) n FROM source_records WHERE state='deleted'")).toBe(0);
   });
 
-  it('reports malformed rows, a wrong chat, a helper exit and a stalled helper as failures', async () => {
-    await expect(setup({ scenario: 'malformed' }).run()).rejects.toThrow('imessage-invalid-row');
-    await expect(setup({ scenario: 'wrong-chat' }).run()).rejects.toThrow('imessage-wrong-chat');
+  // Value: protects=1 row of another form no longer fails the whole check (make-source-imports-resilient 15.3);
+  // fails_when=a bad row or a row of another chat fails the page; why_new=task 15.3; seam=imsg fixture
+  it('sets a malformed row and the rows of another chat aside, and stores the others', async () => {
+    const malformed = setup({ scenario: 'malformed' });
+    await expect(malformed.run()).resolves.toMatchObject({ walkComplete: true });
+    expect(messages(malformed.db)).toBe(DEFAULT_IN_WINDOW - 1);
+    expect(
+      malformed.db.prepare('SELECT kind,item_key,container_key,reason_code FROM source_set_aside_items').all(),
+    ).toEqual([
+      // The row has no guid, so it is counted with a page key and never read again.
+      expect.objectContaining({ kind: 'message', container_key: '2:', reason_code: 'imessage-invalid-row' }),
+    ]);
+    const wrongChat = setup({ scenario: 'wrong-chat' });
+    await expect(wrongChat.run()).resolves.toMatchObject({ walkComplete: true });
+    expect(messages(wrongChat.db)).toBe(DEFAULT_IN_WINDOW - 2);
+    expect(
+      wrongChat.db.prepare('SELECT item_key,reason_code FROM source_set_aside_items ORDER BY item_key').all(),
+    ).toEqual([
+      { item_key: 'FX-BBBB-0001', reason_code: 'imessage-wrong-chat' },
+      { item_key: 'FX-BBBB-0002', reason_code: 'imessage-wrong-chat' },
+    ]);
+  });
+
+  it('reports a helper exit and a stalled helper as failures', async () => {
     await expect(setup({ scenario: 'exit' }).run()).rejects.toBeInstanceOf(ImsgProcessError);
+    // With no restart after a deadline, the helper cannot answer again: the run ends as a helper outage.
     await expect(setup({ scenario: 'slow', delayMs: 200 }, { requestTimeoutMs: 30 }).run()).rejects.toBeInstanceOf(
       ImsgTimeoutError,
     );

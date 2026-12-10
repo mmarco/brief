@@ -39,7 +39,7 @@ export const SUMMARIES: InspectionSummary[] = [
       { id: 'preview-cal-team', name: 'Team holidays', state: 'listed' },
     ],
   }),
-  summary('apple-calendar', ACCOUNTS.appleCalendar, 342, { upperBound: NOW + 180 * DAY, access: 'fullAccess' }),
+  summary('apple-calendar', ACCOUNTS.appleCalendar, 342, { upperBound: NOW + 180 * DAY }),
   summary('apple-notes', ACCOUNTS.appleNotes, 517),
   summary('obsidian', ACCOUNTS.obsidian, 1_062, { vaultAccess: 'connected' }),
 ];

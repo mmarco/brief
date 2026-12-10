@@ -19,6 +19,8 @@ export interface InboxConversationScope {
   view?: InboxView;
   mode?: InboxMode;
   bucket?: AttentionBucket;
+  /** Fetch the highest-ranked waiting priority on entry, or page one named group. */
+  priorityWindow?: 'first' | { groupId: string };
   /** Only conversations with an unread qualifying message: on All (the Unread view) and on Starred. */
   unread?: boolean;
   /** The list's order on All and Unread (absent: Newest first); part of the cursor's scope (D4). */
@@ -43,10 +45,13 @@ export interface InboxConversationScope {
   dateBounds?: InboxDateBounds;
 }
 export interface InboxConversationRequest extends InboxConversationScope {
+  countsOnly?: true;
   limit: number;
   cursor?: string;
 }
 export interface InboxConversationRow {
+  /** Current source version for retaining authorized waiting-row summaries across list refreshes. */
+  summaryVersion?: string | null;
   targetAttention?: import('./attention').RecordAttention;
   key: string;
   conversation: InboxConversationRef;
@@ -89,7 +94,16 @@ export interface InboxPriorityDoneCount {
   groupId: string;
   count: number;
 }
+export interface InboxPrioritySummary {
+  unreadCount: number;
+  group: InboxPriorityGroup;
+  rank: number;
+  count: number;
+}
 export interface InboxConversationPage {
+  /** Verified saved wording for this authorized waiting page and the current summary model. */
+  cachedSummaries?: import('./types/priorities').PriorityRowSummary[];
+  priorityGroups?: InboxPrioritySummary[];
   rows: InboxConversationRow[];
   nextCursor: string | null;
   generation: string;
@@ -291,6 +305,7 @@ export interface InboxNavigationState {
   filtersShown: boolean;
   /** The Inbox Filters row's disclosure (harmonize-inbox-view-controls D2). */
   filtersRowShown: boolean;
+  explicitSort?: boolean;
   sort: InboxSort;
   notice?: 'unreadable';
 }
@@ -365,6 +380,8 @@ export interface InboxLocalChange {
     | 'attention-done'
     | 'inbox-mark-all-read'
     | 'priorities'
+    /** Assistant processing settings changed. Visible priority rows must request fresh summaries. */
+    | 'priority-summary-route'
     /** The account mode or an account's kind changed (add-account-modes D6): every list reads again. */
     | 'account-mode';
   accountIds: string[];

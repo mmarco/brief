@@ -15,12 +15,14 @@ import { RunSlots } from './sources/runSlots';
 import { seedRecord } from '../db/rag/testing';
 import { setMailStar } from '../db/inbox/inboxMailStars';
 import { publishWhatsappStarred } from '../db/whatsapp/whatsappStarred';
-import { activateWhatsapp, createPairingStore } from '../db/whatsapp/whatsappAccounts';
+import { activateWhatsapp, whatsappStoreFor } from '../db/whatsapp/whatsappAccounts';
 
 import { ImportProgressStore } from './importProgressStore';
 import { activateGmail, finishGmailImport } from '../db/gmail/gmailAccounts';
 import { catalogEntry, slackHarness } from '../db/testing/slack';
 import { setConversationStarOptOut } from '../db/chat/chatLocalState';
+import { markUpgradeStep } from '../db/browser/browserUpgradeSteps';
+import { appleRemovalStep } from './browser-session/appleUpgrade';
 
 function setup(
   db: Db,
@@ -260,19 +262,19 @@ describe('retention through source control', () => {
     const db = open(':memory:');
     vi.stubEnv('BRIEF_BACKFILL_IN_PROCESS', '1');
     try {
-      const first = ensureSourceAccount(db, 'apple-calendar', 'calendar-account:one');
-      const second = ensureSourceAccount(db, 'apple-calendar', 'calendar-account:two');
+      const first = ensureSourceAccount(db, 'slack', 'slack:T0001');
+      const second = ensureSourceAccount(db, 'slack', 'slack:T0002');
       for (const a of [first, second]) setSourceEnabled(db, a.id, true);
       const c = setup(db);
       const seen: Array<[string, number, string[]]> = [];
-      c.modules['apple-calendar'].retention.cleanupFiles = vi.fn(async (accountId?: string) => {
+      c.modules.slack.retention.cleanupFiles = vi.fn(async (accountId?: string) => {
         seen.push([
           accountId ?? '',
           vi.mocked(c.statusChanged!).mock.calls.length,
           c.announceSourceChange.mock.calls.map(([id]) => id),
         ]);
       });
-      await c.operations.disconnect('apple-calendar', { retention: 'delete' });
+      await c.operations.disconnect('slack', { retention: 'delete' });
       // At acceptance (each account, one status hint), then each account's deleted records before its files, then the end.
       // Accounts are deleted in the operation's order, whichever comes first.
       const accepted = [first.id, second.id].sort();
@@ -408,19 +410,19 @@ describe('retention through source control', () => {
       const mail = seedRecord(db, 'gmail', 'g1');
       setSourceEnabled(db, mail.account_id, true);
       setMailStar(db, { source: 'gmail', accountId: mail.account_id, identity: { kind: 'record', id: mail.id } }, true);
-      const store = createPairingStore(db, 1);
       const wa = activateWhatsapp(db, {
         e164: '+14155552699',
-        storeId: store.store_id,
+        rebind: true,
         ownJid: '14155552699@s.whatsapp.net',
         lowerBound: 0,
         now: 1,
       });
+      const store = whatsappStoreFor(db, wa.id)!;
       expect(
         publishWhatsappStarred(db, {
           accountId: wa.id,
           generation: wa.generation,
-          storeEpoch: store.store_epoch,
+          storeEpoch: store.epoch,
           rows: [{ chatJid: '14155552671@s.whatsapp.net', msgId: 'w1', starredAt: 1000 }],
           now: 1,
         }),
@@ -533,8 +535,8 @@ describe('retention through source control', () => {
       });
       const disconnected = await c.operations.disconnect('outlook-mail', { retention: 'keep', accountId: work.id });
       expect(disconnected.pendingRetention).toHaveLength(1);
-      // Where to remove Brief's access at Microsoft; nothing is revoked there.
-      expect(disconnected.revokeUrl).toMatch(/^https:\/\/(myapps\.microsoft\.com|account\.live\.com)/);
+      // A browser-session source has no OAuth-era access page: the dialog links Microsoft's own page (D11).
+      expect(disconnected.revokeUrl ?? '').toBe('');
       expect(getSourceConnection(db, work.id).enabled).toBe(0);
       expect(getSourceConnection(db, personal.id)).toEqual(before);
       expect(() => c.operations.connect('outlook-mail', { accountKey: 'tenant:me@contoso.com' })).toThrow(
@@ -576,42 +578,21 @@ describe('retention through source control', () => {
       vi.unstubAllEnvs();
     }
   });
-  it('keeps an independent Apple sibling connected while its own scope is pending', async () => {
-    const db = open(':memory:');
-    try {
-      const a = ensureSourceAccount(db, 'apple-calendar', 'first');
-      const b = ensureSourceAccount(db, 'apple-calendar', 'second');
-      setSourceEnabled(db, a.id, true);
-      setSourceEnabled(db, b.id, true);
-      const c = setup(db);
-      c.modules['apple-calendar'].retention.release = () => {
-        throw new Error('local release failed');
-      };
-      await c.operations.disconnect('apple-calendar', { retention: 'keep', accountId: a.id });
-      await c.replayRetention();
-      expect((await c.operations.statuses()).find((s) => s.id === 'apple-calendar')?.status).toBe('connected');
-      await c.operations.connect('apple-calendar', { accountKey: 'second' });
-      expect(getSourceConnection(db, b.id).enabled).toBe(1);
-      expect(() => c.operations.connect('apple-calendar', { accountKey: 'first' })).toThrow('disconnect-pending');
-    } finally {
-      db.close();
-    }
-  });
   it('invalidates a delayed permission continuation even after Disconnect completes', async () => {
     const db = open(':memory:');
     try {
       const c = setup(db);
       let resume!: () => void;
       let current = true;
-      c.modules['apple-contacts'].connect = async (options) => {
+      c.modules['imessage'].connect = async (options) => {
         await new Promise<void>((resolve) => {
           resume = resolve;
         });
         current = options!.isCurrent!();
-        return { id: 'apple-contacts', status: 'not-connected' };
+        return { id: 'imessage', status: 'not-connected' };
       };
-      const connecting = c.operations.connect('apple-contacts');
-      await c.operations.disconnect('apple-contacts', { retention: 'keep' });
+      const connecting = c.operations.connect('imessage');
+      await c.operations.disconnect('imessage', { retention: 'keep' });
       resume();
       await connecting;
       expect(current).toBe(false);
@@ -801,5 +782,20 @@ it('composes current sync schedule state after awaiting worker counts without a 
   } finally {
     db.close();
     vi.restoreAllMocks();
+  }
+});
+
+// Value: protects=an iCloud import of an Apple source starts only after the upgrade removed its earlier local data (add-browser-session-sources D9 step 5); fails_when=Connect runs while the removal is pending; why_new=new gate; seam=none
+it('refuses an Apple Connect until the upgrade removal of its earlier local data completes', async () => {
+  const db = open(':memory:');
+  try {
+    const c = setup(db);
+    expect(() => c.operations.connect('apple-notes')).toThrow('apple-removal-pending');
+    expect(c.modules['apple-notes'].connect).not.toHaveBeenCalled();
+    markUpgradeStep(db, appleRemovalStep('apple-notes'), 1);
+    await c.operations.connect('apple-notes');
+    expect(c.modules['apple-notes'].connect).toHaveBeenCalledOnce();
+  } finally {
+    db.close();
   }
 });

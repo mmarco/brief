@@ -1,14 +1,8 @@
 /**
- * Decoder for Apple Notes note bodies — `ZICNOTEDATA.ZDATA`.
+ * Decoder for Apple Notes note bodies: the gzip of a protobuf, as the `TextDataEncrypted` field of an iCloud Note
+ * record holds it (browser/connector.ts).
  *
- * Until this module landed, the connector shipped `ZICCLOUDSYNCINGOBJECT.ZSNIPPET`
- * as the body. That column is Apple's pre-rendered one-line preview, hard-capped
- * at 255 chars: measured against a live store, 488 notes averaged 33 chars of
- * "body" and not one contained a newline. The real text is in ZDATA.
- *
- *   ZICCLOUDSYNCINGOBJECT.ZNOTEDATA ──┐  (FK, 488/488 join on the live store)
- *                                     ▼
- *                            ZICNOTEDATA.ZDATA   BLOB
+ *                            note body   BLOB
  *                                     │
  *                                     ▼  gunzipSync  (every blob is gzip,
  *                                     │               magic 1F 8B 08 00)
@@ -37,20 +31,17 @@
  * KNOWN LIMITATIONS — each one surfaces as a `ContentBodyStatus`, never as a
  * silently empty body:
  *
- *   - Table cells are NOT in the note text field. They live in
- *     `ZICCLOUDSYNCINGOBJECT.ZMERGEABLEDATA1` as a separate blob
- *     (com.apple.notes.table attachments) that this module deliberately does
- *     not decode. A table-only note therefore decodes to near-nothing; the
- *     connector marks those `partial` (see connector.ts).
+ *   - Table cells are NOT in the note text field. They live in a separate
+ *     table attachment that this module deliberately does not decode. A
+ *     table-only note therefore decodes to near-nothing.
  *   - Rich-text styling (bold, headings) and checklist done/undone state live
  *     in the AttributeRun/ParagraphStyle submessages at Note field 5, which
  *     this walk skips. Checklist ITEM TEXT survives — it is part of the note
  *     text — only the checked/unchecked bit is lost. Accepted: Brief indexes
  *     and summarizes text, it does not re-render Notes.
- *   - Password-protected notes are encrypted into `ZENCRYPTEDDATA` with the IV
- *     in `ZCRYPTOINITIALIZATIONVECTOR`. Decrypting needs the user's password,
- *     which Brief never asks for; those rows are marked `encrypted`.
- *     (Unverified against real data — the probed store had 0 such rows.)
+ *   - Password-protected notes have no readable body. Decrypting needs the
+ *     user's password, which Brief never asks for; the connector marks those
+ *     `encrypted` without calling this decoder.
  */
 
 import { gunzipSync } from 'node:zlib';
@@ -93,48 +84,23 @@ const OBJECT_REPLACEMENT = '\uFFFC';
  */
 class WireFormatError extends Error {
   constructor(message: string) {
-    super(`NoteStore protobuf: ${message}`);
+    super(`Note body protobuf: ${message}`);
     this.name = 'WireFormatError';
   }
 }
 
 /**
- * Decode one `ZICNOTEDATA` row into body text plus the reason the text is empty
- * when it is. This is the ONLY place a NoteStore row becomes a body, so it is
- * also the only place that decides a `ContentBodyStatus`.
+ * gunzip + walk one note body. Pure; never throws.
  *
- *   cryptoIv present ────────────▶ encrypted
- *   data null/undefined ─────────▶ not-downloaded  (iCloud has not synced it)
- *   data zero-length ────────────▶ source-empty
- *   otherwise ───────────────────▶ decodeNoteBody(data)
+ * `null`/`undefined` is a record without a readable body, not an error: a body
+ * that Brief has not read is a different thing from a body that failed to
+ * decode.
  */
-export function decodeNoteRow(row: {
-  data: Buffer | Uint8Array | null | undefined;
-  cryptoIv: Buffer | Uint8Array | null | undefined;
-}): DecodedNoteBody {
-  // Order matters: a password-protected note can carry a ZDATA blob that is
-  // ciphertext, not gzip. Checking the IV first keeps us from reporting
-  // `failed` (a bug someone should look at) for `encrypted` (working as
-  // intended, and not fixable without the user's password).
-  if (row.cryptoIv && row.cryptoIv.length > 0) {
-    return { text: '', status: 'encrypted' };
-  }
-  return decodeNoteBody(row.data);
-}
-
-/**
- * gunzip + walk one `ZDATA` blob. Pure; never throws.
- *
- * `null`/`undefined` is the not-yet-downloaded iCloud case, not an error:
- * `ZICNOTEDATA` had 594 rows to 488 non-null blobs on the probed store, and a
- * body that has never been on this machine is a different thing from a body
- * that failed to decode.
- */
-export function decodeNoteBody(zdata: Buffer | Uint8Array | null | undefined): DecodedNoteBody {
-  if (zdata === null || zdata === undefined) {
+export function decodeNoteBody(body: Buffer | Uint8Array | null | undefined): DecodedNoteBody {
+  if (body === null || body === undefined) {
     return { text: '', status: 'not-downloaded' };
   }
-  const buf = Buffer.isBuffer(zdata) ? zdata : Buffer.from(zdata);
+  const buf = Buffer.isBuffer(body) ? body : Buffer.from(body);
   if (buf.length === 0) return { text: '', status: 'source-empty' };
 
   let inflated: Buffer;
@@ -142,7 +108,7 @@ export function decodeNoteBody(zdata: Buffer | Uint8Array | null | undefined): D
     // Fail fast (and legibly) on anything that is not gzip rather than letting
     // zlib report "incorrect header check" from inside the backfill loop.
     if (buf.length < 2 || buf[0] !== 0x1f || buf[1] !== 0x8b) {
-      throw new WireFormatError('ZDATA is not gzip (bad magic)');
+      throw new WireFormatError('the body is not gzip (bad magic)');
     }
     inflated = gunzipSync(buf, { maxOutputLength: MAX_INFLATED_BYTES });
   } catch {
@@ -188,7 +154,7 @@ export function decodeNoteBody(zdata: Buffer | Uint8Array | null | undefined): D
  *   \r\n, \r,    normalized to \n. Apple emits U+2028 for a soft line break;
  *   U+2028       downstream markdown and FTS both want a real newline.
  *
- * Exported for tests; the connector calls `decodeNoteRow`.
+ * Exported for tests; the connector calls `decodeNoteBody`.
  */
 export function sanitizeNoteText(raw: string): {
   text: string;

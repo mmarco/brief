@@ -18,7 +18,15 @@ import Database from 'better-sqlite3';
 import { createTestProfile } from './helpers/profileOwnership';
 import { seedRetainedAppleFixtures } from './helpers/retainedAppleFixtures';
 import { launchServices } from './helpers/launchServices';
-import { openSettings } from './helpers/settings';
+import { connectGoogleFixture } from './helpers/googleBrowserFixture';
+import {
+  addGmailMessages,
+  clearFixtureMailbox,
+  defaultSixGmailMessages,
+  gmailImportComplete,
+} from './helpers/gmailFixtureMail';
+import { chooseSlackConversations, SLACK_ACME, slackAccountId } from './helpers/slackBrowserFixture';
+import { addSlackConversation, connectSlackFixtureWith, slackTs } from './helpers/slackFixtureConversations';
 import { hold, ScriptedModel, text, toolCall } from './helpers/scriptedModel';
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -36,7 +44,6 @@ async function launchContactFixture(
     ? await launchServices(dir, {
         BRIEF_GMAIL_FIXTURE: '1',
         BRIEF_IMESSAGE_FIXTURE: '1',
-        BRIEF_NOTESTORE_PATH: join(dir, 'absent'),
         BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
         ...env,
       })
@@ -47,26 +54,41 @@ async function launchContactFixture(
           BRIEF_GMAIL_FIXTURE: '1',
           BRIEF_IMESSAGE_FIXTURE: '1',
           BRIEF_IMSG_BINARY: resolve('seeds/imsg-fixture/imsg-stub.sh'),
-          BRIEF_NOTESTORE_PATH: join(dir, 'absent'),
           BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
           ...env,
         },
       });
 }
-async function connectContactFixtures(page: Page): Promise<void> {
-  for (const source of ['gmail', 'imessage'] as const) {
-    if (process.platform === 'win32' && source === 'imessage') {
-      await expect(page.evaluate(() => window.brief.connectConnector('imessage'))).rejects.toThrow(
-        'source-platform-unsupported',
-      );
-      continue;
-    }
-    const state = await page.evaluate((id) => window.brief.connectConnector(id), source);
-    expect(state.status, `${source}: ${state.error ?? ''}`).toBe('connected');
+/**
+ * Gmail through the fixture Gmail web app (add-browser-session-sources task 17.1), over the removed gog fixture's
+ * default six; returns when they are held.
+ */
+async function connectGmailSix(app: Pick<ElectronApplication, 'evaluate'>, page: Page, dir: string): Promise<void> {
+  await connectGoogleFixture(app, page, dir, undefined, {
+    beforeSignIn: async () => {
+      await clearFixtureMailbox(app);
+      await addGmailMessages(app, defaultSixGmailMessages());
+    },
+  });
+  await gmailImportComplete(page);
+}
+async function connectContactFixtures(
+  app: Pick<ElectronApplication, 'evaluate'>,
+  page: Page,
+  dir: string,
+): Promise<void> {
+  await connectGmailSix(app, page, dir);
+  if (process.platform === 'win32') {
+    await expect(page.evaluate(() => window.brief.connectConnector('imessage'))).rejects.toThrow(
+      'source-platform-unsupported',
+    );
+    return;
   }
+  const state = await page.evaluate(() => window.brief.connectConnector('imessage'));
+  expect(state.status, `imessage: ${state.error ?? ''}`).toBe('connected');
 }
 
-async function expectCompactActions(page: Page, message: Locator): Promise<void> {
+async function expectCompactActions(page: Page, message: Locator, line: 'sender' | 'body'): Promise<void> {
   await message.scrollIntoViewIfNeeded();
   await page.mouse.move(0, 0);
   const bubble = message.locator('.chat-message__bubble');
@@ -81,8 +103,19 @@ async function expectCompactActions(page: Page, message: Locator): Promise<void>
   const bounds = (await bubble.boundingBox())!;
   const actions = (await toolbar.boundingBox())!;
   expect(bounds).toEqual(before);
-  expect(bounds.y - (actions.y + actions.height)).toBeCloseTo(4, 0);
-  expect(actions.x + actions.width).toBeCloseTo(bounds.x + bounds.width, 0);
+  if (line === 'sender') {
+    const sender = (await message.locator('.chat-message__content > header strong').boundingBox())!;
+    expect(sender.x + sender.width).toBeLessThanOrEqual(actions.x);
+    expect(actions.y).toBeLessThan(sender.y + sender.height);
+    expect(actions.y + actions.height).toBeGreaterThan(sender.y);
+    expect(bounds.y - (sender.y + sender.height)).toBeLessThan(10);
+  } else {
+    expect(bounds.x + bounds.width).toBeLessThanOrEqual(actions.x);
+    expect(actions.y).toBeCloseTo(bounds.y, 0);
+  }
+  await bubble.click();
+  await page.mouse.move(0, 0);
+  await expect(toolbar).toHaveCSS('opacity', '0');
 }
 
 test('a Contact reads as one conversation, with no message box', async () => {
@@ -95,23 +128,27 @@ test('a Contact reads as one conversation, with no message box', async () => {
     const page = await app.firstWindow();
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.waitForFunction(() => !!window.brief);
-    await connectContactFixtures(page);
-    // The Contact with the most iMessage records (the fixture's Anna), once the Contact projection has run.
-    const busiest = () =>
-      page.evaluate(async () => {
-        const { items } = await window.brief.listContactsPage({ limit: 100, filter: 'all' });
-        const counted = await Promise.all(
-          items.map(async (item) => ({
-            id: item.id,
-            name: item.displayName,
-            messages: (await window.brief.getContactSourceCounts(item.id)).imessage ?? 0,
-          })),
-        );
-        const best = counted.sort((a, b) => b.messages - a.messages)[0];
-        return best && best.messages > 1 ? best : null;
-      });
-    await expect.poll(busiest, { timeout: 60_000 }).not.toBeNull();
-    const anna = (await busiest())!;
+    await connectContactFixtures(app, page, dir);
+    // Select the fixture's phone Contact. A separate paging fixture can have more messages.
+    const fixtureContact = async () => {
+      const db = new Database(join(dir, 'brief.db'), { readonly: true });
+      try {
+        const id = db
+          .prepare("SELECT contact_id FROM contact_identities WHERE identity_kind='phone' AND identity_value=?")
+          .pluck()
+          .get('+14155551234') as string | undefined;
+        if (!id) return null;
+        return page.evaluate(async (contactId) => {
+          const contact = await window.brief.getContact(contactId);
+          const counts = await window.brief.getContactSourceCounts(contactId);
+          return contact && (counts.imessage ?? 0) > 1 ? { id: contact.id, name: contact.displayName } : null;
+        }, id);
+      } finally {
+        db.close();
+      }
+    };
+    await expect.poll(fixtureContact, { timeout: 60_000 }).not.toBeNull();
+    const anna = (await fixtureContact())!;
 
     await page.evaluate((id) => {
       location.hash = '/contact/' + encodeURIComponent(id);
@@ -153,21 +190,15 @@ test('a Contact reads as one conversation, with no message box', async () => {
     const chips = page.getByRole('tablist', { name: 'Show sources' });
     await chips.getByRole('tab', { name: /^Messages/ }).click();
     await expect(chips.getByRole('tab', { name: /^Messages/ })).toHaveAttribute('aria-selected', 'true');
-    await expect(page.locator('.contact-conversation__provenance').first()).toContainText('Messages');
     // Open the record's source conversation and return to its position in Contact.
     const scroller = page.locator('[data-testid="contact-history"] [data-virtuoso-scroller]');
-    await scroller.hover();
-    await page.mouse.wheel(0, -3000);
-    // The virtual list replaces its rows while the wheel scroll settles: take the record only once it has.
-    let lastScrollTop = -1;
-    await expect
-      .poll(async () => {
-        const top = await scroller.evaluate((node) => node.scrollTop);
-        const settled = top === lastScrollTop;
-        lastScrollTop = top;
-        return settled;
-      })
-      .toBe(true);
+    // Earlier pages can load as the virtual list reaches the start. Follow them until its source link mounts.
+    await expect(async () => {
+      await scroller.evaluate((node) => node.scrollTo({ top: 0, behavior: 'instant' }));
+      await expect(page.locator('.contact-conversation__provenance').first()).toContainText('Messages', {
+        timeout: 500,
+      });
+    }).toPass({ timeout: 15_000 });
     const sourceRecordId = await page
       .locator('.contact-conversation__provenance')
       .first()
@@ -216,7 +247,7 @@ test('a Contact reads as one conversation, with no message box', async () => {
     await expect(star).toBeEnabled();
     await expect(star).toHaveAttribute('title', /Only in Brief/);
     await restored.getByRole('button', { name: 'Mark unread', exact: true }).click();
-    await expect(restored.getByRole('status')).toHaveText('Marked unread.');
+    await expect(restored.getByRole('status').filter({ hasText: /^Marked unread\.$/ })).toBeVisible();
     const readDb = new Database(join(dir, 'brief.db'), { readonly: true });
     expect(readDb.prepare('SELECT read FROM record_read_state WHERE record_id=?').pluck().get(recordId)).toBe(0);
     readDb.close();
@@ -261,6 +292,15 @@ test('a Contact reads as one conversation, with no message box', async () => {
         )
         .get() as { id: string }
     ).id;
+    const bob = (
+      db
+        .prepare(
+          `SELECT i.contact_id id FROM source_participant_identifiers p JOIN contact_identities i ON i.identity_kind=p.identity_kind AND i.identity_value=p.identity_value
+      WHERE p.record_id=? AND p.self=0 AND p.value LIKE 'bob@%' LIMIT 1`,
+        )
+        .get(copy!.record) as { id: string }
+    ).id;
+    db.close();
     await page.evaluate((id) => {
       location.hash = '/contact/' + encodeURIComponent(id);
     }, annaByPhone);
@@ -296,20 +336,24 @@ test('a Contact reads as one conversation, with no message box', async () => {
     expect(inks[1]).toBe(inks[0]);
     expect(inks[1]).not.toBe(inks[2]);
     const timeline = page.getByTestId('contact-history');
+    const firstMessage = timeline.locator('.chat-message--incoming').filter({ hasText: 'hey from fixture' });
+    const continuation = timeline.locator('.chat-message--last').filter({ hasText: 'second message' });
+    await expectCompactActions(page, firstMessage, 'sender');
+    await expectCompactActions(page, continuation, 'body');
+    await firstMessage.hover();
+    await expect(firstMessage.locator('.chat-message-actions')).toHaveCSS('opacity', '1');
+    await expect(continuation.locator('.chat-message-actions')).toHaveCSS('opacity', '0');
+    await page.mouse.move(0, 0);
+    const continuedActions = continuation.getByRole('group', { name: 'Message actions' });
+    await continuedActions.getByRole('button', { name: 'Star', exact: true }).focus();
+    await page.keyboard.press('Tab');
+    await expect(continuedActions.getByRole('button', { name: 'Reply in Messages' })).toBeFocused();
+    await expect(continuedActions).toHaveCSS('opacity', '1');
     await expectCompactActions(
       page,
-      timeline.locator('.chat-message--incoming').filter({ hasText: 'hey from fixture' }),
+      timeline.locator('.chat-message--outgoing').filter({ hasText: 'on my way' }),
+      'body',
     );
-    await expectCompactActions(page, timeline.locator('.chat-message--outgoing').filter({ hasText: 'on my way' }));
-    const bob = (
-      db
-        .prepare(
-          `SELECT i.contact_id id FROM source_participant_identifiers p JOIN contact_identities i ON i.identity_kind=p.identity_kind AND i.identity_value=p.identity_value
-      WHERE p.record_id=? AND p.self=0 AND p.value LIKE 'bob@%' LIMIT 1`,
-        )
-        .get(copy!.record) as { id: string }
-    ).id;
-    db.close();
     await page.evaluate((id) => {
       location.hash = '/contact/' + encodeURIComponent(id);
     }, bob);
@@ -322,6 +366,14 @@ test('a Contact reads as one conversation, with no message box', async () => {
     const bounds = await preview.boundingBox();
     expect(bounds?.width).toBeLessThanOrEqual(60);
     expect(bounds?.height).toBeLessThanOrEqual(52);
+    await preview.click();
+    await expect(page.getByRole('button', { name: 'Close preview' })).toBeVisible();
+    const otherMessage = page
+      .locator(`.contact-conversation__source-message:not([data-row-id="${copy!.record}"]) .chat-message`)
+      .first();
+    await otherMessage.hover();
+    await expect(otherMessage.getByRole('group', { name: 'Message actions' })).toHaveCSS('opacity', '1');
+    await expect(page.locator(`[data-row-id="${copy!.record}"] .chat-message-actions`)).toHaveCSS('opacity', '0');
   } finally {
     await app?.close();
     ownedProfile.cleanup();
@@ -337,8 +389,7 @@ test('Next event opens a held record and Back restores the selected history sour
     const page = await app.firstWindow();
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.waitForFunction(() => Boolean(window.brief));
-    const gmail = await page.evaluate(() => window.brief.connectConnector('gmail'));
-    expect(gmail.status).toBe('connected');
+    await connectGmailSix(app, page, ownedProfile.profileDir);
     const findContact = () =>
       page.evaluate(async () => {
         const { items } = await window.brief.listContactsPage({ limit: 100, filter: 'all' });
@@ -357,6 +408,19 @@ test('Next event opens a held record and Back restores the selected history sour
     );
 
     const upcoming = page.getByRole('region', { name: 'Next event' });
+    const disclosure = upcoming.getByRole('button', { name: /Next event/ });
+    await expect(disclosure).toHaveAttribute('aria-expanded', 'false');
+    const appearance = () =>
+      disclosure.evaluate((button) => {
+        const style = getComputedStyle(button);
+        return [style.backgroundColor, style.color, style.borderColor];
+      });
+    const resting = await appearance();
+    await disclosure.hover();
+    await expect(disclosure).toHaveAttribute('aria-expanded', 'false');
+    expect(await appearance()).toEqual(resting);
+    await disclosure.focus();
+    await disclosure.press('Enter');
     const list = upcoming.getByRole('list', { name: 'Upcoming events' });
     await expect(list.getByRole('listitem')).toHaveCount(1, { timeout: 20_000 });
     await expect(list).toContainText('Fixture design review');
@@ -463,12 +527,31 @@ test('Contact previews compact and expanded reply and both Ask disclosures', asy
     const page = await app.firstWindow();
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.waitForFunction(() => Boolean(window.brief));
-    await openSettings(page, 'slack');
-    await page.getByTestId('add-slack-workspace').click();
-    await page.getByTestId('slack-sign-in-start').click();
-    await page.getByTestId('slack-sign-in-choose').click({ timeout: 30_000 });
-    await expect(page.getByTestId('slack-picker')).toBeVisible({ timeout: 30_000 });
-    await page.getByTestId('slack-picker-save').click();
+    // The fixture Slack web client (add-browser-session-sources task 17.5): Acme's #general and the DM in which the
+    // user answered Ana. Ana is Anna Lopez (anna@example.com), as in the removed Slack helper corpus, so she is the Contact
+    // of the seeded upcoming events, with a Slack reply channel.
+    const launched = app as ElectronApplication;
+    const now = Date.now();
+    await connectSlackFixtureWith(launched, page, owner.profileDir, () =>
+      addSlackConversation(launched, SLACK_ACME.team, {
+        conversation: { id: 'D1001', name: '', kind: 'im', member: true, user: 'U0002' },
+        users: [
+          {
+            id: 'U0002',
+            name: 'anna',
+            real_name: 'Anna Lopez',
+            display_name: 'anna',
+            email: 'anna@example.com',
+            title: 'Designer',
+          },
+        ],
+        messages: [
+          { ts: slackTs(now, 5 * 3600), user: 'U0002', text: 'Lunch on Thursday?' },
+          { ts: slackTs(now, 4 * 3600), user: SLACK_ACME.user, text: 'Yes, *noon* works' },
+        ],
+      }),
+    );
+    await chooseSlackConversations(page, slackAccountId(owner.profileDir, SLACK_ACME), ['C1001', 'D1001']);
     const findSlackContact = () =>
       page.evaluate(async () => {
         const { items } = await window.brief.listContactsPage({ limit: 100, filter: 'all' });
@@ -492,7 +575,14 @@ test('Contact previews compact and expanded reply and both Ask disclosures', asy
     await expect(slackTab).toHaveAttribute('aria-selected', 'true');
     await expect(page.getByRole('region', { name: 'Next event' })).toContainText('Fixture design review');
 
-    await expectCompactActions(page, page.getByTestId('contact-history').locator('.chat-message--slack').first());
+    await expectCompactActions(
+      page,
+      page
+        .getByTestId('contact-history')
+        .locator('.chat-message--slack:is(.chat-message--first, .chat-message--single)')
+        .first(),
+      'sender',
+    );
 
     const reply = page.getByRole('region', { name: /^Reply to / });
     const message = reply.getByRole('textbox', { name: 'Message', exact: true });

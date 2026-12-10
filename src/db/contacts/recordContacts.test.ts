@@ -450,7 +450,7 @@ describe('chatLabel', () => {
     contact: name === null ? null : { id: `c-${value}`, name, verified: true },
     ...extra,
   });
-  const of = (parties: RecordParty[]): RecordContacts => ({ parties, contactOf: () => null });
+  const of = (parties: RecordParty[]): RecordContacts => ({ parties, contactOf: () => null, sharedOf: () => null });
 
   it('names an unnamed group by up to three first names and a count, as Search does', () => {
     const parties = [
@@ -502,6 +502,7 @@ describe('mailSenderLabel', () => {
   });
   const of = (parties: RecordParty[]): RecordContacts => ({
     parties,
+    sharedOf: () => null,
     contactOf: (...texts) => {
       for (const text of texts) {
         const hit = parties.find((p) => p.value.toLowerCase() === text?.toLowerCase());
@@ -545,7 +546,7 @@ describe('rowPerson', () => {
     contact: null,
     ...extra,
   });
-  const of = (parties: RecordParty[]): RecordContacts => ({ parties, contactOf: () => null });
+  const of = (parties: RecordParty[]): RecordContacts => ({ parties, contactOf: () => null, sharedOf: () => null });
 
   it('leads mail with its sender, by a verified Contact with their photo', () => {
     const who = rowPerson(

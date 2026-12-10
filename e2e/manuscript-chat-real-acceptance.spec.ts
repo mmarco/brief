@@ -1,5 +1,5 @@
 /** Real records, private evidence, one authorized app-wide Ask; the normal profile is never opened. */
-import { test, expect } from '@playwright/test';
+import { test, expect, _electron as electron } from '@playwright/test';
 import { spawnSync } from 'node:child_process';
 import { constants, copyFileSync, cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -10,6 +10,22 @@ import { openInboxFilter } from './helpers/inbox';
 import { conversationHref } from '../src/shared/web/chat';
 import { llmapiSelection } from '../scripts/lib/askBench';
 const snapshot = process.env.BRIEF_MANUSCRIPT_PROFILE;
+/**
+ * Stock Electron on macOS and Linux; the Windows launcher on Windows. launchServices opens the shared Brief-Dev.app on
+ * macOS, which a test never launches (add-browser-session-sources task 17).
+ */
+const launch = (dir: string, env: Record<string, string>) =>
+  process.platform === 'win32'
+    ? launchServices(dir, env)
+    : electron.launch({
+        args: ['.', `--user-data-dir=${dir}`],
+        env: Object.fromEntries(
+          Object.entries({ ...process.env, ...env }).filter(
+            (entry): entry is [string, string] => entry[1] !== undefined,
+          ),
+        ),
+        timeout: 30_000,
+      });
 const question =
   'Which source kinds have imported records in Brief? Use count_records grouped by source and report totals only. Do not read individual messages.';
 const hash = (): string => {
@@ -45,7 +61,7 @@ test('Option C reads populated real messaging sources and retains main Search an
     evidence = join(prepared, 'evidence'),
     beforeHash = hash();
   expect(beforeHash).not.toBe('');
-  let app: Awaited<ReturnType<typeof launchServices>> | undefined;
+  let app: Awaited<ReturnType<typeof launch>> | undefined;
   try {
     copyFileSync(join(prepared, 'brief.db'), join(run, 'brief.db'), constants.COPYFILE_FICLONE);
     cpSync(join(prepared, 'preferences.json'), join(run, 'preferences.json'));
@@ -60,7 +76,7 @@ test('Option C reads populated real messaging sources and retains main Search an
       db.close();
     }
     const selection = llmapiSelection(join(run, 'preferences.json'));
-    app = await launchServices(run, {});
+    app = await launch(run, {});
     const page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief, null, { timeout: 180000 });
     await page.setViewportSize({ width: 1440, height: 900 });

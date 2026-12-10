@@ -20,30 +20,29 @@ import { describe, expect, it } from 'vitest';
 import { specWindowStartMs } from './backfill-protocol.js';
 import { specPhase } from '../sourceDispatch.js';
 import { DEFAULT_BACKFILL_DAYS } from '../../shared/web/backfillWindow.js';
-import type { BackfillSpec } from './backfill-protocol.js';
-import type { GmailCredentials, GmailTokens } from '../../connectors/gmail/auth.js';
+import type { BackfillSpec, BrowserSessionSpec, MainLeaseMessage, WorkerLeaseMessage } from './backfill-protocol.js';
+import { parseMainLeaseMessage, parseWorkerLeaseMessage } from './backfill-protocol.js';
+import { PROVIDER_ORIGINS } from '../../shared/node/browser-session/providerOrigins.js';
 
 const NOW = Date.UTC(2026, 8, 12, 12, 0, 0); // 2026-09-12T12:00:00Z
 const DAY = 86_400_000;
-
-const CREDENTIALS: GmailCredentials = { clientId: 'cid', clientSecret: 'secret' };
-const TOKENS: GmailTokens = {
-  accessToken: 'at',
-  refreshToken: 'rt',
-  expiresAtMs: NOW + 3_600_000,
-  refreshTokenExpiresAtMs: null,
-  scope: 'https://www.googleapis.com/auth/gmail.readonly',
-};
+/** The Apple Account's page in the one Brief-owned Chrome: Apple Mail and Apple Notes run on it. */
+const APPLE_BROWSER = {
+  endpoint: 'ws://127.0.0.1:1/devtools/browser/none',
+  account: { provider: 'apple', accountKey: 'me@icloud.example' },
+  origins: PROVIDER_ORIGINS.apple,
+} as const;
 
 function gmail(over: Partial<Extract<BackfillSpec, { kind: 'gmail' }>> = {}): BackfillSpec {
   return {
     kind: 'gmail',
-    credentials: CREDENTIALS,
-    tokens: TOKENS,
-    gogBinaryPath: '/tmp/gog',
-    gogHome: '/tmp/gog-home',
     workDomains: [],
     sourceAccount: { id: 'acct', key: 'me@example.test', generation: 1 },
+    browser: {
+      endpoint: 'ws://127.0.0.1:1/devtools/browser/none',
+      account: { provider: 'google', accountKey: 'me@example.test' },
+      origins: PROVIDER_ORIGINS.google,
+    },
     ...over,
   };
 }
@@ -52,10 +51,10 @@ describe('specWindowStartMs — specs that carry a user-chosen window', () => {
   it('honors the backfillDays an Apple Mail spec was configured with', () => {
     const spec: BackfillSpec = {
       kind: 'apple-mail',
-      mailIndexPath: '/tmp/Envelope Index',
       backfillDays: 730,
       workDomains: [],
       sourceModel: { activate: false, controlGeneration: 1 },
+      browser: APPLE_BROWSER,
     };
     expect(specWindowStartMs(spec, NOW)).toBe(NOW - 730 * DAY);
   });
@@ -81,16 +80,19 @@ describe('specWindowStartMs — specs with no user-facing window', () => {
   it.each<[string, BackfillSpec]>([
     [
       'apple-notes',
-      {
-        kind: 'apple-notes',
-        noteStorePath: '/tmp/NoteStore.sqlite',
-        sourceModel: { activate: false, controlGeneration: 1 },
-      },
+      { kind: 'apple-notes', sourceModel: { activate: false, controlGeneration: 1 }, browser: APPLE_BROWSER },
     ],
-    ['apple-contacts', { kind: 'apple-contacts', sourceModel: { accountId: 'acct', generation: 1, fixture: true } }],
+    [
+      'apple-contacts',
+      { kind: 'apple-contacts', sourceModel: { accountId: 'acct', generation: 1 }, browser: APPLE_BROWSER },
+    ],
     [
       'apple-calendar',
-      { kind: 'apple-calendar', sourceAccount: { id: 'acct', key: 'calendar-account:x', label: null, generation: 1 } },
+      {
+        kind: 'apple-calendar',
+        sourceAccount: { id: 'acct', key: 'me@icloud.example', label: null, generation: 1 },
+        browser: APPLE_BROWSER,
+      },
     ],
   ])('%s falls back to the shared default', (_label, spec) => {
     expect(specWindowStartMs(spec, NOW)).toBe(NOW - DEFAULT_BACKFILL_DAYS * DAY);
@@ -99,9 +101,9 @@ describe('specWindowStartMs — specs with no user-facing window', () => {
   it('a windowed spec that simply omits backfillDays also gets the default', () => {
     const spec: BackfillSpec = {
       kind: 'apple-mail',
-      mailIndexPath: '/tmp/Envelope Index',
       workDomains: [],
       sourceModel: { activate: false, controlGeneration: 1 },
+      browser: APPLE_BROWSER,
     };
     expect(specWindowStartMs(spec, NOW)).toBe(NOW - DEFAULT_BACKFILL_DAYS * DAY);
   });
@@ -125,7 +127,8 @@ describe('specWindowStartMs — defensive arithmetic', () => {
   it('defaults `now` to the wall clock, within a second of Date.now()', () => {
     const spec: BackfillSpec = {
       kind: 'apple-contacts',
-      sourceModel: { accountId: 'acct', generation: 1, fixture: true },
+      sourceModel: { accountId: 'acct', generation: 1 },
+      browser: APPLE_BROWSER,
     };
     const before = Date.now();
     const got = specWindowStartMs(spec);
@@ -136,9 +139,13 @@ describe('specWindowStartMs — defensive arithmetic', () => {
 
   it('returns a timestamp in the past, never in the future', () => {
     const specs: BackfillSpec[] = [
-      { kind: 'apple-notes', noteStorePath: '/tmp/n.sqlite', sourceModel: { activate: false, controlGeneration: 1 } },
-      { kind: 'apple-contacts', sourceModel: { accountId: 'acct', generation: 1, fixture: true } },
-      { kind: 'apple-calendar', sourceAccount: { id: 'acct', key: 'calendar-account:x', label: null, generation: 1 } },
+      { kind: 'apple-notes', sourceModel: { activate: false, controlGeneration: 1 }, browser: APPLE_BROWSER },
+      { kind: 'apple-contacts', sourceModel: { accountId: 'acct', generation: 1 }, browser: APPLE_BROWSER },
+      {
+        kind: 'apple-calendar',
+        sourceAccount: { id: 'acct', key: 'me@icloud.example', label: null, generation: 1 },
+        browser: APPLE_BROWSER,
+      },
       {
         kind: 'imessage',
         sourceAccount: { id: 'acct', key: 'fixture:imsg-stub', generation: 1 },
@@ -159,7 +166,8 @@ describe('specWindowStartMs — defensive arithmetic', () => {
     // would not throw; it would quietly shrink every connector's reach.
     const spec: BackfillSpec = {
       kind: 'apple-contacts',
-      sourceModel: { accountId: 'acct', generation: 1, fixture: true },
+      sourceModel: { accountId: 'acct', generation: 1 },
+      browser: APPLE_BROWSER,
     };
     const spanDays = (NOW - specWindowStartMs(spec, NOW)) / DAY;
     expect(spanDays).toBe(DEFAULT_BACKFILL_DAYS);
@@ -172,10 +180,12 @@ describe('the outlook-mail spec (add-microsoft-outlook-mail)', () => {
     kind: 'outlook-mail',
     sourceAccount: { id: 'acct', key: 'tenant:me@outlook.com', generation: 2 },
     address: 'me@outlook.com',
-    fixture: true,
-    accessToken: 'at',
-    expiresAtMs: NOW + 3_600_000,
     workDomains: ['contoso.example'],
+    browser: {
+      endpoint: 'ws://127.0.0.1:9/devtools/browser/fixture',
+      account: { provider: 'microsoft', accountKey: 'tenant:me@outlook.com' },
+      origins: { signIn: 'http://signin.microsoft.localhost:9', app: {}, siteDataDomains: [] },
+    },
     backfillDays: 90,
     ...(step ? { step } : {}),
     ...(step === 'files' ? { maxFileJobs: 1 } : {}),
@@ -187,5 +197,59 @@ describe('the outlook-mail spec (add-microsoft-outlook-mail)', () => {
     expect(specPhase(outlook('files'))).toBe('files');
     expect(specPhase(outlook('metadata'))).toBe('metadata');
     expect(specPhase(outlook())).toBe('metadata');
+  });
+});
+
+describe('the browser page-lease messages (add-browser-session-sources D1)', () => {
+  const account = { provider: 'google' as const, accountKey: 'me@example.test' };
+  const workerMessages: WorkerLeaseMessage[] = [
+    { type: 'browser-lease-request', requestId: 'r1', account },
+    { type: 'browser-lease-request', requestId: 'r2', account, purpose: 'check' },
+    { type: 'browser-lease-release', requestId: 'r1' },
+  ];
+  const mainMessages: MainLeaseMessage[] = [
+    { type: 'browser-lease-grant', requestId: 'r1', targetId: 'T1', endpoint: 'ws://127.0.0.1:9/devtools/browser/x' },
+    { type: 'browser-lease-denied', requestId: 'r1', reason: 'not-usable' },
+    { type: 'browser-lease-denied', requestId: 'r1', reason: 'aborted' },
+  ];
+
+  it('round-trips each worker message through structured clone', () => {
+    for (const msg of workerMessages) expect(parseWorkerLeaseMessage(structuredClone(msg))).toEqual(msg);
+  });
+
+  it('keeps only the purpose check of a lease request (D7)', () => {
+    expect(
+      parseWorkerLeaseMessage({ type: 'browser-lease-request', requestId: 'r1', account, purpose: 'write' }),
+    ).toEqual({ type: 'browser-lease-request', requestId: 'r1', account });
+  });
+
+  it('round-trips each main message through structured clone', () => {
+    for (const msg of mainMessages) expect(parseMainLeaseMessage(structuredClone(msg))).toEqual(msg);
+  });
+
+  it('refuses a malformed lease message', () => {
+    for (const raw of [
+      null,
+      'browser-lease-request',
+      { type: 'browser-lease-request', requestId: 'r1' },
+      { type: 'browser-lease-request', requestId: 'r1', account: { provider: 'icq', accountKey: 'x' } },
+      { type: 'browser-lease-release' },
+      { type: 'gmail-read-hold', accountKey: 'a', untilMs: 0 },
+    ])
+      expect(parseWorkerLeaseMessage(raw)).toBeNull();
+    for (const raw of [
+      { type: 'browser-lease-grant', requestId: 'r1', targetId: 'T1' },
+      { type: 'browser-lease-denied', requestId: 'r1', reason: 'other' },
+    ])
+      expect(parseMainLeaseMessage(raw)).toBeNull();
+  });
+
+  it('carries a browser session spec through structured clone', () => {
+    const spec: BrowserSessionSpec = {
+      endpoint: 'ws://127.0.0.1:9/devtools/browser/x',
+      account,
+      origins: { signIn: 'https://accounts.example', app: { mail: 'https://mail.example' }, siteDataDomains: ['x'] },
+    };
+    expect(structuredClone(spec)).toEqual(spec);
   });
 });

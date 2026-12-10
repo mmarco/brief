@@ -3,7 +3,6 @@ const path = require('node:path'),
   fs = require('node:fs');
 const { runCommand } = require('../dev.cjs');
 const { verifyWindowsResources, requireArm64PE } = require('./package-resources.cjs');
-const { verifyWacliSource, verifyPackagedWacliSource, writeWacliDownloads } = require('../wacli-source-release.cjs');
 const ROOT = path.resolve(__dirname, '../..');
 function windowsPackagingEnv(parent) {
   const env = { ...parent, CSC_IDENTITY_AUTO_DISCOVERY: 'false', ELECTRON_BUILDER_7Z_FILTER: 'BCJ' };
@@ -20,7 +19,6 @@ function windowsPreparationArgs(root) {
 async function main(args = process.argv.slice(2)) {
   if (process.platform !== 'win32' || process.arch !== 'arm64') throw Error('Package on native Windows ARM64');
   if (args.some((a) => a !== '--dir')) throw Error('Only --dir is supported; publishing is disabled');
-  const source = verifyWacliSource(path.join(ROOT, 'release/wacli-sources/win32-arm64'), 'win32-arm64');
   const controller = new AbortController();
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => controller.abort());
   const env = windowsPackagingEnv(process.env);
@@ -44,7 +42,6 @@ async function main(args = process.argv.slice(2)) {
       afterPack: async (context) => {
         const dest = path.join(context.appOutDir, 'resources');
         const verified = verifyWindowsResources(dest);
-        verifyPackagedWacliSource(dest, 'win32-arm64');
         const entries = require('@electron/asar')
           .listPackage(path.join(dest, 'app.asar'))
           .map((p) => p.replaceAll('\\', '/'));
@@ -67,11 +64,9 @@ async function main(args = process.argv.slice(2)) {
       },
     },
   });
-  const downloads = files
-    .filter((file) => file.endsWith('-setup.exe'))
-    .map((file) => writeWacliDownloads(file, source));
-  if (!args.includes('--dir') && downloads.length !== 1) throw Error('Expected 1 Windows installer');
-  console.log(JSON.stringify({ target: 'win32-arm64', signed: false, published: false, files, downloads }));
+  if (!args.includes('--dir') && files.filter((file) => file.endsWith('-setup.exe')).length !== 1)
+    throw Error('Expected 1 Windows installer');
+  console.log(JSON.stringify({ target: 'win32-arm64', signed: false, published: false, files }));
   return 0;
 }
 module.exports = { main, windowsPackagingEnv, windowsPreparationArgs };

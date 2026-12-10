@@ -4,7 +4,8 @@
  * composer and writer.
  *
  * One owned profile holds the Slack, WhatsApp, iMessage and Gmail fixtures, whose Anna is one Contact through her
- * shared number and address (+14155551234, anna@example.com), so every reply channel is hers. Ask answers through the
+ * shared number and address (+14155551234, anna@example.com), so every reply channel is hers. Slack, WhatsApp and Gmail
+ * come through the fixture pages (add-browser-session-sources group 17). Ask answers through the
  * scripted loopback model as the selected llama-server backend (helpers/scriptedModel), so nothing leaves the Mac.
  * The iMessage stub refuses every send as Messages Automation denied (IMSG_STUB_SCENARIO=send-automation-denied).
  * Stock Electron; no TCC grant is needed.
@@ -15,12 +16,16 @@ import { join, resolve } from 'node:path';
 import { conversationHref } from '../src/shared/web/chat';
 import { createAskLab, type AskLab } from './helpers/askLab';
 import { openContactDetails } from './helpers/contactDetails';
-import { recipientAddresses } from './helpers/emailComposeFixture';
+import { gmailFixtureSendCalls, gmailFixtureStateEnv, recipientAddresses } from './helpers/emailComposeFixture';
+import { connectGmailDefaultSix } from './helpers/fixtureMailSources';
 import { text, type ChatRequest } from './helpers/scriptedModel';
-import { openSettings } from './helpers/settings';
+import { SLACK_ACME, slackAccountId } from './helpers/slackBrowserFixture';
+import { addSlackCorpus, connectSlackFixtureWith, slackFirstImportDone } from './helpers/slackFixtureConversations';
+import { chooseDefaultSlackCorpus, defaultSlackCorpus } from './helpers/slackFixtureDefaultCorpus';
+import { annaLopezChat, connectWhatsappFixtureWith } from './helpers/whatsappFixtureChats';
 
 test.skip(process.platform !== 'darwin', 'The iMessage fixture and Messages sending need macOS');
-test.describe.configure({ timeout: 240_000 });
+test.describe.configure({ timeout: 480_000 });
 
 const ANCHOR = String(Math.floor(Date.now() / 86_400_000) * 86_400_000);
 const ANNA_PHONE = '+14155551234';
@@ -68,49 +73,43 @@ function imessageSends(): number {
 }
 
 function gmailSendCalls(): number {
-  const path = join(lab.dir, 'profile', 'gog-home', 'gmail-fixture-drafts.json');
-  return existsSync(path)
-    ? ((JSON.parse(readFileSync(path, 'utf8')) as { seq?: { sendCalls?: number } }).seq?.sendCalls ?? 0)
-    : 0;
+  return gmailFixtureSendCalls(join(lab.dir, 'profile'));
 }
 
 test.beforeAll(async () => {
-  test.setTimeout(240_000);
+  test.setTimeout(480_000);
   lab = await createAskLab();
   // A title request carries no tools; an answer's does.
   lab.model.script((r: ChatRequest) => (r.tools?.length ? text(ANSWER) : text('Anna roadmap')));
   const attachments = join(lab.dir, 'Attachments');
   cpSync(resolve('seeds/imsg-fixture/attachments'), attachments, { recursive: true });
+  const profile = join(lab.dir, 'profile');
   page = await lab.launch({
     BRIEF_SLACK_FIXTURE: '1',
-    SLACRAWL_STUB_NOW: ANCHOR,
     BRIEF_WHATSAPP_FIXTURE: '1',
-    WACLI_STUB_NOW: ANCHOR,
-    WACLI_STUB_QR_MS: '100',
     BRIEF_IMESSAGE_FIXTURE: '1',
     IMSG_STUB_NOW: ANCHOR,
     IMSG_STUB_ATTACHMENTS_ROOT: attachments,
     IMSG_STUB_SEND_STATE: join(lab.dir, 'imsg-send-state.json'),
     IMSG_STUB_SCENARIO: 'send-automation-denied',
     BRIEF_GMAIL_FIXTURE: '1',
+    ...gmailFixtureStateEnv(profile),
   });
   await page.setViewportSize({ width: 1440, height: 900 });
   await lab.selectBackend('llamacpp');
-  for (const source of ['gmail', 'imessage'] as const) {
-    const state = await page.evaluate((id) => window.brief.connectConnector(id), source);
-    expect(state.status, `${source}: ${state.error ?? ''}`).toBe('connected');
-  }
-  await openSettings(page, 'slack');
-  await page.getByTestId('add-slack-workspace').click();
-  await page.getByTestId('slack-sign-in-start').click();
-  // The picker opens when the user chooses it (show-import-progress D7).
-  await page.getByTestId('slack-sign-in-choose').click({ timeout: 30_000 });
-  await expect(page.getByTestId('slack-picker')).toBeVisible({ timeout: 30_000 });
-  await page.getByTestId('slack-picker-save').click();
-  await openSettings(page, 'whatsapp');
-  await page.getByTestId('add-whatsapp-account').click();
-  await expect(page.getByTestId('whatsapp-linked')).toBeVisible({ timeout: 30_000 });
-  await page.getByTestId('whatsapp-pair-close').click();
+  // The fixture pages (add-browser-session-sources group 17): Gmail with the removed default six (Anna's
+  // anna@example.com), Slack with the removed default corpus (Anna Lopez with her address and number), and the fixture
+  // WhatsApp Web with Anna Lopez's chat on +14155551234.
+  const app = lab.app();
+  await connectGmailDefaultSix(app, page, profile);
+  const imessage = await page.evaluate(() => window.brief.connectConnector('imessage'));
+  expect(imessage.status, `imessage: ${imessage.error ?? ''}`).toBe('connected');
+  await connectWhatsappFixtureWith(app, page, profile, [annaLopezChat(Date.now())]);
+  await connectSlackFixtureWith(app, page, profile, () =>
+    addSlackCorpus(app, SLACK_ACME.team, defaultSlackCorpus(Number(ANCHOR))),
+  );
+  await chooseDefaultSlackCorpus(page, slackAccountId(profile, SLACK_ACME), ['D1ANA', 'G1TRIO', 'C1DESIGN']);
+  await slackFirstImportDone(profile);
 
   // Anna, once every source's records are projected into her one Contact with a channel on each.
   const annaNow = async () => {

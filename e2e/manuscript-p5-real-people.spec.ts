@@ -400,7 +400,7 @@ test('P5 long Contact names wrap in list and profile at compact widths', async (
   const run = mkdtempSync(join(tmpdir(), 'brief-manuscript-p5-long-name-'));
   let app: Awaited<ReturnType<typeof launchServices>> | undefined;
   try {
-    app = await launchServices(run, { BRIEF_GMAIL_FIXTURE: '1', BRIEF_NOTESTORE_PATH: join(run, 'absent') });
+    app = await launchServices(run, { BRIEF_GMAIL_FIXTURE: '1' });
     const page = await app.firstWindow();
     await page.waitForFunction(() => Boolean(window.brief));
     await page.evaluate(() => window.brief.connectConnector('gmail'));

@@ -1,43 +1,17 @@
 /**
- * The priority matcher (add-inbox-priorities D3, D4, D9). Main owns it. For each candidate message that lacks an answer
- * for a current priority, it asks the decision model one yes/no question per priority and writes the probabilities.
- * It owns no SQL and no HTTP: every effect is an injected dependency.
- *
- *   start / notifyChange (2 s debounce) / settingsChanged (at once)
- *        │
- *        ▼
- *   pass: enabled()? ── off / no-key / unavailable (with the provider) ──▶ status, stop
- *        │ on
- *        ▼
- *   countWork ──▶ readWork(batch) ──▶ per message, in order: gate.tryStartMatch ──▶ readText ──▶ decide
- *        ▲                                              (wait waitMs when it says no)
- *        └──── writeAnswers once per batch, countWork for the status ◀──────┘
- *
- *   readText       ineligible    the message may no longer be sent: send and write nothing, skip it for this run
- *                  empty         write 0 for each priority, send nothing
- *
- *   decide result   ok            write the ids that came back; a partial answer skips the message for this run
- *                   unreadable    skip the message for this run
- *                   rate-limited  gate.providerWait, then ask the same message again
- *                   unavailable   status paused; the next pass starts after 5 s, doubling up to 5 min
- *                   key-refused   status key-refused; nothing more until settingsChanged()
- *                   any result that returns after settingsChanged(): dropped (no answer, no pause, no key-refused);
- *                                 the pass that settingsChanged() asked for asks the message again
- *
- * The gate is the provider's matching gate (src/llm/matchingGate.ts): the llmapi.ai limiter on LLM API, the Ask-in-
- * progress hold and the provider wait on OpenRouter and OpenAI (unify-ai-provider D6).
- *
- * One request at a time. A run ends when a pass finds no work that it can still do. The skipped set is cleared when a
- * new run starts through start(), notifyChange() or settingsChanged(), not by a retry after a failure. No message text
- * and no priority text is logged.
+ * Main owns the matching lifecycle and coalesces source changes, retries and Inbox invalidations.
+ * A ranked session owns one in-memory shortlist. Settings changes cancel its in-flight requests.
+ * The serial decision path supports callers that inject only the original per-message dependencies.
  */
 import type { SchedulerClock } from '../contacts/groupSuggestionScheduler';
-import type { PriorityAnswer, PriorityMatchText, PriorityWork } from '../../db/inbox/priorityAnswers';
+import type { PriorityAnswer, PriorityEvidence, PriorityMatchText, PriorityWork } from '../../db/inbox/priorityAnswers';
 import type { DecisionRequest, DecisionResult } from '../../llm/decisions/types';
 import type { MatchingGate } from '../../llm/matchingGate';
 import type { AskBackendId } from '../../shared/web/askBackends';
 import type { PriorityMatchingStatus } from '../../shared/web/types/priorities';
 import type { PriorityMatchingEnabled } from './priorityEnabled';
+
+import { MatchingFailure, type RankedSession } from './rankedSession';
 
 export const PRIORITY_MATCH_DEBOUNCE_MS = 2000;
 export const PRIORITY_MATCH_BATCH = 10;
@@ -50,6 +24,7 @@ export const PRIORITY_RATE_LIMIT_DEFAULT_MS = 60_000;
 
 export interface PriorityMatcherDeps {
   clock: SchedulerClock;
+  rankedSession?(wait: (ms: number, signal: AbortSignal) => Promise<void>): RankedSession;
   /** The matching gate of the current provider, asked before each request. */
   gate: MatchingGate;
   /** The AI provider, named in the `unavailable` status. */
@@ -59,8 +34,14 @@ export interface PriorityMatcherDeps {
   readWork(now: number, limit: number): Promise<PriorityWork[]>;
   countWork(now: number): Promise<{ missing: number; total: number }>;
   /** The message read at send time: `ineligible` when it may no longer be sent, `empty` when it has no text. */
-  readText(recordId: string, now: number): Promise<PriorityMatchText>;
-  writeAnswers(answers: PriorityAnswer[], now: number): Promise<{ written: number; matchesChanged: boolean }>;
+  stateBudget?(questions: Record<string, string>): Promise<number>;
+  refreshEvidence?(now: number, signal: AbortSignal): Promise<boolean>;
+  readText(recordId: string, now: number, budget?: number): Promise<PriorityMatchText>;
+  writeAnswers(
+    answers: PriorityAnswer[],
+    now: number,
+    evidence?: PriorityEvidence,
+  ): Promise<{ written: number; matchesChanged: boolean }>;
   onStatus(status: PriorityMatchingStatus): void;
   announce(): void;
   /** A dependency threw. The matcher pauses and retries; this only reports the error. */
@@ -72,11 +53,14 @@ type PassEnd = 'done' | 'paused' | 'halted';
 
 const sameStatus = (a: PriorityMatchingStatus, b: PriorityMatchingStatus): boolean =>
   a.state === b.state &&
-  (a.state !== 'matching' || (b.state === 'matching' && a.done === b.done && a.total === b.total)) &&
+  ((a.state !== 'matching' && a.state !== 'ranking') ||
+    ((b.state === 'matching' || b.state === 'ranking') && a.done === b.done && a.total === b.total)) &&
+  (a.state !== 'key-refused' || (b.state === 'key-refused' && a.provider === b.provider)) &&
   (a.state !== 'unavailable' || (b.state === 'unavailable' && a.provider === b.provider));
 
 export class PriorityMatcher {
   private readonly clock: SchedulerClock;
+  private ranked: RankedSession | undefined;
   private current: PriorityMatchingStatus = { state: 'idle' };
   /** True before start() and after stop(): no dependency is called. */
   private stopped = true;
@@ -91,6 +75,10 @@ export class PriorityMatcher {
   /** Messages that this run does not ask again (unreadable, a partial answer, no priorities, a dropped write). */
   private readonly skipped = new Set<string>();
   private keyRefused = false;
+  private sourceRevision = 0;
+  private evidenceRefresh: Promise<void> | null = null;
+  private evidenceController: AbortController | null = null;
+  private evidenceDirty = false;
   /** The settings a request is sent under; settingsChanged() moves it on, so a later result is discarded. */
   private generation = 0;
   private paused = false;
@@ -106,6 +94,7 @@ export class PriorityMatcher {
   /** At launch: a first pass at once. */
   start(): void {
     this.stopped = false;
+    this.ranked = undefined;
     this.newRun = true;
     this.disarm();
     if (this.pass) this.rerun = 'now';
@@ -114,7 +103,12 @@ export class PriorityMatcher {
 
   /** A priorities write or a source change: one pass after the debounce; calls coalesce. */
   notifyChange(): void {
-    if (this.stopped || this.keyRefused) return;
+    if (this.stopped) return;
+    this.sourceRevision++;
+    if (this.deps.rankedSession) this.controller?.abort();
+    // Local suppression must continue even while a provider request or key refusal holds the queue.
+    if (this.pass || this.keyRefused) void this.refreshEvidence().catch((error: unknown) => this.reportError(error));
+    if (this.keyRefused) return;
     this.newRun = true;
     if (this.pass) {
       this.rerun ??= 'debounce';
@@ -131,6 +125,8 @@ export class PriorityMatcher {
   settingsChanged(): void {
     if (this.stopped) return;
     this.generation++;
+    this.ranked = undefined;
+    if (this.deps.rankedSession) this.controller?.abort();
     this.keyRefused = false;
     this.paused = false;
     this.retryDelayMs = PRIORITY_RETRY_FIRST_MS;
@@ -163,6 +159,29 @@ export class PriorityMatcher {
     while (this.pass) await this.pass;
   }
 
+  private refreshEvidence(): Promise<void> {
+    const refresh = this.deps.refreshEvidence;
+    if (!refresh) return Promise.resolve();
+    this.evidenceDirty = true;
+    if (!this.evidenceRefresh) {
+      const controller = new AbortController();
+      this.evidenceController = controller;
+      this.evidenceRefresh = Promise.resolve()
+        .then(async () => {
+          while (this.evidenceDirty && !controller.signal.aborted) {
+            this.evidenceDirty = false;
+            const removed = await refresh(this.clock.now(), controller.signal);
+            if (removed && !controller.signal.aborted) this.requestAnnounce();
+          }
+        })
+        .finally(() => {
+          this.evidenceRefresh = null;
+          this.evidenceController = null;
+        });
+    }
+    return this.evidenceRefresh;
+  }
+
   /** Quit: aborts the in-flight request and clears every timer. Nothing is called again until start(). */
   async stop(): Promise<void> {
     this.stopped = true;
@@ -171,7 +190,8 @@ export class PriorityMatcher {
     if (this.announceTimer !== null) this.clock.clearTimeout(this.announceTimer);
     this.announceTimer = null;
     this.controller?.abort();
-    await this.idle();
+    this.evidenceController?.abort();
+    await Promise.allSettled([this.idle(), this.evidenceRefresh]);
   }
 
   // ─── internals ──────────────────────────────────────────────────────────────────────────────────────────────
@@ -214,7 +234,7 @@ export class PriorityMatcher {
       return;
     }
     if (rerun === 'now') this.launch();
-    else if (rerun === 'debounce' && end === 'done') this.arm(PRIORITY_MATCH_DEBOUNCE_MS);
+    else if (rerun === 'debounce' && (end === 'done' || this.deps.rankedSession)) this.arm(PRIORITY_MATCH_DEBOUNCE_MS);
   }
 
   private arm(delayMs: number): void {
@@ -246,6 +266,30 @@ export class PriorityMatcher {
       if (this.newRun) {
         this.newRun = false;
         this.skipped.clear();
+        const previous = this.ranked;
+        this.ranked = this.deps.rankedSession?.((ms, s) => this.sleep(ms, s));
+        if (previous) this.ranked?.reuseIfUnchanged(previous);
+        try {
+          await this.refreshEvidence();
+        } catch (error) {
+          this.newRun = true;
+          throw error;
+        }
+        if (signal.aborted) return 'halted';
+      }
+      if (this.ranked) {
+        await this.ranked.run(
+          signal,
+          (s) => {
+            if (!signal.aborted) this.setStatus(s);
+          },
+          () => this.requestAnnounce(),
+        );
+        signal.throwIfAborted();
+        this.paused = false;
+        this.retryDelayMs = PRIORITY_RETRY_FIRST_MS;
+        this.setStatus({ state: 'idle' });
+        return 'done';
       }
       this.counts = await this.deps.countWork(this.clock.now());
       if (signal.aborted) return 'halted';
@@ -258,7 +302,6 @@ export class PriorityMatcher {
         const todo = work.filter((item) => !this.skipped.has(item.recordId)).slice(0, PRIORITY_MATCH_BATCH);
         if (!todo.length) break;
 
-        const answers: PriorityAnswer[] = [];
         let failure: 'key-refused' | 'paused' | 'stale' | null = null;
         for (const item of todo) {
           if (!item.priorities.length) {
@@ -279,7 +322,8 @@ export class PriorityMatcher {
             this.skipped.add(item.recordId);
             continue;
           }
-          if (decision === 'empty') {
+          const answers: PriorityAnswer[] = [];
+          if ('empty' in decision) {
             // Nothing to ask: a 0 for each priority, so the message is not asked again on every pass.
             for (const p of item.priorities)
               answers.push({
@@ -288,9 +332,7 @@ export class PriorityMatcher {
                 textUpdatedAt: p.textUpdatedAt,
                 probability: 0,
               });
-            continue;
-          }
-          if (decision.ok) {
+          } else if (decision.ok) {
             this.recovered();
             for (const p of item.priorities) {
               const probability = Object.hasOwn(decision.answers, p.id) ? decision.answers[p.id] : undefined;
@@ -303,23 +345,23 @@ export class PriorityMatcher {
                   probability,
                 });
             }
-            continue;
-          }
-          if (decision.reason === 'unreadable') {
+          } else if (decision.reason === 'unreadable') {
             this.skipped.add(item.recordId);
             continue;
+          } else {
+            failure = decision.reason === 'key-refused' ? 'key-refused' : 'paused';
+            break;
           }
-          failure = decision.reason === 'key-refused' ? 'key-refused' : 'paused';
-          break;
-        }
-
-        // Answers gathered before a failure are kept.
-        if (answers.length) {
-          const result = await this.deps.writeAnswers(answers, this.clock.now());
+          if (!answers.length) continue;
+          const result = await this.deps.writeAnswers(answers, this.clock.now(), decision.evidence);
           if (signal.aborted) return 'halted';
           // A dropped answer leaves its message missing; not asking the batch again in this run avoids a loop.
           if (result.written < answers.length) for (const a of answers) this.skipped.add(a.recordId);
           if (result.matchesChanged) this.requestAnnounce();
+          if (result.written === item.priorities.length) {
+            this.counts.missing = Math.max(0, this.counts.missing - 1);
+            if (!this.paused) this.setStatus(this.matchingStatus());
+          }
         }
         if (failure === 'stale') return 'halted';
         if (failure === 'key-refused') {
@@ -331,11 +373,9 @@ export class PriorityMatcher {
           this.pause();
           return 'paused';
         }
-        if (answers.length) {
-          this.counts = await this.deps.countWork(this.clock.now());
-          if (signal.aborted) return 'halted';
-          if (!this.paused) this.setStatus(this.matchingStatus());
-        }
+        this.counts = await this.deps.countWork(this.clock.now());
+        if (signal.aborted) return 'halted';
+        if (!this.paused) this.setStatus(this.matchingStatus());
       }
 
       this.paused = false;
@@ -345,6 +385,18 @@ export class PriorityMatcher {
     } catch (error) {
       // An abort is rethrown by decide when stop() or settingsChanged() ends the pass: not an error.
       if (signal.aborted) return 'halted';
+      if (error instanceof MatchingFailure) {
+        if (error.reason === 'stale-corpus') this.newRun = true;
+        if (error.reason === 'key-refused') {
+          this.keyRefused = true;
+          this.setStatus({ state: 'key-refused', provider: error.provider });
+          return 'halted';
+        }
+        if (error.reason === 'unsupported-corpus') {
+          this.setStatus({ state: 'ranking-limit' });
+          return 'halted';
+        }
+      }
       this.reportError(error);
       this.pause();
       return 'paused';
@@ -360,7 +412,8 @@ export class PriorityMatcher {
   private async ask(
     item: PriorityWork,
     signal: AbortSignal,
-  ): Promise<Exclude<DecisionResult, { reason: 'rate-limited' }> | 'ineligible' | 'empty' | 'stale' | null> {
+  ): Promise<((DecisionResult | { empty: true }) & { evidence?: PriorityEvidence }) | 'ineligible' | 'stale' | null> {
+    const generation = this.generation;
     const questions = Object.fromEntries(item.priorities.map((p) => [p.id, p.text]));
     for (;;) {
       const start = this.deps.gate.tryStartMatch();
@@ -369,18 +422,29 @@ export class PriorityMatcher {
         if (signal.aborted) return null;
         continue;
       }
-      const read = await this.deps.readText(item.recordId, this.clock.now());
+      if (generation !== this.generation) return 'stale';
+      const budget = await this.deps.stateBudget?.(questions);
+      if (signal.aborted || generation !== this.generation) return 'stale';
+      let read: PriorityMatchText;
+      let revision: number;
+      do {
+        revision = this.sourceRevision;
+        read = await this.deps.readText(item.recordId, this.clock.now(), budget);
+      } while (revision !== this.sourceRevision && generation === this.generation && !signal.aborted);
       if (signal.aborted) return null;
-      if (read.kind !== 'text') return read.kind;
-      const generation = this.generation;
-      const decision = await this.deps.decide({ state: read.text, questions }, signal);
+      if (generation !== this.generation) return 'stale';
+      if (read.kind === 'ineligible') return 'ineligible';
+      const stamp = read.evidence ? { evidence: read.evidence } : {};
+      if (read.kind === 'empty') return { empty: true, ...stamp };
+      const grounded = read.evidence?.turns.length ? { grounded: true } : {};
+      const decision = await this.deps.decide({ state: read.text, questions, ...grounded }, signal);
       if (signal.aborted) return null;
       if (generation !== this.generation) return 'stale';
       if (!decision.ok && decision.reason === 'rate-limited') {
         this.deps.gate.providerWait(decision.retryAfterMs ?? PRIORITY_RATE_LIMIT_DEFAULT_MS);
         continue;
       }
-      return decision as Exclude<DecisionResult, { reason: 'rate-limited' }>;
+      return { ...decision, ...stamp };
     }
   }
 
@@ -424,10 +488,11 @@ export class PriorityMatcher {
 
   /** At most one announce per PRIORITY_ANNOUNCE_MS; a change inside the window announces once when it ends. */
   private requestAnnounce(): void {
+    const interval = this.deps.rankedSession ? 250 : PRIORITY_ANNOUNCE_MS;
     if (this.announceTimer !== null) return;
     const now = this.clock.now();
     const since = this.lastAnnounceAt === null ? Infinity : now - this.lastAnnounceAt;
-    if (since >= PRIORITY_ANNOUNCE_MS) {
+    if (since >= interval) {
       this.lastAnnounceAt = now;
       this.callAnnounce();
       return;
@@ -437,7 +502,7 @@ export class PriorityMatcher {
       if (this.stopped) return;
       this.lastAnnounceAt = this.clock.now();
       this.callAnnounce();
-    }, PRIORITY_ANNOUNCE_MS - since);
+    }, interval - since);
   }
 
   /** A failing announce is reported and does not stop matching. */

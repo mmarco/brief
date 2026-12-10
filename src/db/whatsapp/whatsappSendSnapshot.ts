@@ -2,11 +2,7 @@ import type { Db } from '../index';
 import { getChatDraft } from '../chat/chatDrafts';
 import { draftFileRow } from '../chat/chatDraftFiles';
 import { getWhatsappPreparation } from './whatsappSendPreparationStore';
-import type {
-  WhatsappCreateGroupSnapshot,
-  WhatsappFrozenFile,
-  WhatsappSendSnapshot,
-} from '../../shared/web/whatsappSend';
+import type { WhatsappFrozenFile, WhatsappSendSnapshot } from '../../shared/web/whatsappSend';
 
 export interface WhatsappSnapshotBinding {
   accountId: string;
@@ -104,35 +100,5 @@ export function whatsappSendSnapshot(
     quote: preparation.quote,
     mentions: preparation.mentions,
     files,
-  };
-}
-
-export function whatsappGroupSnapshot(
-  db: Db,
-  draftId: string,
-  revision: number,
-  binding: WhatsappSnapshotBinding,
-): WhatsappCreateGroupSnapshot {
-  const draft = getChatDraft(db, draftId);
-  const preparation = getWhatsappPreparation(db, draftId, revision);
-  if (
-    !draft ||
-    draft.source !== 'whatsapp' ||
-    draft.accountId !== binding.accountId ||
-    draft.revision !== revision ||
-    draft.nativeConversationId ||
-    !preparation?.group
-  )
-    throw new Error('whatsapp-send-group-changed');
-  return {
-    kind: 'create-group',
-    draftId,
-    revision,
-    accountId: binding.accountId,
-    accountJid: binding.accountJid,
-    accountGeneration: binding.accountGeneration,
-    storeBinding: binding.storeBinding,
-    name: preparation.group.name,
-    members: preparation.group.members,
   };
 }

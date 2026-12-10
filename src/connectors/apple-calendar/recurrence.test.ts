@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ruleToRrule, seriesFromRules } from './recurrence';
-import type { RawRecurrenceRule } from './native/index';
+import type { RawRecurrenceRule } from './rawEvent';
 
 const rule = (over: Partial<RawRecurrenceRule> = {}): RawRecurrenceRule => ({
   frequency: 1,

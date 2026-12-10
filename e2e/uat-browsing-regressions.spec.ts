@@ -14,10 +14,8 @@ let ownedProfile: ReturnType<typeof createTestProfile>;
 const fixtureEnv = () => ({
   ...process.env,
   BRIEF_IMESSAGE_FIXTURE: '1',
-  BRIEF_CONTACTS_FIXTURE: '1',
   IMSG_STUB_NOW: String(Math.floor(Date.now() / 86400000) * 86400000),
   IMSG_STUB_ATTACHMENTS_ROOT: join(profile, 'Attachments'),
-  BRIEF_NOTESTORE_PATH: join(profile, 'absent'),
 });
 async function launch(): Promise<void> {
   app = await electron.launch({ args: ['.', `--user-data-dir=${profile}`], env: fixtureEnv() });
@@ -49,6 +47,7 @@ test.beforeEach(async () => {
   ownedProfile = createTestProfile();
   profile = ownedProfile.profileDir;
   cpSync(resolve('seeds/imsg-fixture/attachments'), join(profile, 'Attachments'), { recursive: true });
+  // The 5 cards are earlier local Apple Contacts data (add-browser-session-sources task 17.10): Brief reads iCloud now.
   if (process.platform === 'win32')
     await seedRetainedAppleFixtures(profile, {
       imessage: true,
@@ -56,11 +55,9 @@ test.beforeEach(async () => {
       now: Number(fixtureEnv().IMSG_STUB_NOW),
       attachmentsRoot: join(profile, 'Attachments'),
     });
+  else await seedRetainedAppleFixtures(profile, { contacts: true });
   await launch();
-  if (process.platform !== 'win32') {
-    await page.evaluate(() => window.brief.connectConnector('imessage'));
-    await page.evaluate(() => window.brief.connectConnector('apple-contacts'));
-  }
+  if (process.platform !== 'win32') await page.evaluate(() => window.brief.connectConnector('imessage'));
   await expect
     .poll(
       async () =>

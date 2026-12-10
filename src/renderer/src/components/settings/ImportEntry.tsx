@@ -30,13 +30,30 @@ function Reach({ reach }: { reach: NonNullable<ImportEntryView['reach']> }): JSX
   );
 }
 
-export function ImportEntry({ view, testId }: { view: ImportEntryView; testId?: string | undefined }): JSX.Element {
+export function ImportEntry({
+  view,
+  testId,
+  stateNames,
+}: {
+  view: ImportEntryView;
+  testId?: string | undefined;
+  /**
+   * The words of each step state for a screen reader. When given, each step says its state in visually hidden text,
+   * and the current step has `aria-current="step"`. The look does not change.
+   */
+  stateNames?: Readonly<Record<ImportStepView['state'], string>> | undefined;
+}): JSX.Element {
   return (
     <div className="settings-import" data-testid={testId}>
       <ol className="settings-import__steps">
         {view.steps.map((step) => (
-          <li key={step.label} data-state={step.state}>
+          <li
+            key={step.label}
+            data-state={step.state}
+            aria-current={stateNames && step.state === 'now' ? 'step' : undefined}
+          >
             <StatusMark kind={MARK[step.state]}>{step.label}</StatusMark>
+            {stateNames ? <span className="brief-visually-hidden">{`, ${stateNames[step.state]}`}</span> : null}
             {step.detail ? <span className="settings-import__detail">{step.detail}</span> : null}
           </li>
         ))}

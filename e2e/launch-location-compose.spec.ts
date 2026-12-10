@@ -1,35 +1,34 @@
 /**
  * A launch that restores a mail composer (complete-uat-ws10-navigation-recovery, REV-23, user decision 2026-10-24):
  * an Edit draft address reopens the composer with its private preparation, makes no provider save until the user
- * edits, and never sends again; a Send that Quit finished during Undo (REV-32) shows its recorded outcome. The Gmail
- * fake's draft model in the owned profile's gog home is the counter (as e2e/email-compose-recovery.spec.ts reads it).
+ * edits, and never sends again; a Send that Quit finished during Undo (REV-32) shows its recorded outcome. Gmail goes
+ * through the browser session and the fixture Gmail web app (add-browser-session-sources task 17.1): the fixture
+ * Gmail's kept state (`BRIEF_GMAIL_FIXTURE_STATE`) is the counter of its state-changing calls and sends. A new start
+ * has no signed-in fixture session, so after each relaunch the user reconnects Google before the spec counts.
  */
 import { test, expect, type ElectronApplication, type Page } from '@playwright/test';
 import Database from 'better-sqlite3';
-import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ComposeAccount } from '../src/shared/web/emailCompose';
+import { connectGoogleFixture, GOOGLE_FIXTURE_EMAIL, reconnectGoogleFixture } from './helpers/googleBrowserFixture';
 import {
   composeRegion,
   closeEmailFixture,
   expectQuitAnnounced,
   fillComposeBody,
   fixtureProfile,
+  gmailFixtureState,
   launchEmailFixture,
   navigateMail,
   removeFixtureProfile,
   addRecipient,
 } from './helpers/emailComposeFixture';
 
-type FixtureGmailState = { seq: { draft: number; revision: number; sent: number; sendCalls?: number } };
-const fixtureSeq = (profile: string): FixtureGmailState['seq'] | null => {
-  try {
-    return (
-      JSON.parse(readFileSync(join(profile, 'gog-home', 'gmail-fixture-drafts.json'), 'utf8')) as FixtureGmailState
-    ).seq;
-  } catch {
-    return null;
-  }
+/** The fixture Gmail's state-changing calls and sends, as its kept state holds them. */
+const fixtureSeq = (profile: string): { stateChanges: number; writes: string[]; sendCalls: number } | null => {
+  const box = gmailFixtureState(profile).mailboxes[GOOGLE_FIXTURE_EMAIL] as
+    { stateChanges: number; writes: string[]; sendCalls: number } | undefined;
+  return box ? { stateChanges: box.stateChanges, writes: box.writes, sendCalls: box.sendCalls } : null;
 };
 const savedHref = (profile: string): string | null => {
   const db = new Database(join(profile, 'brief.db'), { readonly: true });
@@ -63,8 +62,12 @@ async function requireTimelyRestoration(launched: Awaited<ReturnType<typeof laun
   }
 }
 
-async function connectGmail(page: Page): Promise<ComposeAccount> {
-  await page.evaluate(() => window.brief.connectConnector('gmail'));
+async function connectGmail(
+  launched: Awaited<ReturnType<typeof launchEmailFixture>>,
+  profile: string,
+): Promise<ComposeAccount> {
+  const { page, app } = launched;
+  await connectGoogleFixture(app, page, profile);
   await expect
     .poll(
       async () =>
@@ -109,18 +112,22 @@ test('restored Gmail Edit draft makes no provider save without edits', async () 
   let launched: Awaited<ReturnType<typeof launchEmailFixture>> | null = null;
   try {
     launched = await launchEmailFixture(profile);
-    const account = await connectGmail(launched.page);
+    const account = await connectGmail(launched, profile);
     await editDraft(launched.page, account, body);
     await expect.poll(() => savedHref(profile) ?? '').toMatch(/^\/inbox\/compose\?/);
     const route = savedHref(profile)!;
     await closeEmailFixture(launched);
     launched = null;
     const before = fixtureSeq(profile);
+    // The draft save reached Gmail before the quit.
+    expect(before?.writes).toContain('draft.save');
     launched = await launchEmailFixture(profile);
     await requireTimelyRestoration(launched);
     await expect.poll(() => launched!.page.evaluate(() => location.hash)).toBe(`#${route}`);
     const reopened = composeRegion(launched.page, 'Edit draft');
     await expect(reopened.getByRole('textbox', { name: 'editable markdown' })).toContainText(body, { timeout: 30_000 });
+    // Gmail is reachable again: still no save.
+    await reconnectGoogleFixture(launched.app, launched.page, profile);
     await launched.page.waitForTimeout(3_000);
     expect(fixtureSeq(profile)).toEqual(before);
     expect(attemptStates(profile)).toEqual([]);
@@ -137,7 +144,7 @@ test('Gmail Send drained at quit shows its outcome after relaunch with one dispa
   let launched: Awaited<ReturnType<typeof launchEmailFixture>> | null = null;
   try {
     launched = await launchEmailFixture(profile);
-    const account = await connectGmail(launched.page);
+    const account = await connectGmail(launched, profile);
     const edit = await editDraft(launched.page, account, body);
     await edit.getByRole('button', { name: 'Send', exact: true }).click();
     await expect(edit.getByRole('button', { name: 'Undo', exact: true })).toBeVisible();
@@ -165,6 +172,8 @@ test('Gmail Send drained at quit shows its outcome after relaunch with one dispa
     // The composer shows the recorded outcome; nothing is dispatched again.
     await expect(launched.page.locator('.mail-composer')).toBeVisible({ timeout: 30_000 });
     await expect(composeRegion(launched.page, 'Edit draft').getByRole('button', { name: 'Undo' })).toHaveCount(0);
+    // Gmail is reachable again: still one send.
+    await reconnectGoogleFixture(launched.app, launched.page, profile);
     await launched.page.waitForTimeout(3_000);
     expect(fixtureSeq(profile)?.sendCalls ?? 0).toBe(1);
     expect(attemptStates(profile)).toHaveLength(1);

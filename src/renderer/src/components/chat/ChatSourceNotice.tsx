@@ -4,12 +4,22 @@ import type { ChatSource, SourceConversation } from '../../../../shared/web/chat
 import { useChatState } from '../../lib/chatState';
 import { slackCoverageState } from '../../pages/ContentBrowserPage';
 import { chatSettingsHref, CHAT_SOURCE_LABELS } from './ChatSourceSelector';
+import { isFailureCode, rowFailure } from '../../../../shared/web/sourceFailureCodes';
+import { setAsideFragment, sourceFailureText } from '../../../../shared/web/sourceFailureCopy';
+/**
+ * Why a Slack conversation is set aside, with what Brief keeps. Slack's own refusal names Slack's code; a failure of
+ * Brief's read (make-source-imports-resilient 9.2) is in plain words only.
+ */
+function refusalSentence(code: string): string {
+  const kept = 'Its committed history is retained; new messages may be missing.';
+  if (code === 'slack-conversation-unavailable') return `Slack did not answer for this conversation. ${kept}`;
+  if (isFailureCode(code)) return `Brief could not read this conversation from Slack. ${kept}`;
+  return `Slack refused this conversation (${code}). ${kept}`;
+}
 export function chatCoverageLine(summary: InspectionSummary): string {
   if (summary.phase === 'cleanup-pending')
     return 'Imported messages and local work are being removed. They are hidden while cleanup finishes.';
   if (summary.source === 'slack') return slackCoverageState(summary, Date.now());
-  if (summary.linkLost)
-    return 'WhatsApp removed Brief as a linked device. Link again in Settings; imported messages are retained.';
   if (!summary.enabled)
     return summary.accountId
       ? 'Disconnected. Imported messages and local drafts are retained.'
@@ -38,6 +48,9 @@ export function ChatSourceNotice({
       : summary
         ? chatCoverageLine(summary)
         : 'Source status unavailable.';
+  // The current failure of the last run, from the sync status, in the catalog's words: never a code. A run that failed
+  // with an item code is stuck too (make-source-imports-resilient D10, D11, review M6).
+  const failure = rowFailure(summary?.failureCode);
   return (
     <aside className="chat-source-notice" aria-label="Import coverage">
       {!conversation && (
@@ -55,14 +68,16 @@ export function ChatSourceNotice({
           ? ' This conversation is no longer selected for import; its stored history remains available.'
           : ''}
         {conversation?.unavailable ? ' The source no longer exposes this conversation.' : ''}
-        {conversation?.refusal
-          ? ` Slack refused this conversation (${conversation.refusal.code}). Its committed history is retained; new messages may be missing.`
-          : ''}
+        {conversation?.refusal ? ` ${refusalSentence(conversation.refusal.code)}` : ''}
       </p>
       {!conversation && summary?.slack?.refused?.count ? (
-        <p>{summary.slack.refused.count} conversations refused by Slack. Review their status in Settings.</p>
+        <p>
+          {setAsideFragment({ conversation: summary.slack.refused.count }, 'slack')}. Brief tries them again later, and
+          the Slack row in Settings shows the count.
+        </p>
       ) : null}
-      {status?.status === 'error' && <p role="status">Source check needs attention. {status.error}</p>}
+      {failure ? <p role="status">{sourceFailureText(failure, source, { run: true })}</p> : null}
+      {!failure && status?.status === 'error' ? <p role="status">Source check needs attention.</p> : null}
       <Link to={chatSettingsHref(source)}>Source settings</Link>
     </aside>
   );

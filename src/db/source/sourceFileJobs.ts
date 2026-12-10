@@ -9,6 +9,7 @@ import type { FileNodeId } from '../../shared/node/fileNodeId';
  *   pending ─claim─▶ active (writing ─prepare─▶ publishing) ─finish─▶ done
  *                     │ fail ─▶ failed | a source's own fail state
  *                     │ release (cancelled pass) ─▶ pending
+ *   failed with an item code of its own ─after the wait of D6─▶ claim, behind every pending job (D9)
  *   recover (boot): every active job ─▶ pending, its paths queued for cleanup
  *   change: retry (a retryable state ─▶ pending) or cancel (pending|active ─▶ cancelled)
  *
@@ -37,6 +38,42 @@ import { requireSource } from '../../source/contract';
 import { hasRetainedVersionStore } from './sourceLifecycle';
 import { acquisitionRetiredSql } from './sourceRecordFiles';
 import { MESSAGE_ATTACHMENT_AUTO_LIMIT } from '../../shared/web/messageAttachmentSize';
+import { SOURCE_FAILURE_CODES } from '../../shared/web/sourceFailureCodes';
+import { setAsideWaitSql } from './sourceSetAside';
+
+/**
+ * The codes of 1 file's own fault: the item codes with a fault (make-source-imports-resilient D9). A file job that
+ * failed with one of them stays `failed` (Settings counts it as a file that needs attention), and its queue tries it
+ * again by itself, after the wait of D6 from its last failure. A failure of the account or the source keeps its place
+ * as before: a source's own pass queues it again, or it waits for Retry.
+ */
+let retryCodesSql: string | undefined;
+function fileRetryCodesSql(): string {
+  retryCodesSql ??=
+    Object.entries(SOURCE_FAILURE_CODES)
+      .filter(([, c]) => c.scope === 'item' && c.fault !== undefined)
+      .map(([code]) => `'${code}'`)
+      .join(',') || "''";
+  return retryCodesSql;
+}
+
+/**
+ * The SQL of a file queue's retry (D9) for the job alias `j`. The job table needs `attempts` and `updated_at`: a claim
+ * adds 1 to `attempts`, and a failure stamps `updated_at`, so the wait of D6 for `attempts` tries runs from
+ * `updated_at`.
+ * - `retrying`: the job failed with an item code of its own.
+ * - `due`: such a job whose wait ended. 1 parameter: now.
+ * - `nextTry`: the order key. A waiting job is 0, so every waiting job goes before a failed one.
+ */
+export function fileRetrySql(j: string): { retrying: string; due: string; nextTry: string } {
+  const retrying = `(${j}.state='failed' AND ${j}.error_code IN (${fileRetryCodesSql()}))`;
+  const nextAt = `${j}.updated_at+${setAsideWaitSql(`${j}.attempts`)}`;
+  return {
+    retrying,
+    due: `(${retrying} AND ${nextAt}<=?)`,
+    nextTry: `CASE WHEN ${j}.state='pending' THEN 0 ELSE ${nextAt} END`,
+  };
+}
 
 /** The fields every job row carries, whatever the source joins in. */
 export interface FileJobRow {
@@ -202,17 +239,28 @@ export function createFileJobs<J extends FileJobRow>(d: FileJobsDesc<J>) {
       })
       .immediate();
   }
-  function pending(db: Db, account: string): J | undefined {
+  /** The next job: the waiting jobs first, then a failed job whose next try came (D9), each by its own order. */
+  function pending(db: Db, account: string, now: number = Date.now()): J | undefined {
+    const retry = fileRetrySql('j');
     const row = stmt(
       db,
       `SELECT j.attachment_id id FROM ${d.table} j JOIN ${d.attachmentsTable} a ON a.id=j.attachment_id
-       WHERE j.account_id=? AND j.state='pending' AND
+       WHERE j.account_id=? AND (j.state='pending' OR ${retry.due}) AND
        (j.requested_at IS NOT NULL ${d.automaticExemptSql ? `OR (${d.automaticExemptSql})` : ''}
         OR (a.declared_size IS NOT NULL AND a.declared_size>=0 AND a.declared_size<?))
        ${hasRetainedVersionStore(db) ? `AND NOT ${acquisitionRetiredSql(d.attachmentsTable, 'j.attachment_id')}` : ''}
-       ORDER BY (j.requested_at IS NULL),j.requested_at,j.attachment_id LIMIT 1`,
-    ).get(account, MESSAGE_ATTACHMENT_AUTO_LIMIT) as { id: string } | undefined;
+       ORDER BY ${retry.nextTry},(j.requested_at IS NULL),j.requested_at,j.attachment_id LIMIT 1`,
+    ).get(account, now, MESSAGE_ATTACHMENT_AUTO_LIMIT) as { id: string } | undefined;
     return row ? job(db, row.id) : undefined;
+  }
+  /** The job's tries and its last failure code: a drain compares them before and after 1 batch (D9). */
+  function tryOf(db: Db, id: string): { attempts: number; error_code: string | null } | undefined {
+    return stmt(db, `SELECT attempts,error_code FROM ${d.table} WHERE attachment_id=?`).get(id) as
+      { attempts: number; error_code: string | null } | undefined;
+  }
+  /** A failed job that its queue tries again by itself (D9): `pending` offers it once its wait ended. */
+  function retrying(db: Db, id: string): boolean {
+    return !!stmt(db, `SELECT 1 FROM ${d.table} j WHERE j.attachment_id=? AND ${fileRetrySql('j').retrying}`).get(id);
   }
   /** Is this claimed transfer still the one the database expects? */
   function current(db: Db, claimed: J): boolean {
@@ -235,7 +283,7 @@ export function createFileJobs<J extends FileJobRow>(d: FileJobsDesc<J>) {
     return db
       .transaction(() => {
         const row = job(db, id);
-        requireSource(row && row.state === 'pending', `${d.code}-file-not-pending`);
+        requireSource(row && (row.state === 'pending' || retrying(db, id)), `${d.code}-file-not-pending`);
         requireSource(!retired(db, id), `stale-${d.code}-file`);
         const c = getSourceConnection(db, row.account_id);
         requireSource(c.enabled && c.generation === generation, 'stale-generation');
@@ -392,6 +440,7 @@ export function createFileJobs<J extends FileJobRow>(d: FileJobsDesc<J>) {
     job,
     local,
     pending,
+    tryOf,
     current,
     claim,
     preparePublication,

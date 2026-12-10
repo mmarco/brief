@@ -2,15 +2,38 @@
  * The original email view (native-email-rendering): a designed Gmail message shows as its sender designed it in the
  * Content reader, with its images from a local fixture image server. Nothing requests an image before the email is
  * opened in a full reader; the declared pixel, the `/pub/as` tracker and the dark-mode logo copy are never requested;
- * the hidden preheader does not show; a link opens only through main's openExternal.
+ * the hidden preheader does not show; a link opens only through main's openExternal. The statement email is in the
+ * fixture Gmail web app before the Google sign-in (add-browser-session-sources task 17.1).
  */
 import { openContent } from './helpers/settings';
+import { connectGoogleFixture } from './helpers/googleBrowserFixture';
+import { addGmailMessages } from './helpers/gmailFixtureMail';
 import { test, expect, _electron as electron, type ElectronApplication } from '@playwright/test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+
+/**
+ * One statement email whose images live on the e2e image server. It carries a declared 1×1 pixel and an Oracle
+ * Responsys-style `/pub/as` tracker on that origin, which Brief must never request; a dark-scheme `@media` block whose
+ * dark logo copy must never load; and a hidden preheader the original view and the sanitized text both leave out.
+ * Fictional bank, no real address.
+ */
+const designedHtml = (o: string): string =>
+  '<html><head><style>' +
+  '@media (prefers-color-scheme: dark){.logo-light{display:none!important}.logo-dark{display:block!important}}' +
+  '.banner{background:#c00;height:16px}</style></head><body bgcolor="#eeeeee">' +
+  '<div style="display:none;max-height:0;overflow:hidden">Hidden preheader for the statement</div>' +
+  '<table width="600" align="center" bgcolor="#ffffff"><tr><td class="banner"></td></tr><tr><td>' +
+  `<img class="logo-light" src="${o}/logo-light.png" alt="Fixture Bank logo" width="186" height="33">` +
+  `<img class="logo-dark" src="${o}/logo-dark.png" alt="Fixture Bank dark logo" width="186" height="33" style="display:none">` +
+  '<h1>Your statement is now online.</h1>' +
+  '<p><a href="https://bank.example/statements">Check It Out</a></p>' +
+  `<img src="${o}/pixel.gif" width="1" height="1" alt="">` +
+  `<img src="${o}/pub/as?_ri_=fixture" alt="">` +
+  '</td></tr></table></body></html>';
 
 const PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
@@ -33,15 +56,27 @@ test('a designed email shows its original layout and images, and never requests 
       env: {
         ...process.env,
         BRIEF_GMAIL_FIXTURE: '1',
-        BRIEF_GMAIL_FIXTURE_CORPUS: 'designed',
         BRIEF_EMAIL_IMAGE_FIXTURE_ORIGIN: origin,
-        BRIEF_NOTESTORE_PATH: join(dir, 'absent'),
       },
       timeout: 30000,
     });
     const page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief);
-    await page.evaluate(() => window.brief.connectConnector('gmail'));
+    const launched = app;
+    await connectGoogleFixture(launched, page, dir, undefined, {
+      beforeSignIn: () =>
+        addGmailMessages(launched, [
+          {
+            id: '18c00000000000d1',
+            from: '"Fixture Bank" <statements@bank.example>',
+            subject: 'Your online statement is ready',
+            snippet: 'Your statement is now online.',
+            html: designedHtml(origin),
+            labelIds: ['INBOX', 'UNREAD'],
+            minutesAgo: 5,
+          },
+        ]),
+    });
     await expect
       .poll(
         () =>
@@ -51,7 +86,7 @@ test('a designed email shows its original layout and images, and never requests 
           }),
         { timeout: 30000 },
       )
-      .toEqual({ count: 7, phase: 'complete' });
+      .toEqual({ count: 5, phase: 'complete' });
 
     // Imported, listed and searchable: no image request yet.
     await openContent(page);

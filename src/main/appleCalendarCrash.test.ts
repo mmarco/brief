@@ -14,10 +14,10 @@ import { mkdtempSync, rmSync, existsSync, readFileSync, writeFileSync, mkdirSync
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { open } from '../db';
-import { activateAppleCalendarAccount } from '../db/apple/appleCalendarAccounts';
+import { activateIcloudCalendarAccount } from '../db/apple/appleCalendarAccounts';
 import { setSourceEnabled } from '../db/source/sourceAccounts';
 import { runAppleCalendarSource } from './appleCalendarSourceDriver';
-import { crashEventKit, CRASH_ACCOUNT, CRASH_EVENTS, CRASH_T0 } from './testing/appleCalendarCrashFixture';
+import { crashCalendar, CRASH_ACCOUNT, CRASH_EVENTS, CRASH_T0 } from './testing/appleCalendarCrashFixture';
 
 let bundleDir: string;
 beforeAll(async () => {
@@ -72,7 +72,7 @@ for (const runtime of ['node', 'utility'] as const)
     it(`resumes after SIGKILL at ${barrier} (${runtime}) with no gaps or duplicates`, async () => {
       const dir = mkdtempSync(join(tmpdir(), 'apple-cal-crash-')),
         db = open(join(dir, 'db'));
-      const account = activateAppleCalendarAccount(db, CRASH_ACCOUNT, 'iCloud');
+      const account = activateIcloudCalendarAccount(db, CRASH_ACCOUNT);
       const child = start(runtime, dir, [dir, JSON.stringify(account), barrier]);
       let errors = '';
       child.stderr!.on('data', (d) => {
@@ -90,7 +90,7 @@ for (const runtime of ['node', 'utility'] as const)
         expect(marked(db)).toBe(0);
 
         await runAppleCalendarSource(db, account, {
-          native: crashEventKit(),
+          client: crashCalendar(),
           workDomains: [],
           signal: new AbortController().signal,
           now: () => CRASH_T0,
@@ -115,7 +115,7 @@ for (const runtime of ['node', 'utility'] as const)
 it('fences every write after a disable from a second connection', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'apple-cal-race-')),
     db = open(join(dir, 'db'));
-  const account = activateAppleCalendarAccount(db, CRASH_ACCOUNT, 'iCloud');
+  const account = activateIcloudCalendarAccount(db, CRASH_ACCOUNT);
   const child = start('node', dir, [dir, JSON.stringify(account), 'disable-race']);
   let errors = '';
   child.stderr!.on('data', (d) => {

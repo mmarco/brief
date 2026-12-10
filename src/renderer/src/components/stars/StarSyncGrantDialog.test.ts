@@ -9,7 +9,6 @@ import { StarSyncGrantDialog } from './StarSyncGrantDialog';
 
 let host: HTMLDivElement, root: Root;
 const allowStarSync = vi.fn();
-const enableMailSending = vi.fn();
 const onGranted = vi.fn();
 const onClose = vi.fn();
 
@@ -17,8 +16,8 @@ beforeEach(() => {
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
-  for (const fn of [allowStarSync, enableMailSending, onGranted, onClose]) fn.mockReset();
-  setBriefForTests({ allowStarSync, enableMailSending });
+  for (const fn of [allowStarSync, onGranted, onClose]) fn.mockReset();
+  setBriefForTests({ allowStarSync });
 });
 afterEach(() => {
   act(() => root.unmount());
@@ -52,7 +51,6 @@ it("Allow runs the account's incremental Google consent and leaves read/compose 
   await click('Allow star sync');
   // The star-sync consent for the message's account, never the compose one (read and compose are untouched).
   expect(allowStarSync).toHaveBeenCalledWith({ recordId: 'rec-1' });
-  expect(enableMailSending).not.toHaveBeenCalled();
   expect(onGranted).toHaveBeenCalledTimes(1);
 });
 

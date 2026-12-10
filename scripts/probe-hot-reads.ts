@@ -46,7 +46,8 @@
  * Priorities (add-inbox-priorities 3.3): the attention SQL also names 097's `conversation_star_opt_outs` and 098's
  * `inbox_priorities`, `inbox_priority_answers`, `inbox_priority_state` and `inbox_conversation_answered`. On a profile
  * without them, `standInPriorityTables` creates EMPTY TEMP tables of the same names and shapes (no foreign keys, no
- * triggers). The three priority reads do not select 098's two new Done columns, so a 092 Done table is read as it is.
+ * triggers). On profiles with the priority tables from before migration 104, TEMP views supply the new column defaults.
+ * The three priority reads do not select 098's two new Done columns, so a 092 Done table is read as it is.
  * With empty stand-ins no priority exists and Needs your attention is not grouped, so `seedPriorityStandIns` puts 4
  * synthetic priorities (2 active), matching on and a synthetic match for every 6th of the newest 2,000 candidate
  * messages into the TEMP tables only, never into a profile's own tables. Matching stays off for every read except the
@@ -181,13 +182,19 @@ const PRIORITY_STAND_INS = {
  priority_id TEXT NOT NULL,
  probability REAL NOT NULL,
  answered_at INTEGER NOT NULL,
+ mode_revision INTEGER NOT NULL DEFAULT 0,
+ evidence_signature TEXT NULL,
+ evidence_dependencies_json TEXT NULL,
  PRIMARY KEY(record_id,priority_id)
 ) WITHOUT ROWID`,
   inbox_priority_state: `(
  id INTEGER PRIMARY KEY CHECK(id=1),
  matching_on INTEGER NOT NULL,
  reset_at INTEGER NOT NULL,
- prompt_day TEXT NULL
+ prompt_day TEXT NULL,
+ history_enabled INTEGER NOT NULL DEFAULT 0,
+ include_sent_replies INTEGER NOT NULL DEFAULT 0,
+ mode_revision INTEGER NOT NULL DEFAULT 0
 )`,
   inbox_conversation_answered: `(
  source TEXT NOT NULL CHECK(source IN ('gmail','apple-mail','outlook-mail','slack','imessage','whatsapp')),
@@ -210,10 +217,23 @@ const inSchema = (db: Db, schema: 'main' | 'temp', table: string): boolean =>
  * Where the attention reads find 097's and 098's tables: the profile's own, or an EMPTY TEMP stand-in of the same name
  * and shape. Call only after `assertReadOnly`: a stand-in lives in the connection's temp store, never in the profile.
  */
-export function standInPriorityTables(db: Db): Record<PriorityStandInTable, 'profile' | 'temp-empty'> {
-  const where = {} as Record<PriorityStandInTable, 'profile' | 'temp-empty'>;
+export function standInPriorityTables(db: Db): Record<PriorityStandInTable, 'profile' | 'profile-view' | 'temp-empty'> {
+  const where = {} as Record<PriorityStandInTable, 'profile' | 'profile-view' | 'temp-empty'>;
   for (const table of PRIORITY_STAND_IN_TABLES) {
     if (inSchema(db, 'main', table)) {
+      // Keep the profile's rows and indexes. Supply migration 104's defaults on older profiles.
+      if (
+        (table === 'inbox_priority_answers' || table === 'inbox_priority_state') &&
+        !db.prepare("SELECT 1 FROM pragma_table_info(?, 'main') WHERE name='mode_revision'").get(table)
+      ) {
+        const defaults =
+          table === 'inbox_priority_answers'
+            ? 'NULL AS evidence_signature, NULL AS evidence_dependencies_json'
+            : '0 AS history_enabled, 0 AS include_sent_replies';
+        db.exec(`CREATE TEMP VIEW ${table} AS SELECT *, 0 AS mode_revision, ${defaults} FROM main.${table}`);
+        where[table] = 'profile-view';
+        continue;
+      }
       where[table] = 'profile';
       continue;
     }
@@ -373,6 +393,13 @@ const CHAT_UNREAD_READS =
  * grouped-conversation reads use 070's star facts.
  */
 export function schemaNeeded(read: string): number | null {
+  // These reads use the sync timestamps or set-aside table added by migration 109.
+  if (
+    ['sync snapshots (Settings)', 'status facts, all accounts (Settings)', 'content: inspection summaries'].includes(
+      read,
+    )
+  )
+    return 109;
   if (FAVORITES_READS.test(read)) return FAVORITE_OPT_OUTS_SCHEMA;
   if (MESSAGE_STAR_READS.test(read)) return MESSAGE_STARS_SCHEMA;
   if (SLACK_THREAD_READS.test(read)) return SLACK_THREADS_SCHEMA;

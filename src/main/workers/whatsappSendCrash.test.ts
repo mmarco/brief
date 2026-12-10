@@ -1,14 +1,13 @@
 import { createDevFixtures } from '../devFixtures';
 import { installDevFixtures } from '../devFixturePort';
-import { wacliFixtureOptions } from '../../../tests/fixtures/helper-spawn';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { build } from 'esbuild';
 import { fork, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { open } from '../../db/index';
-import { activateWhatsapp, createPairingStore } from '../../db/whatsapp/whatsappAccounts';
+import { activateWhatsapp, whatsappStoreFor } from '../../db/whatsapp/whatsappAccounts';
 import { acceptWhatsappSend } from '../../db/whatsapp/whatsappSendAttempts';
 import { getWhatsappOperation } from '../../db/whatsapp/whatsappSendReads';
 import { getWhatsappOperationExecution } from '../../db/whatsapp/whatsappSendExecution';
@@ -17,14 +16,13 @@ import { stageDraftFileIntents, draftFileRow } from '../../db/chat/chatDraftFile
 import { getChatDraft } from '../../db/chat/chatDrafts';
 import { copyChatDraftFile } from './chatDraftFileWorker';
 import { openSelectedSourceFile } from '../storage/sourceFileSafety';
-import { mirrorWhatsappOperationReceipts, runWhatsappSendWorker } from './whatsappSendWorker';
+import { runWhatsappSendWorker, type WhatsappSendWorkerOptions } from './whatsappSendWorker';
 import { publishWhatsappSend } from './whatsappSendPublication';
 import { verifiedWhatsappFile } from '../storage/whatsappFileStore';
-import { WacliClient } from '../../connectors/whatsapp/wacli-client';
-import { createWhatsappStoreOwnership } from './whatsappWorkOwnership';
-import { disposeStore } from '../sources/whatsapp/pairing';
-import { releaseWhatsappStore } from './whatsappStoreRelease';
-import Database from 'better-sqlite3';
+import { BrowserLeaseDeniedError, withWorkerAccountPage } from './browserLeaseClient';
+import { retryWhatsappOperation } from '../../db/whatsapp/whatsappSendSuccessors';
+import { whatsappPreparedAuthorization } from '../../db/whatsapp/whatsappSendActionLookup';
+import type { AttachedBrowser, Page } from '../../shared/node/browser-session/attach';
 
 const made: string[] = [];
 beforeEach(() => {
@@ -44,14 +42,14 @@ function accepted() {
   const db = open(dbPath);
   const own = '14155552699@s.whatsapp.net';
   const peer = '14155552671@s.whatsapp.net';
-  const store = createPairingStore(db, 1);
   const account = activateWhatsapp(db, {
     e164: '+14155552699',
-    storeId: store.store_id,
+    rebind: true,
     ownJid: own,
     lowerBound: 0,
     now: 1,
   });
+  const store = whatsappStoreFor(db, account.id)!;
   db.prepare(
     "INSERT INTO chat_drafts(id,account_id,source,conversation_id,parent_id,body,revision,created_at,updated_at) VALUES('draft',?,'whatsapp',?,NULL,'Hello',1,1,1)",
   ).run(account.id, peer);
@@ -77,7 +75,7 @@ function accepted() {
       accountId: account.id,
       accountJid: own,
       accountGeneration: account.generation,
-      storeBinding: store.store_epoch,
+      storeBinding: store.epoch,
       targetJid: peer,
       text: 'Hello',
       mentions: [],
@@ -92,9 +90,8 @@ function accepted() {
     accountId: account.id,
     accountJid: own,
     accountGeneration: account.generation,
-    storeBinding: store.store_epoch,
-    storeDir: join(dir, 'stores', store.store_id),
-    binaryPath: '/unused',
+    storeBinding: store.epoch,
+    storeDir: join(dir, 'stores', store.account_id),
     draftFileRoot: join(dir, 'draft-files'),
   };
   db.close();
@@ -108,14 +105,14 @@ async function acceptedFile(): Promise<ReturnType<typeof accepted>> {
   const db = open(dbPath);
   const own = '14155552699@s.whatsapp.net';
   const peer = '14155552671@s.whatsapp.net';
-  const store = createPairingStore(db, 1);
   const account = activateWhatsapp(db, {
     e164: '+14155552699',
-    storeId: store.store_id,
+    rebind: true,
     ownJid: own,
     lowerBound: 0,
     now: 1,
   });
+  const store = whatsappStoreFor(db, account.id)!;
   db.prepare(
     "INSERT INTO chat_drafts(id,account_id,source,conversation_id,parent_id,body,revision,created_at,updated_at) VALUES('draft',?,'whatsapp',?,NULL,'',1,1,1)",
   ).run(account.id, peer);
@@ -155,7 +152,7 @@ async function acceptedFile(): Promise<ReturnType<typeof accepted>> {
       accountId: account.id,
       accountJid: own,
       accountGeneration: account.generation,
-      storeBinding: store.store_epoch,
+      storeBinding: store.epoch,
       targetJid: peer,
       text: '',
       mentions: [],
@@ -179,9 +176,8 @@ async function acceptedFile(): Promise<ReturnType<typeof accepted>> {
     accountId: account.id,
     accountJid: own,
     accountGeneration: account.generation,
-    storeBinding: store.store_epoch,
+    storeBinding: store.epoch,
     storeDir: join(dir, 'fixture-store'),
-    binaryPath: '/unused',
     draftFileRoot,
   };
   db.close();
@@ -566,354 +562,177 @@ it('an exact Sent check recovers a failed local file copy without another upload
   }
 });
 
-async function waitFor<T>(read: () => T | null, label: string): Promise<T> {
-  const deadline = Date.now() + 10_000;
-  while (Date.now() < deadline) {
-    const value = read();
-    if (value !== null) return value;
-    await new Promise((resolve) => setTimeout(resolve, 30));
-  }
-  throw new Error(`fixture-${label}-timeout`);
-}
-
-async function actualHelperCrash(
-  setup: ReturnType<typeof accepted>,
-  mode: 'upload' | 'ack',
-): Promise<ReturnType<typeof accepted>['context']> {
-  const binaryPath = resolve('seeds/wacli-fixture/wacli-stub.sh');
-  const fixtureEnv = {
-    WACLI_STUB_QR_MS: '0',
-    ...(mode === 'upload' ? { WACLI_STUB_WAIT_UPLOAD: '1' } : { WACLI_STUB_WAIT_ACK: '1' }),
-  };
-  const context = { ...setup.context, binaryPath, fixtureEnv };
-  const paired = new WacliClient({
-    ...wacliFixtureOptions,
-    binaryPath,
-    storeDir: context.storeDir,
-    fixtureEnv: { WACLI_STUB_QR_MS: '0' },
-  });
-  await paired.pair({});
-  const workerDir = mkdtempSync(join(process.cwd(), 'node_modules', '.brief-whatsapp-actual-'));
-  made.push(workerDir);
-  const worker = join(workerDir, 'worker.mjs');
-  await build({
-    stdin: {
-      contents: `import { createDevFixtures } from ${JSON.stringify(resolve('src/main/devFixtures.ts'))};
-import { installDevFixtures } from ${JSON.stringify(resolve('src/main/devFixturePort.ts'))};
-installDevFixtures(createDevFixtures({ BRIEF_WHATSAPP_FIXTURE: '1' }));
-import { open } from ${JSON.stringify(resolve('src/db/index.ts'))};
-import { runWhatsappSendWorker } from ${JSON.stringify(resolve('src/main/workers/whatsappSendWorker.ts'))};
-const db = open(process.argv[2]);
-const work = JSON.parse(process.argv[3]);
-const context = JSON.parse(process.argv[4]);
-void runWhatsappSendWorker(db, work, context).then(
-  (value) => { process.send?.({ result: value }); },
-  (error) => { process.send?.({ error: String(error) }); process.exitCode = 1; },
-);`,
-      resolveDir: process.cwd(),
-      loader: 'ts',
+/** The account's lease port and attach: a lease is granted, or denied. */
+function pageLease(o: { deny?: boolean } = {}) {
+  return {
+    port: {
+      async acquire() {
+        if (o.deny) throw new BrowserLeaseDeniedError('not-usable');
+        return { requestId: 'lease-1', targetId: 'target-1', endpoint: 'ws://127.0.0.1:1/devtools/browser/x' };
+      },
+      release: () => undefined,
     },
-    outfile: worker,
-    bundle: true,
-    platform: 'node',
-    format: 'esm',
-    packages: 'external',
-    loader: { '.sql': 'text' },
-  });
-  const child = fork(
-    worker,
-    [
-      setup.dbPath,
-      JSON.stringify({
-        action: 'execute',
-        operationId: setup.operationId,
-        authorizationId: setup.authorizationId,
-      }),
-      JSON.stringify(context),
-    ],
-    { stdio: ['ignore', 'pipe', 'pipe', 'ipc'] },
-  );
-  let childStderr = '';
-  let workerError: string | null = null;
-  let workerResult: string | null = null;
-  child.on('message', (message: { error?: string; result?: { state: string; code?: string } }) => {
-    if (message.error) workerError = message.error;
-    if (message.result) workerResult = JSON.stringify({ state: message.result.state, code: message.result.code });
-  });
-  child.stderr?.on('data', (data: Buffer) => {
-    childStderr += data.toString();
-  });
-  let helperPid = 0;
-  try {
-    const ownerPath = `${context.storeDir}.brief-owner/owner.json`;
-    helperPid = await waitFor(() => {
-      if (workerError) throw new Error('actual-worker-rejected: ' + workerError);
-      if (child.exitCode !== null) throw new Error('actual-worker-exited: ' + workerResult + ' ' + childStderr);
-      if (!existsSync(ownerPath)) return null;
-      const owner = JSON.parse(readFileSync(ownerPath, 'utf8')) as {
-        ownerPid: number;
-        childPid: number | null;
-      };
-      return owner.ownerPid === child.pid && owner.childPid ? owner.childPid : null;
-    }, 'child-owner');
-    await waitFor(() => {
-      if (mode === 'upload') {
-        const path = join(context.storeDir, '.fixture-state.json');
-        if (!existsSync(path)) return null;
-        const state = JSON.parse(readFileSync(path, 'utf8')) as { briefUploads?: number };
-        return state.briefUploads === 1 ? true : null;
-      }
-      const path = join(context.storeDir, 'wacli.db');
-      if (!existsSync(path)) return null;
-      const store = new Database(path, { readonly: true });
-      try {
-        const row = store.prepare('SELECT state FROM brief_operations WHERE operation_id=?').get(setup.operationId) as
-          { state: string } | undefined;
-        return row?.state === 'acknowledged' ? true : null;
-      } finally {
-        store.close();
-      }
-    }, mode);
-    await new Promise<void>((resolveExit, reject) => {
-      child.once('exit', (_code, signal) =>
-        signal === 'SIGKILL' ? resolveExit() : reject(new Error(`actual-worker-ended: ${childStderr}`)),
-      );
-      child.kill('SIGKILL');
-    });
-    let quiet = false;
-    const quiescence = createWhatsappStoreOwnership()
-      .quiesce(context.storeDir)
-      .then(() => {
-        quiet = true;
-      });
-    await new Promise((resolve) => setTimeout(resolve, 120));
-    if (process.platform !== 'win32') {
-      expect(quiet).toBe(false);
-      process.kill(helperPid, 'SIGKILL');
-    }
-    await Promise.race([
-      quiescence,
-      new Promise<never>((_, reject) => setTimeout(() => reject(new Error('actual-helper-quiesce-timeout')), 10_000)),
-    ]);
-    expect(quiet).toBe(true);
-    if (process.platform === 'win32') expect(() => process.kill(helperPid, 0)).toThrow();
-    helperPid = 0;
-    return context;
-  } finally {
-    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
-    if (helperPid) {
-      try {
-        process.kill(helperPid, 'SIGKILL');
-      } catch {
-        /* already exited */
-      }
-    }
-  }
+    attach: async () =>
+      ({ pageByTarget: async () => ({}) as Page, close: async () => undefined }) as unknown as AttachedBrowser,
+  };
 }
 
-it('real fixture upload survives worker death with a durable child barrier and status-only settlement', async () => {
-  const setup = await acceptedFile();
-  const context = await actualHelperCrash(setup, 'upload');
-  const db = open(setup.dbPath);
-  try {
-    const result = await runWhatsappSendWorker(db, { action: 'check', operationId: setup.operationId }, context);
-    expect(result.state).toBe('failed-before-dispatch');
-    const state = JSON.parse(readFileSync(join(context.storeDir, '.fixture-state.json'), 'utf8')) as {
-      briefUploads?: number;
-      briefSends?: number;
-    };
-    expect(state.briefUploads).toBe(1);
-    expect(state.briefSends ?? 0).toBe(0);
-  } finally {
-    db.close();
-  }
-}, 30_000);
+const pageSpec = {
+  endpoint: '',
+  account: { provider: 'whatsapp' as const, accountKey: 'whatsapp:+14155552699' },
+  origins: {
+    signIn: 'http://web.whatsapp.localhost:1',
+    app: { web: 'http://web.whatsapp.localhost:1' },
+    siteDataDomains: [],
+  },
+};
 
-it('real fixture ack before stdout survives worker death and publishes once after child quiescence', async () => {
+it('on the browser path, a send whose page answer is lost is uncertain, is never sent again, and status only reads', async () => {
   const setup = accepted();
-  const context = await actualHelperCrash(setup, 'ack');
   const db = open(setup.dbPath);
   try {
-    const result = await runWhatsappSendWorker(db, { action: 'check', operationId: setup.operationId }, context, {
-      publish: (own, operation, current) =>
-        publishWhatsappSend(
-          own,
-          operation.id,
-          current,
-          join(setup.dir, 'source-files', 'whatsapp'),
-          new AbortController().signal,
-        ),
-    });
-    expect(result.state).toBe('sent');
-    expect(
-      db.prepare('SELECT count(*) AS n FROM whatsapp_messages WHERE message_id=?').get(`fixture-${setup.operationId}`),
-    ).toEqual({ n: 1 });
-    const state = JSON.parse(readFileSync(join(context.storeDir, '.fixture-state.json'), 'utf8')) as {
-      briefSends?: number;
+    const calls = { execute: 0, status: 0 };
+    const port = {
+      executeOperation: async () => {
+        calls.execute++;
+        throw new Error('the page closed after the click');
+      },
+      operationStatus: async (lookup: { operationId: string }) => {
+        calls.status++;
+        const digest = getWhatsappOperationExecution(db, setup.context.accountId, lookup.operationId)!.wireRequest!
+          .digest;
+        return { operationId: lookup.operationId, state: 'uncertain' as const, requestDigest: digest };
+      },
     };
-    expect(state.briefSends).toBe(1);
+    const context = { ...setup.context, browser: pageSpec };
+    const options = {
+      withPage: ((spec, run, signal) => withWorkerAccountPage(spec, run, signal, pageLease())) as NonNullable<
+        WhatsappSendWorkerOptions['withPage']
+      >,
+      browserPort: () => port,
+    };
+    const work = { action: 'execute' as const, operationId: setup.operationId, authorizationId: setup.authorizationId };
+    expect((await runWhatsappSendWorker(db, work, context, options)).state).toBe('uncertain');
+    await expect(runWhatsappSendWorker(db, work, context, options)).rejects.toThrow('whatsapp-send-already-claimed');
+    expect(
+      (await runWhatsappSendWorker(db, { action: 'check', operationId: setup.operationId }, context, options)).state,
+    ).toBe('uncertain');
+    expect(calls).toEqual({ execute: 1, status: 1 });
   } finally {
     db.close();
   }
-}, 30_000);
+});
 
-it.each(['before-mirror', 'after-mirror'] as const)(
-  'owned process death %s leaves helper acknowledgement recoverable before store release',
-  async (phase) => {
-    const setup = accepted();
-    const context = await actualHelperCrash(setup, 'ack');
-    const childDir = mkdtempSync(join(process.cwd(), 'node_modules', '.brief-whatsapp-release-'));
-    made.push(childDir);
-    const script = join(childDir, 'release.mjs');
-    await build({
-      stdin: {
-        contents: `import { createDevFixtures } from ${JSON.stringify(resolve('src/main/devFixtures.ts'))};
-import { installDevFixtures } from ${JSON.stringify(resolve('src/main/devFixturePort.ts'))};
-installDevFixtures(createDevFixtures({ BRIEF_WHATSAPP_FIXTURE: '1' }));
-import { open } from ${JSON.stringify(resolve('src/db/index.ts'))};
-import { mirrorWhatsappOperationReceipts } from ${JSON.stringify(resolve('src/main/workers/whatsappSendWorker.ts'))};
-import { createWhatsappStoreOwnership } from ${JSON.stringify(resolve('src/main/workers/whatsappWorkOwnership.ts'))};
-const context = JSON.parse(process.argv[3]);
-await createWhatsappStoreOwnership().retire(context.storeDir);
-if (process.argv[4] === 'after-mirror') {
-  const db = open(process.argv[2]);
-  await mirrorWhatsappOperationReceipts(db, context);
-  db.close();
-}
-process.send?.({ phase: process.argv[4] });
-await new Promise(() => {});`,
-        resolveDir: process.cwd(),
-        loader: 'ts',
-      },
-      outfile: script,
-      bundle: true,
-      platform: 'node',
-      format: 'esm',
-      packages: 'external',
-      loader: { '.sql': 'text' },
-    });
-    const child = fork(script, [setup.dbPath, JSON.stringify(context), phase], {
-      stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
-    });
-    try {
-      await Promise.race([
-        new Promise<void>((resolveReady, reject) => {
-          child.once('message', () => resolveReady());
-          child.once('exit', () => reject(new Error('release-worker-ended-before-barrier')));
-        }),
-        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('release-barrier-timeout')), 10_000)),
-      ]);
-      await new Promise<void>((resolveExit) => {
-        child.once('exit', () => resolveExit());
-        child.kill('SIGKILL');
-      });
-      const db = open(setup.dbPath);
-      try {
-        const state = JSON.parse(readFileSync(join(context.storeDir, '.fixture-state.json'), 'utf8')) as {
-          briefSends?: number;
-        };
-        expect(state.briefSends).toBe(1);
-        await disposeStore(
-          { binaryPath: context.binaryPath, storesRoot: join(setup.dir, 'stores') },
-          context.storeDir,
-          false,
-          async () => {
-            await mirrorWhatsappOperationReceipts(db, context);
+it('on the browser path, a send is confirmed from the page', async () => {
+  const setup = accepted();
+  const db = open(setup.dbPath);
+  try {
+    const work = { action: 'execute' as const, operationId: setup.operationId, authorizationId: setup.authorizationId };
+    const context = { ...setup.context, browser: pageSpec };
+    let executed = 0;
+    const port = {
+      executeOperation: async (request: { operationId: string; requestDigest?: string; targetJid?: string }) => {
+        executed++;
+        return {
+          operationId: request.operationId,
+          state: 'acknowledged' as const,
+          requestDigest: request.requestDigest!,
+          nativeId: '3EB0PAGE0001',
+          envelope: {
+            kind: 'text',
+            accountJid: setup.context.accountJid,
+            nativeId: '3EB0PAGE0001',
+            chatJid: request.targetJid,
+            senderJid: setup.context.accountJid,
+            serverTimestamp: new Date(60_000).toISOString(),
+            wireMessage: { conversation: 'Hello' },
           },
-        );
-        expect(getWhatsappOperation(db, context.accountId, setup.operationId)?.state).toBe('sent');
-        expect(existsSync(context.storeDir)).toBe(false);
-      } finally {
-        db.close();
-      }
-    } finally {
-      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
-    }
-  },
-  30_000,
-);
-
-it.each(['after-proof', 'after-remove'] as const)(
-  'owned release worker death %s replays only from the exact durable store proof',
-  async (phase) => {
-    const setup = accepted();
-    const context = await actualHelperCrash(setup, 'ack');
-    const childDir = mkdtempSync(join(process.cwd(), 'node_modules', '.brief-whatsapp-release-'));
-    made.push(childDir);
-    const script = join(childDir, 'release-proof.mjs');
-    await build({
-      stdin: {
-        contents: `import { createDevFixtures } from ${JSON.stringify(resolve('src/main/devFixtures.ts'))};
-import { installDevFixtures } from ${JSON.stringify(resolve('src/main/devFixturePort.ts'))};
-installDevFixtures(createDevFixtures({ BRIEF_WHATSAPP_FIXTURE: '1' }));
-import { open } from ${JSON.stringify(resolve('src/db/index.ts'))};
-import { disposeStore } from ${JSON.stringify(resolve('src/main/sources/whatsapp/pairing.ts'))};
-import { releaseWhatsappStore } from ${JSON.stringify(resolve('src/main/workers/whatsappStoreRelease.ts'))};
-const context = JSON.parse(process.argv[3]);
-const phase = process.argv[4];
-const db = open(process.argv[2]);
-const input = { storesRoot: ${JSON.stringify(join(setup.dir, 'stores'))}, storeDir: context.storeDir, binaryPath: context.binaryPath, unlink: false, retention: 'keep', context };
-await releaseWhatsappStore(db, input, { dispose: async (beforeRemove) => {
-  const confirmed = await disposeStore({ binaryPath: context.binaryPath, storesRoot: input.storesRoot }, context.storeDir, false, async () => {
-    await beforeRemove();
-    if (phase === 'after-proof') { process.send?.({ phase }); await new Promise(() => {}); }
-  });
-  if (phase === 'after-remove') { process.send?.({ phase }); await new Promise(() => {}); }
-  return confirmed;
-} });`,
-        resolveDir: process.cwd(),
-        loader: 'ts',
+        };
       },
-      outfile: script,
-      bundle: true,
-      platform: 'node',
-      format: 'esm',
-      packages: 'external',
-      loader: { '.sql': 'text' },
+      operationStatus: async () => {
+        throw new Error('not used');
+      },
+    };
+    const sent = await runWhatsappSendWorker(db, work, context, {
+      withPage: (spec, run, signal) => withWorkerAccountPage(spec, run, signal, pageLease()),
+      browserPort: () => port,
     });
-    const child = fork(script, [setup.dbPath, JSON.stringify(context), phase], {
-      stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+    expect(sent).toMatchObject({ state: 'sent', nativeMessageId: '3EB0PAGE0001' });
+    expect(executed).toBe(1);
+  } finally {
+    db.close();
+  }
+});
+
+// Value: protects=a Send after WhatsApp ended the session, before a check recorded it, says why it was not sent and
+// can be retried; fails_when=the denied lease leaves the part prepared, so the composer waits with no reason and the
+// main process reports source-check-failed; why_new=TODOS.md P2 (task 17.7); seam=pageLease({ deny: true })
+it('on the browser path, a send whose account page is refused before its claim fails before dispatch, and Retry sends it', async () => {
+  const setup = accepted();
+  const db = open(setup.dbPath);
+  try {
+    const work = { action: 'execute' as const, operationId: setup.operationId, authorizationId: setup.authorizationId };
+    const context = { ...setup.context, browser: pageSpec };
+    let executed = 0;
+    const port = {
+      executeOperation: async (request: { operationId: string; requestDigest?: string; targetJid?: string }) => {
+        executed++;
+        return {
+          operationId: request.operationId,
+          state: 'acknowledged' as const,
+          requestDigest: request.requestDigest!,
+          nativeId: '3EB0PAGE0002',
+          envelope: {
+            kind: 'text',
+            accountJid: setup.context.accountJid,
+            nativeId: '3EB0PAGE0002',
+            chatJid: request.targetJid,
+            senderJid: setup.context.accountJid,
+            serverTimestamp: new Date(60_000).toISOString(),
+            wireMessage: { conversation: 'Hello' },
+          },
+        };
+      },
+      operationStatus: async () => {
+        throw new Error('not used');
+      },
+    };
+    const refused = await runWhatsappSendWorker(db, work, context, {
+      withPage: (spec, run, signal) => withWorkerAccountPage(spec, run, signal, pageLease({ deny: true })),
+      browserPort: () => port,
     });
-    let childStderr = '';
-    child.stderr?.on('data', (chunk: Buffer) => {
-      childStderr += chunk.toString();
-    });
-    try {
-      await Promise.race([
-        new Promise<void>((resolveReady, reject) => {
-          child.once('message', () => resolveReady());
-          child.once('exit', () => reject(new Error(`release-proof-worker-ended-before-barrier: ${childStderr}`)));
-        }),
-        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('release-proof-barrier-timeout')), 10_000)),
-      ]);
-      await new Promise<void>((resolveExit) => {
-        child.once('exit', () => resolveExit());
-        child.kill('SIGKILL');
-      });
-      const db = open(setup.dbPath);
-      try {
-        expect(
-          db
-            .prepare('SELECT store_epoch FROM whatsapp_store_release_proofs WHERE store_id=?')
-            .get(basename(context.storeDir)),
-        ).toEqual({ store_epoch: context.storeBinding });
-        const replay = await releaseWhatsappStore(db, {
-          storesRoot: join(setup.dir, 'stores'),
-          storeDir: context.storeDir,
-          binaryPath: context.binaryPath,
-          unlink: false,
-          retention: 'keep',
-          context,
-        });
-        expect(replay.confirmed).toBe(phase === 'after-proof');
-        expect(existsSync(context.storeDir)).toBe(false);
-        expect(getWhatsappOperation(db, context.accountId, setup.operationId)?.state).toBe('sent');
-      } finally {
-        db.close();
-      }
-    } finally {
-      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
-    }
-  },
-  30_000,
-);
+    expect(refused).toMatchObject({ state: 'failed-before-dispatch', errorCode: 'sign-in-needed' });
+    expect(executed).toBe(0);
+    // The same authority never sends; Retry after Reconnect makes a successor that does.
+    await expect(
+      runWhatsappSendWorker(db, work, context, {
+        withPage: (spec, run, signal) => withWorkerAccountPage(spec, run, signal, pageLease()),
+        browserPort: () => port,
+      }),
+    ).rejects.toThrow();
+    const retried = retryWhatsappOperation(
+      db,
+      {
+        accountId: setup.context.accountId,
+        operationId: setup.operationId,
+        requestId: 'retry-after-reconnect',
+        duplicateRiskApproved: false,
+      },
+      Date.now(),
+    );
+    const successor = retried.operations[0]!.id;
+    const sent = await runWhatsappSendWorker(
+      db,
+      { action: 'execute', operationId: successor, authorizationId: whatsappPreparedAuthorization(db, successor)! },
+      context,
+      {
+        withPage: (spec, run, signal) => withWorkerAccountPage(spec, run, signal, pageLease()),
+        browserPort: () => port,
+      },
+    );
+    expect(sent).toMatchObject({ state: 'sent', nativeMessageId: '3EB0PAGE0002' });
+    expect(executed).toBe(1);
+  } finally {
+    db.close();
+  }
+});

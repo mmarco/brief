@@ -148,12 +148,10 @@ describe('the deciding reason of a Prioritized row', () => {
     expect(decidingReason({ bucket: 'attention', reasons: all, ...turn }).kind).toBe('conversation-rule');
     expect(decidingReason({ bucket: 'attention', reasons: all.slice(0, 3), ...turn }).kind).toBe('star');
     expect(decidingReason({ bucket: 'attention', reasons: all.slice(0, 2), ...turn }).kind).toBe('sender');
-    expect(decidingReason({ bucket: 'attention', reasons: all.slice(0, 1), ...turn }).kind).toBe('message-type');
-    // A sender on By priority does not decide; the matched type does.
-    const typed = [sender('priorities', favorites), type('direct', 'always')];
-    expect(decidingReason({ bucket: 'attention', reasons: typed, ...turn })).toEqual({
-      kind: 'message-type',
-      reason: typed[1],
+    const priority = { type: 'priority', level: 'priorities', label: 'Plan', priorityId: 'p' } as const;
+    expect(decidingReason({ bucket: 'attention', reasons: [type('direct', 'always'), priority], ...turn })).toEqual({
+      kind: 'priority',
+      reason: priority,
     });
   });
   it('decides why a featured message is Caught up', () => {

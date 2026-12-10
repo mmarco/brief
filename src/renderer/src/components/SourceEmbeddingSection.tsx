@@ -5,6 +5,7 @@
  */
 import { Button } from './ui/button.js';
 import { brief } from '../lib/brief.js';
+import { ipcErrorText } from '../lib/ipcErrorText.js';
 import { useEffect, useState } from 'react';
 import { EMBEDDING_MODELS, type EmbeddingSnapshot } from '../../../shared/web/embeddingModels';
 import type { RagStatus } from '../../../shared/web/ragSearch';
@@ -71,7 +72,7 @@ export function SourceEmbeddingSection({ setup = false }: { setup?: boolean }): 
       setError('');
       accept(await action());
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Semantic search action failed');
+      setError(ipcErrorText(e));
     }
   };
   const busy = state?.phase === 'downloading' || state?.phase === 'verifying';

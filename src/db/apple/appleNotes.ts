@@ -1,11 +1,13 @@
 /** Apple Notes authoritative rows. The original NoteStore is never opened here. */
 import { randomUUID } from 'node:crypto';
 import type { Db } from '../index';
-export function markAppleNotesCutoverError(db: Db, accountId: string, code: string): void {
-  db.prepare("UPDATE apple_notes_cutover_state SET phase='error',cleanup_error=? WHERE account_id=?").run(
-    code,
-    accountId,
-  );
+/**
+ * Logs the code of a failed run in `cleanup_error`, a log field that no page shows (make-source-imports-resilient
+ * 14.3, D10). The phase stays as it was, importing or complete, because `accountImporting` reads it; the row's
+ * failure comes from the sync status.
+ */
+export function recordAppleNotesRunFailure(db: Db, accountId: string, code: string): void {
+  db.prepare('UPDATE apple_notes_cutover_state SET cleanup_error=? WHERE account_id=?').run(code, accountId);
 }
 export function completeAppleNotesCutover(db: Db, accountId: string, at: number): void {
   db.prepare(
@@ -126,6 +128,34 @@ export function selectAppleNotesAccounts(
   return appleNotesAccounts(db).filter((a) => a.epoch === store.epoch && getSourceConnection(db, a.id).enabled);
 }
 
+/**
+ * The iCloud Notes account of an Apple Account (add-browser-session-sources task 11.4): 1 source account whose key is
+ * the Apple Account's address, so the browser account and its 4 Apple sources share 1 key (D12). `activate` enables it
+ * and starts its import; otherwise it is returned only while enabled.
+ */
+export function selectIcloudNotesAccount(
+  db: Db,
+  store: AppleNotesStoreBinding,
+  address: string,
+  activate: boolean,
+): AppleNotesAccount[] {
+  requireSource(address.length > 0, 'empty-account-key');
+  if (activate) {
+    const a = ensureSourceAccount(db, 'apple-notes', address);
+    bindAppleNotesAccount(db, a.id, store.epoch, address);
+    requireSource(getSourceConnection(db, a.id).phase === 'idle', 'notes-cleanup-pending');
+    if (!getSourceConnection(db, a.id).enabled) setSourceEnabled(db, a.id, true);
+    stmt(
+      db,
+      `INSERT INTO apple_notes_cutover_state(account_id,phase) VALUES(?,'importing')
+      ON CONFLICT(account_id) DO UPDATE SET phase='importing',cleanup_error=NULL`,
+    ).run(a.id);
+  }
+  return appleNotesAccounts(db).filter(
+    (a) => a.epoch === store.epoch && a.account_key === address && getSourceConnection(db, a.id).enabled,
+  );
+}
+
 export function appleNotesControlGeneration(db: Db): number {
   return (stmt(db, 'SELECT generation FROM apple_notes_control WHERE singleton=1').get() as { generation: number })
     .generation;
@@ -201,10 +231,14 @@ export const appleNotesRepository: SourceRepository = {
       'note-account-binding-conflict',
     );
     if (p.folderKey !== null) {
+      // A note whose folder name is not known (null) keeps the held name and parent: '' never replaces a name.
       stmt(
         db,
         `INSERT INTO apple_notes_folders(account_id,folder_key,parent_key,name) VALUES(?,?,?,?)
-        ON CONFLICT(account_id,folder_key) DO UPDATE SET parent_key=excluded.parent_key,name=excluded.name`,
+        ON CONFLICT(account_id,folder_key) DO UPDATE SET
+          parent_key=CASE WHEN excluded.name='' THEN coalesce(excluded.parent_key,apple_notes_folders.parent_key)
+            ELSE excluded.parent_key END,
+          name=CASE WHEN excluded.name='' THEN apple_notes_folders.name ELSE excluded.name END`,
       ).run(record.account_id, p.folderKey, p.folderParentKey, p.folderName ?? '');
     }
     const row: NoteRow = {

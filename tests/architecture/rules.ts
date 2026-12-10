@@ -17,50 +17,11 @@ function isRendererPreview(path: string): boolean {
 
 /**
  * Production SQL against Brief's PROFILE belongs in noun modules under src/db
- * (refactoring-roadmap-2026-10 D15, task 10.2). Two kinds of file are allowed
- * outside it: connector readers of OTHER applications' SQLite stores (Mail's
- * Envelope Index and Accounts database, Notes' NoteStore, the wacli and
- * slacrawl helper stores), which are not the profile and may never import
- * src/db (see the layering rules below), and, TEMPORARILY, the MCP tools that
- * still query the profile in place (a follow-up moves them; TODOS.md).
+ * (refactoring-roadmap-2026-10 D15, task 10.2). The only files allowed outside
+ * it are, TEMPORARILY, the MCP tools that still query the profile in place (a
+ * follow-up moves them; TODOS.md).
  */
 export const SQL_OUTSIDE_DB_ALLOWLIST: ReadonlyArray<readonly [file: string, reason: string]> = [
-  [
-    'src/connectors/apple-mail/accounts-db.ts',
-    "Connector reader of another application's store (Apple Mail accounts database), not the profile.",
-  ],
-  [
-    'src/connectors/apple-mail/envelope-index.ts',
-    "Connector reader of another application's store (Apple Mail store), not the profile.",
-  ],
-  [
-    'src/connectors/apple-mail/source-connector.ts',
-    "Connector reader of another application's store (Apple Mail store), not the profile.",
-  ],
-  [
-    'src/connectors/apple-mail/source-mime.ts',
-    "Connector reader of another application's store (Apple Mail store), not the profile.",
-  ],
-  [
-    'src/connectors/apple-mail/source-reader.ts',
-    "Connector reader of another application's store (Apple Mail store), not the profile.",
-  ],
-  [
-    'src/connectors/apple-notes/notestore.ts',
-    "Connector reader of another application's store (Apple Notes store), not the profile.",
-  ],
-  [
-    'src/connectors/apple-notes/source-reader.ts',
-    "Connector reader of another application's store (Apple Notes store), not the profile.",
-  ],
-  [
-    'src/connectors/slack/store-reader.ts',
-    "Connector reader of another application's store (Slack helper store), not the profile.",
-  ],
-  [
-    'src/connectors/whatsapp/store-reader.ts',
-    "Connector reader of another application's store (WhatsApp helper store), not the profile.",
-  ],
   ['src/mcp/tools/context.ts', 'TEMPORARY (S6 10.2): preexisting MCP profile query outside main scope.'],
   ['src/mcp/tools/getRecord.ts', 'TEMPORARY (S6 10.2): preexisting MCP profile query outside main scope.'],
   ['src/mcp/tools/people.ts', 'TEMPORARY (S6 10.2): preexisting MCP profile queries outside main scope.'],
@@ -116,7 +77,6 @@ export function sqlOutsideDbViolations(): Map<string, number[]> {
       if (
         file.startsWith('src/db/') ||
         isTestFile(file) ||
-        file.endsWith('/source-fixtures.ts') ||
         file === 'src/main/devFixtures.ts' ||
         file === 'src/main/sources/slack/testing/moduleHarness.ts'
       )
@@ -143,7 +103,7 @@ export interface Rule {
 
 const under = (path: string, dir: string): boolean => path.startsWith(`${dir}/`);
 const isFixture = (path: string): boolean =>
-  /(^|\/)(testing|__fixtures__)(\/|\.tsx?$)|test-fixtures|source-fixtures|fixture-core/.test(path);
+  /(^|\/)(testing|__fixtures__)(\/|\.tsx?$)|test-fixtures|fixture-core/.test(path);
 
 export const RULES: Rule[] = [
   {

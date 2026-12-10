@@ -1,3 +1,4 @@
+import type Database from 'better-sqlite3';
 import { describe, expect, it } from 'vitest';
 import { deletedWhatsappPayload } from '../../connectors/whatsapp/source-mapper';
 import { open } from '../index';
@@ -5,19 +6,26 @@ import { fixturePayload } from '../../index/testing/sourceFixture';
 import { normalizeContent } from '../../shared/node/contentNormalization';
 import { putSourceRecord, type SourceRecord } from '../source/sourceRecords';
 import { whatsappRepository } from './whatsapp';
-import { activateWhatsapp, createPairingStore, markWhatsappLinkLost, setChatCoverage } from './whatsappAccounts';
+import { activateWhatsapp, setChatCoverage } from './whatsappAccounts';
 import { inspectWhatsapp, listWhatsappContent, whatsappSummaries } from './whatsappInspection';
 import { setSourceEnabled } from '../source/sourceAccounts';
 import type { SourcePayloads } from '../../source/contract';
+
+/** A store of an earlier version that WhatsApp logged out (the producer went with its helper; task 17.11 drops the column). */
+const markLoggedOut = (db: Database.Database, accountId: string, storeEpoch: string): void => {
+  db.prepare("UPDATE whatsapp_stores SET link_state='logged-out' WHERE account_id=? AND epoch=?").run(
+    accountId,
+    storeEpoch,
+  );
+};
 
 type Payload = SourcePayloads['whatsapp'];
 const NOW = 1_790_000_000_000;
 function seed() {
   const db = open(':memory:');
-  const store = createPairingStore(db, NOW);
   const account = activateWhatsapp(db, {
     e164: '+14155552699',
-    storeId: store.store_id,
+    rebind: true,
     ownJid: '14155552699@s.whatsapp.net',
     lowerBound: NOW - 1,
     now: NOW,
@@ -75,25 +83,24 @@ describe('WhatsApp in Content', () => {
         }),
       );
       setChatCoverage(db, account.id, '14155552671@s.whatsapp.net', 'pending', { oldestAt: NOW, now: NOW });
-      markWhatsappLinkLost(
+      markLoggedOut(
         db,
         account.id,
-        (db.prepare('SELECT store_epoch e FROM whatsapp_stores WHERE account_id=?').get(account.id) as { e: string }).e,
+        (db.prepare('SELECT epoch e FROM whatsapp_stores WHERE account_id=?').get(account.id) as { e: string }).e,
       );
       expect(whatsappSummaries(db)).toEqual([
         expect.objectContaining({
           accountId: account.id,
           label: '+14155552699',
           count: 1,
-          linkLost: true,
           unavailableAttachments: 1,
           phase: 'importing',
-          history: { chats: 1, reached: 0, exhausted: 0, pending: 1, unanswered: 0 },
+          history: { chats: 1, reached: 0, exhausted: 0, pending: 1, unanswered: 0, failed: 0, unread: 0 },
         }),
       ]);
       setSourceEnabled(db, account.id, false);
       db.prepare("UPDATE source_connections SET phase='deleting' WHERE account_id=?").run(account.id);
-      expect(whatsappSummaries(db)[0]).toMatchObject({ phase: 'cleanup-pending', count: 0, linkLost: false });
+      expect(whatsappSummaries(db)[0]).toMatchObject({ phase: 'cleanup-pending', count: 0 });
     } finally {
       db.close();
     }
@@ -173,7 +180,7 @@ describe('WhatsApp in Content', () => {
         'Edited',
         'Reply to',
       ]);
-      expect(JSON.stringify(d)).not.toMatch(/stores|session|wacli/);
+      expect(JSON.stringify(d)).not.toMatch(/stores|session|helper/);
       const gone = put(
         deletedWhatsappPayload(base('m3', { body: 'secret' }), { at: NOW + 9, reason: 'deleted-for-me' }),
       );

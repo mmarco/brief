@@ -68,8 +68,12 @@ export class ImsgProcessError extends Error {
   }
 }
 
-/** A request outlived its deadline; the child was killed. Reported as unavailable. */
+/**
+ * A request outlived its deadline; the child was killed. Its code is the `source` code of a helper that does not
+ * answer. The source connector turns a deadline of 1 chat's history into an item failure of that chat.
+ */
 export class ImsgTimeoutError extends Error {
+  readonly code = 'imessage-unavailable';
   constructor(method: string, ms: number) {
     super(`imsg ${method} did not answer within ${ms}ms`);
     this.name = 'ImsgTimeoutError';
@@ -143,6 +147,12 @@ export interface ImsgClientOptions<C extends ImsgCapability> {
    * instead of respawning mid-operation. The next run builds a fresh client.
    */
   respawn?: boolean;
+  /**
+   * True: a request that outlived its deadline stops its child, and the next request starts a new child. The stopped
+   * child's exit and late lines settle nothing. The source path reads 1 chat at a time, so a chat that the helper does
+   * not answer for can be tried again and set aside, and the other chats are read.
+   */
+  restartAfterTimeout?: boolean;
   /** Spawn in a process group for a send-only child and its osascript descendants. */
   processGroup?: boolean;
 }
@@ -186,9 +196,12 @@ export class ImsgClient<C extends ImsgCapability = 'read'> {
   private readonly args: readonly string[];
   private readonly requestTimeoutMs: number | undefined;
   private readonly respawn: boolean;
+  private readonly restartAfterTimeout: boolean;
   private readonly processGroup: boolean;
 
   private child: ChildProcessWithoutNullStreams | null = null;
+  /** Children stopped after a deadline: their exit and errors settle nothing. */
+  private readonly stopped = new WeakSet<ChildProcessWithoutNullStreams>();
   private nextId = 1;
   private readonly pending = new Map<number, PendingRequest>();
   private readonly subscribers = new Map<string, Set<NotificationHandler>>();
@@ -208,6 +221,7 @@ export class ImsgClient<C extends ImsgCapability = 'read'> {
     this.args = opts.dbPath === undefined ? ['rpc'] : ['rpc', '--db', opts.dbPath];
     this.requestTimeoutMs = opts.requestTimeoutMs;
     this.respawn = opts.respawn ?? true;
+    this.restartAfterTimeout = opts.restartAfterTimeout ?? false;
     this.processGroup = opts.processGroup ?? false;
 
     // Flatten the capability-keyed whitelist into a single Set scoped to
@@ -337,7 +351,12 @@ export class ImsgClient<C extends ImsgCapability = 'read'> {
   /** Kill the current child without respawning; used after a deadline. */
   private stopChild(): void {
     const child = this.child;
-    if (!this.respawn) this.shuttingDown = true;
+    if (this.restartAfterTimeout && child) {
+      // The next request starts a new child. Requests sent to this one get no answer: they fail now.
+      this.stopped.add(child);
+      this.child = null;
+      this.flushPending(new ImsgProcessError('imsg stopped after a request deadline', null));
+    } else if (!this.respawn) this.shuttingDown = true;
     if (!child || child.exitCode !== null) return;
     const timer = setTimeout(() => {
       if (child.exitCode === null) child.kill('SIGKILL');
@@ -363,8 +382,12 @@ export class ImsgClient<C extends ImsgCapability = 'read'> {
         if (line.length > 0) this.stderr(line);
       }
     });
-    child.once('exit', (code) => this.handleExit(code));
-    child.once('error', (err) => this.handleSpawnError(err));
+    child.once('exit', (code) => {
+      if (!this.stopped.has(child)) this.handleExit(code);
+    });
+    child.once('error', (err) => {
+      if (!this.stopped.has(child)) this.handleSpawnError(err);
+    });
   }
 
   private handleLine(line: string): void {

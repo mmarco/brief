@@ -13,6 +13,14 @@ import Database from 'better-sqlite3';
 import { openSettings } from './helpers/settings';
 import { captureFinder, finderPaths } from './helpers/attachmentNames';
 import { acquiredMediaRecord, publishMediaFixture, type FixtureMediaSource } from './helpers/mediaFixtures';
+import { signInMicrosoft } from './helpers/outlookBrowserFixture';
+import {
+  SLACK_ACME,
+  chooseSlackConversations,
+  connectSlackFixture,
+  slackAccountId,
+  slackFixture,
+} from './helpers/slackBrowserFixture';
 
 const sha = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex');
 const PHOTO = resolve('src/connectors/testing/media/photo.png');
@@ -60,7 +68,7 @@ test('Outlook Mail: a downloaded file is viewable and revealed exactly; a cloud 
   try {
     app = await electron.launch({
       args: ['.', `--user-data-dir=${dir}`],
-      env: { ...process.env, BRIEF_OUTLOOK_MAIL_FIXTURE: '1', BRIEF_NOTESTORE_PATH: join(dir, 'absent') },
+      env: { ...process.env, BRIEF_OUTLOOK_MAIL_FIXTURE: '1' },
       timeout: 30_000,
     });
     const page = await app.firstWindow();
@@ -68,6 +76,7 @@ test('Outlook Mail: a downloaded file is viewable and revealed exactly; a cloud 
     await captureFinder(app);
     await openSettings(page, 'microsoft');
     await page.getByTestId('add-microsoft').click();
+    await signInMicrosoft(app, dir);
     const downloaded = () => {
       const db = new Database(join(dir, 'brief.db'), { readonly: true });
       try {
@@ -110,21 +119,22 @@ test('Slack: a downloaded file is viewable through its live detail grant and rev
   try {
     app = await electron.launch({
       args: ['.', `--user-data-dir=${dir}`],
-      env: { ...process.env, BRIEF_SLACK_FIXTURE: '1', BRIEF_NOTESTORE_PATH: join(dir, 'absent') },
+      env: { ...process.env, BRIEF_SLACK_FIXTURE: '1' },
       timeout: 30_000,
     });
     const page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief);
     await captureFinder(app);
-    await openSettings(page, 'slack');
-    await page.getByTestId('add-slack-workspace').click();
-    const dialog = page.getByTestId('slack-sign-in-dialog');
-    await dialog.getByTestId('slack-sign-in-start').click();
-    // The picker opens when the user chooses it (show-import-progress D7).
-    await page.getByTestId('slack-sign-in-choose').click({ timeout: 30_000 });
-    const picker = page.getByTestId('slack-picker');
-    await expect(picker).toBeVisible({ timeout: 30_000 });
-    await picker.getByTestId('slack-picker-save').click();
+    // The browser path with fixture pages (add-browser-session-sources task 17.5). #general holds 1 file that Slack
+    // serves, and the test adds 1 file that Slack no longer serves.
+    await connectSlackFixture(app, page, dir, SLACK_ACME);
+    await slackFixture(app).add('T0001', 'C1001', {
+      ts: `${Math.floor(Date.now() / 1000) - 3_600}.000500`,
+      user: 'U0002',
+      text: 'The old plan',
+      files: [{ id: 'F3GONE', name: 'gone.txt', title: 'Gone', mimetype: 'text/plain', size: 12 }],
+    });
+    await chooseSlackConversations(page, slackAccountId(dir, SLACK_ACME), ['C1001']);
     const downloaded = () => {
       const db = new Database(join(dir, 'brief.db'), { readonly: true });
       try {

@@ -48,6 +48,7 @@ export interface PartyRow {
   resource: number;
   normalized: string | null;
   contactName: string | null;
+  holders?: string | null;
 }
 
 /** The first word of a person's name; an address, number or handle stays whole. */
@@ -77,6 +78,7 @@ export function partiesOf(
     const address = (row?.normalized ?? party.value).toLowerCase();
     const self = (party.self ?? false) || row?.self === 1 || (party.kind === 'email' && own.has(address));
     const resource = (party.resource ?? false) || row?.resource === 1;
+    const holders = row?.holders ? (JSON.parse(row.holders) as Array<{ id: string; name: string }>) : [];
     return {
       role: party.role,
       kind: party.kind,
@@ -86,6 +88,11 @@ export function partiesOf(
       matchCount: 0,
       matchedHere: false,
       name: self || resource ? null : (row?.contactName ?? party.name),
+      ...(self || resource || !holders.length
+        ? {}
+        : holders.length === 1
+          ? { contactId: holders[0]!.id }
+          : { shared: { label: null, holders } }),
     };
   });
 }
@@ -104,8 +111,33 @@ function others(parties: readonly ConversationParty[], own: ReadonlySet<string>)
 
 const nameOf = (p: ConversationParty): string => p.name?.trim() || p.value;
 
+const partyContacts = (p: ConversationParty): Array<{ id: string; displayName: string }> =>
+  p.shared?.holders.map((holder) => ({ id: holder.id, displayName: holder.name })) ??
+  (p.contactId ? [{ id: p.contactId, displayName: p.name ?? p.value }] : []);
+
+const senderLead = (
+  sender: ReturnType<typeof conversationSender>,
+  parties: readonly ConversationParty[],
+): SearchHitPlace['sender'] => {
+  if (sender.kind === 'self') return { self: true, name: '' };
+  if (sender.kind === 'none') return null;
+  const party = parties.find((candidate) => candidate.role === 'sender' && candidate.value === sender.identity);
+  const contacts = party ? partyContacts(party) : [];
+  return { self: false, name: sender.name ?? sender.identity ?? '', ...(contacts.length ? { contacts } : {}) };
+};
+
 function people(list: readonly string[]): SearchHitPlace['people'] {
   return list.length ? { names: list.slice(0, PLACE_MAX_NAMES), total: list.length } : null;
+}
+function partyPeople(list: readonly ConversationParty[]): SearchHitPlace['people'] {
+  if (!list.length) return null;
+  const shown = list.slice(0, PLACE_MAX_NAMES);
+  const contacts = shown.map(partyContacts);
+  return {
+    names: shown.map(nameOf),
+    total: list.length,
+    ...(contacts.some((group) => group.length) ? { contacts } : {}),
+  };
 }
 
 const label = (text: string | null | undefined): SearchHitPlace['where'] =>
@@ -124,23 +156,24 @@ export function placeOf(
       if (m.record === 'profile') return { sender: null, where: null, people: null };
       const sender = conversationSender({ metadata: m }, parties);
       const rest = others(parties, own);
-      const lead =
-        sender.kind === 'self'
-          ? { self: true, name: '' }
-          : sender.kind === 'none'
-            ? null
-            : { self: false, name: sender.name ?? sender.identity ?? '' };
+      const lead = senderLead(sender, parties);
       let where: SearchHitPlace['where'];
       if (m.chatKind === 'im')
         where = {
           kind: 'dm',
           with: m.direction === 'outgoing' ? (rest[0] ? nameOf(rest[0]) : m.chatName.trim() || null) : null,
+          ...(m.direction === 'outgoing' && rest[0] && partyContacts(rest[0]).length
+            ? { contacts: partyContacts(rest[0]) }
+            : {}),
         };
       else if (m.chatKind === 'mpim')
         where = {
           kind: 'group',
           name: null,
           firstNames: rest.slice(0, GROUP_FIRST_NAMES).map((p) => firstName(nameOf(p))),
+          ...(rest.slice(0, GROUP_FIRST_NAMES).some((p) => partyContacts(p).length)
+            ? { contacts: rest.slice(0, GROUP_FIRST_NAMES).map(partyContacts) }
+            : {}),
           members: rest.length + 1,
         };
       else {
@@ -161,19 +194,20 @@ export function placeOf(
               kind: 'group',
               name: thread.name.trim() || null,
               firstNames: rest.slice(0, GROUP_FIRST_NAMES).map((p) => firstName(nameOf(p))),
+              ...(rest.slice(0, GROUP_FIRST_NAMES).some((p) => partyContacts(p).length)
+                ? { contacts: rest.slice(0, GROUP_FIRST_NAMES).map(partyContacts) }
+                : {}),
               members: thread.memberCount,
             }
           : {
               kind: 'dm',
               with: m.direction === 'outgoing' ? (rest[0] ? nameOf(rest[0]) : thread?.name.trim() || null) : null,
+              ...(m.direction === 'outgoing' && rest[0] && partyContacts(rest[0]).length
+                ? { contacts: partyContacts(rest[0]) }
+                : {}),
             };
       return {
-        sender:
-          sender.kind === 'self'
-            ? { self: true, name: '' }
-            : sender.kind === 'none'
-              ? null
-              : { self: false, name: sender.name ?? sender.identity ?? '' },
+        sender: senderLead(sender, parties),
         where,
         people: null,
       };
@@ -187,12 +221,12 @@ export function placeOf(
       return {
         sender: null,
         where: label(m.source === 'gmail' ? account.accountKey : (account.label ?? account.accountKey)),
-        people: people(ordered.map(nameOf)),
+        people: partyPeople(ordered),
       };
     }
     case 'apple-calendar':
     case 'google-calendar':
-      return { sender: null, where: label(m.calendar), people: people(others(parties, own).map(nameOf)) };
+      return { sender: null, where: label(m.calendar), people: partyPeople(others(parties, own)) };
     case 'apple-notes':
       return { sender: null, where: label(m.folder), people: null };
     case 'obsidian':
@@ -229,6 +263,9 @@ export function partyRows(
     db,
     `SELECT p.ordinal,p.self,p.resource,p.normalized_value normalized,
       -- One holder names the party; a shared identity (add-contact-management) is named by its label, else its own value.
+      (SELECT json_group_array(json_object('id', i.contact_id, 'name', c.display_name))
+       FROM contact_identity_holders i JOIN contacts c ON c.id=i.contact_id
+       WHERE i.identity_kind=p.identity_kind AND i.identity_value=p.identity_value) holders,
       CASE WHEN (SELECT count(*) FROM contact_identity_holders n WHERE n.identity_kind=p.identity_kind AND n.identity_value=p.identity_value)>1
        THEN COALESCE((SELECT l.label FROM contact_share_labels l WHERE l.identity_kind=p.identity_kind AND l.identity_value=p.identity_value),p.value)
        ELSE (SELECT c.display_name FROM contact_identity_holders i JOIN contacts c ON c.id=i.contact_id
@@ -412,6 +449,13 @@ export function attachPlaces<T extends { recordId: string; accountId: string; sn
 
 const isString = (v: unknown): v is string => typeof v === 'string';
 const strings = (v: unknown): string[] | undefined => (Array.isArray(v) && v.every(isString) ? v : undefined);
+const profiles = (v: unknown): Array<{ id: string; displayName: string }> | undefined =>
+  Array.isArray(v) &&
+  v.every((contact) => contact && typeof contact === 'object' && isString(contact.id) && isString(contact.displayName))
+    ? v
+    : undefined;
+const profileGroups = (v: unknown): Array<Array<{ id: string; displayName: string }>> | undefined =>
+  Array.isArray(v) && v.every((group) => profiles(group)) ? v : undefined;
 
 /**
  * A place read back from a saved copy's `entry_json`, or undefined when the
@@ -424,27 +468,35 @@ export function parsePlace(raw: unknown): SearchHitPlace | undefined {
   if (o['sender'] !== null) {
     const s = o['sender'] as Record<string, unknown> | undefined;
     if (!s || typeof s !== 'object' || typeof s['self'] !== 'boolean' || !isString(s['name'])) return undefined;
-    sender = { self: s['self'], name: s['name'] };
+    const contacts = s['contacts'] === undefined ? undefined : profiles(s['contacts']);
+    if (s['contacts'] !== undefined && !contacts) return undefined;
+    sender = { self: s['self'], name: s['name'], ...(contacts ? { contacts } : {}) };
   }
   let where: SearchHitPlace['where'] = null;
   if (o['where'] !== null) {
     const w = o['where'] as Record<string, unknown> | undefined;
     if (!w || typeof w !== 'object') return undefined;
-    if (w['kind'] === 'dm' && (w['with'] === null || isString(w['with'])))
-      where = { kind: 'dm', with: w['with'] as string | null };
-    else if (
+    if (w['kind'] === 'dm' && (w['with'] === null || isString(w['with']))) {
+      const contacts = w['contacts'] === undefined ? undefined : profiles(w['contacts']);
+      if (w['contacts'] !== undefined && !contacts) return undefined;
+      where = { kind: 'dm', with: w['with'] as string | null, ...(contacts ? { contacts } : {}) };
+    } else if (
       w['kind'] === 'group' &&
       (w['name'] === null || isString(w['name'])) &&
       strings(w['firstNames']) &&
       Number.isInteger(w['members'])
-    )
+    ) {
+      const contacts = w['contacts'] === undefined ? undefined : profileGroups(w['contacts']);
+      if (w['contacts'] !== undefined && (!contacts || contacts.length !== strings(w['firstNames'])?.length))
+        return undefined;
       where = {
         kind: 'group',
         name: w['name'] as string | null,
         firstNames: strings(w['firstNames']) ?? [],
         members: w['members'] as number,
+        ...(contacts ? { contacts } : {}),
       };
-    else if (w['kind'] === 'label' && isString(w['label'])) where = { kind: 'label', label: w['label'] };
+    } else if (w['kind'] === 'label' && isString(w['label'])) where = { kind: 'label', label: w['label'] };
     else return undefined;
   }
   let people: SearchHitPlace['people'] = null;
@@ -452,7 +504,9 @@ export function parsePlace(raw: unknown): SearchHitPlace | undefined {
     const p = o['people'] as Record<string, unknown> | undefined;
     const names = p && typeof p === 'object' ? strings(p['names']) : undefined;
     if (!p || !names || !Number.isInteger(p['total'])) return undefined;
-    people = { names, total: p['total'] as number };
+    const contacts = p['contacts'] === undefined ? undefined : profileGroups(p['contacts']);
+    if (p['contacts'] !== undefined && (!contacts || contacts.length !== names.length)) return undefined;
+    people = { names, total: p['total'] as number, ...(contacts ? { contacts } : {}) };
   }
   return { sender, where, people };
 }

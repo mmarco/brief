@@ -1,18 +1,18 @@
 /**
- * wacli.db rows → the `whatsapp` source payload (add-whatsapp-source).
+ * WhatsApp message rows → the `whatsapp` source payload (add-whatsapp-source).
  *
  * Pure: every lookup (chat, group members, names, reactions) is handed in by
- * the connector, which reads them from the store once per page.
+ * the connector, which reads them from the source once per page.
  *
  *   row ──importable?──▶ message | reaction (folded onto its target) | skip
- *   message ──▶ parties (JID → E.164 phone via shared/node/phone.ts, or an
- *               unresolved `lid:` handle) ──▶ participants, reactions,
+ *   message ──▶ parties (JID → E.164 phone via shared/node/phone.ts; a linked
+ *               id → the phone the source knows for it, else an unresolved
+ *               `lid:` handle) ──▶ participants, reactions,
  *               attachment, body, deleted state
  *
- * Body rules: a media message's body is its CAPTION (wacli puts a synthetic
- * "[Audio]" in `text` for a voice note; `display_text` is all synthetic), a
- * plain message's body is its `text`. A row with neither text nor media is a
- * payload the helper could not decode: kept, with a `failed` body.
+ * Body rules: a media message's body is its CAPTION, a plain message's body is
+ * its `text`. A row with neither text nor media is a payload the source could
+ * not decode: kept, with a `failed` body.
  */
 import { toE164 } from '../../shared/node/phone.js';
 import {
@@ -24,7 +24,7 @@ import {
   type WhatsappParty,
   type WhatsappReaction,
 } from '../../source/contract.js';
-import type { WacliMessageRow, WacliReaction } from './store-reader.js';
+import type { WhatsappMessageRow, WhatsappReactionRow } from './rows.js';
 
 type Payload = SourcePayloads['whatsapp'];
 
@@ -36,7 +36,7 @@ export type RowKind = 'message' | 'reaction' | 'skip';
 
 /** What Brief does with a stored row: import it, fold it onto its target, or leave it. */
 export function rowKind(
-  row: Pick<WacliMessageRow, 'chat_kind' | 'is_poll' | 'media_type' | 'reaction_to_id'>,
+  row: Pick<WhatsappMessageRow, 'chat_kind' | 'is_poll' | 'media_type' | 'reaction_to_id'>,
 ): RowKind {
   if (row.chat_kind !== 'dm' && row.chat_kind !== 'group') return 'skip';
   if (row.is_poll) return 'skip';
@@ -76,8 +76,10 @@ export interface WhatsappMapContext {
   members: readonly string[];
   /** The name WhatsApp shows the user for a JID, or null. */
   name(jid: string): string | null;
+  /** The phone JID (`<digits>@s.whatsapp.net`) that the source knows for a linked id, or null. */
+  phone?(jid: string): string | null;
   /** Every reaction row that targets this message. */
-  reactions: readonly WacliReaction[];
+  reactions: readonly WhatsappReactionRow[];
 }
 
 const DELETION_REASONS: Record<string, WhatsappDeletionReason> = {
@@ -90,14 +92,21 @@ export function deletionReason(raw: string | null): WhatsappDeletionReason {
 
 const seconds = (s: number): number => s * 1000;
 
-export function mapWhatsappMessage(row: WacliMessageRow, ctx: WhatsappMapContext): Payload | null {
+export function mapWhatsappMessage(row: WhatsappMessageRow, ctx: WhatsappMapContext): Payload | null {
   if (rowKind(row) !== 'message') return null;
   const group = row.chat_kind === 'group';
   const own = new Set([bareJid(ctx.ownJid), ...(ctx.ownLid ? [bareJid(ctx.ownLid)] : [])]);
   const party = (jid: string): WhatsappParty | null => {
-    const id = partyIdentifier(jid, ctx.region);
+    let id = partyIdentifier(jid, ctx.region);
     if (!id) return null;
     const bare = bareJid(jid);
+    // A linked id whose number the source knows is that phone, so the person matches a Contact and the same person in
+    // other sources. The party keeps the linked id as its JID: the page names the chat and the member by it.
+    if (bare.endsWith('@lid')) {
+      const known = ctx.phone?.(bare);
+      const phone = known ? partyIdentifier(known, ctx.region) : null;
+      if (phone?.kind === 'phone') id = phone;
+    }
     return { jid: bare, kind: id.kind, value: id.value, name: own.has(bare) ? null : ctx.name(bare) };
   };
   const selfParty = party(ctx.ownJid);
@@ -233,7 +242,7 @@ export function mapWhatsappSendEnvelope(input: unknown, ctx: WhatsappMapContext)
   if (size !== null && (!Number.isSafeInteger(size) || size < 0)) return null;
   const filename = typeof body.fileName === 'string' ? body.fileName : null;
   const caption = typeof body.caption === 'string' ? body.caption : null;
-  const row: WacliMessageRow = {
+  const row: WhatsappMessageRow = {
     rowid: 0,
     chat_jid: e.chatJid,
     chat_kind: e.chatJid.endsWith('@g.us') ? 'group' : 'dm',
@@ -272,12 +281,12 @@ export function mapWhatsappSendEnvelope(input: unknown, ctx: WhatsappMapContext)
  * Rows arrive in (ts, rowid) order.
  */
 export function foldReactions(
-  rows: readonly WacliReaction[],
+  rows: readonly WhatsappReactionRow[],
   targetId: string,
   party: (jid: string) => WhatsappParty | null,
   own: ReadonlySet<string>,
 ): WhatsappReaction[] {
-  const latest = new Map<string, WacliReaction>();
+  const latest = new Map<string, WhatsappReactionRow>();
   for (const r of rows) {
     if (r.reaction_to_id !== targetId) continue;
     const who = r.from_me === 1 ? '@self' : bareJid(r.sender_jid ?? '');

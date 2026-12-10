@@ -100,5 +100,23 @@
     "selector": ".assistant-question .assistant-chip button",
     "pattern": "region-skin",
     "reason": "Backlog (#293, dock-assistant-beside-search): this rule skins every button in a part of the Assistant dock, so it also restyles the shared controls of an answer. Select a named class, or exclude shared controls."
+  },
+  {
+    "path": "src/renderer/src/components/chat/message-actions.css",
+    "selector": ".brief-theme .chat-action-message.chat-message--inline-actions:not(.chat-message--compact-reply) .chat-message__content > .chat-message-actions button",
+    "pattern": "scroll-placement",
+    "reason": "The floating toolbar sets only scroll-margin-top. Keyboard focus stays visible at the virtual list edge; this rule does not skin a button."
+  },
+  {
+    "path": "src/renderer/src/styles/contact.css",
+    "selector": "[data-contact-profile-trigger][role='button']",
+    "pattern": "tooltip-trigger",
+    "reason": "The Contact hover trigger is a span with button semantics. This rule sets only its cursor."
+  },
+  {
+    "path": "src/renderer/src/styles/contact.css",
+    "selector": "[data-contact-profile-trigger][role='button']:focus-visible",
+    "pattern": "tooltip-trigger",
+    "reason": "The Contact hover trigger is a span with button semantics. This rule shows its keyboard focus outline."
   }
 ]

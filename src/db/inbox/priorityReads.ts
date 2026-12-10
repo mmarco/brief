@@ -6,7 +6,18 @@
 import type { Db } from '../index';
 import { count, page, type ReaderReads } from '../readerReads';
 import type { PrioritiesView } from '../../shared/web/types/priorities';
-import { countPriorityWork, missingPriorityWork, priorityMatchText } from './priorityAnswers';
+import {
+  countPriorityWork,
+  missingPriorityWork,
+  priorityRankingCorpus,
+  priorityRankingFence,
+  priorityInputs,
+  priorityEvidencePage,
+  preparePriorityInput,
+  priorityMatchText,
+  readRankedDecisionCache,
+  readRankedRankingCache,
+} from './priorityAnswers';
 import { listPriorities, priorityDayPrompt, priorityState } from './priorities';
 import { hasCountedDoneBefore } from './priorityDone';
 
@@ -24,8 +35,15 @@ export function prioritiesView(db: Db, day: string, startOfDay: number, now: num
 }
 
 export const priorityReads = {
+  priorityRankingCorpus: count(priorityRankingCorpus),
+  priorityRankingFence: count(priorityRankingFence),
+  priorityRankingCache: count(readRankedRankingCache),
+  priorityDecisionCache: count(readRankedDecisionCache),
+  priorityInputs: count(priorityInputs),
   missingPriorityWork: count((db: Db, now: number, limit: number) => missingPriorityWork(db, now, limit)),
   countPriorityWork: count((db: Db, now: number) => countPriorityWork(db, now)),
   priorityMatchText: count((db: Db, recordId: string, now: number) => priorityMatchText(db, recordId, now)),
+  priorityEvidencePage: count(priorityEvidencePage),
+  preparePriorityInput: count(preparePriorityInput),
   prioritiesView: page(prioritiesView),
 } satisfies ReaderReads;

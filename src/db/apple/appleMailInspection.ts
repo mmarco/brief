@@ -188,7 +188,11 @@ export function inspectAppleMail(db: Db, id: string): AppleMailDetail | null {
       .all(id) as MailParticipant[]
   ).map((x) => ({ ...x, name: clean(x.name), address: clean(x.address) }));
   const contacts = contactsOfRecord(db, id);
-  const named = participants.map((x) => ({ ...x, contact: contacts.contactOf(x.address) }));
+  const named = participants.map((x) => ({
+    ...x,
+    contact: contacts.contactOf(x.address),
+    shared: contacts.sharedOf(x.address) ?? undefined,
+  }));
   const attachments = (
     db
       .prepare(

@@ -10,6 +10,45 @@ import type { SearchResults } from '../../../shared/web/types.js';
 // ─── Content result routing (closes TODOS.md P2) ─────────────────────────
 
 describe('Content result rows', () => {
+  test('offers a known message sender profile inside a result without nesting links', () => {
+    const results: SearchResults = {
+      contacts: [],
+      contentStatus: 'ok',
+      sourceHits: [
+        {
+          recordId: 'slack:message',
+          accountId: 'a',
+          source: 'slack',
+          kind: 'content',
+          revision: 1,
+          title: '#design',
+          timestamp: 1,
+          context: 'work',
+          bodyStatus: 'ok',
+          allDay: false,
+          snippet: 'Update',
+          score: 1,
+          matchedBy: 'lexical',
+          version: null,
+          sourceStatus: CURRENT_SOURCE_STATUS,
+          place: {
+            sender: { self: false, name: 'Dev', contacts: [{ id: 'dev', displayName: 'Dev' }] },
+            where: { kind: 'label', label: '#design' },
+            people: null,
+          },
+        },
+      ],
+    };
+    const html = renderToStaticMarkup(
+      React.createElement(
+        MemoryRouter,
+        null,
+        React.createElement(SearchResultsPanel, { results, query: 'Update', mode: 'full' }),
+      ),
+    );
+    expect(html).toContain('data-contact-profile-trigger="dev"');
+    expect(html).not.toMatch(/<a[^>]*><a/);
+  });
   test('records open their detail, carry "with <name>" when a matched Contact brought them', () => {
     const base = {
       accountId: 'account',
@@ -51,7 +90,7 @@ describe('Content result rows', () => {
     expect(html).toContain('/content/gmail%3Amessage');
     expect(html).toContain('/content/imessage%3Atext');
     expect(html.match(/data-testid="search-via"/g)).toHaveLength(1);
-    expect(html).toContain('with Ana Costa');
+    expect(html.replace(/<[^>]+>/g, '')).toContain('with Ana Costa');
     expect(html).not.toContain('tab=apple-cards');
     expect(html).not.toContain('tab=google-cards');
   });

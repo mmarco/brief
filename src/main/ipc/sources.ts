@@ -7,6 +7,7 @@ import type { WhatsappHistory } from '../../shared/web/sourceStatusMetadata';
  */
 import type { ConnectorState } from '../../shared/web/types.js';
 import type { SourceSyncSnapshot } from '../../shared/web/sourceSyncStatus.js';
+import type { SetAsideEntry } from '../../shared/web/setAsideKinds.js';
 import type { DomainHandlers } from './registry.js';
 
 /** The requests this module answers, derived from its handler object (no hand-kept list). */
@@ -17,15 +18,14 @@ export interface SourceOperations {
   statuses(): Promise<ConnectorState[]>;
   whatsappHistory(): Promise<WhatsappHistory>;
   syncStatus(): Promise<SourceSyncSnapshot[]>;
+  /** The set-aside list of 1 account, with no key (make-source-imports-resilient task 2.5). */
+  setAside(accountId: string): SetAsideEntry[] | Promise<SetAsideEntry[]>;
   connect(
     id: string,
     options?: {
       backfillDays?: number;
       accountKey?: string;
       context?: 'personal' | 'work' | 'ambiguous';
-      signInId?: string;
-      /** Main-only (Slack's pasted session, D116); connectConnector's contract has no such field. */
-      slackSession?: { token: string; cookie: string };
     },
   ): Promise<ConnectorState>;
   cancel(id: string, options?: { accountId?: string }): ConnectorState;
@@ -40,6 +40,7 @@ export function createSourcesIpc(ops: SourceOperations) {
     getWhatsappHistory: () => ops.whatsappHistory(),
     listConnectorStatus: () => ops.statuses(),
     listSourceSyncStatus: () => ops.syncStatus(),
+    sourceSetAside: async (_e, accountId) => ops.setAside(accountId),
     connectConnector: (_e, id, options) => ops.connect(id, options),
     cancelConnect: (_e, id, options) => ops.cancel(id, options),
     disconnectConnector: (_e, id, options) => ops.disconnect(id, options),

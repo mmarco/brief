@@ -19,12 +19,12 @@
 .brief-theme .sidebar__context {
   flex: 1 1 auto;
   min-width: 0;
-  padding: 8px 12px;
+  padding: 8px 4px;
 }
 /* The trigger is the owned ghost Button; the row's own box wins over the button's centered, bordered one. */
 .brief-theme .chat-rail-footer .sidebar__context {
   justify-content: flex-start;
-  gap: var(--brief-space-2);
+  gap: 4px;
   height: auto;
   min-height: 36px;
   border: 0;
@@ -38,10 +38,8 @@
 }
 .brief-theme .sidebar__context-name {
   text-align: start;
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  flex: 1 0 max-content;
+  white-space: nowrap;
 }
 .brief-theme .sidebar__settings-nav {
   flex: none;

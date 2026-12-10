@@ -11,7 +11,7 @@ export const Example: StoryObj<typeof meta> = { args: { message } };
 
 export const ContactConversation: StoryObj<typeof meta> = {
   args: {
-    actionLayout: 'above-body',
+    actionLayout: 'contact',
     message: {
       ...message,
       id: 'preview-contact-incoming',

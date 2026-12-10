@@ -6,17 +6,13 @@
  *     + identity suppression + durable purge job                     ── every read and capture is fenced here
  *   ─▶ purge pages (backfill worker, ≤ 50 records per transaction)
  *     typed rows and children (repository.remove), every retained version and representation,
- *     record relations, file-cleanup receipts for each Brief-owned copy (including copies an older version owns),
- *     helper-cache receipts
+ *     record relations, file-cleanup receipts for each Brief-owned copy (including copies an older version owns)
  *   ─▶ files (main: each source's existing file journal) and media (main: the record's derived outputs, its
  *      `media:<source>` receipt added at acceptance and confirmed by `confirmRecordMediaCleanup`)
  *   ─▶ settle receipts ─▶ complete
  *
  * Completion is a storage assertion: a job is complete only when every receipt is done, that is every queued owned
- * file has left its source's cleanup journal and no Brief-owned helper store still holds the record. A failed file
- * removal fails the job (Retry); a helper store keeps the job pending with the named reason `helper-cache-retained`
- * until its helper confirms the message's local erase (`confirmHelperCacheErase`, erase-helper-cached-records) or the
- * store is retired by its own lifecycle (Disconnect release). Only
+ * file has left its source's cleanup journal. A failed file removal fails the job (Retry). Only
  * content-free identifiers and status remain: the lifecycle row (state, epoch, purge state), the registry tombstone
  * (opaque ID and native key), the job and its receipts (owner names and opaque IDs, never a path) and the
  * suppression digest.
@@ -61,10 +57,10 @@ import { SOURCE_FILE_STAGING_PREFIX } from '../../shared/node/sourceFileName';
 import { suppressionAliases } from '../../source/sourceDeletion';
 import { accountHoldsLegacyEvidence, purgeAccountLegacyEvidencePage, purgeRecordEvidence } from '../ask/sourceEvidence';
 import { RECORD_FILE_OWNERS, dropVersionAttachmentCopies, versionAttachmentCopies } from './sourceRecordFiles';
-import { whatsappSendUnsettledFor } from '../whatsapp/whatsappSendUnsettled';
 import { removeRecordStars } from '../stars/messageStarLifecycle';
 import { deleteReactionRequestsOfRecord } from '../reactions/reactionRequests';
 import { removePriorityAnswersOfRecord } from '../inbox/priorityAnswers';
+import { removeCachedPriorityRowSummariesOfRecord } from '../inbox/priorityRowSummaryRemoval';
 
 /** A staging file's name carries this prefix: it is not an owned copy the preview counts. */
 const SOURCE_STAGING_MARK = '/' + SOURCE_FILE_STAGING_PREFIX;
@@ -76,28 +72,23 @@ export const PURGE_PAGE_LIMIT = 50;
 const OWNED_FILES = RECORD_FILE_OWNERS;
 
 /**
- * Every source's Brief-owned helper cache, and whether it holds record content. The helpers' own stores that Brief
- * creates and owns (WhatsApp's wacli store, Slack's slacrawl store) hold synced messages; their receipt is done once
- * the helper confirms a message's local erase (`helperEraseTarget`), or when the store binding is retired by the
- * account's existing release path. The rest keep no record-bearing cache Brief owns: they read the user's own store in
- * place or call the provider's API directly.
+ * Every source's Brief-owned helper cache, and why none holds record content: each source reads the user's own store
+ * in place, calls the provider's API directly or reads the provider's page in the Brief-owned browser. A
+ * `helper-store:<source>` receipt of an earlier version settles as done (add-browser-session-sources tasks 17.6, 17.8).
  */
-export const PURGE_HELPER_CACHES: Record<
-  SourceKind,
-  { kind: 'helper-store'; table: 'whatsapp_stores' | 'slack_accounts' } | { kind: 'none'; why: string }
-> = {
-  whatsapp: { kind: 'helper-store', table: 'whatsapp_stores' },
-  slack: { kind: 'helper-store', table: 'slack_accounts' },
+export const PURGE_HELPER_CACHES: Record<SourceKind, { kind: 'none'; why: string }> = {
+  whatsapp: { kind: 'none', why: "reads WhatsApp in the account's page; no helper cache" },
+  slack: { kind: 'none', why: "reads Slack in the workspace's page; no helper cache" },
   gmail: { kind: 'none', why: 'gog reads Gmail through the API; its home holds configuration, no messages' },
   'google-calendar': { kind: 'none', why: 'Calendar API, no helper cache' },
   'google-contacts': { kind: 'none', why: 'People API, no helper cache' },
   'google-drive': { kind: 'none', why: 'Drive API, metadata only, previews never persisted' },
   'outlook-mail': { kind: 'none', why: 'Graph API, no helper cache' },
   imessage: { kind: 'none', why: "imsg reads the user's own Messages store in place" },
-  'apple-mail': { kind: 'none', why: "reads the user's own Mail store in place" },
-  'apple-notes': { kind: 'none', why: "reads the user's own NoteStore in place" },
-  'apple-contacts': { kind: 'none', why: 'Contacts framework, no cache' },
-  'apple-calendar': { kind: 'none', why: 'EventKit, no cache' },
+  'apple-mail': { kind: 'none', why: 'reads iCloud Mail in the browser session, no helper cache' },
+  'apple-notes': { kind: 'none', why: 'reads iCloud Notes in the browser session, no helper cache' },
+  'apple-contacts': { kind: 'none', why: 'reads iCloud Contacts in the browser session, no helper cache' },
+  'apple-calendar': { kind: 'none', why: 'reads iCloud Calendar in the browser session, no helper cache' },
   obsidian: { kind: 'none', why: "reads the user's vault in place" },
 };
 
@@ -118,7 +109,7 @@ export interface RecordPurgeStatus {
   source: SourceKind;
   status: RecordPurgeState;
   phase: RecordPurgePhase;
-  errorCode: 'file-cleanup-pending' | 'file-cleanup-failed' | 'helper-cache-retained' | null;
+  errorCode: 'file-cleanup-pending' | 'file-cleanup-failed' | null;
 }
 interface JobRow {
   id: string;
@@ -318,14 +309,6 @@ export function recordPurgeProgress(db: Db, recordId: string): RecordPurgeProgre
     status: row.status,
     errorCode: row.error_code,
   };
-  if (row.error_code === 'helper-cache-retained') {
-    const target = helperEraseTarget(db, row.id);
-    progress.helperCleanup = !target
-      ? 'at-disconnect'
-      : target.source === 'whatsapp' && whatsappSendUnsettledFor(db, target.accountId, target.messageId)
-        ? 'waiting-for-send'
-        : 'erasing';
-  }
   return progress;
 }
 
@@ -358,6 +341,7 @@ export function acceptRecordDeletion(
     // Its priority answers (add-inbox-priorities D5): the tombstone below keeps the registry row, so no cascade fires.
     // That tombstone write moves the account's attention revision, so open Inbox lists regroup.
     removePriorityAnswersOfRecord(db, preview.recordId);
+    removeCachedPriorityRowSummariesOfRecord(db, preview.recordId);
     if (record) {
       const tombstone: SourceRecord = {
         ...record,
@@ -445,12 +429,6 @@ function purgeRecordStorage(db: Db, row: JobRow, now: number, inFlightAbandoned:
         addReceipt(db, row.id, `files:${record.kind}`, queued.id, now);
       }
     }
-    const cache = PURGE_HELPER_CACHES[record.kind];
-    if (cache.kind === 'helper-store') {
-      const store = stmt(db, `SELECT store_id FROM ${cache.table} WHERE account_id=?`).get(record.account_id) as
-        { store_id: string } | undefined;
-      if (store) addReceipt(db, row.id, `helper-store:${record.kind}`, store.store_id, now);
-    }
   }
   dropRetainedRecords(db, [recordId], true);
   return true;
@@ -467,7 +445,6 @@ function settle(db: Db, row: JobRow, now: number): 'pending' | 'failed' | 'compl
   }>;
   let failed = false;
   let filesPending = false;
-  let helperPending = false;
   // Derived media outputs (main's cache) do not hold filename reservations back, but the job is not complete.
   let mediaPending = false;
   // Filename reservations go last, once every copy they name is gone (cleanup reads them to spare a stranger's file).
@@ -490,9 +467,10 @@ function settle(db: Db, row: JobRow, now: number): 'pending' | 'failed' | 'compl
         next = 'done';
       }
     } else {
-      const cache = PURGE_HELPER_CACHES[source];
-      requireSource(cache.kind === 'helper-store', 'unknown-purge-receipt');
-      next = stmt(db, `SELECT 1 FROM ${cache.table} WHERE store_id=?`).get(r.item_id) ? 'pending' : 'done';
+      requireSource(kind === 'helper-store', 'unknown-purge-receipt');
+      // A receipt of a helper store of an earlier version, removed with its helper (add-browser-session-sources tasks
+      // 17.6, 17.8): nothing of that store is left to wait on.
+      next = 'done';
     }
     if (next !== r.state)
       stmt(
@@ -502,18 +480,11 @@ function settle(db: Db, row: JobRow, now: number): 'pending' | 'failed' | 'compl
     if (next === 'failed') failed = true;
     else if (next === 'pending') {
       if (kind === 'files' || kind === 'names') filesPending = true;
-      else if (kind === 'media') mediaPending = true;
-      else helperPending = true;
+      else mediaPending = true;
     }
   }
-  const status = failed ? 'failed' : filesPending || mediaPending || helperPending ? 'pending' : 'complete';
-  const code = failed
-    ? 'file-cleanup-failed'
-    : filesPending || mediaPending
-      ? 'file-cleanup-pending'
-      : helperPending
-        ? 'helper-cache-retained'
-        : null;
+  const status = failed ? 'failed' : filesPending || mediaPending ? 'pending' : 'complete';
+  const code = failed ? 'file-cleanup-failed' : filesPending || mediaPending ? 'file-cleanup-pending' : null;
   stmt(
     db,
     `UPDATE source_record_purges SET status=?,phase=?,error_code=?,updated_at=?,completed_at=CASE WHEN ?='complete' THEN ? ELSE NULL END
@@ -564,7 +535,7 @@ export function purgeSourceRecordsPage(
     .immediate();
 }
 
-/** Run a job's pages until it completes or waits on file or helper cleanup (the backfill worker's request). */
+/** Run a job's pages until it completes or waits on file cleanup (the backfill worker's request). */
 export function runRecordPurgePages(
   db: Db,
   jobId: string,
@@ -739,81 +710,6 @@ export function settleAccountRecordPurges(db: Db, accountId: string, now: number
     ).run(now, row.id);
     settle(db, row, now);
   }
-}
-
-/**
- * The message a pending helper-store receipt still waits on (erase-helper-cached-records): the account's helper erases
- * it from its own store and reports that nothing of it remains, and `confirmHelperCacheErase` then marks the receipt
- * done. The identity comes from the registry tombstone purge keeps (content-free native key), so the receipt itself
- * stays an owner name and a store ID. Null when nothing is left to erase: no pending receipt, the store was released
- * (its release settles the receipt), or the record is not a message (a Slack profile card, which the helper re-reads
- * from Slack on every check).
- */
-export type HelperEraseTarget =
-  | { source: 'whatsapp'; jobId: string; accountId: string; storeId: string; chatJid: string; messageId: string }
-  | {
-      source: 'slack';
-      jobId: string;
-      accountId: string;
-      storeId: string;
-      teamId: string;
-      conversationId: string;
-      ts: string;
-    };
-export function helperEraseTarget(db: Db, jobId: string): HelperEraseTarget | null {
-  const row = job(db, jobId);
-  if (!row || row.status === 'complete' || !row.record_id || !row.account_id) return null;
-  const cache = PURGE_HELPER_CACHES[row.source];
-  if (cache.kind !== 'helper-store') return null;
-  const receipt = stmt(
-    db,
-    "SELECT item_id FROM source_record_purge_receipts WHERE purge_id=? AND owner=? AND state='pending'",
-  ).get(row.id, `helper-store:${row.source}`) as { item_id: string } | undefined;
-  if (!receipt) return null;
-  const native = (
-    stmt(db, 'SELECT native_key FROM source_records WHERE id=?').get(row.record_id) as
-      { native_key: string } | undefined
-  )?.native_key;
-  if (!native) return null;
-  const base = { jobId: row.id, accountId: row.account_id, storeId: receipt.item_id };
-  if (row.source === 'whatsapp') {
-    if (!stmt(db, 'SELECT 1 FROM whatsapp_stores WHERE store_id=?').get(receipt.item_id)) return null;
-    let key: unknown;
-    try {
-      key = JSON.parse(native);
-    } catch {
-      return null;
-    }
-    if (!Array.isArray(key) || key.length !== 2 || typeof key[0] !== 'string' || typeof key[1] !== 'string')
-      return null;
-    if (!key[0] || !key[1]) return null;
-    return { source: 'whatsapp', ...base, chatJid: key[0], messageId: key[1] };
-  }
-  if (row.source === 'slack') {
-    const store = stmt(db, 'SELECT team_id FROM slack_accounts WHERE store_id=?').get(receipt.item_id) as
-      { team_id: string } | undefined;
-    // `message:<conversation>:<ts>` (src/source/payloads/slack.ts); a profile card's key starts `profile:`.
-    const message = /^message:([^:]+):([^:]+)$/.exec(native);
-    if (!store || !message) return null;
-    return { source: 'slack', ...base, teamId: store.team_id, conversationId: message[1]!, ts: message[2]! };
-  }
-  return null;
-}
-
-/**
- * The account's helper erased the record's message from its store and re-read it: nothing of it remains, and the
- * helper suppresses its identity against later acquisition. The receipt is done (for that store only) and the next
- * page settles the job. Returns whether a receipt changed.
- */
-export function confirmHelperCacheErase(db: Db, jobId: string, storeId: string, now: number): boolean {
-  const row = job(db, jobId);
-  if (!row) return false;
-  return (
-    stmt(
-      db,
-      "UPDATE source_record_purge_receipts SET state='done',updated_at=? WHERE purge_id=? AND owner=? AND item_id=? AND state<>'done'",
-    ).run(now, jobId, `helper-store:${row.source}`, storeId).changes > 0
-  );
 }
 
 /**

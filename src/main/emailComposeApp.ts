@@ -27,10 +27,8 @@ export interface EmailComposeAppDeps {
   markup: EmailComposeRuntimeDeps['markup'] & Pick<EmailMarkupService, 'prepareReplyQuote'>;
   providers(files: ReturnType<typeof createComposeFileStore>): ProviderPorts;
   capabilities(account: ComposeAccountFence): ComposeCapabilities;
-  mailWriteGranted(account: ComposeAccountFence): boolean;
   initialBinding(held: HeldEmailTarget, signal: AbortSignal): Promise<ProviderDraftBinding>;
   readDetail(recordId: string): Promise<InspectionDetail | null>;
-  enableMailSending: EmailComposeRuntimeDeps['enableMailSending'];
   pickFiles: EmailComposeRuntimeDeps['pickFiles'];
   emit: EmailComposeRuntimeDeps['emit'];
   quitAnswer: EmailComposeRuntimeDeps['quitAnswer'];
@@ -38,22 +36,13 @@ export interface EmailComposeAppDeps {
   holdReads?: EmailComposeRuntimeDeps['holdReads'];
   onReplyConfirmed?: EmailComposeRuntimeDeps['onReplyConfirmed'];
   requestAcquisition?: EmailComposeRuntimeDeps['requestAcquisition'];
-  ready?(): Promise<void>;
 }
 
 /** Joins existing source/account owners to private preparation; no normal source records are written here. */
 export function createEmailComposeApp(deps: EmailComposeAppDeps) {
   let runtime: ReturnType<typeof createEmailComposeRuntime>;
   let ports: ProviderPorts;
-  const account = async (id: string) => {
-    await deps.ready?.();
-    return emailAccountFacts(deps.db(), id);
-  };
-  const accountForExplicitOpen = async (id: string) => {
-    const selected = await account(id);
-    if (selected.provider !== 'apple-mail' && !deps.mailWriteGranted(selected)) throw new Error('compose-not-allowed');
-    return selected;
-  };
+  const account = async (id: string) => emailAccountFacts(deps.db(), id);
   const exactHeld = (draft: PrivateEmailDraft) => {
     const held = draft.parentRecordId ? emailComposeTarget(deps.db(), draft.parentRecordId) : null;
     if (
@@ -104,11 +93,11 @@ export function createEmailComposeApp(deps: EmailComposeAppDeps) {
     providerFor,
     capabilities: deps.capabilities,
     emit: deps.emit,
-    // A read of held data, so the plain account read: the compose grant is asked at the first edit (D4).
+    // A read of held data: no session, draft or provider request.
     previewReply: createReplyPreviewer({ db: deps.db, account }),
     resolveTarget: createProviderTargetResolver({
       db: deps.db,
-      account: accountForExplicitOpen,
+      account,
       prepareReplyQuote: (markdown) => deps.markup.prepareReplyQuote(markdown),
       readBody: async (held) => {
         const detail = await exactDetail(held);
@@ -195,7 +184,6 @@ export function createEmailComposeApp(deps: EmailComposeAppDeps) {
       };
     },
     accounts: async () => {
-      await deps.ready?.();
       return emailAccountIds(deps.db()).flatMap((id) => {
         try {
           const facts = emailAccountFacts(deps.db(), id);
@@ -206,7 +194,6 @@ export function createEmailComposeApp(deps: EmailComposeAppDeps) {
         }
       });
     },
-    enableMailSending: deps.enableMailSending,
     pickFiles: deps.pickFiles,
     quitAnswer: deps.quitAnswer,
     ...(deps.holdReads ? { holdReads: deps.holdReads } : {}),
@@ -219,7 +206,7 @@ export function createEmailComposeApp(deps: EmailComposeAppDeps) {
     operations: {
       ...runtime.operations,
       cloneFrom: async (id: string, revision: number, accountId: string) => {
-        await accountForExplicitOpen(accountId);
+        await account(accountId);
         return runtime.operations.cloneFrom(id, revision, accountId);
       },
     },

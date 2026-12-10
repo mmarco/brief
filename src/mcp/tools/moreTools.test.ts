@@ -133,7 +133,7 @@ describe('search tool: Outlook Mail (add-microsoft-outlook-mail)', () => {
     const key = microsoftAccountKey(tenantId, 'me@contoso.com');
     upsertMicrosoftAccount(
       db,
-      { key, address: 'me@contoso.com', tenantId, type: 'work', tenantDomain: 'contoso.com', homeAccountId: 'home' },
+      { key, address: 'me@contoso.com', tenantId, type: 'work', tenantDomain: 'contoso.com' },
       [],
       1,
     );

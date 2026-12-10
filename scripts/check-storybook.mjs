@@ -15,7 +15,16 @@ assert.deepEqual(screenCatalogErrors(entries), [], 'Map each routed screen to it
 const builtFiles = new Set(entries.map((entry) => entry.importPath.replace(/^\.\//, '')));
 for (const source of Object.keys(catalog.stories))
   assert.ok(builtFiles.has(source), 'Rebuild the catalog to include ' + source);
-const browser = await chromium.launch();
+const browser = await chromium.launch().catch((error) => {
+  if (
+    !(error instanceof Error) ||
+    !error.message.includes("Executable doesn't exist") ||
+    !error.message.includes('chromium_headless_shell')
+  )
+    throw error;
+  // A local Playwright install can have full Chromium without the separate headless shell.
+  return chromium.launch({ channel: 'chromium' });
+});
 const server = await preview({
   configFile: false,
   build: { outDir: 'storybook-static' },

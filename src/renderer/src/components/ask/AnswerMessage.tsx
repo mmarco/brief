@@ -19,6 +19,7 @@
 
 import { DrilldownLink } from '../NavigationLink.js';
 import { MarkdownViewer, useMarkdownDocument } from '../markdown/MarkdownViewer.js';
+import type { AnswerContact } from '../markdown/contactTags.js';
 import { citationHref } from '../markdown/citations.js';
 import type { ChatMessage, ChatToolCall, ContextItem, LlmDowngradeReason } from '../../../../shared/web/types.js';
 import { CitationPreviewScope } from './CitationPreview.js';
@@ -62,6 +63,7 @@ export function routeLabel(message: ChatMessage): string | null {
 
 interface Props {
   message: ChatMessage;
+  contacts?: readonly AnswerContact[];
   /** The tool calls this answer made, in order. */
   toolCalls?: readonly ChatToolCall[];
   /** Records' titles and saved-copy links by content id, for the tool blocks. */
@@ -98,6 +100,7 @@ function AnswerAction({ pane, ...props }: { pane: boolean } & ComponentProps<'bu
 
 export function AnswerMessage({
   message,
+  contacts,
   toolCalls = [],
   recordTitle = () => undefined,
   recordHref = () => undefined,
@@ -115,7 +118,7 @@ export function AnswerMessage({
 }: Props): JSX.Element {
   const streaming = message.status === 'streaming';
   const label = routeLabel(message);
-  const document = useMarkdownDocument(message.content, { streaming, titleById, hrefById });
+  const document = useMarkdownDocument(message.content, { streaming, titleById, hrefById }, undefined, contacts);
   const cited = document.cited;
   const read = askReadSummary(readItems);
   // Tool activity follows the stream until the user chooses; then the choice holds for this answer, also across the

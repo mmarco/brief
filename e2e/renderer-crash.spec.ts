@@ -30,7 +30,7 @@ test('a crashed renderer reloads at the same route once, and a second crash with
     app = await electron.launch({
       args: ['.', `--user-data-dir=${dir}`],
       timeout: 30_000,
-      env: { ...process.env, BRIEF_NOTESTORE_PATH: join(dir, 'absent') },
+      env: { ...process.env },
     });
     const electronApp = app;
     const collect = (chunk: Buffer): void => {
@@ -214,7 +214,7 @@ test('an unresponsive renderer is logged and not reloaded', async ({}, info) => 
     child = spawn(
       resolve('node_modules/electron/dist/Electron.app/Contents/MacOS/Electron'),
       ['.', `--user-data-dir=${dir}`, '--remote-debugging-port=0', `--inspect=127.0.0.1:${inspectorPort}`],
-      { env: { ...process.env, BRIEF_NOTESTORE_PATH: join(dir, 'absent') }, stdio: ['ignore', 'pipe', 'pipe'] },
+      { env: { ...process.env }, stdio: ['ignore', 'pipe', 'pipe'] },
     );
     const collect = (chunk: Buffer): void => {
       lines.push(...chunk.toString('utf8').split('\n'));

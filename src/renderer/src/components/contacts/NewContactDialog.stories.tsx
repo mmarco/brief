@@ -1,6 +1,7 @@
 import { useState, type ComponentProps } from 'react';
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { NewContactDialog } from './NewContactDialog';
+import { Button } from '../ui/button';
 
 const meta = { title: 'Components/Contacts/NewContactDialog', component: NewContactDialog } satisfies Meta<
   typeof NewContactDialog
@@ -10,9 +11,9 @@ function ControlledDialog(args: ComponentProps<typeof NewContactDialog>): JSX.El
   const [open, setOpen] = useState(true);
   return (
     <>
-      <button type="button" onClick={() => setOpen(true)}>
+      <Button type="button" onClick={() => setOpen(true)}>
         New contact
-      </button>
+      </Button>
       <NewContactDialog {...args} open={open} onOpenChange={setOpen} onCreated={() => setOpen(false)} />
     </>
   );

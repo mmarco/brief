@@ -2,7 +2,7 @@
 import type { Db } from '../../db/index.js';
 import { resolveSearchContact, searchCurrentSources } from '../../db/search.js';
 import { searchGoogleDriveOnline } from '../google/googleDriveOnlineSearch.js';
-import type { GoogleDriveClient } from '../../connectors/google-drive/api-client.js';
+import type { GoogleDriveLiveClientFactory } from '../google/googleDriveLiveClient.js';
 import type { DomainHandlers } from './registry.js';
 import { countsByGroup, type SearchCounts } from '../../shared/web/searchGroups.js';
 import type { RagSourceCounts } from '../../shared/web/ragSearch.js';
@@ -18,7 +18,7 @@ export function createSearchIpc(deps: {
   db: () => Db | null | undefined;
   retrieval: () => Retrieval | undefined;
   region: () => string;
-  driveClient?: (accountKey: string, signal: AbortSignal) => GoogleDriveClient;
+  driveClient?: GoogleDriveLiveClientFactory;
 }) {
   const active = new Map<number, AbortController>();
   return {

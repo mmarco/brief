@@ -5,6 +5,7 @@ import type { InboxSort } from '../../../../shared/web/inboxConversations';
 import type { InboxSourceChoice } from '../../../../shared/web/inboxConversations';
 import { INBOX_ROWS, RECORDS } from '../../../preview/data/records';
 import { ACCOUNTS } from '../../../preview/data/cast';
+import { contactDetail } from '../../../preview/data/details';
 import { InboxBucketHeader } from './InboxBucketHeader';
 import { InboxDateRangeFilter } from './InboxDateRangeFilter';
 import { InboxFiltersRow } from './InboxFiltersRow';
@@ -22,6 +23,8 @@ import { InboxMarkAllRead } from './InboxMarkAllRead';
 import { InboxOutboxList } from './InboxOutboxList';
 import { InboxStarredMessages } from './InboxStarredMessages';
 import { InboxThreadsView } from './InboxThreadsView';
+import '../../styles/contact.css';
+import '../../styles/inbox.css';
 
 const meta = { title: 'Components/Inbox/List Controls' } satisfies Meta;
 export default meta;
@@ -119,7 +122,12 @@ export const Pager: Story = {
 };
 
 export const PriorityGroup: Story = {
-  render: () => <InboxPriorityGroupHeader group={{ id: 'atlas-review', text: 'Review the Atlas plan', today: true }} />,
+  render: () => (
+    <InboxPriorityGroupHeader
+      unreadCount={2}
+      group={{ id: 'atlas-review', text: 'Review the Atlas plan', today: true }}
+    />
+  ),
 };
 
 export const RowActions: Story = {
@@ -225,6 +233,105 @@ export const SenderCard: Story = {
         onReset={async () => {}}
       />
     </div>
+  ),
+};
+
+type SenderCardProps = Parameters<typeof InboxSenderCard>[0];
+const annaCard: SenderCardProps = {
+  source: 'gmail',
+  place: 'Work',
+  contactName: 'Anna Lindqvist',
+  contacts: [{ id: 'anna', displayName: 'Anna Lindqvist' }],
+  identity: 'anna@example.test',
+  loadedProfile: {
+    detail: contactDetail({
+      id: 'anna',
+      displayName: 'Anna Lindqvist',
+      avatarUri: null,
+      lastInteractionAt: null,
+      contentCount: 0,
+    }),
+  },
+  contact: {
+    level: 'priorities',
+    explicit: true,
+    source: { kind: 'personal' },
+    inherited: { level: 'priorities', source: { kind: 'everyone' } },
+  },
+  priorities: [{ id: 'lisbon', text: 'Lisbon offsite planning', today: false, active: true }],
+  onSave: async () => {},
+  onReset: async () => {},
+};
+function ContactFirstExample(props: Partial<SenderCardProps> = {}): JSX.Element {
+  return (
+    <div className="brief-ui-popover inbox-sender-card__surface">
+      <InboxSenderCard {...annaCard} {...props} />
+    </div>
+  );
+}
+
+export const ContactFirst: Story = { render: () => <ContactFirstExample /> };
+
+export const ContactFirstPending: Story = {
+  render: () => <ContactFirstExample onSave={() => new Promise<never>(() => {})} />,
+  play: async ({ canvasElement }) => {
+    const selected = [...canvasElement.querySelectorAll<HTMLButtonElement>('[role="group"] button')].find(
+      (button) => button.textContent === 'By priority',
+    );
+    if (!selected) throw new Error('The selected priority button is missing.');
+    selected.click();
+  },
+};
+
+export const ContactFirstError: Story = {
+  render: () => <ContactFirstExample contact={null} contactError="Could not read this Contact." />,
+};
+
+export const ContactFirstLong: Story = {
+  render: () => (
+    <ContactFirstExample
+      place="Work · account-with-a-very-long-name@example.test"
+      contactName="Alexandria Renée Montague-Smythe"
+      contacts={[{ id: 'alexandria', displayName: 'Alexandria Renée Montague-Smythe' }]}
+      identity="alexandria.renee.montague-smythe@example.test"
+      loadedProfile={{
+        detail: contactDetail({
+          id: 'alexandria',
+          displayName: 'Alexandria Renée Montague-Smythe',
+          avatarUri: null,
+          lastInteractionAt: null,
+          contentCount: 0,
+        }),
+      }}
+      contact={{
+        level: 'priorities',
+        explicit: false,
+        source: { kind: 'everyone' },
+        inherited: { level: 'priorities', source: { kind: 'everyone' } },
+      }}
+      priorities={[
+        {
+          id: 'lisbon-long',
+          text: 'Coordinate the Lisbon offsite planning and confirm the complete travel schedule for every attendee.',
+          today: false,
+          active: true,
+        },
+      ]}
+    />
+  ),
+};
+
+export const ContactFirstShared: Story = {
+  render: () => (
+    <ContactFirstExample
+      contact={null}
+      contactName={null}
+      contacts={[
+        { id: 'anna', displayName: 'Anna Lindqvist' },
+        { id: 'ben', displayName: 'Ben Mercier' },
+      ]}
+      identity="shared@example.test"
+    />
   ),
 };
 

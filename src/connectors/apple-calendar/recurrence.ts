@@ -11,7 +11,7 @@
  *
  * Pure: no I/O, no clock, no native objects.
  */
-import type { RawRecurrenceRule } from './native/index.js';
+import type { RawRecurrenceRule } from './rawEvent.js';
 import type { AppleCalendarSeries } from '../../source/contract.js';
 
 /** EKRecurrenceFrequency raw values. */

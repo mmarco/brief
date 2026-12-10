@@ -1,30 +1,36 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import Database from 'better-sqlite3';
 import { join } from 'node:path';
-import { createTestProfile, launchSlackFixtureForTest } from './helpers/platformLaunch';
-import { openSettings } from './helpers/settings';
+import { createTestProfile } from './helpers/platformLaunch';
+import {
+  chooseSlackConversations,
+  launchSlackFixture,
+  SLACK_ACME,
+  slackAccountId,
+} from './helpers/slackBrowserFixture';
+import {
+  addSlackCorpus,
+  connectSlackFixtureWith,
+  INBOX_CONVERSATIONS_IDS,
+  inboxConversationsCorpus,
+  slackFirstImportDone,
+} from './helpers/slackFixtureConversations';
 
-/** Run `body` on an owned profile whose Slack fixture workspace holds the inbox-conversations scenario. */
+/**
+ * Run `body` on an owned profile signed in to the fixture Slack web client (add-browser-session-sources task 17.5),
+ * whose workspace Acme holds the removed Slack helper `inbox-conversations` scenario. Stock Electron on every platform.
+ */
 async function withSlackInbox(body: (page: Page, profileDir: string) => Promise<void>): Promise<void> {
   const owned = createTestProfile();
   try {
-    const app = await launchSlackFixtureForTest({
-      profileDir: owned.profileDir,
-      fixtureEnv: {
-        BRIEF_SLACK_FIXTURE: '1',
-        SLACRAWL_STUB_SCENARIO: 'inbox-conversations',
-        BRIEF_NOTESTORE_PATH: join(owned.profileDir, 'absent'),
-      },
-    });
+    const { app, page } = await launchSlackFixture(owned.profileDir);
     try {
-      const page = await app.firstWindow();
       await page.setViewportSize({ width: 1440, height: 760 });
-      await openSettings(page, 'slack');
-      await page.getByTestId('add-slack-workspace').click();
-      await page.getByTestId('slack-sign-in-start').click();
-      await page.getByTestId('slack-sign-in-choose').click({ timeout: 30_000 });
-      await expect(page.getByTestId('slack-picker')).toBeVisible({ timeout: 30_000 });
-      await page.getByTestId('slack-picker-save').click();
+      await connectSlackFixtureWith(app, page, owned.profileDir, () =>
+        addSlackCorpus(app, SLACK_ACME.team, inboxConversationsCorpus(Date.now())),
+      );
+      await chooseSlackConversations(page, slackAccountId(owned.profileDir, SLACK_ACME), INBOX_CONVERSATIONS_IDS);
+      await slackFirstImportDone(owned.profileDir);
       await body(page, owned.profileDir);
     } finally {
       await app.close();
@@ -35,7 +41,7 @@ async function withSlackInbox(body: (page: Page, profileDir: string) => Promise<
 }
 
 test('Inbox panes scroll independently and keep their window controls in place', async () => {
-  test.setTimeout(120_000);
+  test.setTimeout(420_000);
   await withSlackInbox(async (page, profileDir) => {
     const db = new Database(join(profileDir, 'brief.db'), { readonly: true });
     let record: unknown;
@@ -113,141 +119,81 @@ test('Inbox panes scroll independently and keep their window controls in place',
   });
 });
 
-// Value: protects=the For your information and Muted by rule headers pinned at the bottom of the Prioritized pane
-// (inbox-attention "Headers stay in view"; add-inbox-priorities D11).
-test('Prioritized keeps the lower section headers at the bottom of the pane', async () => {
-  test.setTimeout(150_000);
+// Value: protects=the waiting list, its heading and keyboard targets remain reachable in the Prioritized pane;
+// fails_when=the pane loses its own scroll range, the last row is clipped, or keyboard focus cannot reveal a row.
+test('Prioritized keeps waiting rows reachable while its pane scrolls', async () => {
+  test.setTimeout(420_000);
   await withSlackInbox(async (page) => {
-    // An Always default makes every incoming fixture conversation wait, so Needs your attention outgrows the pane.
-    await page.evaluate(() => window.brief.setContactLevelDefaults({ unknown: 'forward' }));
+    const candidates = () =>
+      page.evaluate(() =>
+        window.brief.listInboxConversations({ source: 'slack', mode: 'prioritized', bucket: 'caught-up', limit: 25 }),
+      );
+    await expect.poll(async () => (await candidates()).rows.length, { timeout: 30_000 }).toBeGreaterThan(12);
+    const targets = (await candidates()).rows.map((row) => row.conversation);
+    await page.evaluate(async (conversations) => {
+      for (const conversation of conversations)
+        await window.brief.setConversationAttention({ conversation, level: 'always' });
+    }, targets);
     await page.evaluate(() => {
       location.hash = '/inbox?source=slack&mode=prioritized';
     });
     const pane = page.locator('.brief-inbox__prioritized');
+    const heading = page.getByTestId('inbox-attention-bucket').getByRole('heading', { level: 2 });
+    const rows = page.getByTestId('inbox-attention-list').locator(':scope > li .brief-inbox__item[data-row-id]');
+    await expect(heading).toBeVisible();
+    const always = page.getByRole('heading', { name: 'Always', level: 3 });
+    await expect(always).toBeVisible({ timeout: 30_000 });
+    for (const scheme of ['dark', 'light'] as const) {
+      await page.evaluate((value) => {
+        localStorage.setItem('brief.appearance', value);
+        window.dispatchEvent(new Event('brief:appearance-change'));
+      }, scheme);
+      await expect(page.locator('html')).toHaveAttribute('data-theme', scheme);
+      for (const selector of ['.brief-inbox__bucket-toggle', '.brief-inbox__group-title']) {
+        const label = page.locator(selector).first();
+        const colors = () =>
+          label.evaluate((el) => [
+            getComputedStyle(el).color,
+            getComputedStyle(el).backgroundColor,
+            getComputedStyle(el.closest('.brief-inbox__group-head,.brief-inbox__bucket-head')!).backgroundColor,
+          ]);
+        await page.mouse.move(0, 0);
+        const resting = await colors();
+        await label.hover();
+        expect(await colors()).toEqual(resting);
+      }
+    }
+    const sections = page.locator('.brief-inbox__bucket-head');
+    await expect(sections).toHaveCount(3);
+    expect(
+      new Set(await sections.evaluateAll((nodes) => nodes.map((el) => getComputedStyle(el).backgroundColor))).size,
+    ).toBe(1);
+    for (const bucket of ['caught-up', 'muted']) {
+      const button = page.getByTestId(`inbox-${bucket}-bucket`).getByRole('button').first();
+      await expect(button).toBeInViewport();
+      await button.focus();
+      await button.press('Space');
+      await expect(button).toHaveAttribute('aria-expanded', 'true');
+      await button.press('Space');
+      await expect(button).toHaveAttribute('aria-expanded', 'false');
+    }
+    // Import runs after the Slack picker closes. Wait for its waiting conversations to fill the pane.
     await expect
       .poll(() => pane.evaluate((el) => el.scrollHeight - el.clientHeight), { timeout: 30_000 })
       .toBeGreaterThan(200);
-    const band = (bucket: 'caught-up' | 'muted') => page.getByTestId(`inbox-${bucket}-bucket`).getByRole('heading');
-    for (const bucket of ['caught-up', 'muted'] as const)
-      await expect(band(bucket)).toContainText(/\d conversations?$/);
-
-    const attentionBand = page.getByTestId('inbox-attention-bucket').locator('.brief-inbox__bucket-head');
-    await expect(attentionBand.locator('.inbox-pager__range')).toHaveText(/^1–\d+ conversations$/);
-
-    /** Box edges relative to the top of the pane's visible box, read in one frame. */
-    const layout = () =>
-      pane.evaluate((el) => {
-        const top = el.getBoundingClientRect().top + el.clientTop;
-        const edges = (node: Element | null | undefined) => {
-          if (!node) return null;
-          const r = node.getBoundingClientRect();
-          return { top: r.top - top, bottom: r.bottom - top };
-        };
-        const items = (bucket: string) => [
-          ...el.querySelectorAll(`[data-testid="inbox-${bucket}-list"] > li .brief-inbox__item[data-row-id]`),
-        ];
-        return {
-          height: el.clientHeight,
-          info: edges(el.querySelector('[data-testid="inbox-caught-up-bucket"] > .brief-inbox__bucket-head'))!,
-          muted: edges(el.querySelector('[data-testid="inbox-muted-bucket"] > .brief-inbox__bucket-head'))!,
-          rows: items('attention').map(edges) as { top: number; bottom: number }[],
-          firstInfo: edges(items('caught-up')[0]),
-          lastInfo: edges(items('caught-up').at(-1)),
-          firstMuted: edges(items('muted')[0]),
-        };
-      });
-    const scrollTo = (top: number) =>
-      pane.evaluate((el, value) => {
-        el.scrollTop = value;
-      }, top);
-    const near = (a: number, b: number) => expect(Math.abs(a - b)).toBeLessThanOrEqual(1);
-    /** Both headers inside the visible box, stacked, the lower one on its bottom edge. */
-    const pinned = async () => {
-      const at = await layout();
-      expect(at.info.top).toBeGreaterThanOrEqual(0);
-      near(at.info.bottom, at.muted.top);
-      near(at.muted.bottom, at.height);
-      return at;
-    };
-
-    await scrollTo(0);
-    const start = await pinned();
-    for (const bucket of ['caught-up', 'muted'] as const) await expect(band(bucket)).toBeInViewport({ ratio: 1 });
-    // Waiting rows run on under the headers.
-    expect(start.rows.some((row) => row.bottom > start.info.top)).toBe(true);
-    await scrollTo(120);
-    await pinned();
-    // At the end of the scroll the last waiting row shows in full above the headers.
-    await scrollTo(1e6);
-    const end = await pinned();
-    expect(end.rows.at(-1)!.bottom).toBeLessThanOrEqual(end.info.top + 1);
-
-    // A row that keyboard focus reaches under the headers scrolls clear of them.
-    await scrollTo(0);
-    const under = start.rows.findIndex((row) => row.top >= start.info.top - 4);
-    expect(under).toBeGreaterThan(0);
-    const row = start.rows[under]!;
-    await scrollTo(row.top - start.info.top - 2);
-    await page
-      .getByTestId('inbox-attention-list')
-      .locator(':scope > li .brief-inbox__item[data-row-id]')
-      .nth(under)
-      .locator('.brief-inbox__row')
-      .first()
-      .focus();
-    const focused = await layout();
-    expect(focused.rows[under]!.top).toBeGreaterThanOrEqual(0);
-    expect(focused.rows[under]!.bottom).toBeLessThanOrEqual(focused.info.top + 1);
-
-    // Enter on each pinned header expands its section; the section's rows stay reachable and its header never covers
-    // its own first row.
-    await scrollTo(0);
-    const caughtUpToggle = band('caught-up').getByRole('button');
-    await caughtUpToggle.focus();
-    await page.keyboard.press('Enter');
-    await expect(caughtUpToggle).toHaveAttribute('aria-expanded', 'true');
-    await expect(page.getByTestId('inbox-caught-up-list').locator(':scope > li').first()).toBeAttached();
-    // The open scrolls the section's header to the top of the pane, or as high as the scroll allows (this fixture's
-    // section holds one conversation), with its first row under it, and keeps focus on the header; Muted by rule stays
-    // pinned at the bottom.
-    const headerPlaced = () =>
-      pane.evaluate((el) => {
-        const header = el
-          .querySelector('[data-testid="inbox-caught-up-bucket"] > .brief-inbox__bucket-head')!
-          .getBoundingClientRect();
-        const atTop = Math.abs(header.top - (el.getBoundingClientRect().top + el.clientTop)) <= 1;
-        return atTop || el.scrollTop >= el.scrollHeight - el.clientHeight - 1;
-      });
-    await expect.poll(headerPlaced).toBe(true);
-    const opened = await layout();
-    expect(opened.info.top).toBeLessThan(start.info.top - 1);
-    near(opened.firstInfo!.top, opened.info.bottom);
-    expect(opened.firstInfo!.bottom).toBeLessThanOrEqual(opened.muted.top + 1);
-    near(opened.muted.bottom, opened.height);
-    await expect(caughtUpToggle).toBeFocused();
-    const notCovered = async () => {
-      const height = await pane.evaluate((el) => el.scrollHeight - el.clientHeight);
-      for (let top = 0; top <= height + 100; top += 100) {
-        await scrollTo(top);
-        const at = await layout();
-        expect(at.muted.bottom).toBeLessThanOrEqual(at.height + 1);
-        if (at.firstInfo) expect(at.info.bottom).toBeLessThanOrEqual(at.firstInfo.top + 1);
-        if (at.firstMuted) expect(at.muted.bottom).toBeLessThanOrEqual(at.firstMuted.top + 1);
-      }
-    };
-    await notCovered();
-    await scrollTo(1e6);
-    const infoEnd = await layout();
-    near(infoEnd.muted.bottom, infoEnd.height);
-    expect(infoEnd.lastInfo!.bottom).toBeLessThanOrEqual(infoEnd.muted.top + 1);
-
-    const mutedToggle = band('muted').getByRole('button');
-    await mutedToggle.focus();
-    await page.keyboard.press('Enter');
-    await expect(mutedToggle).toHaveAttribute('aria-expanded', 'true');
-    await notCovered();
-    // The sections keep their names for assistive technology.
-    for (const name of ['Needs your attention', 'For your information', 'Muted by rule'])
-      await expect(page.getByRole('region', { name, exact: true })).toHaveCount(1);
+    await pane.evaluate((el) => {
+      el.scrollTop = 0;
+    });
+    await expect(heading).toBeInViewport();
+    await pane.evaluate((el) => {
+      el.scrollTop = el.scrollHeight;
+    });
+    const last = rows.last();
+    await last.scrollIntoViewIfNeeded();
+    await expect(last).toBeInViewport();
+    const first = rows.first().locator('.brief-inbox__row').first();
+    await first.focus();
+    await expect(first).toBeInViewport();
+    await expect(page.getByRole('region', { name: 'Needs your attention', exact: true })).toHaveCount(1);
   });
 });

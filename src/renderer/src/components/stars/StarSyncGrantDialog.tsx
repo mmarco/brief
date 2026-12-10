@@ -1,7 +1,7 @@
 /**
  * Allow star sync (message-stars "Star sync is allowed per account"; complete-uat-ws03-chat-threads-stars D7), opened
- * from a Not synced star whose reason is "Allow star sync in Gmail" or "Allow star sync in Outlook". Modeled on
- * ComposeGrantDialog: it names what the grant is for and offers one primary action, Allow star sync, which runs the
+ * from a Not synced star whose reason is "Allow star sync in Gmail" or "Allow star sync in Outlook". It names what
+ * the grant is for and offers one primary action, Allow star sync, which runs the
  * message's account's incremental provider consent (`allowStarSync`; Google's `gmail.modify`, Microsoft's
  * `Mail.ReadWrite`). A grant calls `onGranted` (the host then sends the star
  * once); a withheld, cancelled or busy consent is said and nothing is sent. Cancel and Escape call `onClose` and ask

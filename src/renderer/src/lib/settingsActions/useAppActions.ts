@@ -1,7 +1,10 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import type { BrowserProvider, BrowserSignedInChoice } from '../../../../shared/web/browserSession.js';
+import { useConnectorStatusChanged } from '../useConnectorStatusChanged.js';
 import type { RetentionChoice, RetentionSource } from '../../components/DisconnectDialog.js';
 import { BRAND_SOURCES } from '../../../../shared/web/sourceBrands.js';
 import { brief } from '../brief.js';
+import { ipcErrorText } from '../ipcErrorText.js';
 import { connectorCopy } from '../connectorCopy.js';
 import { inboxFilterCounts } from '../useInboxFilterCounts.js';
 import { warmPages } from '../warmPages.js';
@@ -13,8 +16,6 @@ export type RetentionRequest = {
   key: number;
   accountId?: string;
   accountLabel?: string;
-  /** Outlook Mail: the account's page for removing Brief's access at Microsoft, shown in the dialog. */
-  revokeUrl?: string;
 };
 
 /** Drops the warm pages and Inbox counts and reads neither until the returned resume runs (D3). */
@@ -34,6 +35,57 @@ export function isRetentionSource(id: string): id is RetentionSource {
 export function useAppActions(state: SettingsState) {
   const [retention, setRetention] = useState<RetentionRequest | null>(null);
   const [retentionPending, setRetentionPending] = useState(false);
+  /** The signed-in sessions that a Connect found and did not bind, for the user to choose (D3). */
+  const [signedInChoices, setSignedInChoices] = useState<readonly BrowserSignedInChoice[]>([]);
+  const [signedInBusy, setSignedInBusy] = useState(false);
+  const loadSignedInChoices = useCallback(() => {
+    void brief()
+      .browserSignedInChoices()
+      .then(setSignedInChoices)
+      .catch(() => setSignedInChoices([]));
+  }, []);
+  useEffect(loadSignedInChoices, [loadSignedInChoices]);
+  useConnectorStatusChanged(loadSignedInChoices);
+  /** Connects the chosen sessions one after the other, with no window (`chooseSignedIn`). */
+  const onConnectSignedIn = useCallback(
+    async (source: string, accountKeys: readonly string[]) => {
+      setSignedInBusy(true);
+      try {
+        for (const accountKey of accountKeys) {
+          const result = await brief().connectConnector(source, { accountKey, chooseSignedIn: true });
+          if (result.error) state.setError(result.error);
+        }
+        await state.refresh();
+      } catch (err) {
+        state.setError(ipcErrorText(err));
+      } finally {
+        setSignedInBusy(false);
+        loadSignedInChoices();
+      }
+    },
+    [state, loadSignedInChoices],
+  );
+  const onDismissSignedIn = useCallback(
+    (provider: BrowserProvider) => void brief().dismissBrowserSignedInChoice(provider).finally(loadSignedInChoices),
+    [loadSignedInChoices],
+  );
+  /** The source account whose Check again runs now (add-browser-session-sources D7). */
+  const [checkingAccount, setCheckingAccount] = useState<string | null>(null);
+
+  const onCheckBrowserAccount = useCallback(
+    async (source: string, accountId: string) => {
+      setCheckingAccount(accountId);
+      try {
+        await brief().checkBrowserAccount(source, accountId);
+        await state.refresh();
+      } catch (err) {
+        state.setError(ipcErrorText(err));
+      } finally {
+        setCheckingAccount(null);
+      }
+    },
+    [state],
+  );
 
   const onCancelConnect = useCallback(
     async (id: string, accountId?: string) => {
@@ -41,7 +93,7 @@ export function useAppActions(state: SettingsState) {
         await brief().cancelConnect(id, accountId === undefined ? undefined : { accountId });
         await state.refresh();
       } catch (err) {
-        state.setError((err as Error).message);
+        state.setError(ipcErrorText(err));
       }
     },
     [state],
@@ -69,7 +121,7 @@ export function useAppActions(state: SettingsState) {
         setRetention(null);
         await state.refresh();
       } catch (err) {
-        state.setError((err as Error).message);
+        state.setError(ipcErrorText(err));
       } finally {
         resume();
         state.setDisconnecting(null);
@@ -93,7 +145,7 @@ export function useAppActions(state: SettingsState) {
           state.setError('That disconnection is no longer pending. Settings has been refreshed.');
         await state.refresh();
       } catch (err) {
-        state.setError((err as Error).message);
+        state.setError(ipcErrorText(err));
       } finally {
         resume();
         state.setDisconnecting(null);
@@ -119,7 +171,7 @@ export function useAppActions(state: SettingsState) {
         if (result.revokeUrl) state.setRevokeUrls((prev) => ({ ...prev, [id]: result.revokeUrl! }));
         await state.refresh();
       } catch (err) {
-        state.setError((err as Error).message);
+        state.setError(ipcErrorText(err));
       } finally {
         resume();
         state.setDisconnecting(null);
@@ -133,7 +185,7 @@ export function useAppActions(state: SettingsState) {
       try {
         await brief().openExternal(url);
       } catch (err) {
-        state.setError((err as Error).message);
+        state.setError(ipcErrorText(err));
       }
     },
     [state],
@@ -148,5 +200,11 @@ export function useAppActions(state: SettingsState) {
     onRetryRetention,
     onDisconnect,
     onRevoke,
+    checkingAccount,
+    onCheckBrowserAccount,
+    signedInChoices,
+    signedInBusy,
+    onConnectSignedIn,
+    onDismissSignedIn,
   };
 }

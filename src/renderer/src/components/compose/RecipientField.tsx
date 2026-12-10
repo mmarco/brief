@@ -17,6 +17,7 @@ import {
 } from '../../../../shared/web/emailCompose';
 import { Icon } from '../ui/Icon';
 import { IconButton } from '../ui/button';
+import { ContactProfileHover } from '../ContactProfileHover';
 import './recipientField.css';
 
 /** The request's bounds (edit-email-recipients D5): 2-256 typed characters, up to 200 excluded addresses of 320 or fewer. */
@@ -25,10 +26,15 @@ const QUERY_MAX = 256;
 const EXCLUDE_MAX = 200;
 const ADDRESS_MAX = 320;
 const DEBOUNCE_MS = 120;
+const MAX_CONTACT_LOOKUPS = 50;
 
 type Suggest = (query: string, exclude: string[]) => Promise<EmailRecipientSuggestion[]>;
 
 const localSuggestions: Suggest = (query, exclude) => brief().emailRecipientSuggestions({ query, exclude });
+const resolveKnownContact = async (address: string): Promise<EmailRecipientSuggestion | null> => {
+  const rows = await brief().emailRecipientSuggestions({ query: address, exclude: [] });
+  return rows.find((row) => row.contactId && row.address.toLowerCase() === address.toLowerCase()) ?? null;
+};
 
 /** Two entries are the same recipient when their addresses match without case; an invalid entry by its text. */
 const keyOf = (entry: RecipientEntry): string => (entry.valid ? entry.address.toLowerCase() : entry.raw);
@@ -64,6 +70,7 @@ export function RecipientField({
   inputRef,
   commitRef,
   onPendingChange,
+  resolveContact = resolveKnownContact,
 }: {
   id: string;
   label: string;
@@ -88,6 +95,8 @@ export function RecipientField({
   commitRef?: MutableRefObject<(() => void) | null>;
   /** The input's text that is not a chip yet, on every change. */
   onPendingChange?: (text: string) => void;
+  /** Exact local identity lookup for acquired and restored chips. */
+  resolveContact?: (address: string) => Promise<EmailRecipientSuggestion | null>;
 }): JSX.Element {
   const locked = readOnly || loading;
   const [draft, setDraft] = useState('');
@@ -97,6 +106,12 @@ export function RecipientField({
   const [composing, setComposing] = useState(false);
   // The polite status line: the invalid entries the last commit added, for a screen reader.
   const [notice, setNotice] = useState('');
+  const [selectedContacts, setSelectedContacts] = useState<ReadonlyMap<string, { id: string; displayName: string }>>(
+    () => new Map(),
+  );
+  const selectedContactsRef = useRef(selectedContacts);
+  selectedContactsRef.current = selectedContacts;
+  const attemptedContacts = useRef(new Set<string>());
   // Read by blur and keys in the same turn as the composition events, so a stale render cannot keep text uncommitted.
   const composingRef = useRef(false);
   const input = useRef<HTMLInputElement | null>(null);
@@ -107,6 +122,32 @@ export function RecipientField({
   suggestRef.current = suggest;
 
   const entries = useMemo(() => recipientEntries(value), [value]);
+  useEffect(() => {
+    let active = true;
+    const valid = entries.filter((entry) => entry.valid).slice(0, MAX_CONTACT_LOOKUPS);
+    for (const entry of valid) {
+      const address = entry.address.toLowerCase();
+      if (selectedContactsRef.current.has(address) || attemptedContacts.current.has(address)) continue;
+      attemptedContacts.current.add(address);
+      void Promise.resolve()
+        .then(() => resolveContact(entry.address))
+        .then(
+          (row) => {
+            if (!active || !row?.contactId || row.address.toLowerCase() !== address) return;
+            setSelectedContacts((now) =>
+              new Map(now).set(address, {
+                id: row.contactId!,
+                displayName: row.name ?? row.address,
+              }),
+            );
+          },
+          () => undefined,
+        );
+    }
+    return () => {
+      active = false;
+    };
+  }, [entries, resolveContact]);
   const used = useMemo(() => {
     const addresses = new Set<string>();
     for (const entry of [...entries, ...exclude.flatMap((text) => recipientEntries(text))]) {
@@ -185,10 +226,25 @@ export function RecipientField({
     setOpen(false);
     setNotice('');
     add([{ raw: row.address, address: row.address, name: row.name, valid: true }]);
+    if (row.contactId)
+      setSelectedContacts((now) =>
+        new Map(now).set(row.address.toLowerCase(), {
+          id: row.contactId!,
+          displayName: row.name ?? row.address,
+        }),
+      );
     if (row.name) onPickName?.(row.address, row.name);
     if (focus) input.current?.focus();
   };
   const remove = (index: number): void => {
+    const removed = entries[index];
+    if (removed?.valid)
+      setSelectedContacts((now) => {
+        const next = new Map(now);
+        next.delete(removed.address.toLowerCase());
+        attemptedContacts.current.delete(removed.address.toLowerCase());
+        return next;
+      });
     onChange(formatRecipients(entries.filter((_, at) => at !== index)));
     input.current?.focus();
   };
@@ -280,7 +336,17 @@ export function RecipientField({
               className={`recipient-field__chip${entry.valid ? '' : ' recipient-field__chip--invalid'}`}
               title={entry.valid ? entry.address : 'Not an email address'}
             >
-              <span className="recipient-field__chip-label">{shownAs}</span>
+              {entry.valid && selectedContacts.has(entry.address.toLowerCase()) ? (
+                <ContactProfileHover
+                  contacts={[selectedContacts.get(entry.address.toLowerCase())!]}
+                  identity={entry.address}
+                  className="recipient-field__chip-label"
+                >
+                  {shownAs}
+                </ContactProfileHover>
+              ) : (
+                <span className="recipient-field__chip-label">{shownAs}</span>
+              )}
               {entry.valid ? null : (
                 <span id={reasonId} className="brief-visually-hidden">
                   Not an email address

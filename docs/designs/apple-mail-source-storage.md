@@ -1,5 +1,7 @@
 # Apple Mail source storage
 
+> **Task 17.10 of `add-browser-session-sources` (2026-12) removed the local Envelope Index reader and the Mail.app compose path that this document describes.** Apple Mail reads and writes iCloud Mail in the Brief-owned Chrome now; see [Apple Mail](../sources/apple-mail.md). Migration 014's tables and the mailbox-role rules still apply.
+
 Implemented for master increment 3, September 2026. The earlier Apple Mail
 connector documents describe the legacy importer retained for regression tests.
 Normal Connect/Reimport/resume uses this source path exclusively.

@@ -1,5 +1,11 @@
 import { expect, it, vi } from 'vitest';
-import { createOpenRouterModelCatalog, OPENROUTER_MODELS_URL, parseOpenRouterModels } from './openRouterModels.js';
+import {
+  createOpenRouterModelCatalog,
+  createOpenRouterStructuredModelCatalog,
+  OPENROUTER_MODELS_URL,
+  OPENROUTER_STRUCTURED_MODELS_URL,
+  parseOpenRouterModels,
+} from './openRouterModels.js';
 
 const glm = {
   id: 'z-ai/glm-5.3',
@@ -81,4 +87,17 @@ it('keeps automatic routes available when the Cerebras catalog fails, then retri
     models: [{ id: glm.id }, { id: 'openai/gpt-oss-120b@cerebras' }],
   });
   expect(fetchImpl).toHaveBeenCalledTimes(3);
+});
+
+it('lists only OpenRouter text models that advertise structured outputs, including models without tools', async () => {
+  const read = createOpenRouterStructuredModelCatalog();
+  const structured = { ...glm, id: 'anthropic/claude-sonnet-5', supported_parameters: ['structured_outputs'] };
+  const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ data: [glm, structured] }));
+  expect(await read({ fetchImpl })).toEqual({
+    status: 'ok',
+    models: [{ id: structured.id, name: structured.name, family: 'anthropic', deprecated: false }],
+  });
+  expect(fetchImpl).toHaveBeenCalledTimes(1);
+  expect(String(fetchImpl.mock.calls[0]?.[0])).toBe(OPENROUTER_STRUCTURED_MODELS_URL);
+  expect(new Headers(fetchImpl.mock.calls[0]?.[1]?.headers).has('authorization')).toBe(false);
 });

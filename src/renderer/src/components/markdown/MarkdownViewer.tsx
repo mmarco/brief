@@ -9,6 +9,8 @@ import { markdownPlugins } from './markdown.js';
 import { sourceBodyMarkdown, type BodyDialect } from '../../../../shared/web/sourceBody/index.js';
 import type { SourceEmojiMap } from '../../../../shared/web/sourceEmoji.js';
 import { remarkSourceEmoji, SourceEmojiImage } from './sourceEmoji.js';
+import { ContactProfileHover } from '../ContactProfileHover.js';
+import { tagAnswerContacts, type AnswerContact } from './contactTags.js';
 
 async function openMarkdownLink(uri: string): Promise<void> {
   try {
@@ -77,6 +79,7 @@ export function renderMarkdownDocument(
   wikilinks?: WikilinkTargets,
   dialect?: BodyDialect,
   emoji?: SourceEmojiMap,
+  contacts?: readonly AnswerContact[],
 ) {
   // A record's saved custom emoji (add-slack-custom-emoji-images D6). With no map, nothing changes.
   const hasEmoji = emoji !== undefined && Object.keys(emoji).length > 0;
@@ -85,12 +88,23 @@ export function renderMarkdownDocument(
   const content = ReactMarkdown({
     children: adapter?.text ?? markdown,
     remarkPlugins: hasEmoji ? [...markdownPlugins(dialect), remarkSourceEmoji(emoji)] : markdownPlugins(dialect),
-    rehypePlugins: adapter ? [() => (tree: Root) => adapter.transform(tree)] : [],
+    rehypePlugins:
+      adapter || contacts?.length
+        ? [
+            () => (tree: Root) => {
+              adapter?.transform(tree);
+              if (contacts?.length) tagAnswerContacts(tree, contacts);
+            },
+          ]
+        : [],
     skipHtml: true,
     disallowedElements: ['img'],
     components: {
       ...documentIndependentComponents,
       span: ({ node, children }) => {
+        const contactId = node?.properties.briefContact;
+        const contact = typeof contactId === 'string' ? contacts?.find(({ id }) => id === contactId) : undefined;
+        if (contact) return <ContactProfileHover contacts={[contact]}>{children}</ContactProfileHover>;
         const emojiName = node?.properties.briefEmoji;
         if (typeof emojiName === 'string') {
           const found = emoji && Object.hasOwn(emoji, emojiName) ? emoji[emojiName] : undefined;
@@ -135,6 +149,7 @@ export function useMarkdownDocument(
   text: string,
   citations?: MarkdownCitations,
   wikilinks?: WikilinkTargets,
+  contacts?: readonly AnswerContact[],
 ): MarkdownDocument {
   // Ask recreates its branch maps on each delta, including for older answers.
   // Their contents authorize this document; fresh Map identities do not.
@@ -145,7 +160,11 @@ export function useMarkdownDocument(
         citations.hrefById ? [...citations.hrefById] : null,
       ])
     : null;
-  return useMemo(() => renderMarkdownDocument(text, citations, wikilinks), [text, citationKey, wikilinks]);
+  const contactKey = contacts ? JSON.stringify(contacts) : null;
+  return useMemo(
+    () => renderMarkdownDocument(text, citations, wikilinks, undefined, undefined, contacts),
+    [text, citationKey, wikilinks, contactKey],
+  );
 }
 export function MarkdownViewer({
   text,

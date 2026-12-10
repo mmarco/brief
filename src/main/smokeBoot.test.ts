@@ -6,7 +6,6 @@ vi.mock('electron', () => ({ app: { isPackaged: false, exit: vi.fn() } }));
 const { briefSmokeRequested, devSwitchesLine, packagedChecks, runBriefSmoke } = await import('./smokeBoot');
 
 const OFF = { compiled: false, env: {} };
-const { APPLE_NATIVE_BINDINGS } = await import('../shared/node/nativeBinding');
 
 describe('--brief-smoke', () => {
   it('runs right after devBoot, before the rest of the main bundle evaluates', () => {
@@ -47,9 +46,9 @@ describe('--brief-smoke', () => {
     const code = runBriefSmoke(
       [
         {
-          name: 'apple-contacts',
+          name: 'better-sqlite3',
           run: () => {
-            throw new Error('Cannot find module contacts.node');
+            throw new Error('Cannot find module better_sqlite3.node');
           },
         },
         { name: 'sqlite-vec', run: () => undefined },
@@ -59,7 +58,7 @@ describe('--brief-smoke', () => {
     );
     expect(code).toBe(1);
     expect(lines).toEqual([
-      '[smoke] apple-contacts failed: Cannot find module contacts.node',
+      '[smoke] better-sqlite3 failed: Cannot find module better_sqlite3.node',
       '[smoke] sqlite-vec ok',
       '[smoke] development-switches off',
       '[smoke] failed',
@@ -67,14 +66,9 @@ describe('--brief-smoke', () => {
   });
 
   // Value: protects=self-contained-mac-install D8 (package:mac fails unless the packaged app loads its bindings);
-  // fails_when=a new Apple native binding ships without a smoke load, so a packaging gap reaches the second Mac;
-  // seam=packagedChecks
-  it('loads every Apple native binding on macOS, and none elsewhere', () => {
-    const resourceDirs = Object.values(APPLE_NATIVE_BINDINGS).map((b) => b.resource.split('/')[0]);
-    const darwin = packagedChecks('darwin').map((c) => c.name);
-    expect(darwin.slice(0, 2)).toEqual(['better-sqlite3', 'sqlite-vec']);
-    expect(darwin.slice(2).sort()).toEqual([...resourceDirs].sort());
-    expect(packagedChecks('win32').map((c) => c.name)).toEqual(['better-sqlite3', 'sqlite-vec']);
+  // fails_when=a packaged build stops loading SQLite or sqlite-vec before it ships; seam=packagedChecks
+  it('loads the SQLite bindings', () => {
+    expect(packagedChecks().map((c) => c.name)).toEqual(['better-sqlite3', 'sqlite-vec']);
   });
 });
 
@@ -83,7 +77,7 @@ describe('--brief-smoke', () => {
 describe('--brief-smoke development switches line', () => {
   it('is off only for a build without switches whose environment has no development name', () => {
     expect(devSwitchesLine({ compiled: false, env: {} })).toBe('[smoke] development-switches off');
-    expect(devSwitchesLine({ compiled: false, env: { BRIEF_GMAIL_OAUTH_CLIENT_ID: 'id', PATH: '/bin' } })).toBe(
+    expect(devSwitchesLine({ compiled: false, env: { BRIEF_WORK_DOMAINS: 'example.com', PATH: '/bin' } })).toBe(
       '[smoke] development-switches off',
     );
   });
@@ -92,7 +86,7 @@ describe('--brief-smoke development switches line', () => {
     const on = '[smoke] development-switches on';
     expect(devSwitchesLine({ compiled: true, env: {} })).toBe(on);
     expect(devSwitchesLine({ compiled: false, env: { BRIEF_DEV_PROJECT_DIR: '/x' } })).toBe(on);
-    expect(devSwitchesLine({ compiled: false, env: { BRIEF_GOG_BINARY: '' } })).toBe(on);
+    expect(devSwitchesLine({ compiled: false, env: { BRIEF_IMSG_BINARY: '' } })).toBe(on);
   });
 
   it('does not change the exit code', () => {

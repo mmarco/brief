@@ -2,8 +2,9 @@
  * add-search-source-filters: the Search page's source tabs and People cards
  * over the Gmail, iMessage and Contacts fixtures.
  *
- * - Mail and Messages tabs show keyword-match counts; with no Drive
- *   account there is no Drive tab and no Drive request.
+ * - Mail and Messages tabs show keyword-match counts. One Google sign-in
+ *   connects Gmail, Google Calendar and Google Drive too (D13), so the
+ *   Calendar and Drive tabs show, with no match.
  * - Messages searches again scoped to iMessage and WhatsApp, puts `in=messages`
  *   in the address and hides People; tab changes update the current visit.
  * - People are cards under All, chips in the dropdown (Alice and Bob Chen).
@@ -17,7 +18,11 @@ import { test, expect, _electron as electron, type Page } from '@playwright/test
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { launchServices } from './helpers/launchServices';
+import { createTestProfile } from './helpers/profileOwnership';
+import { seedRetainedAppleFixtures } from './helpers/retainedAppleFixtures';
+import { connectGoogleFixture } from './helpers/googleBrowserFixture';
+import { addGmailMessages, defaultSixGmailMessages } from './helpers/gmailFixtureMail';
+import { launchStockElectron } from './helpers/stockElectronLaunch';
 
 const QUERY = 'fixture';
 const shot = async (page: Page, name: string) => {
@@ -30,7 +35,7 @@ test('Search refines results from the shared top bar and keeps Assistant beside 
   const profile = mkdtempSync(join(tmpdir(), 'brief-search-navigation-'));
   const app = await electron.launch({
     args: ['.', `--user-data-dir=${profile}`],
-    env: { ...process.env, BRIEF_NOTESTORE_PATH: join(profile, 'absent-notes') },
+    env: { ...process.env },
   });
   try {
     const page = await app.firstWindow();
@@ -102,23 +107,29 @@ test('Search refines results from the shared top bar and keeps Assistant beside 
 });
 
 test('Search page source tabs scope the search, keep the tab in the address, and People show as cards', async () => {
-  test.skip(process.platform !== 'darwin', 'Apple Contacts is macOS-only');
+  test.skip(process.platform !== 'darwin', 'The Messages stub runs on macOS');
   test.setTimeout(180_000);
-  const dir = mkdtempSync(join(tmpdir(), 'brief-search-filters-'));
-  let app: Awaited<ReturnType<typeof launchServices>> | undefined;
+  const owned = createTestProfile();
+  const dir = owned.profileDir;
+  // The earlier local Contacts cards (Alice Chen's among them) as retained records (add-browser-session-sources 17.10).
+  await seedRetainedAppleFixtures(dir, { contacts: true });
+  let app: Awaited<ReturnType<typeof launchStockElectron>> | undefined;
   try {
-    app = await launchServices(dir, {
-      BRIEF_CONTACTS_FIXTURE: '1',
+    app = await launchStockElectron(dir, {
       BRIEF_GMAIL_FIXTURE: '1',
       BRIEF_IMESSAGE_FIXTURE: '1',
       BRIEF_IMSG_BINARY: resolve('seeds/imsg-fixture/imsg-stub.sh'),
-      BRIEF_NOTESTORE_PATH: join(dir, 'absent'),
       BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
     });
     const page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief);
     await page.setViewportSize({ width: 1280, height: 860 });
-    for (const source of ['apple-contacts', 'imessage', 'gmail'] as const) {
+    // Gmail: the fixture mailbox and the removed gog fixture's default six (Bob Chen's mail).
+    const running = app;
+    await connectGoogleFixture(running, page, dir, undefined, {
+      beforeSignIn: () => addGmailMessages(running, defaultSixGmailMessages()),
+    });
+    for (const source of ['imessage'] as const) {
       const result = await page.evaluate((source) => window.brief.connectConnector(source), source);
       expect(result.status, `${source}: ${result.error ?? ''}`).toBe('connected');
     }
@@ -142,8 +153,7 @@ test('Search page source tabs scope the search, keep the tab in the address, and
     await page.evaluate((q) => {
       location.hash = `/search?q=${encodeURIComponent(q)}`;
     }, QUERY);
-    await expect(page.getByRole('tab')).toHaveText([/^All/, /^Mail/, /^Messages/]);
-    await expect(page.getByTestId('search-tab-drive')).toHaveCount(0);
+    await expect(page.getByRole('tab')).toHaveText([/^All/, /^Mail/, /^Messages/, /^Calendar 0\b/, /^Drive 0\b/]);
     await expect(page.getByTestId('search-tab-count-mail')).toContainText(String(counts.mail));
     await expect(page.getByTestId('search-tab-count-messages')).toContainText(String(counts.messages));
     await expect(page.getByTestId('search-tabs-note')).toHaveText('Source counts show keyword matches');
@@ -233,6 +243,6 @@ test('Search page source tabs scope the search, keep the tab in the address, and
     }
   } finally {
     await app?.close();
-    rmSync(dir, { recursive: true, force: true });
+    owned.cleanup();
   }
 });

@@ -32,8 +32,13 @@ import { contactFocusText } from '../../ask/prompt';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { identityCipher } from '../../connectors/gmail/auth';
+import { identityCipher } from '../tokenCipher';
 import { createAskKeyStore } from '../askKeys';
+
+const anthropicSettings = () => ({
+  ...DEFAULT_LLM_SETTINGS,
+  ask: { ...DEFAULT_LLM_SETTINGS.ask, backend: 'anthropic' as const },
+});
 
 let db: Db;
 let tools: BriefToolClient;
@@ -90,7 +95,7 @@ function register(rounds: Round[], host?: ToolHost) {
   const ask = createAskIpc({
     db: () => db,
     windows: () => [window as never],
-    llmSettings: () => DEFAULT_LLM_SETTINGS,
+    llmSettings: anthropicSettings,
     tools: async () => host ?? tools,
     backend: (id) => createLoopBackend(id, { provider, runner: { sleep: async () => {} } }),
     env: () => ({ ANTHROPIC_API_KEY: 'sk-test' }),
@@ -430,7 +435,7 @@ it('batches window deltas at 50 ms and flushes the row at 500 ms or 400 characte
   const ask = createAskIpc({
     db: () => db,
     windows: () => [window as never],
-    llmSettings: () => DEFAULT_LLM_SETTINGS,
+    llmSettings: anthropicSettings,
     tools: async () => tools,
     backend: (id) => ({
       id,
@@ -508,7 +513,7 @@ it('refuses Send without the selected key: no row, no context read, no backend c
   const ask = createAskIpc({
     db: () => db,
     windows: () => [window as never],
-    llmSettings: () => DEFAULT_LLM_SETTINGS,
+    llmSettings: anthropicSettings,
     tools: async () => counting as never,
     backend: (id) => {
       backends.push(id);
@@ -537,7 +542,7 @@ it('regenerate of an earlier no-key answer is refused and leaves the answer as i
   const ask = createAskIpc({
     db: () => db,
     windows: () => [window as never],
-    llmSettings: () => DEFAULT_LLM_SETTINGS,
+    llmSettings: anthropicSettings,
     tools: async () => tools,
     backend: (id) => {
       backends.push(id);
@@ -586,7 +591,7 @@ it('sends the question without a snapshot when brief_context cannot be read', as
   const ask = createAskIpc({
     db: () => db,
     windows: () => [window as never],
-    llmSettings: () => DEFAULT_LLM_SETTINGS,
+    llmSettings: anthropicSettings,
     tools: async () => failing as never,
     backend: (id) => createLoopBackend(id, { provider, runner: { sleep: async () => {} } }),
     env: () => ({ ANTHROPIC_API_KEY: 'sk-test' }),
@@ -614,7 +619,7 @@ it('sends the question without a snapshot when brief_context outlasts the deadli
     const ask = createAskIpc({
       db: () => db,
       windows: () => [window as never],
-      llmSettings: () => DEFAULT_LLM_SETTINGS,
+      llmSettings: anthropicSettings,
       tools: async () => stalled as never,
       backend: (id) => createLoopBackend(id, { provider, runner: { sleep: async () => {} } }),
       env: () => ({ ANTHROPIC_API_KEY: 'sk-test' }),
@@ -725,7 +730,7 @@ it('askSend refused for a missing key creates no chat and no link', async () => 
   const ask = createAskIpc({
     db: () => db,
     windows: () => [window as never],
-    llmSettings: () => DEFAULT_LLM_SETTINGS,
+    llmSettings: anthropicSettings,
     tools: async () => tools,
     backend: () => {
       throw new Error('no backend may be built');
@@ -830,7 +835,7 @@ it('a key saved between two questions lets the second through, with no restart',
     const ask = createAskIpc({
       db: () => db,
       windows: () => [window as never],
-      llmSettings: () => DEFAULT_LLM_SETTINGS,
+      llmSettings: anthropicSettings,
       tools: async () => tools,
       backend: (id) => {
         backends.push(id);

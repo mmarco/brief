@@ -1,17 +1,16 @@
 /**
  * Migration 084 (complete-uat-ws03-chat-threads-stars D7, PR5) on owned temporary profiles: one new table holding each
- * Microsoft account's Outlook star-sync consent, added to an 083 profile without moving a row and stamped once, and
- * its one owner (src/db/microsoft/microsoftStarConsent.ts).
+ * Microsoft account's Outlook star-sync consent, added to an 083 profile without moving a row and stamped once. The
+ * consent has no reader since the browser path replaced it (add-browser-session-sources task 17.4); migration 106 (the
+ * second migration of D9) drops the table, so these tests stop at 084 and write the account in plain SQL.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { applyMigrations, MIGRATIONS, open, type Db } from './index';
-import { openAt } from './testing/openAt';
-import { deleteMicrosoftAccount, upsertMicrosoftAccount } from './microsoft/microsoftAccounts';
-import { setMailWriteConsent } from './email-compose/consent';
-import { setStarWriteConsent, starWriteConsent } from './microsoft/microsoftStarConsent';
+import { applyMigrations, MIGRATIONS, type Db } from './index';
+import { migrationsUpTo, openAt } from './testing/openAt';
+import { deleteMicrosoftAccount } from './microsoft/microsoftAccounts';
 
 let dir: string;
 let path: string;
@@ -23,19 +22,25 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 const KEY = '11111111-1111-1111-1111-111111111111:fixture-work@contoso.example';
 const account = (db: Db) =>
-  upsertMicrosoftAccount(
-    db,
-    {
-      key: KEY,
-      address: 'fixture-work@contoso.example',
-      tenantId: '11111111-1111-1111-1111-111111111111',
-      type: 'work',
-      tenantDomain: 'contoso.example',
-      homeAccountId: 'home',
-    },
-    [],
-    1,
-  );
+  db
+    .prepare(
+      `INSERT INTO microsoft_accounts(account_key,address,tenant_id,account_type,tenant_domain,home_account_id,created_at,verified_at)
+      VALUES(?,'fixture-work@contoso.example','11111111-1111-1111-1111-111111111111','work','contoso.example','home',1,1)`,
+    )
+    .run(KEY);
+const setMailWriteConsent = (db: Db, state: string, now: number) =>
+  db
+    .prepare('INSERT INTO microsoft_mail_write_consent(account_key,state,updated_at) VALUES(?,?,?)')
+    .run(KEY, state, now);
+const setStarWriteConsent = (db: Db, state: string, now: number) =>
+  db
+    .prepare(
+      `INSERT INTO microsoft_star_write_consent(account_key,state,updated_at) VALUES(?,?,?)
+      ON CONFLICT(account_key) DO UPDATE SET state=excluded.state,updated_at=excluded.updated_at`,
+    )
+    .run(KEY, state, now);
+const starState = (db: Db) =>
+  db.prepare('SELECT state FROM microsoft_star_write_consent WHERE account_key=?').pluck().get(KEY);
 const table = (db: Db) =>
   db
     .prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='microsoft_star_write_consent'")
@@ -55,18 +60,18 @@ describe('migration 084: Outlook star-sync consent', () => {
     const old = openAt(path, 83);
     try {
       account(old);
-      setMailWriteConsent(old, KEY, 'granted', 2);
+      setMailWriteConsent(old, 'granted', 2);
       expect(table(old)).toBeUndefined();
     } finally {
       old.close();
     }
     const reopened = openAt(path, 83);
     try {
-      expect(applyMigrations(reopened, MIGRATIONS)).toEqual(MIGRATIONS.map((m) => m.version).filter((v) => v > 83));
+      expect(applyMigrations(reopened, migrationsUpTo(84))).toEqual([84]);
     } finally {
       reopened.close();
     }
-    const db = open(path);
+    const db = openAt(path, 84);
     try {
       expect(db.prepare('SELECT state FROM microsoft_mail_write_consent').pluck().all()).toEqual(['granted']);
       const columns = (
@@ -91,7 +96,7 @@ describe('migration 084: Outlook star-sync consent', () => {
       ]);
       expect(db.prepare('SELECT count(*) FROM microsoft_star_write_consent').pluck().get()).toBe(0);
       expect(db.prepare('SELECT count(*) FROM schema_migrations WHERE version=84').pluck().get()).toBe(1);
-      expect(applyMigrations(db, MIGRATIONS)).toEqual([]);
+      expect(applyMigrations(db, migrationsUpTo(84))).toEqual([]);
       expect(db.prepare('PRAGMA integrity_check').pluck().get()).toBe('ok');
     } finally {
       db.close();
@@ -99,17 +104,17 @@ describe('migration 084: Outlook star-sync consent', () => {
   });
 
   it('keeps one state per account, refuses any other state, and goes with the Microsoft account', () => {
-    const db = open(path);
+    const db = openAt(path, 84);
     try {
       account(db);
-      expect(starWriteConsent(db, KEY)).toBe('not-enabled');
-      setStarWriteConsent(db, KEY, 'admin-approval-needed', 3);
-      expect(starWriteConsent(db, KEY)).toBe('admin-approval-needed');
-      setStarWriteConsent(db, KEY, 'granted', 4);
-      expect(starWriteConsent(db, KEY)).toBe('granted');
+      expect(starState(db)).toBeUndefined();
+      setStarWriteConsent(db, 'permission-missing', 3);
+      expect(starState(db)).toBe('permission-missing');
+      setStarWriteConsent(db, 'granted', 4);
+      expect(starState(db)).toBe('granted');
       expect(() => db.prepare("INSERT INTO microsoft_star_write_consent VALUES('other','pending',1)").run()).toThrow();
       deleteMicrosoftAccount(db, KEY);
-      expect(starWriteConsent(db, KEY)).toBe('not-enabled');
+      expect(starState(db)).toBeUndefined();
       expect(db.prepare('SELECT count(*) FROM microsoft_star_write_consent').pluck().get()).toBe(0);
     } finally {
       db.close();

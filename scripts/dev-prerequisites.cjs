@@ -13,8 +13,7 @@ function readJson(file) {
 function platformPackages(platform) {
   if (platform === 'win32')
     return ['brief-windows-process-host', 'brief-windows-file-facts', 'brief-sqlite-vec-win32-arm64'];
-  if (platform === 'darwin')
-    return ['brief-apple-contacts-native', 'brief-apple-calendar-native', 'node-mac-permissions'];
+  if (platform === 'darwin') return [];
   throw Error('unsupported development platform: ' + platform);
 }
 

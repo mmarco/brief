@@ -17,6 +17,7 @@ const scope = z
     view: z.enum(INBOX_VIEWS).optional(),
     mode: z.enum(['standard', 'prioritized']).optional(),
     bucket: z.enum(['attention', 'caught-up', 'muted']).optional(),
+    priorityWindow: z.union([z.literal('first'), z.object({ groupId: id }).strict()]).optional(),
     unread: z.boolean().optional(),
     sort: z.enum(INBOX_SORTS).optional(),
     contactId: id.optional(),
@@ -27,6 +28,10 @@ const scope = z
   .strict()
   .refine((s) => !s.accountId || !!s.source, 'Account requires source')
   .refine((s) => !(s.group && s.source), 'Group and source are exclusive')
+  .refine(
+    (s) => !s.priorityWindow || (s.mode === 'prioritized' && s.bucket === 'attention'),
+    'Group pages require Needs your attention',
+  )
   .refine((s) => !s.bucket || s.mode === 'prioritized', 'Bucket requires Prioritized')
   .refine(
     // Starred alone may narrow to unread (move-unread-starred-to-filters D2); it keeps its one order.
@@ -81,7 +86,13 @@ export const INBOX_SCHEMA = {
   conversation,
   choice,
   navigation: z
-    .object({ choice, filtersShown: z.boolean(), filtersRowShown: z.boolean(), sort: z.enum(INBOX_SORTS) })
+    .object({
+      choice,
+      filtersShown: z.boolean(),
+      filtersRowShown: z.boolean(),
+      explicitSort: z.boolean().optional(),
+      sort: z.enum(INBOX_SORTS),
+    })
     .strict(),
   /** A filtered list by source choice; a Starred cursor can exceed 4096 characters. */
   listPage: z.object({ choice, cursor: z.string().max(262_144).optional(), limit: pageSize.optional() }).strict(),
@@ -97,7 +108,11 @@ export const INBOX_SCHEMA = {
     .strict(),
   /** A Brief star on one conversation (a mail thread or record, or a chat conversation). */
   star: z.object({ conversation, starred: z.boolean() }).strict(),
-  page: scope.safeExtend({ limit: pageSize, cursor: z.string().max(262_144).optional() }),
+  page: scope.safeExtend({
+    countsOnly: z.literal(true).optional(),
+    limit: pageSize,
+    cursor: z.string().max(262_144).optional(),
+  }),
   /** The done counts' scope (add-inbox-priorities D8). */
   priorityDoneScope: z.object(doneScopeFields).strict().refine(doneScopeValid, 'Invalid done scope'),
   /** One group's done conversations: a priority id or `always`, paged like the list. */

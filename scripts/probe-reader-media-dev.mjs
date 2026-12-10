@@ -19,14 +19,8 @@ const plistValue = (key) =>
   execFileSync('/usr/libexec/PlistBuddy', ['-c', 'Print :' + key, plist], { encoding: 'utf8' }).trim();
 assert.equal(plistValue('CFBundleIdentifier'), 'dev.briefapp.local');
 assert.equal(plistValue('CFBundleVersion'), '44.3.0');
-for (const key of [
-  'NSContactsUsageDescription',
-  'NSAppleEventsUsageDescription',
-  'NSCalendarsUsageDescription',
-  'NSCalendarsFullAccessUsageDescription',
-])
-  assert.ok(plistValue(key));
-for (const helper of ['imsg', 'gog']) assert.ok(existsSync(join(bundle, 'Contents/Resources', helper, helper)));
+assert.ok(plistValue('NSAppleEventsUsageDescription'));
+assert.ok(existsSync(join(bundle, 'Contents/Resources/imsg/imsg')));
 const immutable = [
   plist,
   join(bundle, 'Contents/MacOS/Brief-Dev'),
@@ -99,9 +93,7 @@ try {
     BRIEF_DEV_APP_DIR: dirname(bundle),
     ANTHROPIC_API_KEY: '',
     BRIEF_LLMAPI_QA: '0',
-    BRIEF_NOTESTORE_PATH: join(directory, 'absent-notes'),
     BRIEF_CHATDB_PATH: join(directory, 'absent-messages'),
-    BRIEF_APPLE_MAIL_INDEX_PATH: join(directory, 'absent-mail'),
     ELECTRON_CLI_ARGS: JSON.stringify([
       `--user-data-dir=${profile}`,
       '--remote-debugging-port=0',

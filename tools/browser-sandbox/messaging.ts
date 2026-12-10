@@ -2078,8 +2078,5 @@ export function createMessagingHandlers(workspace: SandboxWorkspace, runtime: Sa
         })
         .slice(0, 8);
     },
-    enableMailSending: (accountId) => ({
-      allowed: workspace.accounts.some((account) => account.id === accountId && MAIL.has(account.source)),
-    }),
   };
 }

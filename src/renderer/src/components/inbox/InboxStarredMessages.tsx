@@ -13,6 +13,7 @@ import type { InspectionItem } from '../../../../shared/web/sourceInspection';
 import { brief } from '../../lib/brief.js';
 import { formatListDate } from '../../lib/listDate';
 import { Icon } from '../ui/Icon';
+import { ContactProfileHover } from '../ContactProfileHover';
 
 export const starredMessagesLabel = (count: number): string =>
   count === 1 ? '1 starred message' : `${count} starred messages`;
@@ -25,6 +26,15 @@ function senderOf(item: InspectionItem): string {
     item.from ??
     (item.direction === 'outgoing' ? 'Me' : 'Unknown sender')
   );
+}
+
+function senderContacts(item: InspectionItem): Array<{ id: string; displayName: string }> {
+  const who = item.who;
+  if (!who) return [];
+  const shared = who.kind === 'group' ? who.senderShared : who.shared;
+  if (shared) return shared.holders.map((holder) => ({ id: holder.id, displayName: holder.name }));
+  const contact = who.kind === 'group' ? who.senderContact : who.kind === 'person' && !who.to ? who.contact : null;
+  return contact ? [{ id: contact.id, displayName: contact.name ?? senderOf(item) }] : [];
 }
 
 export function InboxStarredMessages({
@@ -91,22 +101,46 @@ export function InboxStarredMessages({
             <ol className="inbox-starred-messages__list" aria-label={starredMessagesLabel(count)}>
               {items.map(({ item }) => (
                 <li key={item.id}>
-                  <button
-                    type="button"
-                    className="inbox-starred-messages__item"
-                    data-testid="inbox-starred-message"
-                    onClick={() => onOpen(item.id)}
-                  >
-                    <span className="inbox-starred-messages__head">
-                      <strong>{senderOf(item)}</strong>
-                      {item.timestamp !== null ? (
-                        <time dateTime={new Date(item.timestamp).toISOString()}>
-                          {formatListDate(item.timestamp, false, Date.now())}
-                        </time>
-                      ) : null}
-                    </span>
-                    <span className="inbox-starred-messages__excerpt">{item.preview}</span>
-                  </button>
+                  {(() => {
+                    const contacts = senderContacts(item);
+                    return (
+                      <>
+                        <button
+                          type="button"
+                          className="inbox-starred-messages__item"
+                          data-testid="inbox-starred-message"
+                          onClick={() => onOpen(item.id)}
+                        >
+                          <span className="inbox-starred-messages__head">
+                            <strong>
+                              {contacts.length ? (
+                                <ContactProfileHover contacts={contacts} interactiveChild>
+                                  {senderOf(item)}
+                                </ContactProfileHover>
+                              ) : (
+                                senderOf(item)
+                              )}
+                            </strong>
+                            {item.timestamp !== null ? (
+                              <time dateTime={new Date(item.timestamp).toISOString()}>
+                                {formatListDate(item.timestamp, false, Date.now())}
+                              </time>
+                            ) : null}
+                          </span>
+                          <span className="inbox-starred-messages__excerpt">{item.preview}</span>
+                        </button>
+                        {contacts.length ? (
+                          <ContactProfileHover
+                            contacts={contacts}
+                            label={`View ${senderOf(item)} profile`}
+                            className="inbox-starred-messages__profile"
+                          >
+                            Profile
+                          </ContactProfileHover>
+                        ) : null}
+                      </>
+                    );
+                  })()}
                 </li>
               ))}
             </ol>

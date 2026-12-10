@@ -243,6 +243,49 @@ export function setPriorityMatchingOn(db: Db, on: boolean): void {
   stmt(db, 'UPDATE inbox_priority_state SET matching_on=? WHERE id=1 AND matching_on<>?').run(value, value);
 }
 
+/** The two persisted consent choices and the revision of their effective matching mode. */
+export function priorityContextSettings(db: Db): import('../../shared/web/types/priorities').PriorityContextSettings {
+  const row = stmt(
+    db,
+    'SELECT history_enabled,include_sent_replies,mode_revision FROM inbox_priority_state WHERE id=1',
+  ).get() as {
+    history_enabled: number;
+    include_sent_replies: number;
+    mode_revision: number;
+  };
+  return {
+    historyEnabled: row.history_enabled === 1,
+    includeSentReplies: row.include_sent_replies === 1,
+    modeRevision: row.mode_revision,
+  };
+}
+
+/** Save the choices in one write. A narrowing callback runs in the same transaction as the mode change. */
+export function setPriorityContextSettings(
+  db: Db,
+  patch: import('../../shared/web/types/priorities').PriorityContextSettingsPatch,
+  onPermissionsNarrowed?: () => void,
+): import('../../shared/web/types/priorities').PriorityContextSettings {
+  return db
+    .transaction(() => {
+      const before = priorityContextSettings(db);
+      const historyEnabled = patch.historyEnabled ?? before.historyEnabled;
+      const includeSentReplies = patch.includeSentReplies ?? before.includeSentReplies;
+      const beforeSent = before.historyEnabled && before.includeSentReplies;
+      const afterSent = historyEnabled && includeSentReplies;
+      const effectiveChange = before.historyEnabled !== historyEnabled || beforeSent !== afterSent;
+      if (before.historyEnabled !== historyEnabled || before.includeSentReplies !== includeSentReplies) {
+        stmt(
+          db,
+          `UPDATE inbox_priority_state SET history_enabled=?,include_sent_replies=?,mode_revision=mode_revision+? WHERE id=1`,
+        ).run(historyEnabled ? 1 : 0, includeSentReplies ? 1 : 0, effectiveChange ? 1 : 0);
+        if ((before.historyEnabled && !historyEnabled) || (beforeSent && !afterSent)) onPermissionsNarrowed?.();
+      }
+      return priorityContextSettings(db);
+    })
+    .immediate();
+}
+
 /** Matching is on (inbox_priority_state, which main mirrors), as SQL. */
 export const PRIORITY_MATCHING_ON_SQL =
   'EXISTS(SELECT 1 FROM inbox_priority_state ps WHERE ps.id=1 AND ps.matching_on=1)';

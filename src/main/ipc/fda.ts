@@ -13,8 +13,8 @@ import type { DomainHandlers } from './registry.js';
 export type FdaRequest = keyof ReturnType<typeof createFdaIpc>;
 
 export interface FdaIpcDeps {
-  /** The NoteStore file the probe reads (the fixture's in development). */
-  noteStorePath: () => string;
+  /** The iMessage chat.db the probe reads (`BRIEF_CHATDB_PATH` overrides it). */
+  chatDbPath: () => string;
   prefsPath: () => string;
   /** Drain the boot banner: return it once and clear it. */
   takeBootBanner: () => BootBanner;
@@ -31,7 +31,7 @@ export function createFdaIpc(deps: FdaIpcDeps) {
   };
   return {
     // Decides whether the FdaRequestModal is needed at all.
-    probeFda: () => probeFda(deps.noteStorePath()),
+    probeFda: () => probeFda(deps.chatDbPath()),
     // The path the user drags into System Settings: Contents/MacOS/<exe> -> <bundle>.app.
     getAppBundlePath: () => resolve(deps.execPath, '..', '..', '..'),
     getBootBanner: () => {
@@ -52,6 +52,7 @@ export function createFdaIpc(deps: FdaIpcDeps) {
         return false;
       }
       watcher = startFdaWatcher({
+        chatDbPath: deps.chatDbPath(),
         onGrant: () => {
           console.log('[FDA] watcher fired onGrant; sending renderer event');
           deps.send('onFdaWatcherGrant');

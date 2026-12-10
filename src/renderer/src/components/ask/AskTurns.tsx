@@ -5,10 +5,13 @@
  */
 
 import type { ChatMessage, ChatToolCall } from '../../../../shared/web/types.js';
+import { isContactMention } from '../../../../shared/web/contactMention.js';
 import type { useAskSession } from '../../lib/useAskSession.js';
 import { formatListDate } from '../../lib/listDate.js';
 import { savedCopyHref } from '../../lib/askCitationInbox.js';
 import { ContactMentionChip } from '../ContactMentionPicker.js';
+import { ContactProfileHover } from '../ContactProfileHover.js';
+import type { AnswerContact } from '../markdown/contactTags.js';
 import { AnswerMessage } from './AnswerMessage.js';
 import { ChatTurn } from './AnswerPresentation.js';
 import type { CitationMap } from './citationMaps.js';
@@ -20,14 +23,29 @@ export function copyText(message: ChatMessage, titleById: ReadonlyMap<string, st
 
 export function AskQuestionText({ message }: { message: ChatMessage }): JSX.Element {
   const mention = message.contactMention;
-  if (!mention) return <>{message.content}</>;
+  if (!isContactMention(mention, message.content)) return <>{message.content}</>;
+  const contact = { id: mention.contactId, displayName: message.content.slice(mention.start + 1, mention.end) };
   return (
     <>
       {message.content.slice(0, mention.start)}
-      <ContactMentionChip label={message.content.slice(mention.start, mention.end)} />
+      <ContactProfileHover contacts={[contact]}>
+        <ContactMentionChip label={message.content.slice(mention.start, mention.end)} />
+      </ContactProfileHover>
       {message.content.slice(mention.end)}
     </>
   );
+}
+
+function answerContact(
+  message: ChatMessage,
+  messages: readonly ChatMessage[],
+  chatContact?: AnswerContact,
+): AnswerContact | undefined {
+  const question = messages.find((item) => item.id === message.parentId && item.role === 'user');
+  const mention = question?.contactMention;
+  if (question && isContactMention(mention, question.content))
+    return { id: mention.contactId, displayName: question.content.slice(mention.start + 1, mention.end) };
+  return chatContact;
 }
 
 export interface AskTurnsProps {
@@ -45,6 +63,10 @@ export function AskTurns({ session, citationMaps, skipFirstQuestion, onBranch, v
   const { chat, regenerating } = session;
   const messages: ChatMessage[] = chat?.messages ?? [];
   const items = chat?.items ?? [];
+  const chatContact =
+    chat?.chat.contactId && chat.chat.contactName
+      ? { id: chat.chat.contactId, displayName: chat.chat.contactName }
+      : undefined;
   const firstQuestion = skipFirstQuestion ? messages.find((message) => message.role === 'user') : undefined;
   const turns = firstQuestion === undefined ? messages : messages.filter((message) => message.id !== firstQuestion.id);
   const callsByMessage = new Map<string, ChatToolCall[]>();
@@ -68,11 +90,13 @@ export function AskTurns({ session, citationMaps, skipFirstQuestion, onBranch, v
         const legacy = items.filter((i) => i.messageId === message.parentId);
         const calls = callsByMessage.get(message.id) ?? [];
         const map = citationMaps.get(message.id);
+        const selectedContact = answerContact(message, messages, chatContact);
         return (
           <ChatTurn key={message.id} role="answer" messageId={message.id}>
             <AnswerMessage
               variant={variant}
               message={message}
+              contacts={selectedContact ? [selectedContact] : []}
               toolCalls={calls}
               readItems={own}
               recordTitle={(id) => own.find((i) => i.contentId === id)?.entry.title ?? undefined}

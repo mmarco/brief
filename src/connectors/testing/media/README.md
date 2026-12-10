@@ -30,7 +30,7 @@ fixtures. It is not imported by production code and adds no product toggle.
 `acquisition.json` declares which of these files each source fixture acquires through its normal walk and download
 in its media scenario: `BRIEF_GMAIL_FIXTURE_CORPUS=media` (both Gmail fixture mailboxes), `IMSG_STUB_SCENARIO=media`
 (with `IMSG_STUB_ATTACHMENTS_ROOT` pointing here, since Brief copies only originals inside the stub's root; without it every media copy is refused, and with it the default chats' seed attachments read as missing) and
-`WACLI_STUB_SCENARIO=media`. No database row is rewritten, so the real verification, readable naming and media paths
+the earlier WhatsApp helper's media scenario. No database row is rewritten, so the real verification, readable naming and media paths
 run. `formats/pair-report-{a,b}.pdf` ("Copy A"/"Copy B") and `formats/pair-photo-{a,b}.png` are unequal-byte pairs
 acquired under one readable name; `formats/inert-*` are an inert text file, an HTML page with a script and remote
 image, and a shell command without an execute bit. Add them with `node scripts/generate-reader-media-fixtures.mjs

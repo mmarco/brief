@@ -4,9 +4,13 @@
  * carry codes and HTTP statuses only: never tokens, event text or addresses.
  */
 export type GoogleCalendarErrorCode =
-  | 'google-calendar-permission-denied'
-  | 'google-calendar-api-disabled'
   | 'google-calendar-calendar-unavailable'
+  /** A calendar or a series master that answers 403 or 404: a definitive answer about that 1 calendar or series. */
+  | 'google-calendar-calendar-refused'
+  /** A first range read of 1 calendar that answers 400 (no page token). */
+  | 'google-calendar-calendar-unreadable'
+  /** A series master that answers 400, or whose answer has another form. */
+  | 'google-calendar-series-unreadable'
   | 'google-calendar-sync-expired'
   | 'google-calendar-invalid-response'
   | 'google-calendar-rate-limited'

@@ -8,9 +8,18 @@
  * (src/main/obsidianSourceDriver.ts): committing each note's file-list row
  * with the note (`pendingFiles`, read by the driver's repository), the removal
  * and exclusion revisions of stored notes (`outcome`), and link resolution.
+ *
+ * Item faults (make-source-imports-resilient 15.5, D6): a note that the disk does not let Brief read, or that is larger
+ * than Brief reads, is a set-aside `file`, and a folder that the disk does not list is a set-aside `folder`. A held note
+ * stays as it is. The retry unit is the path: a set-aside path is read again only when it is due (at most 20 for each
+ * check). A note that went between the walk and the read is not set aside: the next check sees what is there. A vault
+ * root that is gone, refused or replaced stays a failure of the source, also when a note read finds it so.
  */
 import { randomUUID } from 'node:crypto';
 import type { Connector, ConnectorInitOptions } from '../types';
+import { ItemFaultTally, readEach } from '../shared/itemGuard';
+import type { Pacer } from '../../shared/node/browser-session/pacing';
+import { SourceItemError, type SetAsideItem, type SetAsideKind } from '../../source/itemErrors';
 import {
   SourceContractError,
   type JsonValue,
@@ -22,13 +31,17 @@ import { obsidianNameKey, obsidianNoteKey } from '../../shared/web/obsidianMarkd
 import { fsErrorCode, nodeObsidianFs, type ObsidianFs } from './fs';
 import { isNotePath, walkVault, type WalkEntry } from './walk';
 import { compareWalk, sameStat, type StoredFile } from './compare';
-import { hashFile, readNote } from './read';
+import { hashFile, readNote, type NoteRead } from './read';
 import { mapObsidianNote, type ObsidianPayload } from './source-mapper';
 
 export const OBSIDIAN_STREAM = 'obsidian-source-v1';
 /** A page's notes and text: small enough to commit quickly, never splitting a note. */
 export const OBSIDIAN_PAGE_NOTES = 20;
 export const OBSIDIAN_PAGE_BYTES = 8 * 1024 * 1024;
+/** The due set-aside paths that 1 check reads again, as `SET_ASIDE_RETRY_LIMIT` (make-source-imports-resilient D6). */
+const SET_ASIDE_RETRIES = 20;
+/** The disk is local: no pace between reads. */
+const NO_PACE: Pacer = { beforeRequest: async () => {}, throttled: () => {}, succeeded: () => {} };
 
 /** One row of the stored file list, as a check writes it (obsidian_files). */
 export interface FileRow {
@@ -100,6 +113,10 @@ export interface ObsidianSourceOptions {
    * connector cannot read them; the driver reads the database.
    */
   finalPayloads?: (outcome: Readonly<ObsidianCheckOutcome>) => ObsidianPayload[];
+  /** The due set-aside paths, at most `limit` (`setAsidePorts`). */
+  dueSetAside?(limit: number): ReadonlyArray<SetAsideItem & { tries: number }>;
+  /** The set-aside paths of 1 kind, due or not (`setAsideKeys`). */
+  setAsideKeys?(kind: SetAsideKind): ReadonlySet<string>;
 }
 
 interface Planned {
@@ -169,16 +186,40 @@ export class ObsidianSourceConnector implements Connector<SourceEnvelope> {
       out = this.outcome;
     o.signal.throwIfAborted();
     assertVaultRoot(o.root, o.binding, fs);
+    // Set-aside paths: a due one is read again, another one waits for its turn (D6).
+    const due = o.dueSetAside?.(SET_ASIDE_RETRIES) ?? [];
+    const dueOf = (kind: SetAsideKind) => new Set(due.filter((d) => d.kind === kind).map((d) => d.key));
+    const dueFiles = dueOf('file');
+    const dueFolders = dueOf('folder');
+    const heldFiles = o.setAsideKeys?.('file') ?? new Set<string>();
+    const heldFolders = o.setAsideKeys?.('folder') ?? new Set<string>();
+    const setAside: SetAsideItem[] = [];
+    const restored: Array<{ kind: SetAsideKind; key: string }> = [];
     // macOS may allow the root's stat and refuse its listing.
     let walk;
+    /** The set-aside folders that this check does not list: their wait has not ended. */
+    const skippedFolders = new Set<string>();
     try {
-      walk = walkVault(o.root, fs);
+      walk = walkVault(o.root, fs, {
+        skipFolder: (path) => {
+          const skip = heldFolders.has(path) && !dueFolders.has(path);
+          if (skip) skippedFolders.add(path);
+          return skip;
+        },
+      });
     } catch (error) {
       throw vaultAccessError(error);
     }
     // The vault root itself may have changed while it was walked.
     assertVaultRoot(o.root, o.binding, fs);
     out.blocked = walk.blocked;
+    // A folder that the disk did not list is set aside; a due one that is listed now, or gone, leaves the list.
+    for (const failed of walk.failedFolders)
+      setAside.push({ kind: 'folder', key: failed.path, code: 'obsidian-folder-unreadable' });
+    const failedFolders = new Set(walk.failedFolders.map((f) => f.path));
+    for (const path of dueFolders)
+      if (walk.listedFolders.has(path) || (walk.complete && !failedFolders.has(path)))
+        restored.push({ kind: 'folder', key: path });
     const compared = compareWalk(walk.entries, o.stored);
     let skipped = 0;
     const row = (e: WalkEntry, over: Partial<FileRow>): FileRow => ({
@@ -253,8 +294,13 @@ export class ObsidianSourceConnector implements Connector<SourceEnvelope> {
     }
 
     // Moves (D99): same inode first, then a note restored at its own path,
-    // then one unique content match. Anything else is a new note.
-    const missingNotes = compared.missing.filter((m) => isNote(m) && m.nativeKey !== null && !m.excluded);
+    // then one unique content match. Anything else is a new note. A note under a folder that this check did not list
+    // (it failed, or it waits as set aside) is not missing: it never takes part in a match (review S10).
+    const unlisted = [...failedFolders, ...skippedFolders];
+    const underUnlisted = (path: string): boolean => unlisted.some((folder) => path.startsWith(`${folder}/`));
+    const missingNotes = compared.missing.filter(
+      (m) => isNote(m) && m.nativeKey !== null && !m.excluded && !underUnlisted(m.path),
+    );
     const byInode = new Map<string, StoredFile>();
     for (const m of missingNotes) byInode.set(m.inode, m);
     const matched = new Set<string>();
@@ -312,8 +358,15 @@ export class ObsidianSourceConnector implements Connector<SourceEnvelope> {
       for (const m of compared.missing.filter((x) => isNote(x) && (x.nativeKey === null || x.excluded)))
         out.goneFiles.push(m.path);
 
-    // Read and publish, page by page.
+    // Read and publish, page by page. The set-aside and restored paths travel with the next envelope.
     let sequence = o.sequence;
+    const parts = () => {
+      const taken = {
+        ...(setAside.length ? { setAside: setAside.splice(0) } : {}),
+        ...(restored.length ? { restored: restored.splice(0) } : {}),
+      };
+      return taken;
+    };
     const envelope = (mutations: SourceMutation[], terminal: boolean): SourceEnvelope => ({
       contractVersion: 1,
       source: 'obsidian',
@@ -327,6 +380,7 @@ export class ObsidianSourceConnector implements Connector<SourceEnvelope> {
       type: 'batch',
       terminal,
       mutations,
+      ...parts(),
     });
     let page: SourceMutation[] = [];
     let bytes = 0;
@@ -338,10 +392,33 @@ export class ObsidianSourceConnector implements Connector<SourceEnvelope> {
       yield e;
       this.pendingFiles.clear();
     }.bind(this);
+    const tally = new ItemFaultTally();
+    /**
+     * 1 note, read through the item guard. A read that the disk refuses, or a note that is too large, is the note's
+     * fault, unless the vault root itself is gone or refused: that ends the check as before.
+     */
+    const readOne = async (plan: Planned): Promise<NoteRead> => {
+      const read = readNote(o.root, plan.entry, fs);
+      if (read.state === 'unreadable') {
+        assertVaultRoot(o.root, o.binding, fs);
+        throw new SourceItemError('obsidian-file-unreadable', 'file', plan.entry.path);
+      }
+      if (read.state === 'over-limit') throw new SourceItemError('obsidian-file-too-large', 'file', plan.entry.path);
+      return read;
+    };
     for (const plan of toRead) {
       o.signal.throwIfAborted();
       const e = plan.entry;
-      const read = readNote(o.root, e, fs);
+      // A set-aside note waits for its turn; the walk saw it, so it is no evidence of anything.
+      if (heldFiles.has(e.path) && !dueFiles.has(e.path)) continue;
+      tally.read('file');
+      const guarded = await readEach([plan], readOne, { tally, pacer: NO_PACE, signal: o.signal });
+      const read = guarded.results[0]?.value;
+      if (!read) {
+        setAside.push(...guarded.setAside);
+        continue;
+      }
+      if (heldFiles.has(e.path)) restored.push({ kind: 'file', key: e.path });
       if (read.state === 'changed') {
         skipped++;
         continue;
@@ -384,6 +461,12 @@ export class ObsidianSourceConnector implements Connector<SourceEnvelope> {
       });
     }
     yield* flush();
+    // A due path that the complete walk no longer finds is gone: it leaves the list, and the deletion rule of the vault
+    // decides about its note.
+    if (walk.complete) {
+      const walked = new Set(walk.entries.map((x) => x.path));
+      for (const path of dueFiles) if (!walked.has(path)) restored.push({ kind: 'file', key: path });
+    }
     out.complete = walk.complete && skipped === 0;
     out.missingNotes = unmatchedMissing.map((m) => ({ nativeKey: m.nativeKey!, path: m.path }));
     out.finished = true;

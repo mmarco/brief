@@ -82,22 +82,6 @@ export function startOfTodayLocal(nowMs: number, tz?: string): number {
   return wallClockToMs({ year: p.year, month: p.month, day: p.day, hour: 0, minute: 0, second: 0 }, zone);
 }
 
-/**
- * Apple Core Data / CFAbsoluteTime epoch is 2001-01-01T00:00:00Z, which
- * is 978307200 seconds after the Unix epoch. NoteStore.sqlite stores
- * timestamps as CFAbsoluteTime (seconds, often fractional). This helper
- * converts to unix-ms.
- *
- * Inverse: `(unixMs - 978307200000) / 1000`. Don't write the inverse
- * inline either — extend this module.
- */
-const CORE_DATA_EPOCH_MS = 978307200000;
-
-export function coreDataToMs(coreDataSeconds: number): number {
-  if (!Number.isFinite(coreDataSeconds)) return 0;
-  return Math.round(coreDataSeconds * 1000) + CORE_DATA_EPOCH_MS;
-}
-
 /** Unix ms of the next local midnight strictly after `nowMs`. */
 export function localMidnightMs(nowMs: number, tz?: string): number {
   const zone = tz ?? defaultTz();

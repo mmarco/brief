@@ -1,6 +1,6 @@
 /** Provider file metadata to Brief's deliberately bodyless source payload. */
 import type { SourcePayloads } from '../../source/contract';
-import type { DriveFile } from './api-client';
+import type { DriveFile } from './source-client';
 import { safeGoogleFileUrl } from '../../source/googleDriveUrl';
 export { safeGoogleFileUrl } from '../../source/googleDriveUrl';
 

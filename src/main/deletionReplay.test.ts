@@ -45,18 +45,13 @@ import { SourceIngestion } from '../index/sourceIngestion';
 import { fixturePayload } from '../index/testing/sourceFixture';
 import { disconnectSource, replaySourceRetention, type RetentionPorts } from './sourceRetention';
 import { inProcessRetentionPorts } from './testing/inProcessRetention';
-import { appleMailDriverFixture } from './testing/appleMailDriverFixture';
-import { runAppleMailSource } from './appleMailSourceDriver';
-import { appleMailAccounts } from '../db/apple/appleMailAccounts';
-import { makeSourceNoteStore } from '../connectors/apple-notes/source-fixtures';
-import { appleNotesAccounts, appleNotesControlGeneration } from '../db/apple/appleNotes';
-import { runAppleNotesSource } from './appleNotesSourceDriver';
-import { APPLE_CONTACTS_FIXTURE_ACCOUNT, runAppleContactsSource } from './appleContactsSourceDriver';
-import { createContactsFixture } from '../connectors/apple-contacts/test-fixtures';
+import { seedLocalAppleMail } from './testing/appleMailSeed';
+import { seedLocalAppleNotes } from './testing/appleNotesSeed';
+import { seedLocalAppleContacts } from './testing/appleContactsSeed';
 import { appleContactsAccounts, beginAppleContactsDeletion } from '../db/apple/appleContactsLifecycle';
 import { CONTACT_TARGET, stepContactProjection } from '../db/contacts/contactProjection';
 import { projectionStatus } from '../db/source/sourceProjection';
-import { createAppleContactsSource, type ContactsWorker } from './sources/apple-contacts/module';
+import { createIcloudSources, type AppleBrowserPort, type AppleWorkerPort } from './sources/apple/icloud';
 import { RunSlots } from './sources/runSlots';
 import type { SourceContext } from './sources/context';
 
@@ -249,10 +244,10 @@ describe('shared keep/delete Disconnect (sourceRetention): boot replay finishes 
 
 describe('Apple Mail Disconnect: replaySourceRetention finishes a crashed deletion', () => {
   async function setup() {
-    const { root, db, options } = await appleMailDriverFixture();
-    dirs.push(root);
-    await runAppleMailSource(db, options);
-    const account = appleMailAccounts(db)[0]!;
+    const root = tempDir('brief-replay-mail-');
+    const db = open(join(root, 'brief.db'));
+    const options = { filesRoot: join(root, 'source-files', 'apple-mail') };
+    const { account } = await seedLocalAppleMail(db, options.filesRoot);
     const sibling = ensureSourceAccount(db, 'apple-mail', JSON.stringify([account.epoch, 'local://sibling/Inbox']));
     db.prepare('INSERT INTO apple_mail_accounts(account_id,epoch,authority) VALUES(?,?,?)').run(
       sibling.id,
@@ -351,17 +346,9 @@ describe('Apple Notes Disconnect: replaySourceRetention finishes a crashed delet
     !!db.prepare('SELECT 1 FROM apple_notes_disconnect_pending WHERE singleton=1').get();
   async function setup() {
     const root = tempDir('brief-replay-notes-');
-    const store = join(root, 'NoteStore.sqlite');
-    makeSourceNoteStore(store).close();
     const path = join(root, 'brief.db');
     const db = open(path);
-    await runAppleNotesSource(db, {
-      path: store,
-      activate: true,
-      controlGeneration: appleNotesControlGeneration(db),
-      signal: new AbortController().signal,
-    });
-    const [first, second] = appleNotesAccounts(db);
+    const [first, second] = seedLocalAppleNotes(db);
     expect(first).toBeDefined();
     expect(second).toBeDefined();
     const gmail = ensureSourceAccount(db, 'gmail', 'other@example.test');
@@ -474,22 +461,13 @@ describe('Apple Contacts Disconnect: replaySourceRetention finishes a crashed de
       `INSERT INTO source_records(id,account_id,native_key,kind,revision,input_hash,normalization_version,payload_hash,state)
       VALUES('other',?,'m-1','gmail',1,'input',1,'payload','live')`,
     ).run(gmail.id);
-    const account = ensureSourceAccount(db, 'apple-contacts', APPLE_CONTACTS_FIXTURE_ACCOUNT);
-    const connection = setSourceEnabled(db, account.id, true);
-    await runAppleContactsSource(db, {
-      accountId: account.id,
-      generation: connection.generation,
-      fixture: true,
-      native: createContactsFixture(),
-      phoneRegion: 'US',
-      signal: new AbortController().signal,
-    });
+    const account = seedLocalAppleContacts(db);
     for (let pass = 0; pass < 5; pass++) await stepContactProjection(db, 'US');
     expect(cards(db)).toBe(5);
     return { path, db, account: account.id };
   }
   /**
-   * A new boot over the reopened connection: the Apple Contacts module's own
+   * A new boot over the reopened connection: the iCloud Apple Contacts module's own
    * settle stage (through its worker's projectContacts), records removed in
    * process as the worker would, and replaySourceRetention as the entry point.
    */
@@ -497,7 +475,7 @@ describe('Apple Contacts Disconnect: replaySourceRetention finishes a crashed de
     db: Db,
     overrides: {
       deleteRecords?: RetentionPorts['deleteRecords'];
-      projectContacts?: ContactsWorker['projectContacts'];
+      projectContacts?: AppleWorkerPort['projectContacts'];
     } = {},
   ) {
     const setStatus = vi.fn((id: string, status: string) => ({ id, status }));
@@ -511,7 +489,7 @@ describe('Apple Contacts Disconnect: replaySourceRetention finishes a crashed de
       scheduledSettlements: new Map(),
       stopScheduled: async () => undefined,
     } as unknown as SourceContext;
-    const worker: ContactsWorker = {
+    const worker: AppleWorkerPort = {
       projectContacts: vi.fn(
         overrides.projectContacts ??
           (async (region: string) => {
@@ -520,7 +498,11 @@ describe('Apple Contacts Disconnect: replaySourceRetention finishes a crashed de
           }),
       ),
     };
-    const { module } = createAppleContactsSource(ctx, worker);
+    const unused = (): never => {
+      throw new Error('unused');
+    };
+    const browser: AppleBrowserPort = { signIn: unused, spec: unused, state: () => null };
+    const module = createIcloudSources(ctx, browser, worker).module('apple-contacts');
     const deleteRecords = vi.fn(
       overrides.deleteRecords ??
         (async (source: MigratedSource, accountId: string) => {

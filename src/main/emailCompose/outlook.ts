@@ -8,13 +8,14 @@ import type {
   VerifiedComposeFile,
 } from '../../shared/node/emailComposeProvider';
 import { validateProviderBinding } from '../../shared/node/emailComposeProvider';
-import type { GraphMessage } from '../../connectors/outlook-mail/graph-client';
 import {
   OutlookCreatedDraftError,
+  OutlookGraphError,
+  OutlookWriteNotStartedError,
   type GraphAttachment,
+  type GraphMessage,
   type OutlookDraftWriter,
-} from '../../connectors/outlook-mail/graph-writer';
-import { OutlookGraphError } from '../../connectors/outlook-mail/graph-transport';
+} from '../../connectors/outlook-mail/types';
 
 export interface OutlookComposeProviderDeps {
   writer: OutlookDraftWriter;
@@ -54,7 +55,13 @@ const sameRevision = (expected: ProviderRevision | null, current: ProviderDraftS
   expected?.provider === 'outlook-mail' &&
   expected.token === current.revision.token &&
   expected.semanticFingerprint === current.revision.semanticFingerprint;
-const code = (error: unknown): string => (error instanceof OutlookGraphError ? error.code : 'outlook-mail-unavailable');
+const code = (error: unknown): string =>
+  error instanceof OutlookGraphError || error instanceof OutlookWriteNotStartedError
+    ? error.code
+    : 'outlook-mail-unavailable';
+/** A write that stopped before anything changed at Outlook (the browser path): never an unknown outcome. */
+const notStarted = (error: unknown): error is OutlookWriteNotStartedError =>
+  error instanceof OutlookWriteNotStartedError;
 const conflict = (error: unknown): boolean =>
   error instanceof OutlookGraphError &&
   (error.code === 'outlook-mail-conflict' || error.code === 'outlook-mail-not-draft');
@@ -118,6 +125,8 @@ export function createOutlookComposeProvider(deps: OutlookComposeProviderDeps): 
       if (signal.aborted) return { kind: 'unavailable', code: 'outlook-mail-cancelled' };
       const binding = input.binding as Extract<ProviderDraftBinding, { provider: 'outlook-mail' }> | null;
       let mutationStarted = false;
+      /** A writer call changed the provider draft; a later not-started failure still leaves an unknown outcome. */
+      let applied = false;
       let candidate: Extract<ProviderDraftBinding, { provider: 'outlook-mail' }> | null = binding;
       try {
         let before: ProviderDraftSnapshot | null = null;
@@ -135,9 +144,11 @@ export function createOutlookComposeProvider(deps: OutlookComposeProviderDeps): 
         if (binding) {
           mutationStarted = true;
           await deps.writer.update(binding.messageId, fields(input.message));
+          applied = true;
         } else {
           mutationStarted = true;
           const created = await deps.writer.create(fields(input.message), parent);
+          applied = true;
           candidate = {
             provider: 'outlook-mail',
             accountId: input.accountId,
@@ -149,9 +160,14 @@ export function createOutlookComposeProvider(deps: OutlookComposeProviderDeps): 
         // Existing files are kept when the exact private file set is unchanged.
         if (!before || fileSignature(before.message.files) !== fileSignature(input.message.files)) {
           if (before)
-            for (const attachment of await deps.writer.attachments(target.messageId))
+            for (const attachment of await deps.writer.attachments(target.messageId)) {
               await deps.writer.removeAttachment(target.messageId, attachment.id);
-          for (const file of input.message.files) await deps.writer.addFile(target.messageId, file);
+              applied = true;
+            }
+          for (const file of input.message.files) {
+            await deps.writer.addFile(target.messageId, file);
+            applied = true;
+          }
         }
         const after = await snapshot(target);
         if (!after) return { kind: 'unknown', operationId: input.operationId, candidate: target };
@@ -167,6 +183,7 @@ export function createOutlookComposeProvider(deps: OutlookComposeProviderDeps): 
             messageId: error.messageId,
           };
         if (conflict(error)) return { kind: 'conflict', current: null, candidate };
+        if (notStarted(error) && !applied) return { kind: 'unavailable', code: error.code };
         if (mutationStarted) return { kind: 'unknown', operationId: input.operationId, candidate };
         return { kind: 'unavailable', code: code(error) };
       }
@@ -190,6 +207,7 @@ export function createOutlookComposeProvider(deps: OutlookComposeProviderDeps): 
         return after === null ? { kind: 'discarded' } : { kind: 'conflict', current: await snapshot(input.binding) };
       } catch (error) {
         if (conflict(error)) return { kind: 'conflict', current: null };
+        if (notStarted(error)) return { kind: 'unavailable', code: error.code };
         return mutationStarted
           ? { kind: 'unknown', operationId: input.operationId }
           : { kind: 'unavailable', code: code(error) };
@@ -214,10 +232,19 @@ export function createOutlookComposeProvider(deps: OutlookComposeProviderDeps): 
         if (signal.aborted) return { kind: 'not-sent', code: 'outlook-mail-cancelled' };
         await deps.recordObserved(input.operationId, before);
         mutationStarted = true;
-        await deps.writer.send(input.binding.messageId);
-        return { kind: 'accepted', evidence: null };
+        const sent = await deps.writer.send(input.binding.messageId, {
+          to: input.message.to,
+          cc: input.message.cc,
+          bcc: input.message.bcc,
+        });
+        // The browser path confirms the send from Sent Items (add-browser-session-sources D6).
+        return sent === 'accepted'
+          ? { kind: 'accepted', evidence: null }
+          : { kind: 'sent-confirmed', evidence: { nativeMessageId: sent.sentMessageId, observedAt: now() } };
       } catch (error) {
         if (conflict(error)) return { kind: 'conflict', current: null };
+        // A read-back mismatch, a lost session or a changed page stopped before the send: nothing was sent.
+        if (notStarted(error)) return { kind: 'not-sent', code: error.code };
         return mutationStarted ? { kind: 'unknown' } : { kind: 'not-sent', code: code(error) };
       }
     },

@@ -10,6 +10,7 @@ import Database from 'better-sqlite3';
 import { LATEST_SCHEMA_VERSION, MIGRATIONS, open, ProfileTooNewError } from './index';
 import { openAt } from './testing/openAt';
 import { activateSlack, slackAccount } from './slack/slackAccounts';
+import { activateSlackAt } from './testing/slack';
 
 let dir: string, path: string;
 beforeEach(() => {
@@ -35,7 +36,7 @@ describe('migration 093: slack custom emoji', () => {
     expect(migration).not.toHaveProperty('foreignKeysOff');
     expect(migration).not.toHaveProperty('precheck');
     const old = openAt(path, 92);
-    const { id } = activateSlack(old, ACCOUNT);
+    const { id } = activateSlackAt(old, ACCOUNT);
     old.close();
 
     const db = open(path);

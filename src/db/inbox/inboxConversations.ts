@@ -57,6 +57,8 @@ import { readMemo } from '../readMemo';
 import { requireSource } from '../../source/contract';
 import { conversationsOfContact, conversationsOfFavorites, favoriteContactIds } from '../contacts/contactRelations';
 import { conversationsWithAttachments } from '../source/sourceAttachments';
+import { isPriorityRowSummaryPage } from '../../shared/web/priorityRowSummary';
+import { priorityRowSummaryVersion } from './priorityRowSummaryVersion';
 
 export { INBOX_NATIVE_COLUMN, inboxHeldWhere } from './inboxMembership';
 const digest = (value: string): string => createHash('sha256').update(value).digest('hex');
@@ -87,6 +89,7 @@ export function inboxConversationScopeKey(scope: InboxConversationScope, priorit
       scope.attachments === true,
       scope.dateBounds?.from ?? null,
       scope.dateBounds?.before ?? null,
+      ...(scope.priorityWindow ? [scope.priorityWindow] : []),
       ...(priorityGroups ? ['priority-groups'] : []),
     ]),
   );
@@ -274,6 +277,7 @@ interface GroupHeader extends InboxGroupPosition, InboxGroupParts {
   kind: 'native' | 'record';
   identity: string;
   representativeId: string;
+  targetUnread?: number;
   source: InboxSource;
   accountId: string;
   /** From step 1 for chats and Slack; step 3 reads them for mail. */
@@ -284,7 +288,7 @@ interface GroupHeader extends InboxGroupPosition, InboxGroupParts {
  * A named group: [kind, identity], and for chats and Slack [.., messageCount, unreadCount]. A grouped list (D7) names
  * [kind, identity, messageCount, unreadCount, group rank] (null counts for mail), and Unread first adds its part's rank.
  */
-type NamedGroup = ['native' | 'record', string, (number | null)?, (number | null)?, number?, number?];
+type NamedGroup = ['native' | 'record', string, (number | null)?, (number | null)?, number?, number?, string?];
 interface AccountGroups {
   conversationCount: number;
   messageCount: number;
@@ -304,20 +308,44 @@ function accountGroups(
   countsOnly = false,
   nameAll = false,
   ranked = nameAll,
+  activePriorities = true,
 ): AccountGroups {
   const source = account.source,
     mail = MAIL_SOURCES.has(source),
     q = { where: `${qualification.listed} AND ${accountHeldWhere(source)}`, params: qualification.params };
+  if (ranked && !countsOnly) {
+    // Pick the representative from the winning priority before ordering or paging conversations.
+    const rank = activePriorities ? priorityGroupRankSql() : String(ALWAYS_GROUP_RANK);
+    const groups = db
+      .prepare(
+        `WITH waiting AS MATERIALIZED (
+      SELECT ${kindSql(source)} kind, ${identitySql(source)} identity, m.record_id id,
+        ${UNREAD_SQL[source]} unread, ${rank} grp, ${inboxTimeSql(source)} time, ${inboxMicroSql(source)} micro
+      FROM ${INBOX_TABLE[source]} m WHERE ${q.where}
+    ), ranked AS (
+      SELECT *, row_number() OVER (PARTITION BY kind,identity ORDER BY grp,time DESC,micro DESC,id DESC) pos,
+        count(*) OVER (PARTITION BY kind,identity) messages, sum(unread) OVER (PARTITION BY kind,identity) unreads
+      FROM waiting
+    ) SELECT kind,identity,messages,unreads,grp,0,id FROM ranked WHERE pos=1`,
+      )
+      .raw()
+      .all({ ...q.params, account: account.id }) as NamedGroup[];
+    return {
+      conversationCount: groups.length,
+      messageCount: groups.reduce((n, g) => n + (g[2] ?? 0), 0),
+      named: groups,
+    };
+  }
   // Mail counts only the page's threads (step 3): reading every row's unread state would cost more than they do.
   const unread = !mail && !countsOnly;
-  const counts = mail ? (ranked ? ',NULL,NULL' : '') : ',messageCount,unreadCount';
+  const counts = mail ? '' : ',messageCount,unreadCount';
   const named = countsOnly
     ? ''
     : `,
-  CASE WHEN count(*)<=@few THEN (SELECT json_group_array(json_array(kind,identity${counts}${ranked ? ',grp' : ''})) FROM groups) END named`;
+  CASE WHEN count(*)<=@few THEN (SELECT json_group_array(json_array(kind,identity${counts})) FROM groups) END named`;
   const row = db
     .prepare(
-      `WITH groups AS MATERIALIZED (SELECT ${kindSql(source)} kind,${identitySql(source)} identity,count(*) messageCount${unread ? `,sum(${UNREAD_SQL[source]}) unreadCount` : ''}${ranked && !countsOnly ? `,min(${priorityGroupRankSql()}) grp` : ''}
+      `WITH groups AS MATERIALIZED (SELECT ${kindSql(source)} kind,${identitySql(source)} identity,count(*) messageCount${unread ? `,sum(${UNREAD_SQL[source]}) unreadCount` : ''}
   FROM ${INBOX_TABLE[source]} m WHERE ${q.where} GROUP BY 1,2)
   SELECT count(*) conversationCount,coalesce(sum(messageCount),0) messageCount${named} FROM groups`,
     )
@@ -375,11 +403,10 @@ function namedHeaders(
     return db
       .prepare(
         `WITH g AS (SELECT j.value->>0 kind,j.value->>1 identity,j.value->>2 messageCount,j.value->>3 unreadCount,
-    j.value->>4 grp,coalesce(j.value->>5,0) partRank FROM json_each(@groups) j),
-  representatives AS MATERIALIZED (SELECT g.*,${representative} representativeId FROM g),
-  ordered AS (SELECT r.kind,r.identity,r.representativeId,r.messageCount,r.unreadCount,r.grp,r.partRank,${inboxTimeSql(source)} timestamp,${inboxMicroSql(source)} micro,
-  json_array(@source,@account,r.kind,r.identity) key FROM representatives r JOIN ${table} m ON m.record_id=r.representativeId)
-  SELECT kind,identity,representativeId,messageCount,unreadCount,grp "group",partRank,timestamp,micro,key,@source source,@account accountId FROM ordered
+    j.value->>4 grp,coalesce(j.value->>5,0) partRank,j.value->>6 representativeId FROM json_each(@groups) j),
+  ordered AS (SELECT r.kind,r.identity,r.representativeId,r.messageCount,r.unreadCount,r.grp,r.partRank,${UNREAD_SQL[source]} targetUnread,${inboxTimeSql(source)} timestamp,${inboxMicroSql(source)} micro,
+  json_array(@source,@account,r.kind,r.identity) key FROM g r JOIN ${table} m ON m.record_id=r.representativeId)
+  SELECT kind,identity,representativeId,messageCount,unreadCount,grp "group",partRank,targetUnread,timestamp,micro,key,@source source,@account accountId FROM ordered
   ${position ? `WHERE (grp>@afterGroup OR (grp=@afterGroup AND (partRank>@afterPart OR (partRank=@afterPart AND ${time}))))` : ''}
   ORDER BY grp ASC,partRank ASC,timestamp ${dir},micro ${dir},key ${dir} LIMIT @limit`,
       )
@@ -641,14 +668,15 @@ export function listInboxConversations(
 ): InboxConversationPage {
   requireSource(INBOX_SCHEMA.page.safeParse(request).success, 'invalid-inbox-request');
   return db.transaction(() => {
-    const { limit, cursor, ...scope } = request,
+    const { limit, cursor, countsOnly, ...scope } = request,
       accounts = accountsFor(db, scope),
       generation = inboxConversationGeneration(db, scope, now);
     // An unchanged repeat (same request, generation and committed state) is answered from memory (D5).
     return readMemo(db, 'listInboxConversations', JSON.stringify([request, generation]), () => {
       // Needs your attention while priority groups are in use (D7): the group rank leads the order and the cursor.
-      const grouped = priorityGrouped(db, scope),
-        scopeKey = inboxConversationScopeKey(scope, grouped),
+      const grouped = groupableScope(scope),
+        activePriorities = grouped && priorityGroupsInUse(db),
+        scopeKey = inboxConversationScopeKey(scope, activePriorities),
         sort = scope.sort ?? 'newest',
         ascending = sort === 'oldest';
       const decode = (value: string): InboxGroupPosition & InboxGroupParts => {
@@ -661,7 +689,7 @@ export function listInboxConversations(
           const code = (e: unknown): string => (e instanceof Error ? e.message : '');
           if (groupableScope(scope) && code(error) === 'invalid-inbox-conversation-cursor')
             try {
-              decodeInboxGroupCursor(value, inboxConversationScopeKey(scope, !grouped), generation);
+              decodeInboxGroupCursor(value, inboxConversationScopeKey(scope, !activePriorities), generation);
             } catch (other) {
               if (code(other) === 'inbox-conversations-changed') throw other;
             }
@@ -681,14 +709,54 @@ export function listInboxConversations(
         step1 = new Map<string, AccountGroups>(),
         unreadStep1 = new Map<string, { q: Qualification; groups: AccountGroups }>(),
         sets = conversationSets(db, scope, accounts);
+      const ranks = new Map<number, { count: number; unreadCount: number }>();
+      const qualifyingPreview = scope.mode === 'prioritized';
+      const { priorityWindow, ...membershipScope } = scope;
+      const membershipGeneration = priorityWindow ? inboxConversationGeneration(db, membershipScope, now) : null;
+      const groupOf = grouped ? priorityGroupOfRank(db) : null;
       for (const account of accounts) {
         const q = inboxQualification(db, account, scope, now, sets);
         qualification.set(account.id, q);
-        const groups = accountGroups(db, account, q, false, grouped);
+        const readGroups = () =>
+          accountGroups(
+            db,
+            account,
+            q,
+            !!countsOnly && !scope.priorityWindow,
+            qualifyingPreview,
+            qualifyingPreview,
+            activePriorities,
+          );
+        const groups = membershipGeneration
+          ? readMemo(db, 'priorityWindowMembership', JSON.stringify([membershipGeneration, account.id]), readGroups)
+          : readGroups();
+        if (scope.priorityWindow) {
+          for (const entry of groups.named ?? []) {
+            const rank = entry[4]!;
+            const totals = ranks.get(rank) ?? { count: 0, unreadCount: 0 };
+            totals.count++;
+            if (entry[3]) totals.unreadCount++;
+            ranks.set(rank, totals);
+          }
+        }
         step1.set(account.id, groups);
         // Unread first's parts share these totals: they are Newest first's.
         conversationCount += groups.conversationCount;
         messageCount += groups.messageCount;
+      }
+      const priorityGroups = [...ranks]
+        .sort(([a], [b]) => a - b)
+        .map(([rank, totals]) => ({ group: groupOf!(rank), rank, ...totals }));
+      const window = scope.priorityWindow;
+      const selected =
+        window === 'first'
+          ? priorityGroups[0]
+          : window
+            ? priorityGroups.find((entry) => entry.group.id === window.groupId)
+            : undefined;
+      if (window && window !== 'first') {
+        conversationCount = selected?.count ?? 0;
+        messageCount = 0;
       }
       // The parts lead (D7): the group rank, then Unread first's part; a list that is not grouped merges one part.
       const byPosition = (a: GroupHeader, b: GroupHeader): number =>
@@ -717,22 +785,20 @@ export function listInboxConversations(
           const groups = step1.get(account.id)!;
           if (!groups.conversationCount) continue;
           requireSource(groups.named, 'source-registry-inconsistent');
-          let named = groups.named;
+          let named = window ? groups.named.filter((entry) => entry[4] === selected?.rank) : groups.named;
+          if (window && window !== 'first') messageCount += named.reduce((n, entry) => n + (entry[2] ?? 0), 0);
           if (sort === 'unread') {
-            const unread = unreadGroups(account).groups.named;
-            requireSource(unread, 'source-registry-inconsistent');
-            const unreadNames = new Set(unread.map(name));
-            named = named.map((g): NamedGroup => {
-              const rank = g[4];
-              requireSource(rank !== undefined, 'source-registry-inconsistent');
-              return [g[0], g[1], g[2] ?? null, g[3] ?? null, rank, unreadNames.has(name(g)) ? 0 : 1];
+            named = named.map((group): NamedGroup => {
+              const entry: NamedGroup = [...group];
+              entry[5] = group[3] ? 0 : 1;
+              return entry;
             });
           }
           for (const { partRank, ...h } of namedHeaders(
             db,
             account,
             named,
-            from,
+            from && !grouped ? { ...from, group: ALWAYS_GROUP_RANK } : from,
             limit + 1,
             ascending,
             scope.dateBounds,
@@ -776,7 +842,9 @@ export function listInboxConversations(
         return part.sort(byPosition);
       };
       const headers: GroupHeader[] = [];
-      if (grouped) headers.push(...groupedHeaders(position));
+      if (countsOnly) {
+        /* Counts use the same snapshot without hydrating a representative. */
+      } else if (qualifyingPreview) headers.push(...groupedHeaders(position));
       else if (sort !== 'unread') headers.push(...partHeaders(null, position));
       else
         for (const phase of position?.phase === 'read' ? (['read'] as const) : (['unread', 'read'] as const)) {
@@ -787,16 +855,17 @@ export function listInboxConversations(
         }
       const kept = headers.slice(0, limit),
         facts = new Map<string, GroupFacts>();
-      for (const account of accounts) {
+      for (const account of qualifyingPreview ? [] : accounts) {
         const own = kept.filter((h) => h.accountId === account.id);
         if (!own.length) continue;
         for (const [key, fact] of groupFacts(db, account, qualification.get(account.id)!, own))
           facts.set(`${account.id}\u0000${key}`, fact);
       }
       // Each grouped row names its group (D7): the active priority at its rank, or Always.
-      const groupOf = grouped ? priorityGroupOfRank(db) : null;
       const parts = kept.map((h): InboxRowParts => {
-        const fact = facts.get(`${h.accountId}\u0000${h.kind}\u0000${h.identity}`);
+        const fact = qualifyingPreview
+          ? { ...h, targetId: h.representativeId }
+          : facts.get(`${h.accountId}\u0000${h.kind}\u0000${h.identity}`);
         const counts = h.messageCount === null ? fact : h;
         requireSource(
           fact?.targetId &&
@@ -818,6 +887,8 @@ export function listInboxConversations(
         };
       });
       const rows = inboxConversationRows(db, accounts, parts, scope.mode === 'prioritized', now);
+      if (isPriorityRowSummaryPage(request))
+        for (const row of rows) row.summaryVersion = priorityRowSummaryVersion(db, row, now);
       const last = kept.at(-1);
       const nextChangeAt =
         scope.mode === 'prioritized' && accounts.some((account) => account.source === 'whatsapp')
@@ -840,11 +911,12 @@ export function listInboxConversations(
         conversationCount,
         messageCount,
         generation,
+        ...(window ? { priorityGroups } : {}),
         ...(scope.mode === 'prioritized' && nextChangeAt !== null ? { nextChangeAt } : {}),
         nextCursor:
           headers.length > limit && last
             ? encodeInboxGroupCursor(scopeKey, generation, {
-                ...(last.group !== undefined ? { group: last.group } : {}),
+                ...(grouped && last.group !== undefined ? { group: last.group } : {}),
                 timestamp: last.timestamp,
                 micro: last.micro,
                 key: last.key,

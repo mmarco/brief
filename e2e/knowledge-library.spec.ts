@@ -1,7 +1,13 @@
-/** Knowledge uses an owned Gmail mailbox, an owned Obsidian vault, and an owned file copy. */
-import { test, expect, type Page } from '@playwright/test';
+/**
+ * Knowledge uses an owned Gmail mailbox, an owned Obsidian vault, and an owned file copy. Gmail goes through the
+ * browser session and the fixture Gmail web app (add-browser-session-sources task 17.1): the reference mail is in the
+ * fixture Gmail before the Google sign-in.
+ */
+import { test, expect, _electron as electron, type Page } from '@playwright/test';
 import { cpSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { connectGoogleFixture } from './helpers/googleBrowserFixture';
+import { addGmailMessages, referenceGmailMessages } from './helpers/gmailFixtureMail';
 import { launchServices } from './helpers/launchServices';
 import { createTestProfile } from './helpers/profileOwnership';
 import { settledInboxFixtures } from './helpers/inbox';
@@ -20,18 +26,29 @@ test('Knowledge combines source notes and files, keeps source detail read only, 
   const original = join(dir, 'picked-original.txt');
   cpSync(join(process.cwd(), 'seeds', 'obsidian-fixture', 'vault'), vault, { recursive: true });
   writeFileSync(original, 'Knowledge owns these fixture bytes.\n');
-  let app: Awaited<ReturnType<typeof launchServices>> | undefined;
+  const env = {
+    BRIEF_GMAIL_FIXTURE: '1',
+    BRIEF_OBSIDIAN_FIXTURE: vault,
+  };
+  /** Stock Electron on macOS and Linux; the Windows launcher on Windows. */
+  const launch = async () =>
+    process.platform === 'win32'
+      ? launchServices(profile, env)
+      : electron.launch({
+          args: ['.', `--user-data-dir=${profile}`],
+          env: { ...process.env, ...env },
+          timeout: 30_000,
+        });
+  let app: Awaited<ReturnType<typeof launch>> | undefined;
   try {
-    app = await launchServices(profile, {
-      BRIEF_GMAIL_FIXTURE: '1',
-      BRIEF_GMAIL_FIXTURE_CORPUS: 'references',
-      BRIEF_OBSIDIAN_FIXTURE: vault,
-      BRIEF_NOTESTORE_PATH: join(dir, 'absent'),
-    });
+    app = await launch();
+    const launched = app;
     const page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief);
     await page.setViewportSize({ width: 1440, height: 900 });
-    expect((await page.evaluate(() => window.brief.connectConnector('gmail'))).status).toBe('connected');
+    await connectGoogleFixture(launched, page, profile, undefined, {
+      beforeSignIn: () => addGmailMessages(launched, referenceGmailMessages()),
+    });
     await settledInboxFixtures(page, ['gmail']);
     expect((await page.evaluate(() => window.brief.connectConnector('obsidian'))).status).toBe('connected');
     await expect
@@ -62,14 +79,16 @@ test('Knowledge combines source notes and files, keeps source detail read only, 
     await page.getByTestId('inbox-close-reader').click();
     await go(page, '#/knowledge?q=Large%20note');
     await page.locator('.knowledge-row__open').filter({ hasText: 'Large note' }).click();
-    const noteScroll = await page.getByTestId('knowledge-detail').evaluate((detail) => {
-      const pane = detail.querySelector<HTMLElement>('.brief-inbox__reader-pane');
-      const body = detail.querySelector<HTMLElement>('.content-inspector');
-      if (!pane || !body || pane.clientHeight < 300) return false;
-      body.scrollTop = 100;
-      return body.scrollHeight > body.clientHeight && body.scrollTop > 0;
-    });
-    expect(noteScroll).toBe(true);
+    const noteScroll = () =>
+      page.getByTestId('knowledge-detail').evaluate((detail) => {
+        const pane = detail.querySelector<HTMLElement>('.brief-inbox__reader-pane');
+        const body = detail.querySelector<HTMLElement>('.content-inspector');
+        if (!pane || !body || pane.clientHeight < 300) return false;
+        body.scrollTop = 100;
+        return body.scrollHeight > body.clientHeight && body.scrollTop > 0;
+      });
+    // The note's body arrives after the click: wait until it is drawn.
+    await expect.poll(noteScroll, { timeout: 10_000 }).toBe(true);
     await go(page, '#/knowledge');
 
     await app.evaluate(({ dialog }, path) => {
@@ -93,6 +112,10 @@ test('Knowledge combines source notes and files, keeps source detail read only, 
     unlinkSync(original);
     await page.locator('.knowledge-row__open').filter({ hasText: 'picked-original.txt' }).click();
     await expect(page.getByTestId('knowledge-detail')).toContainText('Added to Brief');
+    // The detail is settled (the owned copy is ready) before its menu opens.
+    await expect(page.getByTestId('knowledge-detail')).toContainText(
+      'An embedded preview is unavailable for this file type.',
+    );
     await page.getByRole('button', { name: 'File actions' }).click();
     await expect(page.getByRole('menuitem', { name: /Reveal in Finder|Show in File Explorer/ })).toBeVisible();
     await expect(page.getByRole('menuitem', { name: 'Save a copy' })).toBeVisible();

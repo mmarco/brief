@@ -1,6 +1,7 @@
 /** Connector status, preferences and LLM settings. Part of the shared types (src/shared/web/types.ts re-exports every file here). */
 import { DEFAULT_ASK_SYSTEM_PROMPT } from '../askPrompt.js';
-import type { MicrosoftAccountType, MailWriteConsentState } from '../microsoft.js';
+import type { MicrosoftAccountType } from '../microsoft.js';
+import type { SetAsideKind } from '../setAsideKinds.js';
 import { DEFAULT_PEOPLE_PREFERENCES, type PeoplePreferences } from '../contactGroupSuggestions.js';
 
 /**
@@ -18,6 +19,30 @@ export type PermissionState = (typeof PERMISSION_STATES)[number];
  */
 export type ConnectorStatus = 'not-connected' | 'connected' | 'permission-denied' | 'error';
 
+/** The state of one account row of a source in Settings (`ConnectorState.accounts[].state`). */
+export type ConnectorAccountState =
+  | 'connected'
+  | 'importing'
+  | 'interrupted'
+  | 'available'
+  | 'disconnected-retained'
+  | 'cleanup-pending'
+  | 'permission-denied'
+  /** Slack: the workspace session ended; Reconnect. */
+  | 'reconnect-needed'
+  /** Cancelled: disabled with its browser session kept until Connect. */
+  | 'paused'
+  /** Obsidian: the vault folder is missing, moved, unmounted or on an ejected disk. */
+  | 'unavailable'
+  /** Obsidian: the same path now holds a different folder; Reimport reads it. */
+  | 'replaced'
+  /** Browser session (add-browser-session-sources D7): the provider ended the session; Reconnect or Repair sign-ins. */
+  | 'sign-in-needed'
+  /** Browser session: the web app changed its form; the source stops and its held records stay. */
+  | 'needs-update'
+  /** Browser session (D9): an account connected before the browser session, after the upgrade. */
+  | 'sign-in-again';
+
 export interface ConnectorState {
   id: string;
   status: ConnectorStatus;
@@ -29,12 +54,12 @@ export interface ConnectorState {
   error?: string;
   /**
    * URL the user can open to revoke the grant outside Brief: an
-   * `x-apple.systempreferences:` deep-link to the System Settings privacy pane for Apple
-   * connectors, `https://myaccount.google.com/permissions` for Gmail. Controls
-   * this connector's OS-level grant. Surfaced after Disconnect so the
-   * user has a one-click follow-through to fully revoke access. Only
-   * present on responses to brief:disconnectConnector — listConnectorStatus
-   * never sets it.
+   * `x-apple.systempreferences:` deep-link to the System Settings privacy pane
+   * for iMessage and Obsidian (Full Disk Access). Surfaced after Disconnect so
+   * the user has a one-click follow-through to fully revoke access. A
+   * browser-session source has none: its Disconnect dialog links the
+   * provider's own page. Only present on responses to
+   * brief:disconnectConnector — listConnectorStatus never sets it.
    */
   revokeUrl?: string;
   /**
@@ -51,12 +76,6 @@ export interface ConnectorState {
   }>;
   /** Sources on the new model only: a confirmed deletion that has not finished. */
   cleanup?: 'pending' | null;
-  /**
-   * Gmail and Google Calendar share one Google sign-in: a credential exists
-   * but lacks this row's scope, so Connect adds it (for the same account)
-   * instead of signing in afresh.
-   */
-  scopeMissing?: boolean;
   /** Sources on the new model: the account being imported, when there is one (Gmail and Google Calendar: the Google address). */
   account?: string;
   /** Apple Mail/Notes source accounts: each may be retained or deleted independently. */
@@ -67,6 +86,8 @@ export interface ConnectorState {
     count: number;
     enabled: boolean;
     cleanup: 'pending' | null;
+    /** The items and parts that the account's runs set aside, by kind (make-source-imports-resilient D10). */
+    setAside?: Partial<Record<SetAsideKind, number>>;
   }>;
   /**
    * One row per account, each with its own state and actions. Apple Calendar:
@@ -80,44 +101,11 @@ export interface ConnectorState {
     key: string;
     label: string;
     count: number;
-    state:
-      | 'connected'
-      | 'importing'
-      | 'interrupted'
-      | 'available'
-      | 'disconnected-retained'
-      | 'cleanup-pending'
-      | 'permission-denied'
-      | 'account-missing'
-      /** Google: the account's credential lacks this source's scope ("Add …" for that account). */
-      | 'scope-missing'
-      /** Google: the account's credential was revoked or expired. */
-      | 'reconnect-needed'
-      /** Google: cancelled; disabled with its credential kept until Connect. */
-      | 'paused'
-      /** WhatsApp: WhatsApp revoked Brief's linked device ("Link again"). */
-      | 'link-lost'
-      /** Obsidian: the vault folder is missing, moved, unmounted or on an ejected disk. */
-      | 'unavailable'
-      /** Obsidian: the same path now holds a different folder; Reimport reads it. */
-      | 'replaced'
-      /** Microsoft: the account's organization must approve Brief for this source before it can read it. */
-      | 'admin-approval-needed';
+    state: ConnectorAccountState;
+    /** The items and parts that the account's runs set aside, by kind (make-source-imports-resilient D10). */
+    setAside?: Partial<Record<SetAsideKind, number>>;
     /** What went wrong, for an interrupted or reconnect-needed account. */
     message?: string;
-    /**
-     * Gmail (add-gmail-compose): whether the account's credential holds the
-     * compose grant. Set only on a Gmail row whose credential can read Gmail;
-     * it never changes the row's state.
-     */
-    gmailSending?: 'allowed' | 'not-enabled';
-    /**
-     * Gmail (complete-uat-ws03-chat-threads-stars D7): whether the account's credential holds star sync
-     * (`gmail.modify`). Set beside `gmailSending`; it never changes the row's state.
-     */
-    gmailStarSync?: 'allowed' | 'not-enabled';
-    /** Existing Google credentials require one explicit review of bundled permissions. */
-    googleConsentReview?: boolean;
     /** Obsidian: the vault's privacy context, chosen by the user (D100). */
     context?: 'personal' | 'work' | 'ambiguous';
     /** Obsidian: when the last complete check finished. */
@@ -127,28 +115,18 @@ export interface ConnectorState {
     /**
      * Slack (add-slack-source): a pause by Slack's rate limit (D119), whether
      * the user still has to choose conversations, the import window, and what
-     * Free up space would delete (D120). `signsOut` says whether Disconnect
-     * signs the session out (D121): true for a session Brief's own window
-     * opened, false for one the user pasted from their browser (left signed
-     * in), null while not known (not read yet, or no session).
+     * Free up space would delete (D120).
      */
     slack?: {
       pausedUntil: number | null;
       needsSelection: boolean;
       windowDays: number;
       reclaim: { files: number; bytes: number; suggest: boolean } | null;
-      signsOut: boolean | null;
     };
     /** Microsoft (add-microsoft-outlook-mail): a personal or work account, and the work account's tenant domain. */
     microsoft?: {
       accountType: MicrosoftAccountType;
       tenantDomain: string | null;
-      mailWrite?: MailWriteConsentState;
-      /**
-       * Outlook (complete-uat-ws03-chat-threads-stars D7): whether the account allows star sync (Mail.ReadWrite, or a
-       * compose grant). Set only while the account reads mail; it never changes the row's state.
-       */
-      starSync?: 'allowed' | 'not-enabled';
     };
   }>;
 }
@@ -157,11 +135,11 @@ export interface ConnectorState {
  * Persisted user preferences. Lives at `<userData>/preferences.json`.
  *
  * Permissions are keyed on the macOS TCC category, NOT the connector
- * name. One key serves multiple connectors:
+ * name. The Apple sources read iCloud in the browser and need no macOS
+ * access, so the `contacts` and `calendars` keys are gone (PREFS_VERSION 23,
+ * add-browser-session-sources task 17.10):
  *
- *   - `contacts`         → Privacy_Contacts (Apple Contacts)
- *   - `calendars`        → Privacy_Calendars (Apple Calendar — Inc 8+)
- *   - `full_disk_access` → Privacy_AllFiles (Apple Notes, iMessage, Mail)
+ *   - `full_disk_access` → Privacy_AllFiles (iMessage)
  *   - `automation`       → Privacy_Automation (currently unused — we're
  *                          read-only; reserved for future write paths)
  *
@@ -169,7 +147,7 @@ export interface ConnectorState {
  * "Restart Brief" in the FDA explainer. On the next boot, main runs an
  * FDA probe and surfaces the result via boot banner state.
  */
-export type TccCategory = 'contacts' | 'calendars' | 'full_disk_access' | 'automation';
+export type TccCategory = 'full_disk_access' | 'automation';
 
 export interface Preferences {
   permissions: Record<TccCategory, PermissionState>;
@@ -281,7 +259,7 @@ export const DEFAULT_LLMAPI_MODEL = 'gpt-6-sol';
  * `BRIEF_LLM_EFFORT_LLMAPI` overrides it.
  */
 export const DEFAULT_LLMAPI_EFFORT: import('../askBackends').LlmapiEffort | null = 'none';
-export const DEFAULT_OPENROUTER_MODEL = 'z-ai/glm-5.3';
+export const DEFAULT_OPENROUTER_MODEL = 'nvidia/nemotron-3.5-lightning:free';
 /**
  * The OpenAI provider's default Ask model (unify-ai-provider D8): GPT-6 Sol, the model the LLM API default pair
  * benchmarked through the gateway. It is sent with reasoning effort `none`, as that pair is.
@@ -289,19 +267,20 @@ export const DEFAULT_OPENROUTER_MODEL = 'z-ai/glm-5.3';
 export const DEFAULT_OPENAI_MODEL = 'gpt-6-sol';
 export const DEFAULT_LLM_SETTINGS: LlmSettings = {
   ask: {
-    backend: 'anthropic',
+    backend: 'openrouter',
     models: { anthropic: null, llmapi: null, openrouter: null, openai: null, llamacpp: null },
     efforts: { llmapi: null },
     systemPrompt: DEFAULT_ASK_SYSTEM_PROMPT,
   },
   priorityMatching: true,
   decisionModels: { llmapi: null, openrouter: null, openai: null },
+  priorityReranker: { provider: 'openrouter', model: 'mongodb/rerank-2.5-lite' },
+  priorityClassifier: { provider: 'openrouter', kind: 'decision', model: '~typesafe/jev-latest' },
+  priorityMatchingConsent: false,
 };
 
 export const DEFAULT_PREFERENCES: Preferences = {
   permissions: {
-    contacts: 'unprompted',
-    calendars: 'unprompted',
     full_disk_access: 'unprompted',
     automation: 'unprompted',
   },
@@ -347,16 +326,47 @@ export interface AskFeatureSettings {
 export interface LlmSettings {
   ask: AskFeatureSettings;
   /**
-   * The Priority matching switch (PREFS_VERSION 21, add-inbox-priorities D2): with an LLM API key saved in Settings,
-   * Brief sends Inbox message text and the priorities to llmapi.ai in the background. On by default.
+   * The Priority matching switch (PREFS_VERSION 21): on by default. The two routes, saved keys and disclosure
+   * acceptance also gate background sends.
    */
   priorityMatching: boolean;
   /**
-   * PREFS_VERSION 22 (unify-ai-provider D2): the decision model per provider that has decision models; null = that
-   * provider's default (DEFAULT_DECISION_MODELS). Ask's backend is the one AI provider that matching also uses.
+   * PREFS_VERSION 22: legacy per-provider decision choices. A v22 explicit choice migrates to priorityClassifier.
    */
   decisionModels: Record<import('../decisionProviders').DecisionProviderId, string | null>;
+  /** The rank stage and classifier use independent routes. */
+  priorityReranker: PriorityRerankerRoute;
+  priorityClassifier: PriorityClassifierRoute;
+  /** Acceptance of the two-stage background disclosure. Upgrade starts false. */
+  priorityMatchingConsent: boolean;
 }
+
+export const PRIORITY_RERANK_MODELS = {
+  'mongodb/rerank-2.5-lite': 'Voyage 2.5 Lite',
+  'mongodb/rerank-3': 'Voyage 3',
+  'amazon/rerank-v1': 'Amazon Rerank 1.0',
+} as const;
+
+export function supportedPriorityReranker(model: string): boolean {
+  return Object.hasOwn(PRIORITY_RERANK_MODELS, model);
+}
+
+/** Direct Anthropic classifiers supported by the structured message adapter. */
+export const ANTHROPIC_PRIORITY_MODELS = [
+  { id: 'claude-sonnet-5', name: 'Claude Sonnet 5', family: 'Claude', deprecated: false },
+  { id: 'claude-sonnet-5-5', name: 'Claude Sonnet 5.5', family: 'Claude', deprecated: false },
+  { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', family: 'Claude', deprecated: false },
+  { id: 'claude-opus-5-5', name: 'Claude Opus 5.5', family: 'Claude', deprecated: false },
+] as const;
+
+export interface PriorityRerankerRoute {
+  provider: 'openrouter';
+  model: string;
+}
+
+export type PriorityClassifierRoute =
+  | { provider: import('../decisionProviders').DecisionProviderId; kind: 'decision'; model: string }
+  | { provider: 'openrouter' | 'anthropic'; kind: 'chat'; model: string };
 
 /** One Settings save: each feature patches on its own; Ask's models per backend. */
 export interface LlmSettingsPatch {
@@ -366,6 +376,9 @@ export interface LlmSettingsPatch {
   };
   priorityMatching?: boolean;
   decisionModels?: Partial<LlmSettings['decisionModels']>;
+  priorityReranker?: PriorityRerankerRoute;
+  priorityClassifier?: PriorityClassifierRoute;
+  priorityMatchingConsent?: boolean;
 }
 
 /** Why the router did not use the feature's provider. null = it did (D48). */

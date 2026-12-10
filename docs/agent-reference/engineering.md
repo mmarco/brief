@@ -9,7 +9,7 @@ For source or domain work, also read the matching docs/sources or domain documen
 Brief is a local-first Mac desktop app (Electron + TypeScript) that gives knowledge workers a unified relationship-intelligence layer over their email, messages, meetings, notes and contacts. See docs/PRODUCT.md for the wedge.
 
 Five processes share one database in WAL mode:
-- **main** (`src/main/index.ts`): IPC, OAuth and `safeStorage`, permission prompts, the sync scheduler, Ask and the in-process MCP server, Contact decisions (the decision row only), the user's other Contact edits with their
+- **main** (`src/main/index.ts`): IPC, the browser session (Chrome, sign-in, page leases), `safeStorage` for the AI provider keys, permission prompts, the sync scheduler, Ask and the in-process MCP server, Contact decisions (the decision row only), the user's other Contact edits with their
   clustering pass (create, reset, delete, attach, detach and `setIdentityHolders`; hide only writes the profile; a Detach of an identity Brief grouped by its own rules records a split and runs its pass here, `splitContactIdentity`), the Disconnect stages, and shared email compose (private drafts, Undo and Gmail/Apple Mail/Outlook writer adapters).
 - **the backfill utilityProcess** (`src/main/workers/backfill-worker.ts`): every source driver, record deletion (`delete-source-data`), the pages of an accepted Delete from Brief (`purge-source-records`), the bounded upgrade of existing records and Ask evidence to retained versions (`backfill-source-versions`, 50 items a page, started detached after boot), Contact projection, the clustering pass a Contact decision owes (`contact-cluster`, ahead of queued
   pages; refactoring-roadmap-2026-10 D8), and named Chat draft-file and local read-job operations.
@@ -45,8 +45,8 @@ snapshot fails with `inbox-changed-retry`, never restarts). Inbox pages request 
 ## Core architectural rules (DO NOT VIOLATE)
 
 1. **Local-first by default.** Source records are stored on the device. Ask sends a question and supporting records to the cloud backend the user chose in Settings. Connected Google Drive Search also sends typed queries to Google
-   after a 300 ms pause, and Drive previews are fetched on demand without persistent file copies. When the user asks Ask about a Drive file's contents, Ask's `get_record` `read_files` downloads that file's current text from Google (read-only) and keeps it as the file's source version until the file changes or the user deletes it from Brief. Outlook Mail adds `graph.microsoft.com` and `login.microsoftonline.com` for reads, sign-in and explicit compose writes.
-   Explicit Slack Send submits saved text and selected person mentions to Slack as the signed-in user. Explicit WhatsApp Send submits saved text, selected verified mentions and approved files or group creation through the linked device. Explicit Messages Send submits saved text and approved files through the pinned imsg public AppleScript transport to existing chats or an approved direct recipient, with an explicit iMessage or SMS/MMS service. Shared email compose privately saves Markdown and writes eligible drafts/sends through Gmail gog, Apple Mail Automation or Outlook Graph after account-specific permission. A Gmail message star the user sets, unsets or retries adds or removes that message's STARRED label after shared Google account consent (`gmail.modify`); an Outlook one sets or clears the message's flag (`Mail.ReadWrite`). See docs/ARCHITECTURE.md and docs/validation/email-compose.md.
+   after a 300 ms pause, and Drive previews are fetched on demand without persistent file copies. When the user asks Ask about a Drive file's contents, Ask's `get_record` `read_files` downloads that file's current text from Google (read-only) and keeps it as the file's source version until the file changes or the user deletes it from Brief. The browser-session sources reach only their providers' own sign-in pages and web apps (`PROVIDER_ORIGINS`), for sign-in, reads and explicit writes.
+   Explicit Slack Send submits saved text and selected person mentions to Slack as the signed-in user. Explicit WhatsApp Send submits saved text, selected verified mentions and approved files through WhatsApp Web's own composer; Brief creates no WhatsApp group (add-browser-session-sources D18). Explicit Messages Send submits saved text and approved files through the pinned imsg public AppleScript transport to existing chats or an approved direct recipient, with an explicit iMessage or SMS/MMS service. Shared email compose privately saves Markdown and writes eligible drafts/sends through the Gmail, iCloud Mail and Outlook web apps in the account's page of the Brief-owned Chrome profile. A Gmail message star the user sets, unsets or retries adds or removes that message's STARRED label through Gmail's own star control; an Outlook one sets or clears the message's flag. No write needs a grant of its own. See docs/ARCHITECTURE.md and docs/validation/email-compose.md.
 2. **The `Connector` interface in `src/connectors/types.ts` is the universal acquisition contract.** Every source implements it; each source stores a versioned, source-specific payload through its own repository
    (`src/db/source/sourceRepository.ts`, `RETRIEVAL_REPOSITORIES` in `src/db/source/sourceRetrieval.ts`). See docs/CONNECTORS.md and [the source contract](../designs/new-model-source-contract.md).
 3. **No seed or demo mode.** Connectors are exercised through per-source dev FIXTURES: `BRIEF_GMAIL_FIXTURE`, `BRIEF_IMESSAGE_FIXTURE`, `BRIEF_APPLE_MAIL_FIXTURE`, `BRIEF_APPLE_NOTES_FIXTURE`, `BRIEF_CONTACTS_FIXTURE`,
@@ -70,14 +70,14 @@ snapshot fails with `inbox-changed-retry`, never restarts). Inbox pages request 
   collection.
 - `better-sqlite3` (sync API). Migrations in `src/db/migrations/`, listed in `MIGRATIONS` in `src/db/index.ts` (rules under "Profile and migrations").
 - DB queries live in noun-scoped modules under `src/db/` as pure functions taking a `Db`. No ORM, no query builder. `tests/architecture.test.ts`'s `no-sql-outside-db` rule fails a production file outside `src/db/` that calls
-  `prepare`, `stmt`, `exec` or `pragma` with a query; the allowlist holds connector readers of OTHER applications' stores (Mail, Notes, the wacli and slacrawl helper stores: not the profile) and, TEMPORARILY, five MCP tool modules
+  `prepare`, `stmt`, `exec` or `pragma` with a query; the allowlist holds connector readers of OTHER applications' stores (Mail, Notes: not the profile) and, TEMPORARILY, five MCP tool modules
   (refactoring-roadmap-2026-10 S6 10.2; TODOS.md). Hot ingestion paths use `stmt(db, sql)` (`src/db/statements.ts`): per-call `prepare` grew the worker to ~800 MB on 5,000 messages, because better-sqlite3 frees statements only on
   GC.
 - Cursor pagination over offset for any list that can scroll past 100 rows; `MAX_LIMIT`, `encodeCursor`/`decodeCursor` and `MalformedCursorError` live only in `src/db/_cursor.ts`.
 - **Import directions are enforced** by `tests/architecture.test.ts` (rules in `tests/architecture/rules.ts`): `src/source/` imports only `src/shared`; `db` never imports `main`, `src/index` or runtime connectors; connectors never
   import `db` or `main`; `src/index` never imports `main`; `mcp` never imports `ask`; `src/shared/web/` imports only itself; the renderer imports only `renderer`, `src/shared/web/` (the only shared code in `tsconfig.web.json`) and
-  the preload types; production code imports no test doubles or fixtures except `src/main/devFixtures.ts`, the one owner of the Gmail, Apple Mail, Apple Notes, Contacts and Outlook Mail fixture switches and fakes and Slack's fake sign-in
-  (`BRIEF_IMESSAGE_FIXTURE`, and `BRIEF_SLACK_FIXTURE` for the helper stub, only pick the stub binary and are read directly). Other code reaches it only through the port `src/main/devFixturePort.ts`, installed by the composition
+  the preload types; production code imports no test doubles or fixtures except `src/main/devFixtures.ts`, the one owner of the fixture pages and fakes of the Gmail, Outlook Mail, Slack, WhatsApp, Apple Mail, Apple Notes and Contacts switches
+  (`BRIEF_IMESSAGE_FIXTURE` only picks the stub binary and is read directly). Other code reaches it only through the port `src/main/devFixturePort.ts`, installed by the composition
   roots (main in a dev build only, and the backfill worker); nothing installed means no fixture. Node-only helpers live in `src/shared/node/`. The allowlist is empty; never add an edge to it.
 - **IPC has one declaration** (`src/shared/web/ipc/contract.ts`): every request (channel, zod argument tuple, result type) and every event. The preload builds `window.brief` from it; `src/main/ipc/registry.ts` registers one
   handler per request, refusing a sender that is not the top frame of a Brief window showing Brief's renderer (origin and path, `#` route ignored) and arguments that do not match (`IpcArgumentError`, never logging values).
@@ -122,8 +122,7 @@ snapshot fails with `inbox-changed-retry`, never restarts). Inbox pages request 
   `docs/designs/reader-media.md`.
 - `src/shared/node/markdown.ts` is THE HTML→Markdown converter and its output must never carry live markup. Every regex that scans markup there is bounded on purpose (an unbounded form was a sender-triggered 48 s stall on 256 KB);
   after any ReDoS fix, grep the WHOLE file for the vulnerable form.
-- `src/shared/node/time.ts` owns local-day math (`startOfTodayLocal`, `localMidnightMs`, DST-aware), `allDayKeyBounds` and `coreDataToMs`: Apple CFAbsoluteTime (seconds since 2001-01-01 UTC) to unix ms. Never inline the
-  978307200000 offset.
+- `src/shared/node/time.ts` owns local-day math (`startOfTodayLocal`, `localMidnightMs`, DST-aware) and `allDayKeyBounds`.
 - **All-day calendar occurrences are dates, never instants** (fix-all-day-calendar-dates). Their `timestamp` is the all-day date key, the start date as UTC midnight, owned by `src/shared/web/allDayDate.ts` (`allDayKey`,
   `dateOfAllDayKey`); the payload validator refuses any other value. Every reader that shows or filters a date carries `allDay` beside the timestamp (`rag_documents.all_day`, `RagHit`, `ListedRecord`, `ContactInteraction`,
   `SourceEntry`, `ContactSummary.lastInteractionAllDay`; one rule, `isAllDayMetadata`, and `allDayOfRecordSql` for index-free Contact stats) and shows the date alone. A Contact's last interaction counts an all-day occurrence once
@@ -184,11 +183,11 @@ snapshot fails with `inbox-changed-retry`, never restarts). Inbox pages request 
 
 ### Gmail
 
-[Gmail detail](../sources/gmail.md) holds acquisition, storage, lifecycle and compose rules. Keep verified mailbox identity and real MIME bodies; gog never owns consent or tokens. Acquisition stays read-only
-(`--readonly --gmail-no-send`); shared email compose writes Gmail drafts only through main's separate `GogGmailWriter` exact draft-command allowlist, with the body on stdin and token in the environment. Private Markdown/revisions/attempts survive restart; Send waits 5 s for Undo and uncertain operations never repeat automatically. A normal Quit during Undo (Gmail or Outlook) keeps that composer open, then sends it once in its own quit step (`QUIT_COMPOSE_BOUND_MS`, 45 s; a send still dispatching after `QUIT_SEND_SETTLE_MS`, 30 s, is aborted and Outcome unknown); crash, force-quit and Disconnect never send. A lost send is confirmed only by its RFC Message-ID on exactly one acquired Sent message (BUG-016). A lossy provider draft waits for Convert, a separate copy or Continue in Gmail. Reading and `gmail.compose` grants are independent.
-Message stars sync through a third, separate writer, `GogStarWriter` (`src/connectors/gmail/gog-star-writer.ts`): `gmail.messages.modify` only, exactly `--add|--remove STARRED`, token in the environment, one write per user Star/Unstar/Retry, after the account's own Allow star sync grant (`gmail.modify`, asked only then and kept by later consents); a Gmail check's start time fences its STARRED observation (D6).
+[Gmail detail](../sources/gmail.md) holds acquisition, storage, lifecycle and compose rules. Keep verified mailbox identity and real MIME bodies. Acquisition stays read-only
+(every request checked against `GMAIL_READ_CALLS`; an import never opens a message view or marks mail read); shared email compose writes Gmail drafts only through main's separate browser writer, which uses Gmail's own compose form and reads each draft back (`GMAIL_WRITE_CALLS`). Private Markdown/revisions/attempts survive restart; Send waits 5 s for Undo and uncertain operations never repeat automatically. A normal Quit during Undo (Gmail or Outlook) keeps that composer open, then sends it once in its own quit step (`QUIT_COMPOSE_BOUND_MS`, 45 s; a send still dispatching after `QUIT_SEND_SETTLE_MS`, 30 s, is aborted and Outcome unknown); crash, force-quit and Disconnect never send. A lost send is confirmed only by its RFC Message-ID on exactly one acquired Sent message (BUG-016). A lossy provider draft waits for Convert, a separate copy or Continue in Gmail. A reply or forward in a thread with unread mail is accepted, and Gmail's thread view marks that thread read (owner decision of 2026-12-08). Send starts its Undo at once; only the dispatch waits for the account's page.
+Message stars sync through a third, separate writer (`src/connectors/gmail/browser/starWriter.ts`): Gmail's own star control, one write per user Star/Unstar/Retry, confirmed from Gmail's own list of that message; a Gmail check's start time fences its STARRED observation (D6).
 Compose takes precedence over acquisition (D10): while an account is being written from, main leases a read hold (`src/shared/node/gmailReadHold.ts`,
-sent to the worker as `gmail-read-hold`); a held Gmail run ends as yielded at its next gog spawn, keeping its progress, so the shared `google` lane
+sent to the worker as `gmail-read-hold`); a held Gmail run ends as yielded before its next request (`gmailReadGate`), keeping its progress, so the shared `google` lane
 moves on, and the scheduler starts none for that account until the hold lifts or lapses (60 s lease, 10 min idle).
 
 ### Google sign-in, Google Calendar and Google Contacts
@@ -198,32 +197,31 @@ from absence.
 
 ### Microsoft sign-in and Outlook Mail
 
-[Microsoft sign-in](../sources/microsoft.md) and [Outlook Mail detail](../sources/outlook-mail.md) hold the rules: consent is asked per source, admin approval is a state never retried, only main holds refresh
-tokens (the worker gets an access token), and Graph is GET-only behind its guard. Message stars use a separate `GraphStarWriter`
-(`src/connectors/outlook-mail/graph-star-writer.ts`) whose own guard admits exactly one flag PATCH per user Star/Unstar/Retry, after the account's
-Allow star sync (`Mail.ReadWrite`, migration 084; a compose grant also allows it); a check's start time fences its flag observation (D6).
+[Microsoft sign-in](../sources/microsoft.md) and [Outlook Mail detail](../sources/outlook-mail.md) hold the rules: the account signs in in the Brief-owned Chrome profile and is identified by address and tenant;
+there are no grants, consent states or tokens; acquisition calls only the Outlook web app's read actions (`OUTLOOK_READ_CALLS`). Message stars use a separate browser star writer
+(`src/connectors/outlook-mail/browser/starWriter.ts`) that sends exactly one flag `UpdateItem` per user Star/Unstar/Retry; a check's start time fences its flag observation (D6).
 
 ### Apple Mail
 
-[Apple Mail detail](../sources/apple-mail.md) holds acquisition, storage and lifecycle rules. Read the Envelope Index and Accounts database only; missing rows never prove deletion.
+[Apple Mail detail](../sources/apple-mail.md) holds acquisition, storage and lifecycle rules. Read iCloud Mail with "do not mark as read"; only a folder's own `* VANISHED` events remove a message, and absence never proves deletion.
 
 ### Apple Notes
 
-[Apple Notes detail](../sources/apple-notes.md) holds acquisition, storage and lifecycle rules. Open NoteStore read-only; only explicit verified deletion removes a note.
+[Apple Notes detail](../sources/apple-notes.md) holds acquisition, storage and lifecycle rules. Read the iCloud Notes zone sync; only its own deletion proof removes a note.
 
 ### Apple Contacts
 
-[Apple Contacts detail](../sources/apple-contacts.md) holds acquisition, storage and lifecycle rules. Publish only verified complete snapshots; source cards remain distinct.
+[Apple Contacts detail](../sources/apple-contacts.md) holds acquisition, storage and lifecycle rules. Read the iCloud address book; only the change set's deletes remove a card, and source cards remain distinct.
 
 ### Apple Calendar
 
-[Apple Calendar detail](../sources/apple-calendar.md) holds acquisition, storage and lifecycle rules. One EventKit source per account; keep and mark occurrences, never delete from absence.
+[Apple Calendar detail](../sources/apple-calendar.md) holds acquisition, storage and lifecycle rules. Read iCloud Calendar; keep and mark occurrences, never delete from absence.
 
 ### WhatsApp
 
-[WhatsApp detail](../sources/whatsapp.md) holds acquisition, storage and lifecycle rules. Acquisition uses pinned read commands; explicit composer actions use the additional pinned send/group commands through the same owned linked-device store. A tombstone keeps the message's last acquired version and copies, labelled Deleted at source (D89's erasure is superseded); a Delete from Brief of a WhatsApp or Slack message stays cleanup-pending until Disconnect releases the helper store.
+[WhatsApp detail](../sources/whatsapp.md) holds acquisition, storage and lifecycle rules. Acquisition reads the rendered WhatsApp Web page in the account's leased page; explicit composer actions fill WhatsApp Web's own composer there and click Send once. A tombstone keeps the message's last acquired version and copies, labelled Deleted at source (D89's erasure is superseded). No helper store holds a WhatsApp or Slack message, so Delete from Brief needs no erase there; a `helper-store:<source>` receipt of an earlier version settles as done.
 
-WhatsApp sends use immutable revision-bound attempts and account/store fences (migrations 074–076). The renderer saves bounded preparation, but main checks the live recipient, quote, mention or group facts and authorizes one dispatch; the worker verifies its snapshot before the helper command. Drafts, files, attempts and receipts remain private. Only exact native confirmation becomes ordinary source evidence. Uncertain delivery never retries automatically. Recovery and release run in the existing backfill process; Keep preserves verified receipts before deleting the helper store, and Delete clears private work. See acceptance.
+WhatsApp sends use immutable revision-bound attempts and account/store fences (migrations 074–076). The renderer saves bounded preparation, but main checks the live recipient, quote, mention or group facts and authorizes one dispatch; the worker verifies its snapshot before the one click. Drafts, files, attempts and receipts remain private. Only exact native confirmation becomes ordinary source evidence. Uncertain delivery never retries automatically. Recovery and release run in the existing backfill process; Keep preserves verified receipts before it removes the account's work folder, and Delete clears private work. See acceptance.
 
 ### Obsidian
 
@@ -231,9 +229,9 @@ WhatsApp sends use immutable revision-bound attempts and account/store fences (m
 
 ### Slack
 
-[Slack detail](../sources/slack.md) holds acquisition, storage and lifecycle rules. Acquisition stays read-only. Explicit composer actions may send text to existing Slack conversations and canonical threads through the same pinned helper/session; own-session sign-out remains D121. Never use `persist:`; D122 supplies no deletion evidence.
+[Slack detail](../sources/slack.md) holds acquisition, storage and lifecycle rules. Acquisition stays read-only. Explicit composer actions may send text to existing Slack conversations and canonical threads through the account's Slack page; Disconnect ends nothing at Slack (D121). Never use `persist:`; D122 supplies no deletion evidence.
 
-Slack sends use revision-bound immutable attempts and one durable authorization per explicit dispatch (migration 073). Only verified provider data becomes normal source evidence; local drafts, attempts, authorizations and mirrored provider messages stay private. An uncertain delivery never retries automatically. Startup repairs only launch-held authorizations, at most 50 rows per batch and four network checks per account per launch. Keep mirrors receipts/provider data before helper-store release; Delete removes account-owned attempts even after draft discard. The existing backfill process owns complete account operations, helper turns and cooperative read yielding. No new SDK, bot/OAuth, new conversation, upload, broadcast or MCP write is allowed. See acceptance.
+Slack sends use revision-bound immutable attempts and one durable authorization per explicit dispatch (migration 073). Only verified provider data becomes normal source evidence; local drafts, attempts, authorizations and mirrored provider messages stay private. An uncertain delivery never retries automatically. Startup repairs only launch-held authorizations, at most 50 rows per batch and four network checks per account per launch. Keep mirrors receipts/provider data before it removes the account's work folder; Delete removes account-owned attempts even after draft discard. The existing backfill process owns complete account operations and cooperative read yielding; the account's page lease gives 1 request at a time. No new SDK, bot/OAuth, new conversation, upload, broadcast or MCP write is allowed. See acceptance.
 
 ### iMessage
 
@@ -332,31 +330,30 @@ A launch opens the last saved location (complete-uat-ws10-navigation-recovery, R
 - `src/db/writeRetry.ts`: `writeWithoutHolding`, main's small user-facing
   writes without holding the window's thread (see the process list above).
 - `src/main/workers/backfill-{worker,protocol,client}.ts`: the backfill worker. Connectors
-  hold native bindings and spawned stdio and cannot be structured-cloned, so the
+  hold browser page leases and spawned stdio and cannot be structured-cloned, so the
   worker is handed a serializable `BackfillSpec` and builds its own; it owns its
   own SQLite connection (WAL; `busy_timeout` makes a second writer wait).
 - `src/main/workers/retrieval-{worker,protocol,client}.ts` + `src/db/rag/`: search engine.
 - `src/main/workers/reader-{worker,protocol,client}.ts`: the window's Content, Contacts, Priorities and provider Chat reads off the main thread; `src/main/ipc/testing/reader.ts` is the in-process port the IPC tests use. `answerRead` logs a
   read over `SLOW_READ_MS` (100) as `[reader] <name> took <n> ms`, and `src/mcp/inProcess.ts` a tool call over `SLOW_TOOL_MS` (100) as `[ask] tool <name> took <n> ms`: names and durations only.
 - `src/db/source/sourceRetrieval.ts`: `RETRIEVAL_REPOSITORIES`, `sourceEligibleSql` (`active` for current-only views, `retrieval` for Search and Ask, which also admits records retained Deleted at source), `readRetrievalSource`, `readProvenancedRetrievalSource`.
-- Exact-message stars (complete-uat-ws03-chat-threads-stars, migration 083): `src/db/stars/` (the `message_stars` owner, its lifecycle and `starReads`), `src/main/stars/` (`MessageStarSync`, main's provider dispatch; `gmailStars.ts` and `outlookStars.ts`, each provider's grant and writer), `src/connectors/gmail/gog-star-writer.ts`, `src/connectors/outlook-mail/graph-star-writer.ts`, `src/main/microsoft/starWriteConsent.ts` (Outlook's Allow star sync, migration 084), `components/stars/StarSyncGrantDialog.tsx` (Allow star sync), `src/main/ipc/messageStars.ts`, `components/stars/MessageStar.tsx` + `lib/useMessageStars.ts` (the one Star control) and `components/inbox/InboxStarredMessages.tsx`.
+- Exact-message stars (complete-uat-ws03-chat-threads-stars, migration 083): `src/db/stars/` (the `message_stars` owner, its lifecycle and `starReads`), `src/main/stars/` (`MessageStarSync`, main's provider dispatch; `gmailStars.ts` and `outlookStars.ts`, each provider's grant and writer), `src/connectors/gmail/browser/starWriter.ts`, `src/connectors/outlook-mail/browser/starWriter.ts`, `components/stars/StarSyncGrantDialog.tsx` (no browser-session path shows it; TODOS.md), `src/main/ipc/messageStars.ts`, `components/stars/MessageStar.tsx` + `lib/useMessageStars.ts` (the one Star control) and `components/inbox/InboxStarredMessages.tsx`.
 - Retained source records (retain-deleted-source-records, migration 079; validation): `src/db/source/sourceVersions.ts` (immutable versions), `sourceLifecycle.ts` (Deleted at source, suppression), `sourceRecordPurge.ts` (Delete from Brief preview, acceptance and bounded pages), `sourceVersionBackfill.ts` (the upgrade), `src/db/ask/sourceEvidence.ts` (Ask evidence representations and replay manifests), `src/main/recordPurge.ts` (main's acceptance, broadcast and job runs). A source's deletion proof keeps and labels a record; only Delete from Brief or account Delete removes it. A Drive file the account no longer reaches and does not own is **Access lost** instead (migration 085, complete-uat-ws05-search-drive): kept and shown in citations and Content detail, but out of Search, Ask's tools and model replay (`markAccessLost`, `SourceRepository.unreachableState`, `materializeToolCall`'s `replay` purpose).
 - `src/db/threads.ts` (a record's thread key), `src/db/threadListing.ts` (`list_threads`), `src/db/recordCounts.ts` (`count_records`) and `recordScopeWhere` in `src/db/recordListing.ts` (the one scope predicate of Ask's record
   reads): broaden-ask-tools.
 - `src/db/recordBounds.ts`: `from`/`to` for search, `list_records` and the person leg (timed by instant, all-day by start date); `src/shared/web/allDayDate.ts`: the all-day date key. The plans of `list_records`
   (`recordListing.ts`) and `calendar_range` (`sourceCalendar.ts`) are pinned by `hotReadPlans.test.ts`.
 - `src/db/source/sourceInspection.ts` + `src/renderer/src/pages/ContentBrowserPage.tsx`, `InspectedContentPage.tsx`: Content.
-- `src/main/emailComposeRuntime.ts`, `emailComposeApp.ts`, `emailComposeBindings.ts`, `src/main/emailCompose/`, `src/main/ipc/emailCompose.ts`, `src/db/email-compose/`, `src/shared/web/emailCompose.ts`, `src/shared/node/emailComposeProvider.ts` and renderer `components/compose/`: shared Gmail, Apple Mail and Outlook compose (unify-email-compose). WS-08 adds `src/main/quitSequence.ts`'s compose quit step, `src/db/email-compose/replyParent.ts` (a separate copy's one held parent), `sentEvidence.ts` (a lost send's RFC Message-ID match) and `lib/composeLossLabels.ts` (lossy-import words). `src/connectors/gmail/gog-writer.ts` remains Gmail's narrow write transport; old Gmail compose modules remain standalone regression code until removed by reference-checked cleanup.
-- `src/db/google/googleAccounts.ts`, `src/main/google/googleConnection.ts`, `src/main/sources/google/` (`sources.ts` composes `gmail.ts`, `calendar.ts`, `contacts.ts` and `drive.ts` over `shared.ts`: `signIn.ts`, `accountRuns.ts`, `boot.ts`,
-  `scopeStatus.ts`, `retention.ts`; refactoring-roadmap-2026-10 D14): several Google accounts (keys, per-account credentials, per-account runs and rows).
-- `src/main/microsoft/` (`msalAuth.ts`, the only MSAL importer; `microsoftConnection.ts`, `credentialStore.ts`, `consentState.ts`, `scopes.ts`, `approvalLink.ts`), `src/db/microsoft/microsoftAccounts.ts`,
-  `src/main/sources/microsoft/` (`connection.ts`, `outlookMail.ts`), `src/main/ipc/microsoft.ts` and `src/shared/web/microsoft.ts`: Microsoft sign-in, accounts and consent states.
-- `src/connectors/outlook-mail/` (`graph-client.ts`, the only Graph SDK importer and its GET-only guard; `source-connector.ts`, `mapper.ts`, `config.ts`, `test-fixtures.ts`), `src/db/outlook-mail/`,
+- `src/main/emailComposeRuntime.ts`, `emailComposeApp.ts`, `emailComposeBindings.ts`, `src/main/emailCompose/`, `src/main/ipc/emailCompose.ts`, `src/db/email-compose/`, `src/shared/web/emailCompose.ts`, `src/shared/node/emailComposeProvider.ts` and renderer `components/compose/`: shared Gmail, Apple Mail and Outlook compose (unify-email-compose). WS-08 adds `src/main/quitSequence.ts`'s compose quit step, `src/db/email-compose/replyParent.ts` (a separate copy's one held parent), `sentEvidence.ts` (a lost send's RFC Message-ID match) and `lib/composeLossLabels.ts` (lossy-import words). `src/connectors/gmail/browser/writer.ts` is Gmail's write transport.
+- `src/db/google/googleAccounts.ts`, `src/main/sources/google/` (`sources.ts` composes `gmail.ts`, `calendar.ts`, `contacts.ts` and `drive.ts` over `shared.ts`: `signIn.ts`, `accountRows.ts`, `accountRuns.ts`, `boot.ts`,
+  `retention.ts`; `browserGmail.ts`, main's port to the browser session; refactoring-roadmap-2026-10 D14): several Google accounts (keys, per-account runs and rows).
+- `src/db/microsoft/microsoftAccounts.ts`, `src/main/sources/microsoft/` (`outlookMail.ts`, `browserOutlook.ts`) and `src/shared/web/microsoft.ts`: Microsoft sign-in and accounts.
+- `src/connectors/outlook-mail/` (`browser/`, the Outlook web app client and writers; `owa-source-connector.ts`, `mapper.ts`, `config.ts`, `testing/fakeOwa.ts`), `src/db/outlook-mail/`,
   `src/main/outlookMailSourceDriver.ts` and `src/main/storage/outlookMailFileStore.ts`: Outlook Mail.
 - `src/db/contacts/ownAddresses.ts`: the user's own Google, Apple Mail, Slack and Microsoft addresses.
-- `src/connectors/slack/` (`slacrawl-client.ts`, `schema.ts`, `store-reader.ts`, `source-mapper.ts`: the only modules that know slacrawl), `src/db/slack/` (`slack.ts`, `slackAccounts.ts`, `slackConversations.ts`, `slackFiles.ts`, `slackInspection.ts`), `src/db/cardRecords.ts` (cards
-  by record), `src/main/slackSourceDriver.ts`, `src/main/storage/slackFileStore.ts`, `src/main/sources/slack/` (`module.ts` composes `runtime.ts`, `connection.ts`, `picker.ts`, `checks.ts`, `files.ts`, `disconnect.ts` and `accountRows.ts`
-  beside the sign-in window, credential, proxy and binary modules; refactoring-roadmap-2026-10 D14) and `src/main/ipc/slack.ts`: Slack.
+- `src/connectors/slack/` (`workspace-source.ts`, the seam; `browser/`, the page source; `held-workspace.ts`, `source-mapper.ts`), `src/db/slack/` (`slack.ts`, `slackAccounts.ts`, `slackConversations.ts`, `slackFiles.ts`, `slackInspection.ts`), `src/db/cardRecords.ts` (cards
+  by record), `src/main/slackSourceDriver.ts`, `src/main/storage/slackFileStore.ts`, `src/main/sources/slack/` (`module.ts` composes `runtime.ts`, `connection.ts`, `picker.ts`, `checks.ts`, `files.ts`, `disconnect.ts` and `accountRows.ts`;
+  refactoring-roadmap-2026-10 D14) and `src/main/ipc/slack.ts`: Slack.
 - `src/db/contacts/contactProjection.ts`, `contactClustering.ts` (and the survivor rule), `contactDecisions.ts` (merge preview and confirm, split, versioned Undo), `contactSettle.ts` (`settleContactDecision`, the one path every clustering pass takes, with a merge's owed fold), `contactIdentities.ts` (identity rows and each profile's local identity), `contactRevisions.ts` (stale-detection digests), `contacts.ts`, `contactRelations.ts` (the association rule), `personResolution.ts` (the people resolver): Contacts.
 - `src/db/contacts/contactProfiles.ts` (the user's details, create, reset, delete, hide), `contactShares.ts` (attach, share, detach, the Identities page), `contactGroups.ts` (groups, ranks, levels), `src/shared/web/contactManagement.ts`
   (relationship words, levels, shared types), `src/main/ipc/contactGroups.ts`, and in the renderer `pages/GroupsPage.tsx` (`/contacts/groups`), `pages/IdentitiesPage.tsx` (`/contacts/identities`), `components/contacts/` and

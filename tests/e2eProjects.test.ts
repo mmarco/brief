@@ -28,12 +28,6 @@ describe('e2e projects', () => {
     const shared = [
       'qa-real-llm.spec.ts', // LLM API: 30 requests per minute per account
       'qa-real-tool-ask.spec.ts',
-      'qa-real-gmail.spec.ts', // Google consent in the browser
-      'qa-real-gmail-compose.spec.ts', // Google consent; sends one message to the account itself
-      'qa-real-google-calendar.spec.ts',
-      'qa-real-google-contacts.spec.ts',
-      'qa-real-whatsapp.spec.ts', // a person scans the linking code
-      'qa-real-slack.spec.ts', // a person signs in to Slack; one workspace's request pace
       ...specs.filter((f) => f.startsWith('manuscript-')), // one evidence folder
     ];
     for (const spec of shared) {

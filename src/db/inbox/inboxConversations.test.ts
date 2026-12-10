@@ -28,8 +28,16 @@ import { getContactForSourceCard } from '../contacts/contactRelations';
 import { mergeContacts } from '../contacts/contactDecisions';
 import { inboxFilterCounts } from './inboxFilterCounts';
 import { setChatFavorite } from '../chat/chatLocalState';
-import { ALWAYS_GROUP_RANK, addPriority, removePriority, setPriorityMatchingOn, setPriorityToday } from './priorities';
+import {
+  ALWAYS_GROUP_RANK,
+  addPriority,
+  editPriorityText,
+  removePriority,
+  setPriorityMatchingOn,
+  setPriorityToday,
+} from './priorities';
 import { writePriorityAnswers } from './priorityAnswers';
+import { setConversationAttention } from './attentionConversationRules';
 import { setConversationDone } from './conversationDone';
 import type { Priority } from '../../shared/web/types/priorities';
 let db: Db;
@@ -229,6 +237,34 @@ it('reports a read target beside an older unread message by the unread count rul
   expect(unread.length).toBeGreaterThan(0);
   expect(unread.every((row) => row.targetUnread)).toBe(true);
 });
+it('previews the waiting target and reports its own read state in Prioritized All and Unread', () => {
+  const older = messages('waiting-older', 'waiting-chat', 100);
+  const newer = messages('waiting-newer', 'waiting-chat', 200);
+  setConversationAttention(db, inboxConversationOfRecord(db, older.id)!, 'always', now);
+  setRecordRead(db, newer.id, true, now);
+  const all = listInboxConversations(db, { mode: 'prioritized', bucket: 'attention', limit: 50 }, now);
+  expect(all.rows).toMatchObject([
+    {
+      priorityGroup: { id: 'always' },
+      representative: { id: newer.id },
+      targetId: newer.id,
+      targetUnread: false,
+      messageCount: 2,
+      unreadCount: 1,
+    },
+  ]);
+  const unread = listInboxConversations(db, { mode: 'prioritized', bucket: 'attention', unread: true, limit: 50 }, now);
+  expect(unread.rows).toMatchObject([
+    {
+      priorityGroup: { id: 'always' },
+      representative: { id: older.id },
+      targetId: older.id,
+      targetUnread: true,
+      messageCount: 1,
+      unreadCount: 1,
+    },
+  ]);
+});
 it('keeps matching-subject mail without native identity as singletons', () => {
   seedRecord(db, 'gmail', 'one');
   seedRecord(db, 'gmail', 'two');
@@ -291,7 +327,8 @@ it('orders Slack representatives by exact native subsecond timestamp and exclude
 });
 
 it('groups mixed attention and muted members independently without altering Standard', () => {
-  seedRecord(db, 'slack', 'ordinary');
+  const ordinary = seedRecord(db, 'slack', 'ordinary');
+  setConversationAttention(db, inboxConversationOfRecord(db, ordinary.id)!, 'always', now);
   seedRecord(db, 'slack', 'mention', {
     edit: (p) => {
       if (p.source === 'slack' && p.type === 'message') p.mentionsSelf = true;
@@ -365,8 +402,10 @@ it('revalidates a selected record against its account and live state even when n
   ).toBeNull();
 });
 it('invalidates an equal-total policy change and a native-key replacement', () => {
-  messages('a', 'A');
-  messages('b', 'B');
+  for (const id of ['a', 'b']) {
+    const r = messages(id, id.toUpperCase());
+    setConversationAttention(db, inboxConversationOfRecord(db, r.id)!, 'always', now);
+  }
   const first = listInboxConversations(db, { limit: 1, mode: 'prioritized' }, now);
   setMessageAttention(db, 'group', 'all', 'always');
   expect(() => listInboxConversations(db, { limit: 1, mode: 'prioritized', cursor: first.nextCursor! }, now)).toThrow(
@@ -1292,7 +1331,9 @@ const mail = (key: string, thread: string, timestamp: number) => sortedMail(key,
 /** An incoming iMessage chat, which waits by an Always fact (direct messages are Always by default). */
 const alwaysChat = (key: string, timestamp: number) => {
   const record = messages(key, `${key}-chat`, timestamp);
-  return { id: record.id, chat: inboxConversationOfRecord(db, record.id)!.identity.id };
+  const ref = inboxConversationOfRecord(db, record.id)!;
+  setConversationAttention(db, ref, 'always', now);
+  return { id: record.id, chat: ref.identity.id };
 };
 
 // Value: protects=the spec scenario "Group order": Today-marked priorities first, then Urgent and important, then the
@@ -1317,6 +1358,67 @@ it('lists the attention bucket by group: Today first, then by quadrant, then Alw
   expect(page.rows.map((r) => r.targetId)).toEqual([hire, ship, always.id]);
   expect(page.conversationCount).toBe(3);
   expect(page.messageCount).toBe(3);
+});
+
+it('summarizes all priority groups and pages each after assigning conversations', () => {
+  setPriorityMatchingOn(db, true);
+  const first = addPriority(db, 1, 'First', now);
+  const second = addPriority(db, 1, 'Second', now);
+  for (let i = 0; i < 28; i++) match(sortedMail('first-' + i, 'first-' + i, 100 + i, i === 0).id, first);
+  match(sortedMail('second', 'second', 900, true).id, second);
+  const load = (priorityWindow: 'first' | { groupId: string }, cursor?: string) =>
+    listInboxConversations(db, { ...ATTENTION, priorityWindow, limit: 25, ...(cursor ? { cursor } : {}) }, now);
+  expect(load('first').priorityGroups?.map((h) => [h.group.id, h.count, h.unreadCount])).toEqual([
+    [first.id, 28, 1],
+    [second.id, 1, 1],
+  ]);
+  expect(load('first').rows).toHaveLength(25);
+  const scope = { groupId: first.id };
+  const page = load(scope);
+  const remaining = load(scope, page.nextCursor!).rows;
+  expect([...page.rows, ...remaining].map((row) => row.conversation.identity.id)).toEqual(
+    Array.from({ length: 28 }, (_, index) => 'first-' + (27 - index)),
+  );
+  expect(load({ groupId: second.id }).rows[0]?.conversation.identity.id).toBe('second');
+  expect(() => load({ groupId: second.id }, page.nextCursor!)).toThrow();
+});
+
+it('previews and opens the newest waiting message for the assigned priority', () => {
+  setPriorityMatchingOn(db, true);
+  const first = addPriority(db, 1, 'First', now),
+    second = addPriority(db, 2, 'Second', now);
+  const target = mail('first', 'shared', 100);
+  match(target, first);
+  match(mail('second', 'shared', 200), second);
+  mail('context', 'shared', 300);
+  expect(listInboxConversations(db, { ...ATTENTION, limit: 1 }, now).rows[0]).toMatchObject({
+    priorityGroup: { id: first.id },
+    representative: { id: target },
+    targetId: target,
+    messageCount: 2,
+  });
+});
+
+it('hides an old priority match after its text changes and targets the remaining match', () => {
+  setPriorityMatchingOn(db, true);
+  const first = addPriority(db, 1, 'First', now);
+  const second = addPriority(db, 2, 'Second', now);
+  const stale = mail('stale', 'shared', 100);
+  const current = mail('current', 'shared', 200);
+  match(stale, first);
+  match(current, second);
+  editPriorityText(db, first.id, 'Revised first', now + 1);
+  const page = listInboxConversations(db, { ...ATTENTION, limit: 50 }, now + 1);
+  expect(page.rows).toMatchObject([
+    {
+      priorityGroup: { id: second.id },
+      representative: { id: current },
+      targetId: current,
+      messageCount: 1,
+    },
+  ]);
+  expect(page.conversationCount).toBe(1);
+  expect(page.messageCount).toBe(1);
 });
 
 it('applies date bounds to the representatives and totals of priority groups', () => {
@@ -1433,15 +1535,15 @@ it('orders Unread first inside each group, across pages', () => {
   expect(rows).toEqual(single.rows);
 });
 
-// Value: protects=the cursor binds whether groups are in use: a cursor minted without groups is refused as stale
-// once a priority becomes active, and a grouped cursor once none is; fails_when=an old cursor continues in the other
-// order; why_new=3.1 (add-inbox-priorities); seam=none
-it('refuses a cursor minted without groups after a priority becomes active, and the reverse', () => {
+// Value: protects=Always remains a group with matching off and a priority catalog change invalidates the page;
+// fails_when=matching off removes the Always heading or a stale cursor continues after a catalog change;
+// why_new=focus-prioritized-inbox; seam=none
+it('keeps the Always group with matching off and refuses stale priority cursors', () => {
   for (let i = 0; i < 3; i++) alwaysChat(`always-${i}`, 100 + i);
   const plain = listInboxConversations(db, { ...ATTENTION, limit: 1 }, now);
-  expect(plain.rows.map((r) => r.priorityGroup)).toEqual([null]);
+  expect(plain.rows.map((r) => r.priorityGroup)).toEqual([{ id: 'always' }]);
   expect(plain.nextCursor).not.toBeNull();
-  // Matching on with no active priority: groups are not in use, and the page is as before.
+  // Matching on with no active priority keeps the same Always rows.
   setPriorityMatchingOn(db, true);
   const unchanged = listInboxConversations(db, { ...ATTENTION, limit: 1 }, now);
   expect(unchanged.rows).toEqual(plain.rows);
@@ -1455,8 +1557,6 @@ it('refuses a cursor minted without groups after a priority becomes active, and 
   expect(() => listInboxConversations(db, { ...ATTENTION, limit: 1, cursor: groupedPage.nextCursor! }, now)).toThrow(
     'inbox-conversations-changed',
   );
-  expect(inboxConversationScopeKey(ATTENTION, true)).not.toBe(inboxConversationScopeKey(ATTENTION));
-  expect(inboxConversationScopeKey(ATTENTION, false)).toBe(inboxConversationScopeKey(ATTENTION));
 });
 
 // Value: protects=groups change only Needs your attention: the other buckets and Standard keep their order and carry
@@ -1527,17 +1627,18 @@ it('puts an Always message in the group of its active match, and in Always when 
   ]);
 });
 
-// Value: protects=matching off puts no group in use even with an active priority: rows carry null and keep the order
-// of a list without priorities; fails_when=groups follow the priorities alone; why_new=3.1 fix 1
-it('lists without groups, in the old order, while matching is off', () => {
+// Value: protects=matching off keeps Always rows in their old order even when a priority exists;
+// fails_when=an unanswered match creates a priority group or changes the row order;
+// why_new=focus-prioritized-inbox; seam=none
+it('lists only the Always group in time order while matching is off', () => {
   const older = alwaysChat('older', 100),
     newer = alwaysChat('newer', 200);
   const before = listInboxConversations(db, { ...ATTENTION, limit: 50 }, now);
   match(older.id, addPriority(db, 1, 'Ship the release', now));
   const off = listInboxConversations(db, { ...ATTENTION, limit: 50 }, now);
   expect(grouped(off.rows)).toEqual([
-    [newer.chat, null],
-    [older.chat, null],
+    [newer.chat, 'always'],
+    [older.chat, 'always'],
   ]);
   expect(off.rows).toEqual(before.rows);
   setPriorityMatchingOn(db, true);

@@ -48,7 +48,9 @@ const TABLES = [
   'whatsapp_send_successors',
   'whatsapp_send_upload_facts',
   'whatsapp_send_wire_requests',
-  'whatsapp_store_release_proofs',
+  // Migration 106 (task 17.11, 105 before task 17.13) drops whatsapp_store_release_proofs with the WhatsApp helper store release.
+  // Migration 105 (add-browser-session-sources, review 14.1 finding 1): the dispatch evidence of a send in the page.
+  'whatsapp_browser_dispatches',
 ];
 const tables = (db: Db): string[] =>
   (

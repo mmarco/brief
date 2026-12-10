@@ -780,3 +780,21 @@ At desktop widths Brief SHALL show the top-bar Search field centered in the top 
 #### Scenario: Compact width
 - **WHEN** the window has a compact width
 - **THEN** the Search field fills the row between Back and Forward and the Assistant control
+
+### Requirement: The Inbox sender card uses the contact-first layout
+The Inbox sender card SHALL be 356 CSS pixels wide at the reference desktop width. It SHALL use the approved contact-first hierarchy, existing Manuscript tokens and square card shape. At smaller widths or high zoom, it SHALL remain inside the window and keep all essential controls readable and reachable.
+
+#### Scenario: Resolved Contact at reference width
+- **WHEN** a user opens a sender card for 1 resolved Contact at the reference desktop width
+- **THEN** the card is 356 CSS pixels wide
+- **AND** the Contact identity and profile appear above muted source details and the divided Attention rules area
+
+#### Scenario: Long source details at compact width
+- **WHEN** the source account and conversation name exceed the available line width
+- **THEN** the details wrap at the bottom right of the identity area without horizontal overflow
+- **AND** profile access, the attention choices and Reset when eligible remain reachable
+
+#### Scenario: Keyboard access at high zoom
+- **WHEN** the user opens the card by keyboard at high zoom
+- **THEN** its focus order reaches profile access, each eligible attention choice, Reset when eligible and the help disclosure
+- **AND** the card stays inside the window and scrolls when necessary

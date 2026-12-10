@@ -2,6 +2,9 @@ import type { SourceSyncSnapshot, SyncDisplayStatus } from '../../../shared/web/
 import { relativeTime } from '../lib/relativeTime';
 import { SourceLogo } from './ui/SourceLogo';
 import { formatRecordDate } from '../lib/listDate.js';
+import type { SourceKind } from '../../../shared/web/sourceDescriptors';
+import { failureCategory } from '../../../shared/web/sourceFailureCodes';
+import { failureProviderName, failureReason } from '../../../shared/web/sourceFailureCopy';
 
 /**
  * Per-account check status. A completed check is not a claim that every file
@@ -26,36 +29,18 @@ const FALLBACK_REASON: Partial<Record<SyncDisplayStatus, string>> = {
   'reconnect-required': 'sign in again to continue',
 };
 
-/** A short reason for a known diagnostic code; a raw code never reaches the page. */
-export function syncReason(code: string | null, status: SyncDisplayStatus): string | null {
+/**
+ * A short reason for a known diagnostic code, from the failure catalog (make-source-imports-resilient D11); a raw code
+ * never reaches the page. A source whose account stopped for a changed page waits for that account: a sign-in does not
+ * help it. An unknown code gives the status's own reason.
+ */
+export function syncReason(code: string | null, status: SyncDisplayStatus, source?: SourceKind): string | null {
   const fallback = FALLBACK_REASON[status];
   if (fallback === undefined) return null;
   if (code === null) return fallback;
-  if (
-    code === 'permission-denied' ||
-    code === 'permission-required' ||
-    code === 'EACCES' ||
-    code === 'EPERM' ||
-    code.endsWith('-permission-denied') ||
-    code.endsWith('-access-denied') ||
-    code === 'contacts-authorization-incomplete'
-  )
-    return 'Brief does not have access to this source';
-  if (code === 'slack-session-unreadable')
-    return 'macOS secure storage would not open the saved session; sign in again';
-  if (code === 'reconnect-required' || code.includes('credential') || code.includes('scope'))
-    return 'sign in again to continue';
-  if (code === 'run-stalled') return 'the check stopped making progress and was ended';
-  if (code.endsWith('-rate-limited')) return 'the service asked Brief to slow down';
-  if (code.endsWith('-api-disabled')) return 'this service is turned off for Brief’s Google project';
-  if (code.endsWith('-reimport-required')) return 'the source changed; reimport to continue';
-  if (code === 'apple-calendar-binding-unavailable') return 'Brief could not load its Calendar reader';
-  if (code === 'contacts-snapshot-limit') return 'the address book is larger than Brief reads at once';
-  if (code === 'google-calendar-too-many-calendars') return 'this account has more calendars than Brief reads';
-  if (code.endsWith('-unavailable')) return 'Brief could not reach this source';
-  if (code.endsWith('-invalid-response') || code.endsWith('-page-stalled') || code.endsWith('-page-too-large'))
-    return 'the service sent a response Brief could not use';
-  return fallback;
+  if (failureCategory(code) === 'needs-update' && (status === 'reconnect-required' || status === 'unavailable'))
+    return `waits for ${source ? failureProviderName(source) : 'the account'} to be checked`;
+  return failureReason(code) ?? fallback;
 }
 
 function checkedText(row: SourceSyncSnapshot, now: number): string {
@@ -69,7 +54,7 @@ export function sourceFreshnessText(row: SourceSyncSnapshot, now: number = Date.
   const parts: string[] = [];
   if (stale) parts.push('Status unavailable');
   else if (STATE[row.status]) {
-    const reason = syncReason(row.errorCode, row.status);
+    const reason = syncReason(row.errorCode, row.status, row.source);
     parts.push(reason ? `${STATE[row.status]}: ${reason}` : STATE[row.status]);
   }
   parts.push(checkedText(row, now));
@@ -91,7 +76,7 @@ export function freshnessParts(
   const parts: string[] = [];
   if (stale) parts.push('Status unavailable');
   else if (STATE[row.status]) {
-    const reason = syncReason(row.errorCode, row.status);
+    const reason = syncReason(row.errorCode, row.status, row.source);
     parts.push(reason ? `${STATE[row.status]}: ${reason}` : STATE[row.status]);
   }
   if (!stale && row.status === 'waiting-to-retry' && row.nextEligibleAt !== null)

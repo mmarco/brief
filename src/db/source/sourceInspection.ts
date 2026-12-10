@@ -298,6 +298,7 @@ function gmailDetail(db: Db, id: string, account: SourceAccount): GmailDetail {
       name: clean(a.name),
       address: clean(a.address),
       contact: contacts.contactOf(a.address),
+      shared: contacts.sharedOf(a.address) ?? undefined,
     })),
     labels: labels.map((x) => clean(x.label)),
     attachments: attachments.map(normalizeInspectionFile),
@@ -386,6 +387,8 @@ export function imessageSummaries(db: Db): InspectionSummary[] {
       lastSuccess: cut?.lastSuccess ?? null,
       lowerBound: cut?.lowerBound ?? null,
       cleanupError: cut?.cleanupError ?? null,
+      // The current failure of the sync status, for the chat notice's words (make-source-imports-resilient 15.4).
+      failureCode: connection.enabled ? (sourceSyncBase(db, Date.now(), account.id)[0]?.errorCode ?? null) : null,
     };
   });
 }
@@ -488,6 +491,7 @@ function imessageDetail(db: Db, id: string, account: SourceAccount): ImessageDet
     self: x.self === 1,
     address: x.handle === null ? '' : shown(x.handle, x.value ?? x.handle),
     contact: x.self === 1 ? null : contacts.contactOf(x.value, x.handle),
+    shared: x.self === 1 ? undefined : (contacts.sharedOf(x.value, x.handle) ?? undefined),
   }));
   return {
     id,

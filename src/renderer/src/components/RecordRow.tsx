@@ -53,8 +53,8 @@ export function RecordRowContent({
   excerptClassName?: string | undefined;
   /** The source's name as rows show it ("Gmail", "Messages"). */
   label: string;
-  where?: string | null | undefined;
-  people?: string | null | undefined;
+  where?: ReactNode;
+  people?: ReactNode;
   /** Already formatted through lib/listDate.ts. */
   date: string;
   dense?: boolean | undefined;
@@ -93,8 +93,8 @@ export function RecordRowPlace({
   children,
 }: {
   label: string;
-  where: string | null;
-  people: string | null;
+  where: ReactNode;
+  people: ReactNode;
   date: string;
   children?: ReactNode;
 }): JSX.Element {

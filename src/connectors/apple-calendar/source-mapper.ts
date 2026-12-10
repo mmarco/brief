@@ -23,7 +23,7 @@ import {
 import { classifyParticipants } from '../../index/classify-context.js';
 import { calendarNotesFormat } from '../../shared/node/calendarNotes.js';
 import { allDayKey } from '../../shared/web/allDayDate.js';
-import type { RawEvent, RawParticipant } from './native/index.js';
+import type { RawEvent, RawParticipant } from './rawEvent.js';
 import { occurrenceKey } from './occurrence.js';
 import { seriesFromRules } from './recurrence.js';
 
@@ -106,7 +106,7 @@ function compareParticipants(a: AppleCalendarParticipant, b: AppleCalendarPartic
 }
 
 export interface MapEventOptions {
-  /** `calendar-account:<EKSource.sourceIdentifier>` of the account being walked. */
+  /** The Apple Account's address (D12) of the account being walked. */
   accountKey: string;
   /** Work domains for the shared classifier. */
   workDomains: readonly string[];
@@ -134,7 +134,7 @@ export function mapRawSourceEvent(raw: RawEvent, options: MapEventOptions): Appl
   const zone = text(raw.timeZone);
   const floating = !raw.allDay && zone === null;
   // An all-day event's dates are the store's own notation: the first day and
-  // the day after the last, which the binding reads in EventKit's zone
+  // the day after the last, which the iCloud client gives
   // (fix-all-day-calendar-dates). They are never worked out of an instant here,
   // and an all-day event without them is refused rather than guessed.
   if (raw.allDay && !(ALL_DAY.test(raw.startDay) && ALL_DAY.test(raw.endDay) && raw.endDay > raw.startDay)) return null;

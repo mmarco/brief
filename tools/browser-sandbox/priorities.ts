@@ -24,6 +24,8 @@ export const fixturePriorities: Priority[] = [
 
 export function priorityActions(runtime: SandboxRuntime): PreviewHandlers {
   const read = () => runtime.read('priorities', fixturePriorities);
+  const context = () =>
+    runtime.read('priorityContextSettings', { historyEnabled: false, includeSentReplies: false, modeRevision: 0 });
   function save(rows: Priority[]) {
     const ranks = [0, 0, 0, 0, 0];
     const sorted = rows.map((p) => ({ ...p, rank: ranks[p.quadrant]!++ }));
@@ -97,5 +99,23 @@ export function priorityActions(runtime: SandboxRuntime): PreviewHandlers {
       return { ok: true };
     },
     getPriorityMatchingStatus: () => ({ state: 'idle' }),
+    summarizeInboxPriorityRows: () => [],
+    getInboxPriorityRowOriginal: () => null,
+    getPriorityContextSettings: context,
+    setPriorityContextSettings: (patch) => {
+      const before = context();
+      const next = {
+        historyEnabled: patch.historyEnabled ?? before.historyEnabled,
+        includeSentReplies: patch.includeSentReplies ?? before.includeSentReplies,
+        modeRevision: before.modeRevision,
+      };
+      if (
+        next.historyEnabled !== before.historyEnabled ||
+        (next.historyEnabled && next.includeSentReplies !== before.includeSentReplies)
+      ) {
+        next.modeRevision++;
+      }
+      return runtime.write('priorityContextSettings', next);
+    },
   };
 }

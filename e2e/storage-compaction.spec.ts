@@ -16,7 +16,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MB, createLegacyFile, fill, inspect } from './helpers/profileBuilders';
 
-const ENV = { LLMAPI_API_KEY: '', BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1', BRIEF_NOTESTORE_PATH: '/nonexistent' };
+const ENV = { LLMAPI_API_KEY: '', BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1' };
 
 const launchEvidence: Array<{ urls: string[]; log: string[]; process: ReturnType<ElectronApplication['process']> }> =
   [];

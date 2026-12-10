@@ -26,6 +26,12 @@ export type ComposeFileOwner = {
   draftId: string;
   revision: number;
   attemptId?: string;
+  /**
+   * A provider's own read-back of the draft at `revision` (add-browser-session-sources task 17.1). The user can type
+   * while a save runs, so the draft may hold a newer local revision by then: `revision` or later passes, and only
+   * unselected provider files are staged.
+   */
+  observation?: true;
 };
 const MAX_BYTES = 25 * 1024 * 1024;
 
@@ -48,7 +54,10 @@ export function createComposeFileStore(deps: { db: () => Db; root: string; now: 
         !['prepared', 'dispatching', 'accepted', 'unknown'].includes(attempt.state)
       )
         throw new Error('email-compose-file-owner');
-    } else if (draft.revision !== owner.revision || draft.state !== 'active')
+    } else if (
+      (owner.observation ? draft.revision < owner.revision : draft.revision !== owner.revision) ||
+      draft.state !== 'active'
+    )
       throw new Error('email-compose-stale-draft');
   }
   async function stageComposeFiles(
@@ -58,6 +67,8 @@ export function createComposeFileStore(deps: { db: () => Db; root: string; now: 
   ): Promise<ComposeAttachment[]> {
     authorize(owner);
     if (owner.attemptId || pickedPaths.length > 100) throw new Error('email-compose-file-limit');
+    if (owner.observation && (options.origin !== 'provider' || options.selected !== false))
+      throw new Error('email-compose-file-owner');
     if (options.mimeTypes && options.mimeTypes.length !== pickedPaths.length)
       throw new Error('email-compose-invalid-file');
     const result: ComposeAttachment[] = [];

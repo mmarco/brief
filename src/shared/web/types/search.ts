@@ -32,13 +32,19 @@ export interface SearchHitVia {
  *   people  the non-self parties shown after the place, `total` of them
  */
 export interface SearchHitPlace {
-  sender: { self: boolean; name: string } | null;
+  sender: { self: boolean; name: string; contacts?: Array<{ id: string; displayName: string }> } | null;
   where:
-    | { kind: 'dm'; with: string | null }
-    | { kind: 'group'; name: string | null; firstNames: string[]; members: number }
+    | { kind: 'dm'; with: string | null; contacts?: Array<{ id: string; displayName: string }> }
+    | {
+        kind: 'group';
+        name: string | null;
+        firstNames: string[];
+        members: number;
+        contacts?: Array<Array<{ id: string; displayName: string }>>;
+      }
     | { kind: 'label'; label: string }
     | null;
-  people: { names: string[]; total: number } | null;
+  people: { names: string[]; total: number; contacts?: Array<Array<{ id: string; displayName: string }>> } | null;
 }
 
 /**

@@ -6,26 +6,30 @@
  *    reaction never runs beside acquisition, which could write older `raw_json` after the mirror write;
  * 2. checks the account and the message again, then claims the request (`accepted` to `dispatching`): a request that
  *    is not `accepted`, or whose account generation changed, is never sent;
- * 3. runs `slacrawl brief react` one time in the account's helper turn (`runSlackHelperTurn`);
- * 4. reads the one message from the helper store through the store reader and the source mapper, ingests it through
+ * 3. writes the reaction one time in the workspace's page, in the account's turn (`runSlackHelperTurn`);
+ * 4. reads the one message back from the worker's held workspace through the source mapper, ingests it through
  *    `SourceIngestion` as source data, and settles the request.
  *
  * A write is never repeated. After uncertainty (a lost answer, or a confirmed write with a stale mirror) only
  * `reaction-status` runs, one time here, and again later on main's request.
  */
 import { randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
 import type { Db } from '../../db';
-import { fixtureHelperOptions } from '../devFixturePort.js';
-import {
-  SlacrawlClient,
-  type SlackReactionOutcome,
-  type SlackReactionRequest,
-  type SlackReactionStatus,
-  type SlacrawlSpawnFn,
-} from '../../connectors/slack/slacrawl-client';
-import { SlackStoreReader, type SlackMessageRow } from '../../connectors/slack/store-reader';
+import type {
+  SlackReactionOutcome,
+  SlackReactionRequest,
+  SlackReactionStatus,
+  SlackWriteClient,
+} from '../../connectors/slack/write-client';
+import type { SlackMessageRow } from '../../connectors/slack/rows';
+import type { SlackWorkspaceView } from '../../connectors/slack/workspace-source';
+import { createSlackBrowserWriteClient } from '../../connectors/slack/browser/writeClient';
+import { heldSlackWorkspace } from '../../connectors/slack/browser/workspaceSource';
+import { slackAccount } from '../../db/slack/slackAccounts';
+import type { Page } from '../../shared/node/browser-session/attach';
+import { createPacer, PACING } from '../../shared/node/browser-session/pacing';
+import { systemClock } from '../../shared/node/browser-session/clock';
+import { withWorkerAccountPage } from './browserLeaseClient';
 import { mapSlackMessage } from '../../connectors/slack/source-mapper';
 import { slackRepository } from '../../db/slack/slack';
 import {
@@ -50,8 +54,8 @@ import type { SlackReactionResult, SlackReactionWork, SlackSourceSpec } from './
 export type { SlackReactionResult, SlackReactionWork } from './backfill-protocol';
 
 /**
- * Slack's refusals of a reaction and Brief's reasons for them. Every other Slack code, and every helper or Brief code
- * before dispatch (kebab-case), is `not-dispatched`, except a lost session and a helper without the commands.
+ * Slack's refusals of a reaction and Brief's reasons for them. Every other Slack code, and every Brief code before
+ * dispatch (kebab-case), is `not-dispatched`, except a lost session and a workspace whose page takes no reaction.
  */
 const REASONS: Readonly<Record<string, ReactionReason>> = {
   too_many_reactions: 'reaction-limit',
@@ -72,10 +76,32 @@ export function slackReactionReason(code: string): ReactionReason {
 
 interface Options {
   signal: AbortSignal;
-  spawnFn?: SlacrawlSpawnFn;
-  /** Tests inject the helper client. */
-  client?: Pick<SlacrawlClient, 'react' | 'reactionStatus'>;
+  /** The write seam (D14): the browser write client in the workspace's leased page by default; tests inject a fake. */
+  client?: Pick<SlackWriteClient, 'react' | 'reactionStatus'>;
   now?: () => number;
+  /** The lease port and attach (D1); tests inject them. */
+  lease?: Parameters<typeof withWorkerAccountPage>[3];
+  /** The write client for the leased page; tests inject one. */
+  browserClient?: (page: Page) => Pick<SlackWriteClient, 'react' | 'reactionStatus'>;
+}
+
+/** The browser write client in the account's leased page (D1, D6), with the worker's held workspace. */
+function browserReactClient(
+  db: Db,
+  spec: SlackSourceSpec,
+  page: Page,
+  signal: AbortSignal,
+): Pick<SlackWriteClient, 'react' | 'reactionStatus'> {
+  const row = slackAccount(db, spec.sourceAccount.id);
+  if (!row) throw new Error('slack-react-disconnected');
+  return createSlackBrowserWriteClient(page, {
+    origins: spec.browser.origins,
+    pacer: createPacer({ ...PACING.slack, clock: systemClock }),
+    signal,
+    team: row.team_id,
+    user: row.user_id,
+    held: heldSlackWorkspace(spec.sourceAccount.id, spec.sourceAccount.generation),
+  });
 }
 
 const UNCHANGED: SlackReactionResult = { outcome: 'unchanged', ingested: false };
@@ -92,19 +118,26 @@ export async function runSlackReactionWorker(
   const accountId = first.account_id;
   return runSlackWork(accountId, work.action === 'react' ? 'send' : 'check', o.signal, async () => {
     o.signal.throwIfAborted();
+    // The message read back after a write is in the worker's held workspace (add-browser-session-sources task 8.6).
+    const held = heldSlackWorkspace(spec.sourceAccount.id, spec.sourceAccount.generation);
+    const openView = (): SlackWorkspaceView => held.view();
+    if (o.client) return reactWork(o.client, openView);
+    // The workspace's page under its lease. A lease is granted only for a connected account.
+    return withWorkerAccountPage(
+      spec.browser,
+      (page) => reactWork(o.browserClient?.(page) ?? browserReactClient(db, spec, page, o.signal), openView),
+      o.signal,
+      o.lease ?? {},
+    );
+  });
+
+  /** The reaction work with its client, and the view that holds the message after a read-back. */
+  async function reactWork(
+    client: Pick<SlackWriteClient, 'react' | 'reactionStatus'>,
+    openView: () => SlackWorkspaceView,
+  ): Promise<SlackReactionResult> {
     const row = reactionRequest(db, work.requestId);
     if (!row) return UNCHANGED;
-    const client =
-      o.client ??
-      new SlacrawlClient({
-        ...fixtureHelperOptions('slacrawl'),
-        ...(o.spawnFn ? { spawnFn: o.spawnFn } : {}),
-        binaryPath: spec.binaryPath,
-        storeDir: spec.storeDir,
-        session: spec.session,
-        ...(spec.proxy ? { proxy: spec.proxy } : {}),
-        ...(spec.fixtureEnv ? { fixtureEnv: spec.fixtureEnv } : {}),
-      });
     const settle = (outcome: Parameters<typeof settleReactionRequest>[2]) =>
       settleReactionRequest(db, row.id, outcome, now());
     const failed = (reason: ReactionReason, ingested = false): SlackReactionResult => {
@@ -133,18 +166,18 @@ export async function runSlackReactionWorker(
           return client.react(request(row, target), { signal });
         });
       } catch {
-        // Cut while it waited for the helper turn: nothing was sent. Cut after it started: the write may have
+        // Cut while it waited for the workspace's turn: nothing was sent. Cut after it started: the write may have
         // reached Slack.
         outcome = started ? { state: 'uncertain' } : { state: 'rejected', code: 'not-started' };
       }
       if (outcome.state === 'rejected') return failed(slackReactionReason(outcome.code));
       if (outcome.state === 'confirmed' && outcome.mirror === 'absent') {
-        // The helper store holds no row for the message: Slack confirmed the write, and there is nothing to read.
+        // The read-back holds no row for the message: Slack confirmed the write, and there is nothing to read.
         settle('confirmed');
         return { outcome: 'confirmed', ingested: false };
       }
       if (outcome.state === 'confirmed' && outcome.mirror === 'fresh') {
-        const stored = ingestMessage(db, spec, row, target);
+        const stored = ingestMessage(db, spec, row, target, openView);
         // Confirmed only once Brief holds the source's data for it; a record Brief no longer holds keeps no mark.
         if (stored === 'not-stored') {
           settle('unconfirmed');
@@ -167,7 +200,7 @@ export async function runSlackReactionWorker(
     /**
      * One `reaction-status`. `written`: Slack confirmed the write, so a fresh read confirms it; else the read decides:
      * confirmed when Slack holds the requested result, failed when it does not. A read that cannot run, a message the
-     * helper store does not hold, or a read Brief cannot store leaves the request not confirmed; main reads again after
+     * read does not hold, or a read Brief cannot store leaves the request not confirmed; main reads again after
      * later work. A record Brief no longer holds deletes the request: there is nothing left to show it on.
      */
     async function readBack(
@@ -190,7 +223,7 @@ export async function runSlackReactionWorker(
         settle('confirmed');
         return { outcome: 'confirmed', ingested: false };
       }
-      const stored = ingestMessage(db, spec, current, held);
+      const stored = ingestMessage(db, spec, current, held, openView);
       if (stored === 'not-stored') return { outcome: 'unconfirmed', ingested: false };
       if (stored === 'no-record') {
         settle('confirmed');
@@ -202,10 +235,10 @@ export async function runSlackReactionWorker(
       }
       return failed('not-confirmed', true);
     }
-  });
+  }
 }
 
-/** The helper's request for a journal row: the name exactly as the journal holds it (a stored chip's name too). */
+/** The write request for a journal row: the name exactly as the journal holds it (a stored chip's name too). */
 function request(row: ReactionRequestRow, target: SlackReactionTarget): SlackReactionRequest {
   return {
     teamId: target.teamId,
@@ -241,22 +274,22 @@ function holdsResult(native: SlackMessageRow, row: ReactionRequestRow, selfId: s
 }
 
 /**
- * The one message read again from the helper store through the store reader and the source mapper, and stored
- * through SourceIngestion as an import stores it: that write replaces `reactions_json`. Returns the store row that
- * was stored; `no-record` when Brief no longer holds a live Slack message record for it; `not-stored` when the store,
- * its row or a matching mapping is not there. Nothing is written in either case.
+ * The one message read again from the held workspace through the source mapper, and stored through SourceIngestion as
+ * an import stores it: that write replaces `reactions_json`. Returns the row that was stored; `no-record` when Brief no
+ * longer holds a live Slack message record for it; `not-stored` when the row or a matching mapping is not there.
+ * Nothing is written in either case.
  */
 function ingestMessage(
   db: Db,
   spec: SlackSourceSpec,
   row: ReactionRequestRow,
   target: SlackReactionTarget,
+  openView: () => SlackWorkspaceView,
 ): SlackMessageRow | 'no-record' | 'not-stored' {
   const record = getSourceRecord(db, row.record_id);
   const held = record?.state === 'live' ? slackRepository.readStored(db, record)?.payload : undefined;
   if (!record || held?.source !== 'slack' || held.type !== 'message') return 'no-record';
-  if (!existsSync(join(spec.storeDir, 'slacrawl.db'))) return 'not-stored';
-  const reader = SlackStoreReader.open(spec.storeDir);
+  const reader = openView();
   try {
     const native = reader.chatMentionMessage(target.conversationId, target.ts, target.selfId);
     if (!native) return 'not-stored';

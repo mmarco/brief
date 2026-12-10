@@ -1,35 +1,37 @@
 /**
- * The WhatsApp reaction work in the backfill worker (add-emoji-reactions-and-picker D4, D5). Main's writer
- * (src/main/sources/whatsapp/reacting.ts) checks the request and hands it to BackfillClient.whatsappReact, which runs
- * this work in the account's WhatsApp lane: `outbound` for `react`, `status` for the reads. So a reaction waits for a
- * running check, never runs beside one, and the helper holds the store's exclusive lease. This file:
+ * The WhatsApp reaction work in the backfill worker (add-emoji-reactions-and-picker D4, D5; add-browser-session-sources
+ * task 9.5). Main's writer (src/main/sources/whatsapp/reacting.ts) checks the request and hands it to
+ * BackfillClient.whatsappReact, which runs this work in the account's WhatsApp lane: `outbound` for `react`, `status`
+ * for the reads. So a reaction waits for a running check and never runs beside one. The work runs in the account's
+ * WhatsApp Web page under its lease. This file:
  *
  * 1. reads the journal row again, checks the account binding and the target, then claims the row (`accepted` to
  *    `dispatching`): a row that is not `accepted`, or whose account generation changed, is never sent;
- * 2. runs `wacli brief execute` kind `reaction` one time: the journal `id` is the helper `operationId`, the journal
- *    `authorization_id` is the helper `authorizationId`, and the protocol digest is computed here over the canonical
- *    request (the journal's `request_digest` is Brief's own binding digest);
- * 3. on an acknowledgement whose own reaction row is stored, reads the exact message again from the helper store,
- *    maps it with its folded reactions (as a check maps it, whatever the backfill window) and ingests it through
- *    SourceIngestion as source data, then settles the journal.
+ * 2. reacts in the page one time: the journal `id` is the request's `operationId`, the journal `authorization_id` is
+ *    its `authorizationId`, and the protocol digest is computed here over the canonical request (the journal's
+ *    `request_digest` is Brief's own binding digest);
+ * 3. on an acknowledgement, reads the exact message again from the page, maps it with its folded reactions (as a
+ *    check maps it, whatever the backfill window) and ingests it through SourceIngestion as source data, then settles
+ *    the journal.
  *
- * A write is never repeated. After a lost response only `brief operation-status` runs, one time. After that, only the
- * next completed check of the account settles a not-confirmed request (`settle`), by the user's own folded reaction.
+ * A write is never repeated. After a lost response only one status read runs. After that, only the next completed
+ * check of the account settles a not-confirmed request (`settle`), by the user's own folded reaction.
  */
 import { randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
 import type { Db } from '../../db/index';
-import { fixtureHelperOptions } from '../devFixturePort.js';
-import { WacliClient, wacliSupportsReactions } from '../../connectors/whatsapp/wacli-client';
 import {
   buildBriefReactionRequest,
   type BriefSendRequest,
   type WhatsappHelperOutcome,
   type WhatsappOperationLookup,
 } from '../../connectors/whatsapp/send-protocol';
-import { WacliStoreReader } from '../../connectors/whatsapp/store-reader';
 import { mapWhatsappStoreMessage } from '../../connectors/whatsapp/source-connector';
+import { createWhatsappBrowserPort, type WhatsappBrowserPort } from '../../connectors/whatsapp/browser/port';
+import { forgetHeldWhatsappChat } from '../../connectors/whatsapp/browser/client';
+import type { Page } from '../../shared/node/browser-session/attach';
+import { createPacer, PACING } from '../../shared/node/browser-session/pacing';
+import { systemClock } from '../../shared/node/browser-session/clock';
+import { withWorkerAccountPage } from './browserLeaseClient';
 import { whatsappRepository } from '../../db/whatsapp/whatsapp';
 import { whatsappStoreFor } from '../../db/whatsapp/whatsappAccounts';
 import { prepareWhatsappReaction } from '../../db/whatsapp/whatsappReplyTarget';
@@ -44,7 +46,6 @@ import { getSourceRecord } from '../../db/source/sourceRecords';
 import { SourceIngestion } from '../../index/sourceIngestion';
 import type { SourcePayloads } from '../../source/contract';
 import { withoutVariationSelector as bare, type ReactionReason } from '../../shared/web/messageReactions';
-import { createWhatsappStoreOwnership } from './whatsappWorkOwnership';
 import type { WhatsappWorkKind } from './whatsappWork';
 import type { WhatsappReactionContext, WhatsappReactionResult, WhatsappReactionWork } from './backfill-protocol';
 export type { WhatsappReactionContext, WhatsappReactionResult, WhatsappReactionWork } from './backfill-protocol';
@@ -57,14 +58,14 @@ export function whatsappReactionLane(action: WhatsappReactionWork['action']): Wh
 }
 
 /**
- * The helper's refusal before dispatch, as Brief's reason: the helper store does not hold the target live (or it is
- * itself a reaction) is `target-unavailable`; every other refusal before dispatch is `not-dispatched`.
+ * The page's refusal before dispatch, as Brief's reason: the page does not show the target live (or it is itself a
+ * reaction) is `target-unavailable`; every other refusal before dispatch is `not-dispatched`.
  */
 export function whatsappReactionReason(reason: string | undefined): ReactionReason {
   return reason === 'target-unavailable' ? 'target-unavailable' : 'not-dispatched';
 }
 
-/** The helper calls a reaction uses; tests inject them. */
+/** The page calls a reaction uses. */
 export interface WhatsappReactionHelper {
   executeOperation(request: BriefSendRequest, opts?: { signal?: AbortSignal }): Promise<WhatsappHelperOutcome>;
   operationStatus(lookup: WhatsappOperationLookup, opts?: { signal?: AbortSignal }): Promise<WhatsappHelperOutcome>;
@@ -72,14 +73,18 @@ export interface WhatsappReactionHelper {
 
 export interface WhatsappReactionWorkerOptions {
   signal: AbortSignal;
-  client?: WhatsappReactionHelper;
+  /** The account's lease port and attach (D1); tests inject them. */
+  lease?: Parameters<typeof withWorkerAccountPage>[3];
+  /** The port for the leased page; tests inject one. */
+  browserPort?: (page: Page) => WhatsappReactionPagePort;
   now?: () => number;
-  /** Whether the pinned helper of this platform has the reaction kind; defaults to wacliSupportsReactions(). */
-  supported?: boolean;
 }
 
 const UNCHANGED: WhatsappReactionResult = { outcome: 'unchanged', ingested: false };
 const UNCONFIRMED: WhatsappReactionResult = { outcome: 'unconfirmed', ingested: false };
+
+/** What the reaction work uses of the page port: the writes, and the page's reads for the read-back. */
+export type WhatsappReactionPagePort = WhatsappReactionHelper & Pick<WhatsappBrowserPort, 'held' | 'refresh'>;
 
 export async function runWhatsappReactionWorker(
   db: Db,
@@ -87,18 +92,38 @@ export async function runWhatsappReactionWorker(
   context: WhatsappReactionContext,
   o: WhatsappReactionWorkerOptions,
 ): Promise<WhatsappReactionResult> {
+  // The account's page under its lease, the page's reads as the read-back (add-browser-session-sources task 9.5). A
+  // lease is granted only for a connected account, so a Disconnect fences waiting work.
+  const browser = context.browser;
+  if (!browser) throw new Error('whatsapp-react-browser-unavailable');
+  return withWorkerAccountPage(
+    browser,
+    (page) => {
+      const port =
+        o.browserPort?.(page) ??
+        createWhatsappBrowserPort(page, {
+          origins: browser.origins,
+          pacer: createPacer({ ...PACING.whatsapp, clock: systemClock }),
+          signal: o.signal,
+          ownJid: context.accountJid,
+        });
+      return reactionWork(db, work, context, o, port);
+    },
+    o.signal,
+    o.lease ?? {},
+  );
+}
+
+async function reactionWork(
+  db: Db,
+  work: WhatsappReactionWork,
+  context: WhatsappReactionContext,
+  o: WhatsappReactionWorkerOptions,
+  port: WhatsappReactionPagePort,
+): Promise<WhatsappReactionResult> {
   const now = o.now ?? Date.now;
   const row = reactionRequest(db, work.requestId);
   if (!row || row.source !== 'whatsapp' || row.account_id !== context.accountId) return UNCHANGED;
-  const client: WhatsappReactionHelper =
-    o.client ??
-    new WacliClient({
-      ...fixtureHelperOptions('wacli'),
-      binaryPath: context.binaryPath,
-      storeDir: context.storeDir,
-      ...(context.fixtureEnv ? { fixtureEnv: context.fixtureEnv } : {}),
-      ownership: createWhatsappStoreOwnership(),
-    });
   const settle = (outcome: Parameters<typeof settleReactionRequest>[2]): void =>
     settleReactionRequest(db, row.id, outcome, now());
   const failed = (reason: ReactionReason, ingested = false): WhatsappReactionResult => {
@@ -112,7 +137,7 @@ export async function runWhatsappReactionWorker(
   const generation = getSourceConnection(db, row.account_id).generation;
   const sameGeneration = generation === row.generation && generation === context.accountGeneration;
   const store = whatsappStoreFor(db, row.account_id);
-  const bound = sameGeneration && store?.store_epoch === context.storeBinding && store.own_jid === context.accountJid;
+  const bound = sameGeneration && store?.epoch === context.storeBinding && store.own_jid === context.accountJid;
   // The message as Brief holds it: the chat and the message the request names, and what the source must show.
   const held = heldMessage(db, row);
   const expected = held && { ...held, emoji: row.action === 'add' ? row.emoji : '' };
@@ -121,7 +146,6 @@ export async function runWhatsappReactionWorker(
     // Only an accepted row is ever sent: a claimed, not-confirmed or settled one is not sent again (D5).
     if (row.state !== 'accepted') return UNCHANGED;
     if (!bound) return failed('not-dispatched');
-    if (!(o.supported ?? wacliSupportsReactions())) return failed('reactions-unsupported');
     const target = prepareWhatsappReaction(db, row.record_id);
     if ('refused' in target) return failed(target.refused);
     if (target.accountId !== row.account_id || !expected) return failed('target-unavailable');
@@ -134,20 +158,20 @@ export async function runWhatsappReactionWorker(
     if (!claimReactionRequest(db, row.id, row.generation, now())) return UNCHANGED;
     let outcome: WhatsappHelperOutcome;
     try {
-      outcome = await client.executeOperation(request, { signal: o.signal });
+      outcome = await port.executeOperation(request, { signal: o.signal });
     } catch {
-      // The helper records the operation in its ledger before it dispatches. No row after the failure: nothing was
-      // sent (a refusal before any process, a cut before the helper started, a request the helper refused).
-      if (ledgerHolds(context.storeDir, row.id) === false) return failed('not-dispatched');
-      // A lost response: the write may have reached WhatsApp. Not confirmed; the ledger is read one time.
+      // A lost response: the write may have reached WhatsApp. Not confirmed; the page is read one time.
       settle('unconfirmed');
       return status(request.requestDigest);
+    } finally {
+      // The page's chat changed: a check's read of it from before the write must not be imported again.
+      forgetHeldWhatsappChat(row.account_id, expected.chatJid);
     }
     return observe(outcome, request.requestDigest);
   }
 
   if (work.action === 'status') {
-    // A read of the helper's offline ledger for a request that may have reached WhatsApp; never a write.
+    // A read of the page for a request that may have reached WhatsApp; never a write.
     if (row.state !== 'dispatching' && row.state !== 'unconfirmed') return UNCHANGED;
     // A claimed row of an earlier run is not confirmed, also when the account changed since (a new store epoch, a
     // new generation): the user can then dismiss it. A local journal write; it sends nothing.
@@ -159,13 +183,15 @@ export async function runWhatsappReactionWorker(
       try {
         digest = helperRequest(row, target, context).requestDigest;
       } catch {
-        /* The ledger answer is matched by its operation ID only. */
+        /* The status answer is matched by its operation ID only. */
       }
     return status(digest);
   }
 
-  // `settle`, after a completed check: the user's own folded reaction in the helper store decides (D4).
+  // `settle`, after a completed check: the user's own folded reaction in the page decides (D4).
   if (row.state !== 'unconfirmed' || !bound) return UNCHANGED;
+  // The message is read in the page first: a read, nothing is sent.
+  if (held) await port.refresh(held.chatJid);
   const read = readBack();
   if (!read) return UNCONFIRMED;
   if (holdsResult(read)) {
@@ -174,7 +200,7 @@ export async function runWhatsappReactionWorker(
   }
   return failed('not-confirmed', true);
 
-  /** One `brief operation-status`. An answer that cannot be read leaves the request not confirmed. */
+  /** One status read. An answer that cannot be read leaves the request not confirmed. */
   async function status(digest: string | null): Promise<WhatsappReactionResult> {
     const lookup: WhatsappOperationLookup = {
       protocolVersion: 1,
@@ -184,19 +210,19 @@ export async function runWhatsappReactionWorker(
     };
     let outcome: WhatsappHelperOutcome;
     try {
-      outcome = await client.operationStatus(lookup, { signal: o.signal });
+      outcome = await port.operationStatus(lookup, { signal: o.signal });
     } catch {
       return UNCONFIRMED;
     }
     return observe(outcome, digest);
   }
 
-  /** The helper's answer for this request: refused, not confirmed, or acknowledged and read back. */
+  /** The page's answer for this request: refused, not confirmed, or acknowledged and read back. */
   function observe(outcome: WhatsappHelperOutcome, digest: string | null): WhatsappReactionResult {
     if (outcome.operationId !== row!.id || (digest !== null && outcome.requestDigest !== digest)) return unconfirmed();
     if (outcome.state === 'failed-before-dispatch') return failed(whatsappReactionReason(outcome.reason));
     if (outcome.state !== 'acknowledged' || !acknowledges(outcome)) return unconfirmed();
-    // `stored: false`: WhatsApp has the reaction, the helper store does not. The next completed check settles it.
+    // `stored: false`: WhatsApp has the reaction, the page did not show it yet. The next completed check settles it.
     if ((outcome.envelope as { stored?: unknown }).stored !== true) return unconfirmed();
     const read = readBack();
     if (read && holdsResult(read)) {
@@ -231,25 +257,19 @@ export async function runWhatsappReactionWorker(
   }
 
   /**
-   * The exact message read again from the helper store and stored through SourceIngestion as an import stores it:
-   * that write replaces the message's `whatsapp_reactions`. Null when the store, the row or Brief's live record is not
-   * there, or the write is refused; nothing is written then.
+   * The exact message read again from the page and stored through SourceIngestion as an import stores it: that write
+   * replaces the message's `whatsapp_reactions`. Null when the message, the row or Brief's live record is not there,
+   * or the write is refused; nothing is written then.
    */
   function readBack(): Payload | null {
-    if (!held || !existsSync(join(context.storeDir, 'wacli.db'))) return null;
+    if (!held) return null;
     const record = getSourceRecord(db, row!.record_id);
     if (!record || record.state !== 'live') return null;
-    let reader: WacliStoreReader;
     try {
-      reader = WacliStoreReader.open(context.storeDir);
-    } catch {
-      return null;
-    }
-    try {
-      const payload = mapWhatsappStoreMessage(reader, held.chatJid, held.messageId, {
+      const payload = mapWhatsappStoreMessage(port.held, held.chatJid, held.messageId, {
         region: context.region,
         ownJid: context.accountJid,
-        ownLid: whatsappStoreFor(db, row!.account_id)?.own_lid ?? reader.ownLid(),
+        ownLid: whatsappStoreFor(db, row!.account_id)?.own_lid ?? null,
       });
       if (!payload || payload.nativeKey !== record.native_key) return null;
       const stream = `whatsapp-reaction:${row!.id}`,
@@ -276,29 +296,7 @@ export async function runWhatsappReactionWorker(
       // A fixed code only: no JID, message ID or emoji reaches the log.
       console.warn('[whatsapp] reaction read-back not stored:', (error as { code?: string }).code ?? 'error');
       return null;
-    } finally {
-      reader.close();
     }
-  }
-}
-
-/**
- * Whether the helper's offline ledger holds the operation: true, false, or null when the ledger cannot be read. The
- * helper process has exited when this runs, so a missing row means the helper never recorded the operation.
- */
-function ledgerHolds(storeDir: string, operationId: string): boolean | null {
-  let reader: WacliStoreReader;
-  try {
-    reader = WacliStoreReader.open(storeDir);
-  } catch {
-    return null;
-  }
-  try {
-    return reader.briefOperation(operationId) !== null;
-  } catch {
-    return null;
-  } finally {
-    reader.close();
   }
 }
 
@@ -309,7 +307,7 @@ function heldMessage(db: Db, row: ReactionRequestRow): { chatJid: string; messag
   return payload?.source === 'whatsapp' ? { chatJid: payload.chatKey, messageId: payload.messageId } : null;
 }
 
-/** The helper request for a journal row: the emoji for an add, the empty emoji for a remove. */
+/** The request for a journal row: the emoji for an add, the empty emoji for a remove. */
 function helperRequest(
   row: ReactionRequestRow,
   target: { chatJid: string; messageId: string; senderJid: string | null },

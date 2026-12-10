@@ -33,7 +33,7 @@ afterEach(() => {
 
 describe('resolveDotenvFile', () => {
   it("falls back to the main checkout's .env when the worktree has none", () => {
-    writeFileSync(join(main, '.env'), 'BRIEF_GMAIL_OAUTH_CLIENT_ID=x\n');
+    writeFileSync(join(main, '.env'), 'ANTHROPIC_API_KEY=x\n');
     expect(resolveDotenvFile(worktree)).toEqual({ path: join(main, '.env'), from: 'main-checkout' });
   });
 

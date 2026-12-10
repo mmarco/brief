@@ -1,4 +1,4 @@
-import { it, expect } from 'vitest';
+import { it, expect, describe, beforeAll, afterAll } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync, existsSync, symlinkSync, readFileSync, truncateSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { basename } from 'node:path';
@@ -7,9 +7,13 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { open } from '../../db/index';
 import { activateGmail, removeGmailSourceData } from '../../db/gmail/gmailAccounts';
-import { GogGmailClient } from '../../connectors/gmail/gog-client';
-import { GmailAuthRevokedError } from '../../connectors/gmail/auth';
-import { createGmailFixture, fixtureTokens, FIXTURE_SELF_EMAIL } from '../../connectors/gmail/test-fixtures';
+import { BrowserSignInNeededError } from '../../shared/node/browser-session/errors';
+import {
+  createGmailFixture,
+  defaultFixtureMessages,
+  FIXTURE_SELF_EMAIL,
+  mediaFixtureMessages,
+} from '../../connectors/gmail/test-fixtures';
 import { runGmailSource } from '../gmailSourceDriver';
 import { pendingGmailFile, gmailFileJob, changeGmailFile } from '../../db/gmail/gmailFiles';
 import { downloadGmailFiles, cleanupGmailFiles, safeGmailPath, verifiedGmailFile } from './gmailFileStore';
@@ -17,14 +21,10 @@ async function setup(attachmentFixtures = false, corpus?: 'media') {
   const dir = mkdtempSync(join(tmpdir(), 'brief-files-')),
     db = open(join(dir, 'db')),
     root = join(dir, 'files');
-  const fx = createGmailFixture({ attachmentFixtures, ...(corpus ? { corpus } : {}) });
-  const client = new GogGmailClient({
-    binaryPath: '/unused',
-    gogHome: dir,
-    credentials: { clientId: 'c', clientSecret: 's' },
-    tokens: fixtureTokens(),
-    spawnFn: fx.spawnFn,
-  });
+  const client = createGmailFixture({
+    attachmentFixtures,
+    ...(corpus ? { messages: [...defaultFixtureMessages(), ...mediaFixtureMessages()] } : {}),
+  }).client();
   const account = activateGmail(db, FIXTURE_SELF_EMAIL, 0);
   await runGmailSource(db, client, account, { workDomains: [], signal: new AbortController().signal });
   return {
@@ -259,14 +259,14 @@ it('fences an old attempt after cancel/retry even when generation and fingerprin
   }
 });
 
-it('propagates revoked credentials after cleanup without draining pending attachments', async () => {
+it('propagates a lost session after cleanup without draining pending attachments', async () => {
   const f = await setup(true);
   try {
     const jobs = f.db
       .prepare("SELECT attachment_id id FROM gmail_attachment_downloads WHERE state='pending' ORDER BY attachment_id")
       .all() as Array<{ id: string }>;
     expect(jobs.length).toBeGreaterThan(1);
-    const revoked = new GmailAuthRevokedError('invalid_grant');
+    const signedOut = new BrowserSignInNeededError();
     let calls = 0;
     let stagedPath = '';
     await expect(
@@ -280,12 +280,12 @@ it('propagates revoked credentials after cleanup without draining pending attach
             calls++;
             stagedPath = path;
             writeFileSync(path, 'partial bytes');
-            throw revoked;
+            throw signedOut;
           },
         },
         new AbortController().signal,
       ),
-    ).rejects.toBe(revoked);
+    ).rejects.toBe(signedOut);
     expect(calls).toBe(1);
     const failed = gmailFileJob(f.db, jobs[0]!.id);
     expect(failed?.state).toBe('failed');
@@ -474,4 +474,171 @@ it('acquires the media corpus pairs under distinct readable names, each with its
   } finally {
     f.close();
   }
+});
+
+// add-browser-session-sources task 4.4: the same file work through the Gmail browser client. Each file comes from
+// the raw message in the account's page, with the exact bytes of the attachment.
+describe('Gmail attachments through the browser client', () => {
+  type Fixture = import('../../connectors/gmail/browser/__fixtures__/gmailWeb').GmailWebFixture;
+  let server: import('../../shared/node/browser-session/testing/fixturePageServer').FixturePageServer;
+  let chromium: import('../../shared/node/browser-session/testing/chromium').TestChromium;
+  let browser: import('../../shared/node/browser-session/attach').AttachedBrowser;
+  let profileDir: string;
+  let fixture: Fixture;
+  const EMAIL = 'fixture-user@gmail.com';
+  const PAIR_A = Buffer.from('first report bytes'),
+    PAIR_B = Buffer.from('second report, other bytes');
+
+  beforeAll(async () => {
+    const { startFixturePageServer } = await import('../../shared/node/browser-session/testing/fixturePageServer');
+    const { startTestChromium } = await import('../../shared/node/browser-session/testing/chromium');
+    const { attachBrowser } = await import('../../shared/node/browser-session/attach');
+    server = await startFixturePageServer(join(tmpdir(), 'brief-no-static-pages'), {
+      route: (request) => fixture.route(request),
+    });
+    profileDir = mkdtempSync(join(tmpdir(), 'brief-gmail-files-browser-'));
+    chromium = await startTestChromium({ profileDir });
+    browser = await attachBrowser(chromium.endpoint);
+  }, 60_000);
+  afterAll(async () => {
+    await browser?.close();
+    await chromium?.stop();
+    await server?.close();
+    rmSync(profileDir, { recursive: true, force: true });
+  });
+
+  async function browserSetup() {
+    const web = await import('../../connectors/gmail/browser/__fixtures__/gmailWeb');
+    const { createGmailBrowserClient } = await import('../../connectors/gmail/browser/client');
+    const { createPacer } = await import('../../shared/node/browser-session/pacing');
+    const { systemClock } = await import('../../shared/node/browser-session/clock');
+    const now = Date.now();
+    const pair: import('../../connectors/gmail/browser/__fixtures__/gmailWeb').GmailWebMessage = {
+      id: '18c00000000000a1',
+      threadId: '18c00000000000a1',
+      labelIds: ['INBOX'],
+      internalDate: now - 10 * 60_000,
+      snippet: 'Two reports',
+      raw: web.rawMessage({
+        from: 'Ana <ana@example.com>',
+        to: EMAIL,
+        subject: 'Two reports',
+        date: new Date(now - 10 * 60_000),
+        messageId: '<pair@fixture.example>',
+        text: 'Two reports',
+        attachments: [
+          { filename: 'report.pdf', type: 'application/pdf', bytes: PAIR_A },
+          { filename: 'report.pdf', type: 'application/pdf', bytes: PAIR_B },
+        ],
+      }),
+    };
+    fixture = web.createGmailWebFixture({ email: EMAIL, messages: [...web.defaultGmailWebMailbox(EMAIL, now), pair] });
+    const page = (await browser.newPage()).page;
+    const dir = mkdtempSync(join(tmpdir(), 'brief-files-browser-')),
+      db = open(join(dir, 'db')),
+      root = join(dir, 'files');
+    const client = createGmailBrowserClient(page, {
+      origins: server.origins('google'),
+      pacer: createPacer({ delayMs: 0, maxBackoffMs: 0, clock: systemClock }),
+      signal: new AbortController().signal,
+      account: EMAIL,
+    });
+    const account = activateGmail(db, EMAIL, 0);
+    await runGmailSource(db, client, account, { workDomains: [], signal: new AbortController().signal });
+    return {
+      db,
+      root,
+      client,
+      account,
+      fixture,
+      pdf: web.FIXTURE_PDF_BYTES,
+      close: async () => {
+        db.close();
+        rmSync(dir, { recursive: true, force: true });
+        await page.close().catch(() => undefined);
+      },
+    };
+  }
+
+  const drain = async (f: Awaited<ReturnType<typeof browserSetup>>, signal = new AbortController().signal) => {
+    for (let pass = 0; pass < 10 && pendingGmailFile(f.db, f.account.id); pass++)
+      await downloadGmailFiles(f.db, f.root, f.account.id, f.account.generation, f.client, signal);
+  };
+  const filesOf = (f: Awaited<ReturnType<typeof browserSetup>>) =>
+    f.db
+      .prepare('SELECT a.id id, a.provider_id provider FROM gmail_attachments a ORDER BY a.provider_id, a.id')
+      .all() as Array<{ id: string; provider: string }>;
+
+  it('writes the exact bytes of each attachment from the raw message', async () => {
+    const f = await browserSetup();
+    try {
+      await drain(f);
+      const bytes: Buffer[] = [];
+      for (const row of filesOf(f)) {
+        const path = await verifiedGmailFile(f.db, f.root, row.id);
+        expect(path, row.provider).not.toBeNull();
+        bytes.push(readFileSync(path!));
+      }
+      const sha = (b: Buffer): string => createHash('sha256').update(b).digest('hex');
+      expect(bytes.map(sha).sort()).toEqual([f.pdf, PAIR_A, PAIR_B].map(sha).sort());
+      expect(f.fixture.stateChanges()).toBe(0);
+    } finally {
+      await f.close();
+    }
+  });
+
+  it('keeps the message and a retryable job when a download fails, and downloads on Retry', async () => {
+    const f = await browserSetup();
+    try {
+      const id = pendingGmailFile(f.db, f.account.id)!.id;
+      f.fixture.setFailure(503);
+      await downloadGmailFiles(
+        f.db,
+        f.root,
+        f.account.id,
+        f.account.generation,
+        f.client,
+        new AbortController().signal,
+        {},
+        1,
+      );
+      expect(gmailFileJob(f.db, id)?.state).toBe('failed');
+      expect(f.db.prepare('SELECT count(*) n FROM gmail_messages').get()).toEqual({ n: 5 });
+      f.fixture.setFailure(null);
+      changeGmailFile(f.db, id, 'retry');
+      await downloadGmailFiles(
+        f.db,
+        f.root,
+        f.account.id,
+        f.account.generation,
+        f.client,
+        new AbortController().signal,
+        {},
+        1,
+      );
+      expect(gmailFileJob(f.db, id)?.state).toBe('downloaded');
+      expect(await verifiedGmailFile(f.db, f.root, id)).not.toBeNull();
+    } finally {
+      await f.close();
+    }
+  });
+
+  it('ends the pass on a lost session and leaves the other files pending', async () => {
+    const f = await browserSetup();
+    try {
+      const pending = () =>
+        (f.db.prepare("SELECT count(*) n FROM gmail_attachment_downloads WHERE state='pending'").get() as { n: number })
+          .n;
+      const before = pending();
+      expect(before).toBeGreaterThan(1);
+      f.fixture.setSignedIn(false);
+      await expect(
+        downloadGmailFiles(f.db, f.root, f.account.id, f.account.generation, f.client, new AbortController().signal),
+      ).rejects.toBeInstanceOf(BrowserSignInNeededError);
+      expect(pending()).toBe(before - 1);
+      expect(f.db.prepare('SELECT count(*) n FROM gmail_messages').get()).toEqual({ n: 5 });
+    } finally {
+      await f.close();
+    }
+  });
 });

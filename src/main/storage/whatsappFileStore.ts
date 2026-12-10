@@ -1,34 +1,20 @@
 /**
- * WhatsApp media downloads (add-whatsapp-source): the shared source-file store
- * plus an acquire step that runs `wacli --read-only media download --output`
- * (no store lock, no session) into a private staging folder beside the job's
- * temp path, then moves the one file it wrote to that temp path. The helper
- * writes its own `.wacli-download-*` temp and renames it, so the staging
- * folder keeps its leftovers out of the account directory; a failed or
- * interrupted download removes the folder, and a boot sweep removes any a
- * crash left.
+ * WhatsApp media downloads (add-whatsapp-source, add-browser-session-sources task 9.4): the shared source-file store
+ * plus an acquire step that downloads one message's media through the account's WhatsApp Web page
+ * (`WhatsappPageMedia`) into a private staging folder beside the job's temp path, then moves the one file it wrote to
+ * that temp path. A failed or interrupted download removes the folder, and a boot sweep removes any a crash left.
  *
- * wacli writes `<staging>/.wacli-download-<random>` (`os.CreateTemp`), renames
- * it to `<staging>/media`, and Brief then moves that to the temp path, so the
- * no-progress watcher measures those three in that order
- * (`whatsappDownloadSize`), never only the temp path that exists at the end.
- * In `--read-only` mode wacli v0.19.0 holds the whole file in memory and
- * writes nothing until it is complete, so a slow download shows no progress on
- * disk at all: the stall window is a minute longer than the `--timeout` Brief
- * pins (WACLI_MEDIA_DOWNLOAD_TIMEOUT_MS), and the helper's own timeout reports
- * first. The window still catches a phone re-upload copy that stops growing.
+ * The page writes the file only when its download is complete, so a slow download shows no progress on disk: the
+ * no-progress watcher measures the staged file, then the temp path (`whatsappDownloadSize`), with a window long enough
+ * for a whole file at a slow rate.
  *
- * WhatsApp's servers keep media for about four weeks, then answer 403/404/410.
- * For a file the user explicitly requested, Brief then
- * asks the user's own phone to re-upload it (`media retry`, narrowed to that
- * message by WacliStoreReader.mediaRetryPlan) and copies wacli's recovered
- * file from `<store>/media/` into the temp path: no symlink on the way, a
- * regular file, opened O_NOFOLLOW and unchanged across the copy. Media nobody
- * asked for is reported unavailable and never costs the phone a request.
+ * WhatsApp's servers keep media for about four weeks. For a file the user explicitly requested, Brief then asks the
+ * user's own phone to send it again through the page (`mediaRerequest`). Media nobody asked for is reported
+ * unavailable and never costs the phone a request.
  */
-import { constants, createWriteStream, type Stats } from 'node:fs';
-import { lstat, mkdir, open, readdir, rename, rm } from 'node:fs/promises';
-import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { createWriteStream } from 'node:fs';
+import { lstat, mkdir, rename, rm } from 'node:fs/promises';
+import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import type { Db } from '../../db/index';
 import { requireSource } from '../../source/contract';
@@ -50,11 +36,9 @@ import {
   WHATSAPP_MEDIA_LIMIT_BYTES,
   WHATSAPP_MEDIA_NOT_ON_PHONE,
   WHATSAPP_MEDIA_OVER_LIMIT,
-  WHATSAPP_PHONE_NO_RESPONSE,
 } from '../../db/whatsapp/whatsapp';
-import { WACLI_MEDIA_DOWNLOAD_TIMEOUT_MS, type WacliClient } from '../../connectors/whatsapp/wacli-client';
-import { WacliStoreReader } from '../../connectors/whatsapp/store-reader';
 import { runWhatsappWork } from '../workers/whatsappWork';
+import type { WhatsappPageMedia } from '../../connectors/whatsapp/browser/client';
 import {
   cleanupSourceFiles,
   fileJobsPort,
@@ -72,36 +56,23 @@ import { MESSAGE_ATTACHMENT_AUTO_LIMIT } from '../../shared/web/messageAttachmen
 export function whatsappFileJobs(db: Db, now: () => number = Date.now): SourceFileJobs<WhatsappFileJob> {
   return { ...fileJobsPort(db, whatsappFileEngine, 'downloaded'), pending: (a) => pendingWhatsappFile(db, a, now()) };
 }
-export const WHATSAPP_DOWNLOAD_IDLE_MS = WACLI_MEDIA_DOWNLOAD_TIMEOUT_MS + 60_000;
+/** A whole 100 MiB file at about 470 kbit/s, and a minute more: the page writes nothing until a download is complete. */
+export const WHATSAPP_DOWNLOAD_IDLE_MS = 31 * 60_000;
 const STAGING = '.staging';
-/** wacli's own stream file, created beside the output it is renamed to. */
-const WACLI_STREAM_PREFIX = '.wacli-download-';
 const stagedFile = (tempPath: string): string => join(`${tempPath}${STAGING}`, 'media');
 
 /**
- * How much of a download is on disk: wacli's `.wacli-download-*` stream, the
- * file it renamed complete (or a phone re-upload being copied there), or the
- * temp path it was moved to, looked up in that order so a rename between two
- * looks still finds it. Missing everywhere is ENOENT, which the watcher treats
- * as no progress yet.
+ * How much of a download is on disk: the file the page wrote, or the temp path it was moved to, looked up in that
+ * order so a rename between two looks still finds it. Missing everywhere is ENOENT, which the watcher treats as no
+ * progress yet.
  */
 export async function whatsappDownloadSize(tempPath: string): Promise<{ size: number }> {
-  const staging = `${tempPath}${STAGING}`;
   let failure: unknown;
-  const note = (e: unknown): void => {
-    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') failure ??= e;
-  };
-  let streams: string[] = [];
-  try {
-    streams = (await readdir(staging)).filter((n) => n.startsWith(WACLI_STREAM_PREFIX)).map((n) => join(staging, n));
-  } catch (e) {
-    note(e);
-  }
-  for (const path of [...streams, stagedFile(tempPath), tempPath]) {
+  for (const path of [stagedFile(tempPath), tempPath]) {
     try {
       return { size: (await lstat(path)).size };
     } catch (e) {
-      note(e);
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') failure ??= e;
     }
   }
   throw failure ?? Object.assign(new Error('whatsapp-download-not-started'), { code: 'ENOENT' });
@@ -110,99 +81,9 @@ export async function whatsappDownloadSize(tempPath: string): Promise<{ size: nu
 const sweepStaging = (root: string, account: string): Promise<void> =>
   sweepTransferStaging(root, account, ['current', 'legacy-digest']);
 
-type MediaClient = Pick<WacliClient, 'mediaDownload' | 'mediaRetry'>;
-/** How far back one re-upload request may reach within a chat's day before Brief gives up on it. */
-const MEDIA_RETRY_MAX = 100;
-
-/**
- * wacli's recovered file, verified to sit inside `<store>/media/` with no
- * symlink on the way: the media folder itself must be a real directory (a
- * symlinked one could point anywhere), and the path is taken relative to it
- * as Brief spelled the store, never through a resolved target.
- */
-export async function storeMediaFile(storeDir: string, path: string): Promise<string> {
-  return (await storeMediaEntry(storeDir, path)).path;
-}
-async function storeMediaEntry(storeDir: string, path: string): Promise<{ path: string; stat: Stats }> {
-  const root = resolve(storeDir, 'media');
-  let info;
-  try {
-    info = await lstat(root);
-  } catch {
-    return requireSource(false, 'whatsapp-helper-failed') as never;
-  }
-  requireSource(info.isDirectory() && !info.isSymbolicLink(), 'unsafe-helper-path');
-  const rel = relative(root, resolve(path));
-  requireSource(rel !== '' && !rel.startsWith('..') && !isAbsolute(rel), 'unsafe-helper-path');
-  let cursor = root;
-  for (const part of rel.split(sep)) {
-    cursor = join(cursor, part);
-    requireSource(!(await lstat(cursor)).isSymbolicLink(), 'unsafe-helper-path');
-  }
-  const stat = await lstat(cursor);
-  requireSource(stat.isFile(), 'unsafe-helper-path');
-  return { path: cursor, stat };
-}
-async function copyStoreMedia(storeDir: string, path: string, target: string, signal: AbortSignal): Promise<void> {
-  const { path: file, stat: before } = await storeMediaEntry(storeDir, path);
-  // The helper's limit holds for a phone re-upload too, whatever size the message declared.
-  requireSource(before.size <= WHATSAPP_MEDIA_LIMIT_BYTES, WHATSAPP_MEDIA_OVER_LIMIT);
-  const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW);
-  try {
-    // The file opened must be the one the walk checked: a folder swapped for a link in between opens another inode.
-    const opened = await handle.stat();
-    requireSource(opened.ino === before.ino && opened.dev === before.dev, 'unsafe-helper-path');
-    await pipeline(
-      handle.createReadStream({ autoClose: false }),
-      createWriteStream(target, { flags: 'wx', mode: 0o600 }),
-      { signal },
-    );
-  } finally {
-    await handle.close();
-  }
-  const after = await lstat(file);
-  requireSource(after.size === before.size && after.mtimeMs === before.mtimeMs, 'attachment-changed');
-}
-/** The media expired off WhatsApp's servers and the user asked for it: ask their phone. */
-async function fromPhone(
-  client: MediaClient,
-  account: string,
-  storeDir: string,
-  job: WhatsappFileJob,
-  target: string,
-  signal: AbortSignal,
-): Promise<void> {
-  let plan;
-  try {
-    const reader = WacliStoreReader.open(storeDir);
-    try {
-      plan = reader.mediaRetryPlan(job.chat_jid, job.message_id);
-    } finally {
-      reader.close();
-    }
-  } catch {
-    return requireSource(false, WHATSAPP_MEDIA_EXPIRED) as never;
-  }
-  requireSource(plan, WHATSAPP_MEDIA_EXPIRED);
-  requireSource(!plan.gone, WHATSAPP_MEDIA_NOT_ON_PHONE);
-  let path = plan.localPath;
-  if (!path) {
-    requireSource(plan.limit > 0 && plan.limit <= MEDIA_RETRY_MAX, 'whatsapp-helper-failed');
-    const outcome = await runWhatsappWork(account, 'acquisition', signal, () =>
-      client.mediaRetry(job.chat_jid, job.message_id, plan, { signal }),
-    );
-    requireSource(outcome.status !== 'not_on_phone', WHATSAPP_MEDIA_NOT_ON_PHONE);
-    requireSource(outcome.status !== 'no_response' && outcome.status !== 'not-requested', WHATSAPP_PHONE_NO_RESPONSE);
-    requireSource(outcome.status === 'recovered' && outcome.path, 'whatsapp-helper-failed');
-    path = outcome.path;
-  }
-  await copyStoreMedia(storeDir, path, target, signal);
-}
-
 async function download(
-  client: MediaClient,
+  client: WhatsappPageMedia,
   account: string,
-  storeDir: string,
   job: WhatsappFileJob,
   tempPath: string,
   signal: AbortSignal,
@@ -223,11 +104,20 @@ async function download(
       if (code !== 'whatsapp-media-expired') throw e;
       requireSource(job.requested_at !== null, WHATSAPP_MEDIA_EXPIRED);
       await rm(target, { force: true });
-      await fromPhone(client, account, storeDir, job, target, signal);
+      // The page asks the user's own phone for this one message, in the account's page turn.
+      try {
+        await runWhatsappWork(account, 'acquisition', signal, () =>
+          client.mediaRerequest(job.chat_jid, job.message_id, target, { signal }),
+        );
+      } catch (again) {
+        if (stringErrorCode(again) === 'whatsapp-media-over-limit') requireSource(false, WHATSAPP_MEDIA_OVER_LIMIT);
+        if (stringErrorCode(again) === 'whatsapp-media-expired') requireSource(false, WHATSAPP_MEDIA_NOT_ON_PHONE);
+        throw again;
+      }
     }
-    // Only a regular file the helper wrote moves on: never a link the publisher would chmod through.
+    // Only a regular file the page wrote moves on: never a link the publisher would chmod through.
     const written = await lstat(target).catch(() => null);
-    requireSource(written?.isFile() && !written.isSymbolicLink(), 'whatsapp-helper-failed');
+    requireSource(written?.isFile() && !written.isSymbolicLink(), 'whatsapp-media-unavailable');
     signal.throwIfAborted();
     requireSource((written?.size ?? Infinity) <= WHATSAPP_MEDIA_LIMIT_BYTES, WHATSAPP_MEDIA_OVER_LIMIT);
     requireSource(
@@ -241,8 +131,6 @@ async function download(
 }
 
 export interface WhatsappDownloadOptions {
-  /** The account's wacli store, where a phone re-upload lands (`<store>/media/`). */
-  storeDir: string;
   hooks?: SourceFileHooks<WhatsappFileJob>;
   maxJobs?: number | undefined;
   now?: () => number;
@@ -253,13 +141,13 @@ export interface WhatsappDownloadOptions {
 export async function downloadWhatsappFiles(
   db: Db,
   root: string,
-  client: MediaClient,
+  client: WhatsappPageMedia,
   account: string,
   generation: number,
   signal: AbortSignal,
   options: WhatsappDownloadOptions,
 ): Promise<void> {
-  const { storeDir, hooks = {}, maxJobs, now = Date.now, progress = {} } = options;
+  const { hooks = {}, maxJobs, now = Date.now, progress = {} } = options;
   await sweepStaging(root, account);
   requeueTransientWhatsappFiles(db, account);
   await publishSourceFiles(
@@ -275,8 +163,9 @@ export async function downloadWhatsappFiles(
       automaticLimitBytes: MESSAGE_ATTACHMENT_AUTO_LIMIT,
       ...(maxJobs === undefined ? {} : { maxJobs }),
       progressOptions: { ...progress, idleMs: WHATSAPP_DOWNLOAD_IDLE_MS, stat: whatsappDownloadSize },
-      acquire: (job, tempPath, abortSignal) => download(client, account, storeDir, job, tempPath, abortSignal),
-      // Offline, or the link is gone: every other download would fail the same way.
+      acquire: (job, tempPath, abortSignal) => download(client, account, job, tempPath, abortSignal),
+      // Offline, or the link is gone: every other download would fail the same way. A file that the page could not
+      // read (`whatsapp-media-read-failed`, make-source-imports-resilient 16.2) fails only its own job.
       stopOn: (error) =>
         (WHATSAPP_TRANSIENT_DOWNLOAD_CODES as readonly string[]).includes(stringErrorCode(error) ?? ''),
     },

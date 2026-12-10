@@ -110,7 +110,10 @@ it.each(['gmail', 'outlook-mail'] as const)('a %s Cc exception applies to that s
     level: 'never',
     overrides: { [source]: 'always' },
   });
-  expect(recordAttention(db, source, mine.id)).toMatchObject({ bucket: 'attention' });
+  expect(recordAttention(db, source, mine.id)).toMatchObject({
+    bucket: 'caught-up',
+    reasons: expect.arrayContaining([expect.objectContaining({ type: 'cc', level: 'always' })]),
+  });
   expect(recordAttention(db, other, theirs.id)).toMatchObject({ bucket: 'muted' });
   setMessageAttention(db, 'cc', source, null);
   expect(recordAttention(db, source, mine.id)).toMatchObject({ bucket: 'muted' });
@@ -149,7 +152,8 @@ it('counts only the selected account when a scope is supplied', () => {
   expect(inboxAttentionCounts(db, { source: 'gmail', accountId: whatsapp.account_id })).toEqual([]);
 });
 it('decorates only the kept merged page with each source’s rule reasons', () => {
-  // A direct mail (Direct messages is Always): it waits, as the WhatsApp direct message does.
+  // An Always sender makes both incoming messages wait; their message-type reasons remain visible.
+  setDefaultLevels(db, { unknown: 'forward' }, 0);
   seedRecord(db, 'gmail', 'older', {
     accountKey: 'older@example.test',
     edit: (p) => {
@@ -292,12 +296,9 @@ it('decides each row by one fact and names the sender from its holders', () => {
     deciding: { kind: 'sender', reason: { type: 'sender', level: 'always', source: { kind: 'personal' } } },
     sender: { contactIds: [ana], name: 'Ana' },
   });
-  // By priority for the sender: the direct message decides.
+  // By priority for the sender has no match, so the message stays in For your information.
   setContactAttention(db, ana, 'priorities', 3);
-  expect(recordAttention(db, 'gmail', first)?.deciding).toMatchObject({
-    kind: 'message-type',
-    reason: { type: 'direct' },
-  });
+  expect(recordAttention(db, 'gmail', first)).toMatchObject({ bucket: 'caught-up', deciding: { kind: 'priorities' } });
   // Never for the sender: Muted by rule names the sender.
   setContactAttention(db, ana, 'never', 4);
   expect(recordAttention(db, 'gmail', first)).toMatchObject({ bucket: 'muted', deciding: { kind: 'sender' } });
@@ -515,6 +516,7 @@ it('promotes held Slack by Always, applies Never afterwards and preserves Standa
   expect(inboxAccountCounts(db)).toEqual(before);
 });
 it('pages sparse buckets before limits and rejects changed scopes and equal-total revisions', () => {
+  setDefaultLevels(db, { unknown: 'forward' }, 0);
   for (let i = 0; i < 65; i++)
     seedRecord(db, 'gmail', String(i), {
       accountKey: 'me@example.test',
@@ -685,7 +687,10 @@ it('source overrides replace same-type globals, while overlapping types still ve
   });
   setMessageAttention(db, 'cc', 'gmail', 'always');
   setMessageAttention(db, 'broadcasts', 'gmail', 'priorities');
-  expect(recordAttention(db, 'gmail', r.id)!.bucket).toBe('attention');
+  expect(recordAttention(db, 'gmail', r.id)).toMatchObject({
+    bucket: 'caught-up',
+    reasons: expect.arrayContaining([expect.objectContaining({ type: 'cc', level: 'always' })]),
+  });
   setMessageAttention(db, 'broadcasts', 'gmail', 'never');
   expect(recordAttention(db, 'gmail', r.id)!.bucket).toBe('muted');
   const muted = listInboxFeed(db, { limit: 50, mode: 'prioritized', bucket: 'muted' });
@@ -786,7 +791,7 @@ function flaggedOutlook(folder: OutlookMailFolderRef, sender: string) {
   const key = microsoftAccountKey(tenantId, 'me@contoso.com');
   upsertMicrosoftAccount(
     db,
-    { key, address: 'me@contoso.com', tenantId, type: 'work', tenantDomain: 'contoso.com', homeAccountId: 'home' },
+    { key, address: 'me@contoso.com', tenantId, type: 'work', tenantDomain: 'contoso.com' },
     [],
     1,
   );
@@ -998,13 +1003,13 @@ describe.each(['gmail', 'whatsapp', 'slack'] as const)(
       expect(counts(source)).toMatchObject({ count: 1, caughtUp: 1, muted: 0 });
     });
 
-    it('a direct message from a known sender that inherits By priority waits', async () => {
+    it('a direct message from a known sender that inherits By priority stays in For your information', async () => {
       const direct = f.incoming('m1', 10, 'direct');
       await drain();
       expect(recordAttention(db, source, direct)?.reasons).toEqual(
         expect.arrayContaining([expect.objectContaining({ type: 'sender', level: 'priorities' })]),
       );
-      expect(sections(source)).toEqual({ ...none, attention: [direct] });
+      expect(sections(source)).toEqual({ ...none, 'caught-up': [direct] });
     });
 
     it('a later held message that is not outgoing does not answer', async () => {
@@ -1226,6 +1231,7 @@ describe('waiting edge cases (Review focus)', () => {
       // A later sent message with no thread is another conversation: it answers nothing.
       const sent = lone('sent', 20, ME_MAIL, ['SENT'], [MAIL.ana]);
       await drain();
+      setContactAttention(db, contactOf('email', MAIL.ana), 'always', 1);
       // The stored native value itself, so both NULL and '' reach the turn test.
       db.prepare('UPDATE gmail_messages SET thread_id=? WHERE record_id IN (?,?)').run(thread, message, sent);
       expect(db.prepare('SELECT DISTINCT thread_id FROM gmail_messages').pluck().all()).toEqual([thread]);
@@ -1251,6 +1257,7 @@ describe('waiting edge cases (Review focus)', () => {
     const first = f.incoming('m1', 10, 'direct');
     f.reply('r1', 10, 'direct');
     await drain();
+    setContactAttention(db, f.contact('ana'), 'always', 1);
     expect(sections('gmail')).toEqual({ ...none, attention: [first] });
     setConversationDone(db, inboxConversationOfRecord(db, first)!, at(10) * 1000, 1);
     expect(sections('gmail')).toEqual(none);
@@ -1260,6 +1267,7 @@ describe('waiting edge cases (Review focus)', () => {
     const timed = lone('timed', 10, MAIL.ana);
     const untimed = lone('untimed', 20, MAIL.ana);
     await drain();
+    setContactAttention(db, contactOf('email', MAIL.ana), 'always', 1);
     db.prepare('UPDATE gmail_messages SET timestamp=NULL WHERE record_id=?').run(untimed);
     const all = sections('gmail');
     for (const id of [timed, untimed]) expect(SECTIONS.filter((s) => all[s].includes(id))).toHaveLength(1);
@@ -1308,6 +1316,7 @@ describe('waiting edge cases (Review focus)', () => {
     const mutedUnread = cc('m-unread', 14);
     const mutedRead = cc('m-read', 15);
     await drain();
+    setContactAttention(db, f.contact('ana'), 'always', 1);
     db.prepare('UPDATE gmail_messages SET provider_unread=1 WHERE record_id IN (?,?,?)').run(
       waitingUnread,
       caughtUnread,

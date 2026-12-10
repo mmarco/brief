@@ -83,7 +83,6 @@ export function retentionAcceptanceEnv(lab: OwnedRetentionLab, modelUrl = 'http:
     ANTHROPIC_API_KEY: '',
     LLMAPI_API_KEY: '',
     BRIEF_LLM_LLAMACPP_URL: modelUrl,
-    BRIEF_NOTESTORE_PATH: join(lab.root, 'absent-notestore'),
     BRIEF_SLACK_STORES_ROOT: join(lab.root, 'slack-stores'),
     BRIEF_WHATSAPP_STORES_ROOT: join(lab.root, 'whatsapp-stores'),
   };

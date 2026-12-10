@@ -260,6 +260,7 @@ export function inspectSlack(db: Db, id: string, includeRetained = false): Slack
     address: clean(x.party.value),
     bot: x.party.bot,
     contact: x.self ? null : contacts.contactOf(x.party.value),
+    shared: x.self ? undefined : (contacts.sharedOf(x.party.value) ?? undefined),
   }));
   const attachments = db
     .prepare(

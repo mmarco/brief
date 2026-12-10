@@ -1,28 +1,34 @@
 /**
- * The Slack reaction worker (add-emoji-reactions-and-picker D3, D5) against the in-process fixture: one write per
- * request, the read-back of the one message through the store reader and the source mapper, ingestion as source
- * data, the journal settled, and only the read repeated after uncertainty.
+ * The Slack reaction worker (add-emoji-reactions-and-picker D3, D5): one write per request, the read-back of the one
+ * message from the worker's held workspace through the source mapper, ingestion as source data, the journal settled,
+ * and only the read repeated after uncertainty. The writer is a fake of the page's write client that changes the held
+ * message as Slack does.
  */
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { open, type Db } from '../../db';
 import { activateSlack, pauseSlack } from '../../db/slack/slackAccounts';
 import { acceptReactionRequest, reactionRequest, type ReactionRequestRow } from '../../db/reactions/reactionRequests';
-import { fakeSlacrawl, FIXTURE_SESSION } from '../../connectors/slack/test-fixtures';
-import { FIXTURE_CONVERSATIONS as C, FIXTURE_TEAMS } from '../../connectors/slack/fixture-core.mjs';
-import type { SlackReactionOutcome, SlackReactionStatus } from '../../connectors/slack/slacrawl-client';
+import { heldSlackWorkspace } from '../../connectors/slack/browser/workspaceSource';
+import { createFakeWorkspaceSource, fakeSlackUser } from '../../connectors/slack/testing/fakeWorkspaceSource';
+import type {
+  SlackReactionOutcome,
+  SlackReactionRequest,
+  SlackReactionStatus,
+} from '../../connectors/slack/write-client';
+import { PROVIDER_ORIGINS } from '../../shared/node/browser-session/providerOrigins';
 import { slackHandle } from '../../source/payloads/slack';
 import { runSlackSpec, type SlackSourceSpec } from '../slackSourceDriver';
 import { runSlackHelperTurn, runSlackWork } from '../slackWorkQueue';
 import { runSlackReactionWorker, slackReactionReason } from './slackReactionWorker';
 
 const NOW = Date.UTC(2026, 8, 20);
-const TEAM = FIXTURE_TEAMS.default.team,
-  SELF = FIXTURE_TEAMS.default.self;
+const TEAM = 'T0001',
+  SELF = 'U0001',
+  DM = 'D1001';
 const owned: Array<{ dir: string; db: Db }> = [];
 afterEach(() => {
   for (const o of owned.splice(0)) {
@@ -31,30 +37,51 @@ afterEach(() => {
   }
 });
 
-/** A Brief profile that imported the fixture's DMs, and the DM's first message (no reaction in the corpus). */
-async function setup(env: Record<string, string> = {}) {
+/**
+ * How the fake writer answers: `react` a Slack refusal code, `lost` (written, no answer) or `stale` (written, the
+ * read-back failed); `status: 'unavailable'` makes the status read fail.
+ */
+interface Knobs {
+  react?: string;
+  status?: 'unavailable';
+}
+
+/** A Brief profile that imported a DM with one message from Ana (no reaction yet). */
+async function setup(env: Knobs = {}, o: { hold?: boolean } = {}) {
   const db = open(':memory:');
   const dir = mkdtempSync(join(tmpdir(), 'brief-slack-react-'));
   owned.push({ dir, db });
   const a = activateSlack(db, {
     teamId: TEAM,
     userId: SELF,
-    teamName: 'Fixture Co',
-    teamUrl: 'https://fixture.slack.com/',
+    teamName: 'Acme',
+    teamUrl: 'https://acme.slack.com/',
     enterpriseId: null,
     windowDays: 365,
     now: NOW,
   });
-  const knobs: Record<string, string> = { SLACRAWL_STUB_NOW: String(NOW), ...env };
-  const fake = fakeSlacrawl(knobs);
+  const ts = `${Math.floor(NOW / 1000) - 3600}.000100`;
+  const fake = createFakeWorkspaceSource({
+    self: {
+      team_id: TEAM,
+      team_name: 'Acme',
+      team_domain: 'acme',
+      team_url: 'https://acme.slack.com/',
+      enterprise_id: '',
+      user_id: SELF,
+      user_name: 'me',
+    },
+    conversations: [{ id: DM, kind: 'im', name: '', dmUser: 'U0002' }],
+    messages: { [DM]: [{ ts, user: 'U0002', text: 'Lunch?' }] },
+    users: [fakeSlackUser(SELF, 'Me', TEAM), fakeSlackUser('U0002', 'Ana Costa', TEAM)],
+  });
   const spec: SlackSourceSpec = {
     kind: 'slack',
     sourceAccount: { id: a.id, key: a.key, generation: a.generation },
-    binaryPath: '/fake/slacrawl',
     storeDir: join(dir, 'store'),
     storeEpoch: a.storeEpoch,
-    session: { ...FIXTURE_SESSION },
     step: 'check',
+    browser: { endpoint: '', account: { provider: 'slack', accountKey: a.key }, origins: PROVIDER_ORIGINS.slack },
   };
   const opts = {
     signal: new AbortController().signal,
@@ -62,12 +89,40 @@ async function setup(env: Record<string, string> = {}) {
     filesRoot: join(dir, 'files'),
     now: () => NOW,
     sleep: async () => {},
+    workspaceSource: fake.source,
   };
-  await runSlackSpec(db, { ...spec, step: 'catalog' }, { ...opts, spawnFn: fake.spawnFn });
-  await runSlackSpec(db, spec, { ...opts, spawnFn: fake.spawnFn });
+  await runSlackSpec(db, { ...spec, step: 'catalog' }, opts);
+  await runSlackSpec(db, spec, opts);
   const message = db
     .prepare('SELECT record_id,ts FROM slack_messages WHERE account_id=? AND conversation_id=? ORDER BY ts LIMIT 1')
-    .get(a.id, C.dm) as { record_id: string; ts: string };
+    .get(a.id, DM) as { record_id: string; ts: string };
+  // The worker's held workspace holds what the page's reads brought: the message, unless the test drops it.
+  const held = heldSlackWorkspace(a.id, a.generation);
+  const row = fake.held.view().chatMentionMessage(DM, message.ts, SELF)!;
+  if (o.hold !== false) held.putMessage(row);
+  const knobs: Knobs = { ...env };
+  /** Slack's reactions of the message, as the fake writer keeps them. */
+  let slackReactions: Array<{ name: string; users: string[]; count: number }> = [];
+  const apply = (r: SlackReactionRequest): void => {
+    const others = slackReactions.filter((x) => x.name !== r.name);
+    slackReactions = r.action === 'add' ? [...others, { name: r.name, users: [r.selfId], count: 1 }] : others;
+    if (o.hold !== false) held.putMessage({ ...row, reactions: JSON.stringify(slackReactions) });
+  };
+  const counts = { reacts: 0, reads: 0 };
+  const writer = {
+    react: vi.fn(async (r: SlackReactionRequest): Promise<SlackReactionOutcome> => {
+      counts.reacts++;
+      if (knobs.react && knobs.react !== 'lost' && knobs.react !== 'stale')
+        return { state: 'rejected', code: knobs.react };
+      apply(r);
+      if (knobs.react === 'lost') return { state: 'uncertain' };
+      return { state: 'confirmed', mirror: knobs.react === 'stale' ? 'stale' : 'fresh' };
+    }),
+    reactionStatus: vi.fn(async (): Promise<SlackReactionStatus> => {
+      counts.reads++;
+      return knobs.status === 'unavailable' ? { state: 'unavailable' } : { state: 'read', mirror: 'fresh' };
+    }),
+  };
   const accept = (emoji = '+1', action: 'add' | 'remove' = 'add'): ReactionRequestRow => {
     const result = acceptReactionRequest(db, {
       id: randomUUID(),
@@ -92,20 +147,16 @@ async function setup(env: Record<string, string> = {}) {
         }
       ).reactions_json,
     ) as unknown[];
-  const counts = () => {
-    const state = JSON.parse(readFileSync(join(spec.storeDir, '.fixture-state.json'), 'utf8'));
-    return { reacts: state.reacts ?? 0, reads: state.reactionReads ?? 0 };
-  };
   const run = (row: ReactionRequestRow, action: 'react' | 'status' = 'react', o: Partial<WorkerOptions> = {}) =>
     runSlackReactionWorker(db, { action, requestId: row.id }, spec, {
       signal: new AbortController().signal,
-      spawnFn: fake.spawnFn,
+      client: writer,
       ...o,
     });
-  return { db, a, spec, message, accept, reactionsOf, counts, run, knobs };
+  return { db, a, spec, message, accept, reactionsOf, counts: () => ({ ...counts }), run, knobs };
 }
 type WorkerOptions = Parameters<typeof runSlackReactionWorker>[3];
-/** A fake helper client: `react` answers `outcome`, `reactionStatus` answers `status`. */
+/** A fake write client: `react` answers `outcome`, `reactionStatus` answers `status`. */
 function fakeClient(outcome: SlackReactionOutcome, status: SlackReactionStatus = { state: 'unavailable' }) {
   return { react: vi.fn().mockResolvedValue(outcome), reactionStatus: vi.fn().mockResolvedValue(status) };
 }
@@ -153,24 +204,24 @@ it.each([
   ['not_reactable', 'target-unavailable'],
   ['ratelimited', 'rate-limited'],
 ] as const)('settles the Slack refusal %s as failed with %s', async (code, reason) => {
-  const f = await setup({ SLACRAWL_STUB_REACT: code });
+  const f = await setup({ react: code });
   const row = f.accept();
   await expect(f.run(row)).resolves.toEqual({ outcome: 'failed', reason, ingested: false });
   expect(reactionRequest(f.db, row.id)).toMatchObject({ state: 'failed', reason });
   expect(f.reactionsOf()).toEqual([]);
 });
 
-it('maps every other code: helper codes are not dispatched, except a lost session', () => {
+it('maps every other code: Brief codes are not dispatched, except a lost session', () => {
   expect(slackReactionReason('invalid-auth')).toBe('account-unavailable');
   for (const code of ['identity-mismatch', 'offline', 'rate-paused', 'usage', 'helper-missing', 'surprise_code'])
     expect(slackReactionReason(code), code).toBe('not-dispatched');
   expect(slackReactionReason('reactions-unsupported')).toBe('reactions-unsupported');
 });
 
-it('refuses an archived or non-member conversation inside the queue too, without a helper call', async () => {
+it('refuses an archived or non-member conversation inside the queue too, without a Slack call', async () => {
   for (const flag of ['is_archived=1', 'is_member=0']) {
     const f = await setup();
-    f.db.prepare(`UPDATE slack_conversations SET ${flag} WHERE account_id=? AND conversation_id=?`).run(f.a.id, C.dm);
+    f.db.prepare(`UPDATE slack_conversations SET ${flag} WHERE account_id=? AND conversation_id=?`).run(f.a.id, DM);
     const client = fakeClient({ state: 'confirmed', mirror: 'fresh' });
     const row = f.accept();
     await f.run(row, 'react', { client });
@@ -206,7 +257,7 @@ it('refuses with rate-limited while the account is paused, as a send does, and s
 });
 
 it('a lost answer settles unconfirmed and runs reaction-status one time, which confirms from source data', async () => {
-  const f = await setup({ SLACRAWL_STUB_REACT: 'lost' });
+  const f = await setup({ react: 'lost' });
   const row = f.accept();
   await expect(f.run(row)).resolves.toEqual({ outcome: 'confirmed', ingested: true });
   expect(f.counts()).toEqual({ reacts: 1, reads: 1 });
@@ -215,7 +266,7 @@ it('a lost answer settles unconfirmed and runs reaction-status one time, which c
 });
 
 it('when the read after a lost answer fails, the row stays unconfirmed and no react call follows', async () => {
-  const f = await setup({ SLACRAWL_STUB_REACT: 'lost', SLACRAWL_STUB_REACTION_STATUS: 'unavailable' });
+  const f = await setup({ react: 'lost', status: 'unavailable' });
   const row = f.accept();
   await expect(f.run(row)).resolves.toEqual({ outcome: 'unconfirmed', ingested: false });
   expect(reactionRequest(f.db, row.id)).toMatchObject({ state: 'unconfirmed' });
@@ -223,7 +274,7 @@ it('when the read after a lost answer fails, the row stays unconfirmed and no re
   await f.run(row);
   expect(f.counts()).toEqual({ reacts: 1, reads: 1 });
   // The next read that works settles it.
-  delete f.knobs.SLACRAWL_STUB_REACTION_STATUS;
+  delete f.knobs.status;
   await expect(f.run(row, 'status')).resolves.toEqual({ outcome: 'confirmed', ingested: true });
   expect(f.counts()).toEqual({ reacts: 1, reads: 2 });
 });
@@ -247,13 +298,13 @@ it('a confirmed write with a stale mirror reads once; unavailable leaves it unco
   const client = fakeClient({ state: 'confirmed', mirror: 'stale' });
   await expect(f.run(row, 'react', { client })).resolves.toEqual({ outcome: 'unconfirmed', ingested: false });
   expect(client.reactionStatus).toHaveBeenCalledTimes(1);
-  const fresh = await setup({ SLACRAWL_STUB_REACT: 'stale' });
+  const fresh = await setup({ react: 'stale' });
   const second = fresh.accept();
   await expect(fresh.run(second)).resolves.toEqual({ outcome: 'confirmed', ingested: true });
   expect(fresh.counts()).toEqual({ reacts: 1, reads: 1 });
 });
 
-it('a confirmed write whose message the helper store does not hold settles confirmed and ingests nothing', async () => {
+it('a confirmed write whose message the read-back does not hold settles confirmed and ingests nothing', async () => {
   const f = await setup();
   const row = f.accept();
   const client = fakeClient({ state: 'confirmed', mirror: 'absent' });
@@ -270,7 +321,7 @@ it('sends the name stored for an existing chip unchanged, as the journal holds i
     expect.objectContaining({
       teamId: TEAM,
       selfId: SELF,
-      conversationId: C.dm,
+      conversationId: DM,
       messageTs: f.message.ts,
       name: '+1::skin-tone-3',
       action: 'add',
@@ -312,7 +363,7 @@ it('a status work never writes, and a react work runs only for an accepted row',
   expect(reactionRequest(f.db, row.id)).toMatchObject({ state: 'unconfirmed' });
 });
 
-it('a work cut while it waits for the helper turn was never sent: failed with not-dispatched', async () => {
+it('a work cut while it waits for the workspace turn was never sent: failed with not-dispatched', async () => {
   const f = await setup();
   const row = f.accept();
   const client = fakeClient({ state: 'confirmed', mirror: 'fresh' });
@@ -334,22 +385,12 @@ it('a work cut while it waits for the helper turn was never sent: failed with no
 });
 
 // Value: protects=a reaction shows as confirmed only when Brief stored the source's data for it; fails_when=a fresh
-// mirror that Brief cannot read back (no store row, a changed key) settles confirmed with nothing ingested;
+// read-back that Brief cannot read (no held row, a changed key) settles confirmed with nothing ingested;
 // why_new=group 5 review Minor 1; seam=client
 describe('a read-back that Brief cannot store', () => {
-  /** Remove the message's row from the helper store, as if the mirror had lost it after the helper's answer. */
-  const dropStoreRow = (f: Awaited<ReturnType<typeof setup>>) => {
-    const store = new Database(join(f.spec.storeDir, 'slacrawl.db'));
-    try {
-      store.prepare('DELETE FROM messages WHERE channel_id=? AND ts=?').run(C.dm, f.message.ts);
-    } finally {
-      store.close();
-    }
-  };
-
   it('leaves the request unconfirmed when the fresh mirror has no row Brief can read', async () => {
-    const f = await setup();
-    dropStoreRow(f);
+    // The held workspace lost the message after the writer's answer.
+    const f = await setup({}, { hold: false });
     const row = f.accept();
     const client = fakeClient({ state: 'confirmed', mirror: 'fresh' });
     await expect(f.run(row, 'react', { client })).resolves.toEqual({ outcome: 'unconfirmed', ingested: false });
@@ -357,8 +398,8 @@ describe('a read-back that Brief cannot store', () => {
   });
 
   it('leaves the request unconfirmed when a read after a stale mirror cannot be stored', async () => {
-    const f = await setup();
-    dropStoreRow(f);
+    // The held workspace lost the message after the writer's answer.
+    const f = await setup({}, { hold: false });
     const row = f.accept();
     const client = fakeClient({ state: 'confirmed', mirror: 'stale' }, { state: 'read', mirror: 'fresh' });
     await expect(f.run(row, 'react', { client })).resolves.toEqual({ outcome: 'unconfirmed', ingested: false });

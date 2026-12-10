@@ -33,7 +33,7 @@ async function open(path: string) {
   root = createRoot(host);
   const api = {
     getPreferences: vi.fn(async () => ({
-      permissions: { full_disk_access: 'granted', contacts: 'granted', calendars: 'granted', automation: 'unprompted' },
+      permissions: { full_disk_access: 'granted', automation: 'unprompted' },
     })),
     connectConnector: vi.fn(),
   };

@@ -26,11 +26,12 @@ Inbox SHALL group qualifying records by source, account and held native conversa
 - **THEN** Inbox shows one group for the conversation, and its reader shows the reply as collapsed context
 
 ### Requirement: Latest preview and qualifying target are distinct
-Each group SHALL use its latest held, accessible message for the representative excerpt, sender and date, including outgoing or otherwise nonqualifying context. Known Slack system events and inaccessible records SHALL NOT become representatives. Group order SHALL be newest representative first with deterministic scoped identity ties, preserving Slack subsecond order. Unknown dates SHALL sort consistently after dated messages. A row SHALL separately report the number of messages qualifying for its current scope, mode, bucket and All/Unread choice; context SHALL NOT increase that count. Unread row weight SHALL mean at least one qualifying message is unread, regardless of the representative's read state. Opening a row SHALL select the newest qualifying message, not necessarily the representative.
+Outside Prioritized, each group SHALL use its latest held, accessible message for the representative excerpt, sender and date, including outgoing or otherwise nonqualifying context. Known Slack system events and inaccessible records SHALL NOT become representatives. In the For your information and Muted by rule sections, use the newest accessible qualifying message in that section as its preview and opening target. In Needs your attention, the representative and opening target SHALL be the newest accessible waiting message for the assigned group under the current filters. With the default sort, group rank precedes unread weight and then representative time. In a chronological list, group order SHALL be newest representative first with deterministic scoped identity ties, preserving Slack subsecond order. Unknown dates SHALL sort consistently after dated messages. A row SHALL separately report the number of messages qualifying for its current scope, mode, bucket and All/Unread choice; context SHALL NOT increase that count. Unread row weight SHALL mean at least one qualifying message is unread, regardless of the representative's read state. Opening a row SHALL select the newest qualifying message, not necessarily the representative.
 
 #### Scenario: Newer context follows an attention message
 - **WHEN** a channel contains an attention mention at 10:00 and a nonqualifying outgoing reply at 10:05
-- **THEN** its row previews the 10:05 reply, counts only the qualifying message, and opens at the 10:00 mention
+- **THEN** its Prioritized row previews and opens the 10:00 mention and counts one qualifying message
+- **AND** a Standard row for the same scope can preview the 10:05 reply
 
 #### Scenario: Representative is read
 - **WHEN** the latest context is read and an older qualifying message remains unread
@@ -765,3 +766,104 @@ The second line SHALL show the title. A long title SHALL wrap and SHALL NOT hide
 #### Scenario: Open fails
 - **WHEN** the user chooses "Open in Gmail" and the system refuses the link
 - **THEN** Brief shows "Could not open Gmail." and the reader does not change
+
+### Requirement: Eligible source messages for prioritized summaries
+
+For each representative waiting message on the accepted Prioritized Inbox page, Brief SHALL measure the local plain-text body before truncation. Brief SHALL normalize line endings, trim each line and ignore blank lines. Only a single line over 120 Unicode code points or a body with multiple nonempty lines SHALL qualify.
+
+#### Scenario: Missing body
+- **WHEN** the held body is empty or unavailable
+- **THEN** Brief keeps the existing source preview and sends no summary request
+
+#### Scenario: Source length at the boundary
+- **WHEN** three single-line bodies contain 119, 120 and 121 Unicode code points after trimming
+- **THEN** only the 121-character body qualifies, at every window width
+
+#### Scenario: Authored lines and display wrapping
+- **WHEN** a short message contains two nonempty authored lines
+- **THEN** it qualifies even when both lines together have fewer than 120 characters
+- **WHEN** a short single line has surrounding blank lines or wraps in the window
+- **THEN** Brief keeps its original subline without sparkles
+
+#### Scenario: Other Inbox views
+- **WHEN** a row appears in Standard, Starred, Done, For your information or Muted by rule
+- **THEN** Brief neither requests nor displays a generated subline for that row
+
+### Requirement: Background summary batches after prioritization
+
+Brief SHALL publish prioritized rows independently of all summary preparation and provider calls. Brief SHALL group uncached eligible messages by assigned priority, including a separate Always batch when priority matching is active. Brief SHALL use the configured Assistant model and the current account and source authorization. Brief SHALL split a group only when a request limit requires it. Brief SHALL omit an empty batch.
+
+#### Scenario: Slow model and two priorities
+- **WHEN** an accepted page holds two eligible messages in one priority and one in a second priority
+- **THEN** the original rows can be read and opened while the model is pending
+- **AND** two requests are sufficient when the messages fit their respective batches
+- **AND** each validated result updates only its corresponding message
+
+#### Scenario: Failed or stale result
+- **WHEN** the provider is unavailable, returns an invalid entry or omits a requested message
+- **THEN** the affected row retains its source text and other valid entries can appear
+- **WHEN** a row changes representative, its source changes or its account becomes inaccessible before completion
+- **THEN** the old completion cannot update that row or restore inaccessible content
+
+#### Scenario: Repeated page read
+- **WHEN** the same eligible message and source version recur in the same session under the same authorized route
+- **THEN** Brief coalesces pending work and reuses a valid cached summary while available
+
+### Requirement: Original wording on demand
+
+A completed subline SHALL show a single plain-text summary followed by a sparkles icon. On pointer hover or keyboard focus within the row, Brief SHALL show the representative message's original wording. Leaving hover and focus SHALL restore the generated line. The display update SHALL preserve selection, ordering, unread state and the row's existing actions.
+
+#### Scenario: A response arrives during inspection
+- **WHEN** the pointer or keyboard focus is on a row when its summary arrives
+- **THEN** the reader continues to see the original wording until both hover and focus leave the row
+- **AND** opening the row still opens the same source message
+
+### Requirement: Fit generated summaries to the Inbox row
+
+Inbox subline text SHALL use a 14 px font. Brief SHALL request complete detailed and compact wording together for each eligible row and show a complete version beside the sparkle without an ellipsis.
+
+#### Scenario: The pane changes width
+
+- **WHEN** the detailed wording exceeds the available text width
+- **THEN** Brief shows the compact wording when available
+- **AND** it wraps wording that still exceeds the available space
+- **WHEN** the pane becomes wide enough for the detailed wording
+- **THEN** Brief restores the detailed wording without another provider request
+
+#### Scenario: Inspect the source wording
+
+- **WHEN** a user hovers over a summary or focuses its row
+- **THEN** the row SHALL show one line of source wording and keep its resting height
+- **AND** opening the conversation SHALL give access to the full message
+
+### Requirement: Retain and progressively deliver authorized summaries
+
+The Inbox SHALL keep the summary of a visible waiting message across unrelated page updates when its source version and model remain current. It SHALL display each available summary batch while other batches are pending.
+
+#### Scenario: New Inbox revision
+
+- **WHEN** an unrelated source sync changes the page revision
+- **THEN** the same authorized representative retains its wording and original-text inspection uses the current page
+
+#### Scenario: Partial delivery
+
+- **WHEN** one summary batch completes and another remains pending
+- **THEN** Inbox displays the valid results immediately and keeps the other rows readable
+
+#### Scenario: Source or authorization changes
+
+- **WHEN** the message text changes or a representative leaves the authorized page
+- **THEN** its old wording and pending results cannot restore it
+
+#### Scenario: Reopen Inbox after a restart
+
+- **WHEN** the first authorized waiting page contains a saved summary for the same representative, message text and summary model
+- **THEN** Inbox SHALL display that wording with the page, including when other messages still need a summary
+- **AND** the saved representative SHALL use no provider request
+
+#### Scenario: Changed message or summary model
+
+- **WHEN** the supplied message text or selected summary model changes
+- **THEN** Brief SHALL request fresh wording for each affected eligible row
+- **WHEN** only the message labels or priority group changes
+- **THEN** Brief SHALL reuse the previously generated wording

@@ -7,6 +7,7 @@ import '../../styles/attention.css';
 /** Committed value stays visible during writes; failure never looks like a saved choice. */
 export function AttentionSetting({
   label,
+  heading,
   value,
   provenance,
   onSave,
@@ -17,6 +18,8 @@ export function AttentionSetting({
   fullWidth = false,
 }: {
   label: string;
+  /** Place the reset action beside a visible heading when the setting has its own section. */
+  heading?: string;
   value: AttentionLevel;
   provenance?: string;
   explicit?: boolean;
@@ -52,8 +55,21 @@ export function AttentionSetting({
         if (alive.current) setPending(false);
       });
   };
+  const showMeta = Boolean(provenance || (onReset && !heading));
+  const reset =
+    explicit && onReset ? (
+      <InlineAction disabled={pending || disabled} onClick={() => save(onReset)}>
+        Reset
+      </InlineAction>
+    ) : null;
   return (
     <div className={`brief-attention-setting${fullWidth ? ' brief-attention-setting--full' : ''}`} aria-busy={pending}>
+      {heading ? (
+        <div className="brief-attention-setting__heading">
+          <h3>{heading}</h3>
+          {reset}
+        </div>
+      ) : null}
       <Segmented
         label={label}
         value={value}
@@ -65,20 +81,16 @@ export function AttentionSetting({
         }))}
         onChange={(level) => save(() => onSave(level))}
       />
-      {provenance || onReset ? (
+      {showMeta ? (
         <div className="brief-attention-setting__meta">
           <span>
             {pending ? 'Saving…' : provenance}
             {after}
           </span>
-          {explicit && onReset ? (
-            <InlineAction disabled={pending || disabled} onClick={() => save(onReset)}>
-              Reset
-            </InlineAction>
-          ) : null}
+          {heading ? null : reset}
         </div>
       ) : null}
-      {pending && !provenance && !onReset ? (
+      {pending && !showMeta ? (
         <span role="status" className="brief-cm-meta">
           Saving…
         </span>

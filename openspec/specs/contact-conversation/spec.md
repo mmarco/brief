@@ -357,7 +357,7 @@ While the first records load, the conversation SHALL show a loading status and t
 
 Each Slack/iMessage/WhatsApp message in a Contact conversation SHALL provide the same Star, React (Slack and WhatsApp only, under message-reactions), Reply (Reply in Messages for iMessage), blue Mark unread and Show more toolbar as provider Chat. Star SHALL be the exact-message star under message-stars. Every individual record in a consecutive-message run SHALL own its actions even when the run shares avatar/footer metadata. Show more SHALL initially contain only Open record and preserve the existing Content-opening/history-position owner. Reply SHALL resolve that actual stored message and open Slack's existing exact-account source discussion/local composer, or the ordinary WhatsApp composer with the exact removable quote under whatsapp-sending and no invented thread. iMessage SHALL use Reply in Messages under imessage-sending, without creating a Brief reply draft or claiming exact native message selection. Every source SHALL preserve the Contact page's Back position and saved work. Mark unread SHALL set only that live record locally unread, remain idempotent and never write a provider read marker. Missing/deleting/unresolvable records SHALL report unavailable rather than targeting another account or claiming success.
 
-Hover/focus/open-menu visibility, touch/compact access, accessible names/tooltips, keyboard menu navigation, Escape/focus restoration, theme roles and unchanged reveal-time geometry SHALL match provider Chat. Message actions SHALL not change source grouping, attribution, text expansion, Content links, existing thumbnail grants, record association or read projection. Mount, hover and menu opening SHALL not resolve targets, fetch media, change read or star state or call a provider. Email rows and Ask exchanges SHALL retain their existing actions.
+Contact pointer and keyboard reveal SHALL follow Compact actions beside Contact chat messages. Open-menu visibility, touch/compact access, accessible names/tooltips, keyboard menu navigation, Escape/focus restoration, theme roles and unchanged reveal-time geometry SHALL match provider Chat. Message actions SHALL not change source grouping, attribution, text expansion, Content links, existing thumbnail grants, record association or read projection. Mount, hover and menu opening SHALL not resolve targets, fetch media, change read or star state or call a provider. Email rows and Ask exchanges SHALL retain their existing actions.
 
 #### Scenario: Individual actions within a run
 
@@ -403,12 +403,12 @@ Each record in a shared-avatar run SHALL keep its own star and exact-message act
 
 ### Requirement: Next event appears above Ask
 
-Next event SHALL show the independently scoped upcoming occurrence above Ask. It SHALL use the existing held occurrence query, order, paging, open action and error states. A successful read with no eligible occurrence SHALL omit the region. A fresh visit with no draft SHALL show the card expanded. The user's disclosure choice SHALL take precedence for the visit.
+Next event SHALL show the independently scoped upcoming occurrence above Ask. It SHALL use the existing held occurrence query, order, paging, open action and error states. A successful read with no eligible occurrence SHALL omit the region. A fresh visit with no draft SHALL show the title and time in a collapsed disclosure. The user's disclosure choice SHALL take precedence for the visit.
 
 #### Scenario: First draft text
 
 - **WHEN** the user types the first text in either composer and has made no manual choice
-- **THEN** Next event collapses to the title and time. Focus stays in that composer.
+- **THEN** Next event keeps the title and time visible. Focus stays in that composer.
 
 #### Scenario: Manual choice and filter change
 
@@ -419,7 +419,13 @@ Next event SHALL show the independently scoped upcoming occurrence above Ask. It
 
 - **WHEN** the user focuses an empty composer or opens a saved Ask answer
 - **THEN** the event disclosure keeps its state.
-- **AND** if the user submits a question directly with no manual choice, the event collapses to the title and time.
+- **AND** if the user submits a question directly with no manual choice, the event stays collapsed.
+
+#### Scenario: Open the next meeting explicitly
+
+- **WHEN** the pointer rests on the collapsed disclosure
+- **THEN** the row keeps its resting appearance and remains collapsed
+- **AND** click, Enter or Space toggles the disclosure, with visible keyboard focus
 
 ### Requirement: Slack and email threads temporarily occupy the Contact rail
 
@@ -478,18 +484,25 @@ The Contact and source timeline states SHALL attain at least 95% fidelity to eac
 - **WHEN** the approved Contact, Slack, WhatsApp and Messages states are captured with matching fixture content and viewport
 - **THEN** each state meets the 95% threshold. No sidebar change, clipping or missing required control can be accepted by that score.
 
-### Requirement: Compact actions above Contact chat messages
+### Requirement: Compact actions beside Contact chat messages
 
-The Contact timeline SHALL reserve a borderless action row 4 CSS pixels above each sent or received chat message body. The row SHALL align with the right edge of the body. Desktop controls SHALL use 14 CSS pixel icons and 24 CSS pixel square targets. The row SHALL wrap within the available width and retain larger targets for coarse pointers.
+The Contact timeline SHALL place desktop message actions at the right of the sender line. When the sender line is absent, the actions SHALL share the first content line. Each record SHALL retain its own toolbar. Desktop controls SHALL use 14 CSS pixel icons and 24 CSS pixel square targets.
 
 #### Scenario: Reveal actions on either side of the conversation
 
-- **WHEN** the user hovers over or focuses a sent or received Slack, WhatsApp or iMessage record
-- **THEN** its actions appear above the body without covering text or moving the message or timestamp
-- **AND** each record in a consecutive run retains its own actions
+- **WHEN** the pointer enters a sent or received Slack, WhatsApp or iMessage record
+- **THEN** its actions appear without covering text or moving the body or timestamp
+- **AND** consecutive messages retain the shared sender heading and individual action targets
+
+#### Scenario: Move the pointer after a click
+
+- **WHEN** the user clicks a message or its image and then hovers over another message
+- **THEN** only the hovered message shows its hover actions
+- **AND** moving the pointer outside the messages hides their hover actions
 
 #### Scenario: Reach compact actions
 
-- **WHEN** the pane narrows, the user uses touch, or a message menu opens
-- **THEN** the controls stay reachable and clear of the body
-- **AND** existing focus, star, pending, unavailable and feedback states retain their behavior
+- **WHEN** the user tabs to a toolbar control or opens its menu
+- **THEN** the control stays visible and keyboard navigation and focus restoration remain available
+- **AND** compact panes and touch layouts keep controls reachable, with larger targets for coarse pointers
+- **AND** existing star, pending, unavailable and feedback states retain their behavior

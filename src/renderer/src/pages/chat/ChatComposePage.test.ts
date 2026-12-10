@@ -276,36 +276,19 @@ it('prepares a verified WhatsApp number only after explicit Continue', async () 
   });
 });
 
-it('prepares a group from two selected identities without creating or sending it', async () => {
-  whatsappStart.mockResolvedValue({
-    id: 'draft',
-    source: 'whatsapp',
-    accountId: 'wa-account',
-    nativeConversationId: null,
-  });
+it('offers no WhatsApp group creation on the browser path (owner decision 2026-12-06)', async () => {
+  vi.mocked(useChatState).mockReturnValue({
+    ...vi.mocked(useChatState)(),
+    statuses: [{ id: 'whatsapp' }],
+  } as ReturnType<typeof useChatState>);
   await openWhatsappNewChat();
   await click('Choose recipient');
   await click('Choose recipient');
-  const checkbox = host.querySelector<HTMLInputElement>('input[type=checkbox]')!;
-  await act(async () => {
-    checkbox.click();
-  });
-  const name = [...host.querySelectorAll<HTMLInputElement>('input')].find((input) =>
-    input.parentElement?.textContent?.includes('Group name'),
-  )!;
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(name, 'Family');
-    name.dispatchEvent(new Event('input', { bubbles: true }));
-  });
+  expect(host.querySelector('input[type=checkbox]')).toBeNull();
+  expect(host.textContent).not.toContain('Create a WhatsApp group');
+  expect(host.textContent).not.toContain('Group name');
+  expect(host.textContent).toContain('Brief does not create WhatsApp groups.');
   expect(whatsappStart).not.toHaveBeenCalled();
-  await click('Continue');
-  expect(whatsappStart).toHaveBeenCalledTimes(1);
-  expect(whatsappStart.mock.calls[0]![0]).toMatchObject({
-    mode: 'selected',
-    accountId: 'wa-account',
-    groupName: 'Family',
-  });
-  expect(whatsappStart.mock.calls[0]![0].recipients).toHaveLength(2);
 });
 
 const draft = {

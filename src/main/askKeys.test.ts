@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { identityCipher, type TokenCipher } from '../connectors/gmail/auth.js';
+import { identityCipher, type TokenCipher } from './tokenCipher.js';
 import { AskKeyRejected, createAskKeyStore, type AskKeyStore } from './askKeys.js';
 
 let dir: string;

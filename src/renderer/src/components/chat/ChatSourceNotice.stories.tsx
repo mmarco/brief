@@ -11,3 +11,14 @@ export default meta;
 export const Example: StoryObj<typeof meta> = {
   args: { source: 'slack', summary: SUMMARIES.find((item) => item.source === 'slack')! },
 };
+
+export const StatusOnlyError: StoryObj<typeof meta> = {
+  args: { source: 'slack', summary: SUMMARIES.find((item) => item.source === 'slack')! },
+  parameters: {
+    briefRoute: '/chat',
+    briefHandlers: {
+      ...discussionHandlers,
+      listConnectorStatus: () => [{ id: 'slack', status: 'error', error: 'slack-unavailable' }],
+    },
+  },
+};

@@ -18,6 +18,7 @@ import {
   clearTodayMarks,
   editPriorityText,
   movePriority,
+  listPriorities,
   removePriority,
   setPriorityToday,
 } from '../../db/inbox/priorities';
@@ -42,6 +43,7 @@ export interface PrioritiesIpcDeps {
   announce: InboxLocalAnnouncer;
   /** Main's one priority runtime (src/main/priorities/priorityRuntime.ts). */
   runtime: Pick<PriorityRuntime, 'status' | 'onStatus' | 'onAnnounce'> & {
+    summaries: Pick<PriorityRuntime['summaries'], 'summarize'>;
     matcher: Pick<PriorityMatcher, 'notifyChange'>;
   };
   /** Main's clock; tests set it. */
@@ -78,21 +80,31 @@ export function createPrioritiesIpc(deps: PrioritiesIpcDeps) {
    * One priorities write through main's write path. A refusal answers with its reason and announces nothing; a saved
    * write announces `priorities` and, for a new or changed text, tells the matcher.
    */
-  const write = <T extends object>(
-    change: (db: Db, at: number) => T,
-    textChanged = false,
-  ): Promise<PriorityWriteResult<T>> =>
+  const write = <T extends object>(change: (db: Db, at: number) => T): Promise<PriorityWriteResult<T>> =>
     safe(async (): Promise<PriorityWriteResult<T>> => {
       const db = need();
       let saved: T;
+      let rankingChanged = false;
+      const activeTexts = () =>
+        JSON.stringify(
+          listPriorities(db)
+            .filter((p) => p.groupPosition !== null)
+            .map((p) => [p.id, p.textUpdatedAt, p.text])
+            .sort(),
+        );
       try {
-        saved = await writeWithoutHolding(db, () => change(db, now()));
+        saved = await writeWithoutHolding(db, () => {
+          const before = activeTexts();
+          const result = change(db, now());
+          rankingChanged = activeTexts() !== before;
+          return result;
+        });
       } catch (error) {
         if (error instanceof PriorityRejected) return { ok: false, reason: error.reason };
         throw error;
       }
       deps.announce('priorities');
-      if (textChanged) deps.runtime.matcher.notifyChange();
+      if (rankingChanged) deps.runtime.matcher.notifyChange();
       return { ok: true, ...saved };
     });
 
@@ -108,9 +120,8 @@ export function createPrioritiesIpc(deps: PrioritiesIpcDeps) {
         const { day, startOfDay } = localDay(at);
         return deps.reader().read('prioritiesView', day, startOfDay, at);
       }),
-    addPriority: (_e, { quadrant, text }) =>
-      write((db, at) => ({ priority: addPriority(db, quadrant, text, at) }), true),
-    editPriorityText: (_e, { id, text }) => write((db, at) => ({ priority: editPriorityText(db, id, text, at) }), true),
+    addPriority: (_e, { quadrant, text }) => write((db, at) => ({ priority: addPriority(db, quadrant, text, at) })),
+    editPriorityText: (_e, { id, text }) => write((db, at) => ({ priority: editPriorityText(db, id, text, at) })),
     removePriority: (_e, { id }) =>
       write((db, at) => {
         removePriority(db, id, at);
@@ -137,5 +148,7 @@ export function createPrioritiesIpc(deps: PrioritiesIpcDeps) {
         return {};
       }),
     getPriorityMatchingStatus: () => deps.runtime.status(),
+    summarizeInboxPriorityRows: (_e, request, generation, priorityId, excludeIds) =>
+      safe(() => deps.runtime.summaries.summarize(request, generation, priorityId, excludeIds)),
   } satisfies DomainHandlers;
 }

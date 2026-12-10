@@ -1,22 +1,13 @@
-import { useCallback, useState } from 'react';
-import type { SlackSignInVia } from '../../components/slack/SlackSignInDialog.js';
+import { useCallback, useEffect, useState } from 'react';
 import { DEFAULT_BACKFILL_DAYS } from '../../../../shared/web/imessageBackfill.js';
+import { slackSignInFailure } from '../../../../shared/web/slack.js';
 import { brief } from '../brief.js';
+import { ipcErrorText } from '../ipcErrorText.js';
 import type { SettingsState } from './shared.js';
-
-export interface SlackSignInRequest {
-  accountKey?: string;
-  workspace?: string;
-  user?: string | undefined;
-}
-
-export function slackUserOf(accountKey: string): string | undefined {
-  return /^slack:[A-Z0-9]+:([A-Z0-9]+)$/.exec(accountKey)?.[1];
-}
+import { runConnect } from './shared.js';
 
 export function useSlackActions(state: SettingsState) {
   const [slackBackfillDays, setSlackBackfillDays] = useState<number>(DEFAULT_BACKFILL_DAYS);
-  const [slackSignIn, setSlackSignIn] = useState<SlackSignInRequest | null>(null);
   const [slackPicker, setSlackPicker] = useState<{ accountId: string; workspace: string } | null>(null);
   const [slackFreeSpace, setSlackFreeSpace] = useState<{
     accountId: string;
@@ -25,52 +16,31 @@ export function useSlackActions(state: SettingsState) {
   } | null>(null);
   const [slackFreeing, setSlackFreeing] = useState(false);
   const [slackNotice, setSlackNotice] = useState<string | null>(null);
+  const { setError } = state;
 
-  const connectSlack = useCallback(
-    (accountKey?: string) => {
-      const account =
-        accountKey === undefined
-          ? undefined
-          : state.statuses.find((s) => s.id === 'slack')?.accounts?.find((a) => a.key === accountKey);
-      setSlackNotice(null);
-      setSlackSignIn(
-        accountKey === undefined
-          ? {}
-          : { accountKey, workspace: account?.label ?? accountKey, user: slackUserOf(accountKey) },
-      );
-    },
-    [state.statuses],
+  // A sign-in in the visible browser window (add-browser-session-sources D3): the picker opens on `done`, before any
+  // history is read (spec: Successful sign-in), and a failure says why.
+  useEffect(
+    () =>
+      brief().onSlackSignIn?.((event) => {
+        if (event.state === 'done' && event.accountId)
+          setSlackPicker({ accountId: event.accountId, workspace: event.workspace ?? 'this workspace' });
+        else if (event.state === 'failed') setError(slackSignInFailure(event));
+      }),
+    [setError],
   );
 
-  /** Main's pre-event refusal belongs to this dialog attempt and must reject. */
-  const startSlackSignIn = useCallback(
-    async (signInId: string, via?: SlackSignInVia): Promise<void> => {
-      const accountKey = slackSignIn?.accountKey;
-      state.setBusy(true);
-      state.setConnectingId('slack');
-      state.setError(null);
-      try {
-        const target =
-          accountKey !== undefined ? { accountKey, signInId } : { backfillDays: slackBackfillDays, signInId };
-        const result =
-          via === undefined
-            ? await brief().connectConnector('slack', target)
-            : via === 'dev'
-              ? await brief().slackSignInWithDevSession(target)
-              : via === 'browser'
-                ? await brief().slackSignInWithBrowser(target)
-                : await brief().slackSignInWithSession({ ...target, ...via.session });
-        if (result.status === 'error' && result.error) state.setError(result.error);
-        await state.refresh();
-      } catch (err) {
-        void state.refresh();
-        throw err;
-      } finally {
-        state.setConnectingId(null);
-        state.setBusy(false);
-      }
+  /** Add Slack workspace, or Sign in again on `accountKey`: the sign-in opens in the visible browser window. */
+  const connectSlack = useCallback(
+    async (accountKey?: string) => {
+      setSlackNotice(null);
+      await runConnect(state, 'slack', () =>
+        accountKey !== undefined
+          ? brief().connectConnector('slack', { accountKey })
+          : brief().connectConnector('slack', { backfillDays: slackBackfillDays }),
+      );
     },
-    [state, slackSignIn, slackBackfillDays],
+    [state, slackBackfillDays],
   );
   const onSlackWindow = useCallback(
     async (accountId: string, days: number) => {
@@ -80,7 +50,7 @@ export function useSlackActions(state: SettingsState) {
         if (result.status === 'error' && result.error) state.setError(result.error);
         await state.refresh();
       } catch (err) {
-        state.setError((err as Error).message);
+        state.setError(ipcErrorText(err));
       }
     },
     [state],
@@ -99,7 +69,7 @@ export function useSlackActions(state: SettingsState) {
       setSlackFreeSpace(null);
       await state.refresh();
     } catch (err) {
-      state.setError((err as Error).message);
+      state.setError(ipcErrorText(err));
     } finally {
       setSlackFreeing(false);
     }
@@ -108,8 +78,6 @@ export function useSlackActions(state: SettingsState) {
   return {
     slackBackfillDays,
     setSlackBackfillDays,
-    slackSignIn,
-    setSlackSignIn,
     slackPicker,
     setSlackPicker,
     slackFreeSpace,
@@ -117,7 +85,6 @@ export function useSlackActions(state: SettingsState) {
     slackFreeing,
     slackNotice,
     connectSlack,
-    startSlackSignIn,
     onSlackWindow,
     onSlackFreeSpaceConfirm,
   };

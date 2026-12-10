@@ -21,6 +21,8 @@ Check the identifier, the source of the suggested name and the latest held messa
 
 A Contact can inherit attention from Favorites, a group, or the Services or Everyone else default. A personal Contact override takes precedence. Unknown senders default to **Never**. Check the effective setting before changing a whole group. Inbox also considers the conversation and applicable message-type rules.
 
+Hover or focus a sender's name in Inbox to open their card. Select the available Contact's avatar, name or identity to open the profile. The name underlines when you hover or focus the link. Muted source and account details sit below it. For 1 eligible Contact, **Attention rules** offers **Always**, **By priority** and **Never**. **Reset** appears beside the heading only after a personal override. A shared identity gives each holder a profile link without an editable rule. An unavailable profile has no link. If the target message matches priorities, **Matched priority** lists them and marks a Today priority with **Today:**. The help stays closed until you open it. Opening the card does not mark the conversation read.
+
 <DiagramFigure name="inbox-attention" title="Where an incoming message appears" :height="348" />
 
 | What you see | Why it can appear there |
@@ -29,6 +31,6 @@ A Contact can inherit attention from Favorites, a group, or the Services or Ever
 | **Needs your attention** | An eligible incoming message is waiting. It may have an unanswered Always reason, or it may match an active priority while matching is enabled. A covering Done mark clears that wait. |
 | **For your information** | An eligible, unmuted message has no current wait. **By priority** alone creates no wait. |
 
-For example, a reply later in the same conversation can settle an Always wait. If the incoming message also matches an active priority, the priority wait can continue after the reply. Choose **Done for now** when you have handled the conversation. A newer incoming message can qualify again. These sections group messages by conversation. Standard Inbox, source read state and message retention follow their own rules.
+For example, a reply later in the same conversation can settle an Always wait. If the incoming message also matches an active priority, the priority wait can continue after the reply. Choose **Done for now** when you have handled the conversation. A newer incoming message can qualify again. The rules preview counts all three classifications. Needs your attention groups waiting conversations by active priority, followed by Always. A message-type Always rule alone sends an eligible conversation to For your information. Open For your information or Muted by rule at the bottom of Prioritized Inbox to see those conversations. Standard Inbox, source read state and message retention follow their own rules.
 
 For Today marks and model matching, see [Define priorities](./technical/priorities). The detailed rules are in `docs/contacts.md`, `docs/inbox.md` and `openspec/specs/people-review/spec.md` in the checkout.

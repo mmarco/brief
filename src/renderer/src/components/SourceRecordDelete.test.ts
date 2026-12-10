@@ -198,35 +198,10 @@ describe('SourceRecordPurgeStatus', () => {
     expect(buttonNamed('Retry cleanup', host)).toBeUndefined();
   });
 
-  it('never claims completion while cleanup is pending, and names a WhatsApp or Slack helper cache truthfully', () => {
+  it('never claims completion while cleanup is pending', () => {
     expect(purgeProgressText(progress({}))).toContain('still in progress');
     expect(purgeProgressText(progress({}))).not.toContain('gone');
-    const helper = purgeProgressText(progress({ source: 'whatsapp', errorCode: 'helper-cache-retained' }));
-    expect(helper).toContain('Brief no longer shows or uses it');
-    expect(helper).toContain('WhatsApp’s local cache');
-    expect(helper).toContain('until you disconnect this account');
-    expect(purgeProgressText(progress({ source: 'slack', errorCode: 'helper-cache-retained' }))).toContain('Slack’s');
     expect(purgeProgressText(progress({ status: 'complete' }))).toContain('gone from this Mac');
-  });
-
-  // erase-helper-cached-records: a message Brief is erasing from the helper's cache itself says so.
-  it('says Brief is erasing a message from the helper cache, and keeps Disconnect for what it cannot erase', () => {
-    const erasing = purgeProgressText(
-      progress({ source: 'whatsapp', errorCode: 'helper-cache-retained', helperCleanup: 'erasing' }),
-    );
-    expect(erasing).toContain('WhatsApp’s local cache');
-    expect(erasing).toContain('Brief is erasing it there');
-    expect(erasing).toContain('tries again');
-    expect(erasing).not.toContain('disconnect');
-    expect(erasing).not.toContain('gone');
-    const waiting = purgeProgressText(
-      progress({ source: 'whatsapp', errorCode: 'helper-cache-retained', helperCleanup: 'waiting-for-send' }),
-    );
-    expect(waiting).toContain('once its send from Brief is settled');
-    const profile = purgeProgressText(
-      progress({ source: 'slack', errorCode: 'helper-cache-retained', helperCleanup: 'at-disconnect' }),
-    );
-    expect(profile).toContain('until you disconnect this account');
   });
 
   it('renders nothing for a record Brief never deleted', async () => {

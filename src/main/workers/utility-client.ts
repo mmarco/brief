@@ -81,6 +81,13 @@ export interface UtilityClientOptions<WorkerMsg> {
   route: (msg: WorkerMsg) => Settlement | null;
   /** Called with each newly forked worker before any request is posted to it (state the worker must hold first). */
   onFork?: ((child: WorkerHandle) => void) | undefined;
+  /**
+   * A message with no numeric request `id`, with the worker that sent it: a side channel that belongs to the
+   * worker, not to one request (the browser page leases). Without this option such a message is dropped.
+   */
+  onChannelMessage?: ((msg: unknown, child: WorkerHandle) => void) | undefined;
+  /** Called after a worker exited and its requests were rejected. */
+  onExit?: ((child: WorkerHandle) => void) | undefined;
 }
 
 interface Pending {
@@ -301,6 +308,10 @@ export class UtilityClient<WorkerMsg> {
       // Side channels (tokens/progress) must be owner-fenced too. A retired
       // child cannot publish a late update into a newer request's lifecycle.
       const id = raw !== null && typeof raw === 'object' && 'id' in raw ? raw.id : undefined;
+      if (id === undefined && !this.reaped.has(child)) {
+        this.opts.onChannelMessage?.(raw, child);
+        return;
+      }
       if (typeof id !== 'number' || this.pending.get(id)?.owner !== child) return;
       const settled = this.opts.route(raw as WorkerMsg);
       if (!settled) return;
@@ -325,6 +336,7 @@ export class UtilityClient<WorkerMsg> {
         console.warn(`[${label}] worker exited with code ${code}; will refork on next use`);
       }
       this.retiring.delete(child);
+      this.opts.onExit?.(child);
       markExited();
     });
 

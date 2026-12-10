@@ -1,8 +1,9 @@
 /**
- * Typed Slack acquisition from one Brief-owned slacrawl store
- * (add-slack-source). SQLite and acknowledgment ownership live in the injected
- * driver (src/main/slackSourceDriver.ts); this class never opens brief.db.
- * The helper walk that fills the store runs before it, in the driver.
+ * Typed Slack acquisition from what the workspace source read
+ * (add-slack-source; add-browser-session-sources D14). SQLite and
+ * acknowledgment ownership live in the injected driver
+ * (src/main/slackSourceDriver.ts); this class never opens brief.db. The walk
+ * that reads the workspace runs before it, in the driver.
  *
  * Stream slack-v1, one pass per check:
  *   start ──▶ commit {plan, index 0, after null}   (empty batch)
@@ -33,7 +34,9 @@ import {
   type SourceMutation,
 } from '../../source/contract';
 import { mapSlackMessage, mapSlackProfile, slackConversationContext } from './source-mapper';
-import type { SlackStoreReader, SlackUserRow } from './store-reader';
+import type { SlackUserRow } from './rows';
+import type { SlackWorkspaceView } from './workspace-source';
+import type { SetAsideItem, SetAsideKind } from '../../source/itemErrors';
 
 export const SLACK_SOURCE_STREAM = 'slack-v1';
 export const SLACK_PAGE_SIZE = 500;
@@ -82,8 +85,16 @@ export interface SlackSourcePorts {
   profileConversations(): string[];
   /** Acquired catalog counterparts/members, including conversations with no history. */
   profileUserIds?(): string[];
+  /**
+   * The keys of the account's set-aside messages (make-source-imports-resilient 9.2): an import that stores one of them
+   * restores it. Read once for each run.
+   */
+  setAsideMessageKeys?(): ReadonlySet<string>;
 }
-export type SlackReader = Pick<SlackStoreReader, 'messagesAfter' | 'files' | 'user' | 'seenUserIds' | 'conversation'>;
+export type SlackReader = Pick<
+  SlackWorkspaceView,
+  'messagesAfter' | 'files' | 'user' | 'seenUserIds' | 'conversation' | 'setAsideMessages' | 'setAsideRecorded'
+>;
 export interface SlackSourceOptions {
   reader: SlackReader;
   accountId: string;
@@ -145,7 +156,12 @@ export class SlackSourceConnector implements Connector<SourceEnvelope> {
     this.options.signal?.throwIfAborted();
   }
 
-  private emit(checkpoint: SlackCheckpoint, mutations: SourceMutation[], terminal = false): SourceEnvelope {
+  private emit(
+    checkpoint: SlackCheckpoint,
+    mutations: SourceMutation[],
+    terminal = false,
+    items: { setAside?: SetAsideItem[]; restored?: Array<{ kind: SetAsideKind; key: string }> } = {},
+  ): SourceEnvelope {
     const { sequence } = this.options.ports.progress();
     return {
       contractVersion: 1,
@@ -160,6 +176,8 @@ export class SlackSourceConnector implements Connector<SourceEnvelope> {
       type: 'batch',
       terminal,
       mutations,
+      ...(items.setAside?.length ? { setAside: items.setAside } : {}),
+      ...(items.restored?.length ? { restored: items.restored } : {}),
     };
   }
 
@@ -214,6 +232,7 @@ export class SlackSourceConnector implements Connector<SourceEnvelope> {
     let emitted: SlackCheckpoint = cp;
     yield this.emit(cp, []);
     this.committed(emitted);
+    const setAsideKeys = this.options.ports.setAsideMessageKeys?.() ?? new Set<string>();
 
     while (cp.phase === 'messages' && cp.index < targets.length) {
       const target = targets[cp.index]!;
@@ -230,6 +249,7 @@ export class SlackSourceConnector implements Connector<SourceEnvelope> {
         );
         if (!rows.length) break;
         const mutations: SourceMutation[] = [];
+        const restored: Array<{ kind: SetAsideKind; key: string }> = [];
         const facts: Array<{ nativeKey: string; inputHash: string; mask: number }> = [];
         for (const row of rows) {
           const payload = mapSlackMessage(row, {
@@ -246,6 +266,8 @@ export class SlackSourceConnector implements Connector<SourceEnvelope> {
           });
           if (payload) {
             mutations.push({ type: 'upsert', payload });
+            // A message that a read set aside before is stored now: it leaves the list in the same commit.
+            if (setAsideKeys.has(payload.nativeKey)) restored.push({ kind: 'message', key: payload.nativeKey });
             facts.push({
               nativeKey: payload.nativeKey,
               inputHash: fingerprint(payload),
@@ -262,15 +284,26 @@ export class SlackSourceConnector implements Connector<SourceEnvelope> {
         }
         newest = rows[rows.length - 1]!.ts;
         cp = { ...cp, after: newest };
-        const envelope = this.emit((emitted = cp), mutations);
+        const envelope = this.emit((emitted = cp), mutations, false, { restored });
         this.pendingChatMentions = { batchId: envelope.batchId, facts };
         yield envelope;
         this.committed(emitted);
         if (rows.length < this.pageSize) break;
       }
       cp = { ...cp, index: cp.index + 1, after: null };
-      yield this.emit((emitted = cp), []);
+      // The messages of the conversation that the reads could not use are set aside with its last page, and the
+      // set-aside ones that a read again did not find leave the list. Neither deletes or marks a record.
+      const items = this.options.reader.setAsideMessages?.(target.conversationId) ?? { setAside: [], gone: [] };
+      yield this.emit((emitted = cp), [], false, {
+        setAside: items.setAside,
+        restored: items.gone.map((key) => ({ kind: 'message' as const, key })),
+      });
       this.committed(emitted);
+      // Recorded once: a later import of the conversation in this worker does not count them again.
+      this.options.reader.setAsideRecorded?.(target.conversationId, [
+        ...items.setAside.map((item) => item.key),
+        ...items.gone,
+      ]);
       this.options.ports.conversationDone(target.conversationId, newest);
     }
 

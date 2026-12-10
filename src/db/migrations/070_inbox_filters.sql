@@ -80,7 +80,7 @@ CREATE TABLE inbox_mail_stars (
  created_at INTEGER NOT NULL,
  PRIMARY KEY(account_id,identity_kind,identity_id)
 ) WITHOUT ROWID;
--- WhatsApp starred messages as wacli's `starred` table reports them (Decision 10); joined to held messages on read.
+-- WhatsApp starred messages as the source reports them (Decision 10); joined to held messages on read.
 CREATE TABLE whatsapp_starred_messages (
  account_id TEXT NOT NULL REFERENCES source_accounts(id) ON DELETE CASCADE,
  chat_jid TEXT NOT NULL, msg_id TEXT NOT NULL, starred_at INTEGER NOT NULL,

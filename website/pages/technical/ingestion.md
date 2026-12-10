@@ -20,7 +20,7 @@ The contract is in `src/source/contract.ts`. Follow a batch through `src/index/s
 | A batch fails before commit | The transaction rolls back. A later pass can resume from the last committed checkpoint. |
 | A connector delivers a committed batch again | Ingestion recognizes the batch receipt and returns the saved result. |
 | An old batch arrives after Disconnect | Disconnect advances the account generation. Ingestion rejects work from the earlier generation. |
-| An Apple Contacts snapshot stops halfway | Brief stages the pages. It publishes the snapshot only after a verified, nonempty, complete read. |
+| An Apple Contacts read stops halfway | Brief keeps the pages it committed. Only the iCloud change set's deletes remove a card, so a short read deletes nothing. |
 
 ## When a source record disappears
 

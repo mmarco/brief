@@ -1,17 +1,15 @@
 /** Deterministic fixture-driver measurements. Not provider/network performance. */
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, readdirSync, statSync, writeFileSync, mkdirSync } from 'node:fs';
+import { readdirSync, statSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { arch, cpus, platform } from 'node:os';
-import Database from 'better-sqlite3';
 import { open } from '../../db';
 import { activateGmail } from '../../db/gmail/gmailAccounts';
 import { inspectContent } from '../../db/source/sourceInspection';
 import { runGmailSource } from '../../main/gmailSourceDriver';
-import { runAppleMailSource } from '../../main/appleMailSourceDriver';
 import { createRun, removeRunDirectory } from './run';
 import { corpus, NOW, type MailCase } from './corpus';
-import { appleFixture, gmailFixtureClient } from './fixtures';
+import { gmailFixtureClient } from './fixtures';
 
 const median = (values: number[]) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)]!;
 const percentile = (values: number[], q: number) =>
@@ -47,41 +45,24 @@ function workload(n: number): MailCase[] {
         : { type: 'text/plain', text: 'Scale body.' },
   }));
 }
-async function child(lane: 'gmail' | 'apple-mail', count: number) {
+async function child(lane: 'gmail', count: number) {
   const run = createRun(execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim());
   const delta = count / 100,
     cases = workload(count + delta);
-  let index = '';
   const db = open(join(run.root, 'source.db'));
   const files = join(run.root, 'files');
   try {
-    if (lane === 'apple-mail') {
-      index = await appleFixture(run, cases);
-      copyFileSync(index, join(run.root, 'full-index'));
-      const source = new Database(index);
-      source.prepare('DELETE FROM messages WHERE ROWID>?').run(count);
-      source.close();
-    }
-    const account = lane === 'gmail' ? activateGmail(db, 'fixture-a@gmail.com', 0) : null;
+    const account = activateGmail(db, 'fixture-a@gmail.com', 0);
     const observations = [];
     for (const phase of ['fresh', 'warm'] as const) {
-      if (phase === 'warm' && lane === 'apple-mail') {
-        const source = new Database(index);
-        source.prepare('ATTACH DATABASE ? AS complete').run(join(run.root, 'full-index'));
-        source.prepare('INSERT INTO messages SELECT * FROM complete.messages WHERE ROWID>?').run(count);
-        source.close();
-      }
-      const client =
-        lane === 'gmail'
-          ? gmailFixtureClient(
-              run,
-              phase === 'fresh' ? cases.slice(0, count) : cases,
-              'a',
-              phase === 'fresh'
-                ? undefined
-                : { ids: cases.slice(count).map((c) => `fixture${Number(c.id.slice(5))}`), revision: '200' },
-            )
-          : null;
+      const client = gmailFixtureClient(
+        run,
+        phase === 'fresh' ? cases.slice(0, count) : cases,
+        'a',
+        phase === 'fresh'
+          ? undefined
+          : { ids: cases.slice(count).map((c) => `fixture${Number(c.id.slice(5))}`), revision: '200' },
+      );
       let first: number | null = null,
         enumerated: number | null = null,
         peak = process.memoryUsage().rss;
@@ -90,10 +71,7 @@ async function child(lane: 'gmail' | 'apple-mail', count: number) {
         cpu = process.cpuUsage();
       const hooks = {
         afterAccept: async () => {
-          if (
-            first === null &&
-            db.prepare(`SELECT 1 FROM ${lane === 'gmail' ? 'gmail' : 'apple_mail'}_messages LIMIT 1`).get()
-          )
+          if (first === null && db.prepare('SELECT 1 FROM gmail_messages LIMIT 1').get())
             first = performance.now() - start;
           enumerated = performance.now() - start;
           peak = Math.max(peak, process.memoryUsage().rss);
@@ -103,33 +81,20 @@ async function child(lane: 'gmail' | 'apple-mail', count: number) {
         peak = Math.max(peak, process.memoryUsage().rss);
       }, 10);
       try {
-        if (lane === 'gmail')
-          await runGmailSource(db, client!, account!, {
-            days: 365,
-            now: () => NOW,
-            workDomains: [],
-            filesRoot: files,
-            signal: new AbortController().signal,
-            ...hooks,
-          });
-        else
-          await runAppleMailSource(db, {
-            indexPath: index,
-            activate: phase === 'fresh',
-            controlGeneration: 0,
-            days: 365,
-            now: () => NOW,
-            workDomains: [],
-            filesRoot: files,
-            signal: new AbortController().signal,
-            ...hooks,
-          });
+        await runGmailSource(db, client, account, {
+          days: 365,
+          now: () => NOW,
+          workDomains: [],
+          filesRoot: files,
+          signal: new AbortController().signal,
+          ...hooks,
+        });
       } finally {
         clearInterval(timer);
       }
       const elapsed = performance.now() - start,
         used = process.cpuUsage(cpu),
-        prefix = lane === 'gmail' ? 'gmail' : 'apple_mail';
+        prefix = lane;
       const actual = (db.prepare(`SELECT COUNT(*) n FROM ${prefix}_messages`).get() as { n: number }).n;
       if (actual !== (phase === 'fresh' ? count : count + delta)) throw new Error('scale-message-count');
       const jobCounts = db
@@ -176,13 +141,12 @@ async function main() {
   if (process.argv[2] === 'child') {
     const lane = process.argv[3];
     const count = Number(process.argv[4]);
-    if (!['gmail', 'apple-mail'].includes(lane ?? '') || ![1000, 10000].includes(count))
-      throw new Error('invalid-scale-input');
-    console.log(JSON.stringify(await child(lane as 'gmail' | 'apple-mail', count)));
+    if (lane !== 'gmail' || ![1000, 10000].includes(count)) throw new Error('invalid-scale-input');
+    console.log(JSON.stringify(await child(lane, count)));
     return;
   }
   const results = [];
-  for (const lane of ['gmail', 'apple-mail'])
+  for (const lane of ['gmail'])
     for (const count of [1000, 10000])
       for (let repetition = 1; repetition <= 3; repetition++) {
         const raw = execFileSync(
@@ -194,7 +158,7 @@ async function main() {
         console.log(JSON.stringify({ lane, count, repetition, completed: true }));
       }
   const medians = [];
-  for (const lane of ['gmail', 'apple-mail'])
+  for (const lane of ['gmail'])
     for (const count of [1000, 10000])
       for (const phase of ['fresh', 'warm']) {
         const group = results
@@ -223,7 +187,7 @@ async function main() {
           attachmentBytes: 4096,
           attachmentEvery: 10,
           warmArrivalsFraction: 0.01,
-          transport: 'Gmail injected helper responses; Apple on-disk fixture',
+          transport: 'Gmail injected helper responses',
           storageIncludes: 'fixtures, source DB, private copies; dependencies excluded',
           firstMessageMeaning: 'first committed message observed by afterAccept; warm rows already usable',
           memoryMeaning: 'sampled same-process RSS; includes fixture allocation, excludes Electron and VM',

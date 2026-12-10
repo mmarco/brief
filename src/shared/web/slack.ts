@@ -1,80 +1,42 @@
 /** Slack's renderer-safe shapes (add-slack-source): sign-in progress, its messages, and the channel picker. */
 
-/** Sign-in progress for the open dialog. Never a token, cookie or URL. Cancellation is a state, not an error. */
-export type SlackSignInError =
-  | 'already-signing-in'
-  | 'timed-out'
-  | 'session-unreadable'
-  | 'verify-failed'
-  | 'wrong-account'
-  | 'helper-missing'
-  | 'encryption-unavailable'
-  | 'offline'
-  | 'cleanup-pending'
-  | 'session-invalid'
-  | 'handoff-refused'
-  | 'browser-unavailable';
+/** Why a sign-in failed. Never a token, cookie or URL. Cancellation is a state, not an error. */
+export type SlackSignInError = 'already-signing-in' | 'verify-failed' | 'cleanup-pending';
+/**
+ * Sign-in progress (add-browser-session-sources D3): Settings opens the picker on `done` and says why on `failed`. A
+ * result that binds no workspace is stated by the connect block from the sign-in progress
+ * (clarify-source-connection-settings D2), not here.
+ */
 export interface SlackSignInEvent {
-  signInId: string;
-  state: 'opened' | 'verifying' | 'reading-catalog' | 'done' | 'failed' | 'cancelled';
+  state: 'opened' | 'verifying' | 'done' | 'failed' | 'cancelled';
   error?: SlackSignInError;
-  /** On `wrong-account`: whom Sign in again expected (the row's workspace name and the user's email, else Slack user id). */
-  expected?: { workspace: string; user: string };
-  /** On `reading-catalog` and `done`: the workspace; on `done`, the account Brief now holds. */
+  /** On `done`: the workspace and the account Brief now holds. */
   workspace?: string;
   accountId?: string;
-  /** On `reading-catalog`: who signed in (Slack's user name), for "Signed in to {workspace}, as {user}". */
-  user?: string;
-  /**
-   * On `reading-catalog` (show-import-progress D7): the catalog read so far, counts, phase and a reached date only.
-   * Absent from an older helper, which reports none.
-   */
-  catalog?: import('./importProgress').CatalogProgress;
 }
 
 export const SLACK_SIGN_IN_MESSAGES: Record<SlackSignInError, string> = {
   'already-signing-in': 'A Slack sign-in is already open.',
-  'timed-out': 'Sign-in took too long. Try again.',
-  'session-unreadable':
-    'Slack opened, but Brief could not read the session. Try the sign-in link from your browser instead.',
-  'verify-failed': 'Slack did not accept the session. Try again.',
-  'wrong-account': 'That is a different Slack account or workspace. Sign in as the account this row belongs to.',
-  'helper-missing': 'The Slack helper is missing from this copy of Brief, so it cannot sign in.',
-  'encryption-unavailable': 'macOS secure storage is unavailable, so Brief cannot keep the Slack session.',
-  offline: 'Slack could not be reached. Check the network and try again.',
+  'verify-failed': 'Slack did not accept the sign-in. Try again.',
   'cleanup-pending':
     'This workspace’s earlier Disconnect or deletion has not finished yet. Retry it in Settings, then sign in again.',
-  'session-invalid': 'That is not a Slack session token (xoxc-…) and d cookie. Copy both again from your browser.',
-  'handoff-refused': "Slack didn't accept the sign-in from your browser. Try again, or use another option.",
-  'browser-unavailable':
-    "Signing in with your browser isn't available on this Mac. Use Brief's window or a session token instead.",
 };
 
-/**
- * A pasted session (D116, the supported fallback when the identity provider
- * refuses Brief's window): the `xoxc` token and the `d` cookie the user copies
- * from their own signed-in browser. The one owner of their shape: the IPC
- * contract bounds them, main normalizes and checks them again, the dialog
- * checks before it sends.
- */
-export const SLACK_TOKEN_PATTERN = /^xoxc-[A-Za-z0-9-]{8,500}$/;
-/** The `d` cookie's value, URL-encoded as the browser shows it or decoded. */
-export const SLACK_COOKIE_PATTERN = /^[A-Za-z0-9%+/=._~-]{8,4000}$/;
-/** The longest raw cookie text accepted before normalizing (it may carry `d=` and the rest of a Cookie header). */
-export const SLACK_COOKIE_INPUT_MAX = 8000;
-
-/** The cookie's value: a leading `d=` dropped, anything from the first `;` cut, whitespace trimmed. */
-export function normalizeSlackCookie(raw: string): string {
-  const cut = raw.trim().replace(/^d=/, '');
-  const end = cut.indexOf(';');
-  return (end < 0 ? cut : cut.slice(0, end)).trim();
+/** The sentence of a failed sign-in. */
+export function slackSignInFailure(event: SlackSignInEvent): string {
+  return SLACK_SIGN_IN_MESSAGES[event.error ?? 'verify-failed'];
 }
 
-/** The session ready to verify, or null when either part is not the expected shape. */
-export function normalizeSlackSession(token: string, cookie: string): { token: string; cookie: string } | null {
-  const t = token.trim(),
-    c = normalizeSlackCookie(cookie);
-  return SLACK_TOKEN_PATTERN.test(t) && SLACK_COOKIE_PATTERN.test(c) ? { token: t, cookie: c } : null;
+/**
+ * Slack's built-in Slackbot user. The real catalog (client.userBoot, 2026-12-06) gives every DM an empty name, and
+ * the DM with Slackbot the user `USLACKBOT`, which has no profile to name it. Brief names that DM itself.
+ */
+export const SLACKBOT_USER_ID = 'USLACKBOT';
+export const SLACKBOT_NAME = 'Slackbot';
+
+/** The label of a catalog conversation: its name, or `Slackbot` for the DM with Slackbot. */
+export function slackConversationLabel(c: { kind: string; name: string; dmUserId: string | null }): string {
+  return c.name || (c.kind === 'im' && c.dmUserId === SLACKBOT_USER_ID ? SLACKBOT_NAME : c.name);
 }
 
 /**
@@ -99,8 +61,22 @@ const SLACK_REFUSAL_WORDS: Readonly<Record<string, string>> = {
   not_allowed: 'it is not allowed',
 };
 
-/** Why Slack refuses a conversation, in plain words, always naming Slack's code: "a workspace setting does not allow it (restricted_action)". */
+/**
+ * Brief's own failures of a conversation's walk (make-source-imports-resilient 9.2), in plain words: they share the
+ * refusal columns, and a page never shows their code.
+ */
+const SLACK_FAILURE_WORDS: Readonly<Record<string, string>> = {
+  'slack-conversation-unavailable': 'Slack did not answer for it',
+  'slack-conversation-unreadable': 'Slack gave the same page of it again',
+};
+
+/**
+ * Why Slack refuses a conversation, in plain words, always naming Slack's code: "a workspace setting does not allow it
+ * (restricted_action)". A failure of Brief's own read is in plain words only.
+ */
 export function slackRefusalWords(code: string): string {
+  const failure = SLACK_FAILURE_WORDS[code];
+  if (failure) return failure;
   const words = SLACK_REFUSAL_WORDS[code];
   return words ? `${words} (${code})` : `Slack answered “${code}”`;
 }

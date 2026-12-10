@@ -1,9 +1,9 @@
 /**
- * slacrawl.db rows → the `slack` source payload (add-slack-source, D117).
+ * Slack's message and user rows (rows.ts) → the `slack` source payload
+ * (add-slack-source, D117).
  *
  * Pure: every lookup (names, conversations, files) is handed in by the
- * connector. With store-reader.ts and schema.ts this is the only code that
- * knows slacrawl's shapes.
+ * connector.
  *
  *   message row ──▶ sender (user, bot or app) ──▶ participants, direction
  *               ──▶ Slack mrkdwn → text with names (slackText) ──▶ files, reactions
@@ -26,7 +26,7 @@ import {
   type SlackReaction,
   type SourcePayloads,
 } from '../../source/contract.js';
-import type { SlackFileRow, SlackMessageRow, SlackUserRow } from './store-reader.js';
+import type { SlackFileRow, SlackMessageRow, SlackUserRow } from './rows.js';
 
 type Payload = SourcePayloads['slack'];
 

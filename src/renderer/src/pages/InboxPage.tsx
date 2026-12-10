@@ -2,6 +2,7 @@ import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState 
 import { purgeRemovedInboxAccounts } from '../lib/useInboxWindow';
 import { warmPages } from '../lib/warmPages';
 import { useInboxConversationPages } from '../hooks/useInboxConversationPages';
+import { useInboxPriorityWindows } from '../hooks/useInboxPriorityWindows';
 import { useInboxListPages } from '../hooks/useInboxListPages';
 import { useReaderStars } from '../hooks/useReaderStars';
 import { useInboxContact } from '../hooks/useInboxContact';
@@ -36,6 +37,7 @@ import {
 } from '../../../shared/web/inboxConversations';
 import { DEFAULT_INBOX_DATE_RANGE, inboxDateRangeLabel } from '../../../shared/web/inboxDateRange';
 import { isChatSource, type ChatThread } from '../../../shared/web/chat';
+import type { ContactDetail } from '../../../shared/web/types';
 import { useChatState } from '../lib/chatState';
 import { INBOX_SCHEMA } from '../../../shared/web/ipc/inboxSchema';
 import { InboxConversationReader } from '../components/inbox/InboxConversationReader';
@@ -62,6 +64,7 @@ import {
   type InspectionItem,
   type InspectionSource,
 } from '../../../shared/web/sourceInspection';
+import { sourceFailureText } from '../../../shared/web/sourceFailureCopy';
 import { CONTENT_SOURCE_LABELS } from '../components/content/sourceLabels';
 import { AskDraftComposer } from '../components/ask/AskDraftComposer';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs';
@@ -99,14 +102,11 @@ import { inboxAddressRedirect } from './InboxRedirects';
 import type { InboxPeoplePick } from '../components/inbox/InboxPeopleFilter';
 import { InboxSortMenu, inboxListSort } from '../components/inbox/InboxSortMenu';
 import { InboxViewMenu } from '../components/inbox/InboxViewMenu';
-import { InboxBucketHeader } from '../components/inbox/InboxBucketHeader';
 import { revealInboxSection } from '../components/inbox/revealInboxSection';
-import {
-  InboxPriorityDoneButton,
-  InboxPriorityGroupHeader,
-  placeDoneOnlyGroups,
-  priorityGroupStart,
-} from '../components/inbox/InboxPriorityGroupHeader';
+import { InboxBucketHeader } from '../components/inbox/InboxBucketHeader';
+import { PriorityMatchingStatusLine } from '../components/priorities/PriorityMatchingStatusLine';
+import { usePriorityMatchingStatus } from '../components/priorities/usePriorityMatchingStatus';
+import { InboxPriorityDoneButton, InboxPriorityGroupHeader } from '../components/inbox/InboxPriorityGroupHeader';
 import { showToast } from '../lib/openInSource';
 import { InboxMarkAllRead } from '../components/inbox/InboxMarkAllRead';
 import { InboxStar, STAR_ORIGIN_LABEL, type InboxStarProps } from '../components/inbox/InboxStar';
@@ -123,6 +123,7 @@ import {
 import { ScopeTabs } from '../components/ui/scope-tabs';
 import { LocalDraftEditor } from './chat/ChatComposePage';
 import { InboxComposePane, MAX_COMPOSE_DRAFT_PARAM } from '../components/inbox/InboxComposePane';
+import { useRepairSignIns } from '../components/settings/RepairSignIns';
 
 /** The feed's sources that hold records, in the feed's order: "Gmail, Messages and WhatsApp". */
 function feedSourceNames(accounts: readonly { source: InspectionSource }[]): string {
@@ -188,6 +189,11 @@ const STARRED_UNAVAILABLE = 'Not available with Starred';
 const CONTACT_GONE = 'The chosen Contact is no longer available. The People filter is cleared.';
 
 /** An empty Unread, in either mode (REV-34, D8): no unread Inbox message here, which is not "nothing unread". */
+function InboxMatchingStatus() {
+  const status = usePriorityMatchingStatus();
+  return <PriorityMatchingStatusLine status={status} />;
+}
+
 const UNREAD_EMPTY =
   'No unread messages in Inbox for this selection. Unread messages outside Inbox stay in their conversations.';
 
@@ -219,6 +225,7 @@ interface RowActionError {
  * moves to the next row.
  */
 interface AfterWrite {
+  groupId?: string | undefined;
   key: string;
   bucket: AttentionBucket;
   /** The section's page when the write ended; a turn to another page drops the check. */
@@ -235,6 +242,7 @@ interface AfterWrite {
 }
 /** A row that left its section while its page could not be re-read: held out of the shown page until the next read. */
 interface HeldOut {
+  groupId?: string | undefined;
   key: string;
   bucket: AttentionBucket;
   rows: readonly InboxConversationRow[];
@@ -279,6 +287,19 @@ function cardContactIds(row: InspectionItem): readonly string[] {
   return deciding.name === shown ? deciding.contactIds : [];
 }
 
+/** The person the row visibly names, independent of whether that person may change this row's attention rule. */
+function senderProfileContacts(row: InspectionItem): Array<{ id: string; displayName: string }> {
+  const who = row.who;
+  if (!who) return [];
+  const shared = who.kind === 'group' ? who.senderShared : who.shared;
+  if (shared) return shared.holders.map((holder) => ({ id: holder.id, displayName: holder.name }));
+  const contact = who.kind === 'group' ? who.senderContact : who.kind === 'person' ? who.contact : null;
+  if (!contact) return [];
+  return [
+    { id: contact.id, displayName: contact.name ?? (who.kind === 'group' ? (who.sender ?? who.name) : who.name) },
+  ];
+}
+
 type InboxMode = 'standard' | 'prioritized';
 
 function inboxMode(view: InboxView, params: URLSearchParams): InboxMode {
@@ -298,6 +319,7 @@ function choiceParams(choice: InboxSourceChoice, view: InboxView, mode: InboxMod
 }
 
 function InboxViewPage({ pageView, composing = false }: { pageView: InboxView; composing?: boolean }): JSX.Element {
+  const repair = useRepairSignIns();
   const [readerTitle, setReaderTitle] = useState<
     (import('../components/inbox/conversationReaderPort').ReaderHeading & { opening: string }) | null
   >(null);
@@ -328,17 +350,17 @@ function InboxViewPage({ pageView, composing = false }: { pageView: InboxView; c
     : (recordParam ?? (selectedDraft ? `draft:${selectedDraft}` : null));
   // The one Inbox source choice (consolidate-inbox-filters D2): an address naming one wins, else the saved one.
   const { choice, loaded: choiceLoaded } = useInboxUrlChoiceState();
+  const mode = inboxMode(pageView, params);
+  const selection = useInboxChoice();
+  const { setChoice, filtersRowShown, setFiltersRowShown, setSort } = selection;
   const {
-    setChoice,
-    filtersRowShown,
-    setFiltersRowShown,
     sort: savedSort,
-    setSort,
     dateRange,
     setDateRange,
     dateBounds,
     dateRangeVisit,
-  } = useInboxChoice();
+  } = mode === 'prioritized' ? selection.prioritized : selection;
+  const defaultRange = mode === 'prioritized' ? '14-days' : DEFAULT_INBOX_DATE_RANGE;
   const counts = useInboxFilterCounts();
   // Only unread items (inbox-unread-filter): the Unread view's own address, so reload and Back keep it.
   const unreadOnly = pageView === 'unread';
@@ -347,10 +369,9 @@ function InboxViewPage({ pageView, composing = false }: { pageView: InboxView; c
   const starredUnread = pageView === 'starred' && params.get('unread') === '1';
   const unreadOn = unreadOnly || starredUnread;
   const filterToggles = pageView === 'all' || pageView === 'unread' || pageView === 'starred';
-  const customDateRange = filterToggles && dateRange !== DEFAULT_INBOX_DATE_RANGE;
+  const customDateRange = filterToggles && dateRange !== defaultRange;
   // Standard lists received items; Prioritized groups them by the user's attention rules (inbox-attention).
   // Filtered views have one order of their own: never Prioritized, whatever the address says.
-  const mode = inboxMode(pageView, params);
   // People and Attachments (harmonize-inbox-view-controls D5, D6, D10): on All and Unread only, from the address
   // (`contact=<id>` or `people=favorites`, `attachments=1`), never saved. The other views ignore them; the View
   // selector drops them when it opens them.
@@ -439,6 +460,9 @@ function InboxViewPage({ pageView, composing = false }: { pageView: InboxView; c
   // on the originating list visit; the reader and its scroll window own the child visit.
   const listVisit = listOriginId ?? visit;
   const dateListVisit = dateRangeVisit === 0 ? listVisit : `${listVisit}|date:${dateRangeVisit}`;
+  // A sort change gets a new cursor slot, even when the user returns to an order paged earlier in this visit.
+  const sortListVisit =
+    selection.sortRevision === 0 ? dateListVisit : `${dateListVisit}|sort:${selection.sortRevision}`;
   const list = useInspectedList(choiceSource, accountParam, listVisit, listVisit, false, 'inbox', unreadOnly);
   useEffect(() => {
     if (!list.coverageReady) return;
@@ -504,15 +528,16 @@ function InboxViewPage({ pageView, composing = false }: { pageView: InboxView; c
   const standard = useInboxConversationPages(
     { ...scope, ...narrowed, mode: 'standard' },
     mode === 'standard' && readyToRead && groupedView,
-    dateListVisit,
-    dateListVisit,
+    sortListVisit,
+    sortListVisit,
   );
-  const attention = useInboxConversationPages(
+  const priorityWindows = useInboxPriorityWindows(
     { ...scope, ...narrowed, mode: 'prioritized', bucket: 'attention' },
     mode === 'prioritized' && readyToRead,
-    dateListVisit,
-    dateListVisit,
+    sortListVisit,
+    attentionOpen,
   );
+  const { attention } = priorityWindows;
   // Each group's "N done" and its done conversations (add-inbox-priorities 6.4), in the section's source, account and
   // All/Unread scope; the People, Attachments and Sort choices do not narrow them.
   const priorityDone = usePriorityDone(
@@ -525,15 +550,15 @@ function InboxViewPage({ pageView, composing = false }: { pageView: InboxView; c
   const caughtUp = useInboxConversationPages(
     { ...scope, ...narrowed, mode: 'prioritized', bucket: 'caught-up' },
     mode === 'prioritized' && readyToRead,
-    dateListVisit,
-    dateListVisit,
+    sortListVisit,
+    sortListVisit,
     caughtUpOpen,
   );
   const mutedView = useInboxConversationPages(
     { ...scope, ...narrowed, mode: 'prioritized', bucket: 'muted' },
     mode === 'prioritized' && readyToRead,
-    dateListVisit,
-    dateListVisit,
+    sortListVisit,
+    sortListVisit,
     mutedOpen,
   );
   /** A Prioritized section's own pages. */
@@ -709,12 +734,15 @@ function InboxViewPage({ pageView, composing = false }: { pageView: InboxView; c
       ? starred.loaded && !starred.error
       : outboxView
         ? outbox.loaded && !outbox.error
-        : groupedView && view.pages.loaded && !view.pages.error,
+        : groupedView &&
+          view.pages.loaded &&
+          !view.pages.error &&
+          (mode !== 'prioritized' || priorityWindows.windowsReady),
     starredView
       ? `${starred.index}:${starred.rows.map((row) => row.key).join('\u0000')}`
       : outboxView
         ? `${outbox.index}:${outbox.rows.map((row) => row.id).join('\u0000')}`
-        : `${view.pages.index}:${view.rows.map((row) => row.id).join('\u0000')}`,
+        : `${mode === 'prioritized' ? priorityWindows.position : view.pages.index}:${view.rows.map((row) => row.id).join('\u0000')}`,
   );
   useVisitRowAnchor(
     caughtUpRef,
@@ -1052,10 +1080,14 @@ function InboxViewPage({ pageView, composing = false }: { pageView: InboxView; c
     if (starredNext && !starredView) setContactGone(false);
     navigateDrilldown(toggleAddress(unread, starredNext), { state: { listVisit: true, focusFilter: which } });
   };
-  const focusFilter = (location.state as { focusFilter?: 'unread' | 'starred' } | null)?.focusFilter;
+  const focusFilter = (location.state as { focusFilter?: 'unread' | 'starred' | 'date' } | null)?.focusFilter;
   useEffect(() => {
     if (!focusFilter) return;
-    document.querySelector<HTMLElement>(`[data-testid="inbox-filter-${focusFilter}"]`)?.focus();
+    document
+      .querySelector<HTMLElement>(
+        focusFilter === 'date' ? '[data-testid="inbox-date-range"]' : `[data-testid="inbox-filter-${focusFilter}"]`,
+      )
+      ?.focus();
     // The marker is used once: it leaves this entry's state, so a later Back or Forward to the entry does not move the
     // focus to the toggle again.
     navigateDrilldown(
@@ -1067,14 +1099,15 @@ function InboxViewPage({ pageView, composing = false }: { pageView: InboxView; c
   // Standard and Sort stay.
   const clearFilters = (): void => {
     setChoice(INBOX_ALL_CHOICE);
-    if (filterToggles) setDateRange(DEFAULT_INBOX_DATE_RANGE);
+    if (filterToggles) setDateRange(defaultRange);
+    if (starredView && allMode === 'prioritized') selection.prioritized.setDateRange('14-days');
     setContactGone(false);
     if (unreadOn || starredView) {
       // Unread or Starred off is another address: All, in the mode All had, on page 1.
       const next = new URLSearchParams({ mode: allMode });
       navigateDrilldown(
         { pathname: INBOX_VIEW_PATHS.all, search: `?${next.toString()}` },
-        { state: { listVisit: true } },
+        { state: { listVisit: true, focusFilter: 'date' } },
       );
       return;
     }
@@ -1148,17 +1181,12 @@ function InboxViewPage({ pageView, composing = false }: { pageView: InboxView; c
             ? 'Deletion pending; records hidden'
             : summary.phase === 'importing'
               ? 'Import incomplete; committed records shown'
-              : summary.phase === 'access-not-granted'
-                ? 'Access not granted'
-                : summary.phase}
+              : summary.phase}
         </p>
         {!summary.enabled &&
         (summary.count > 0 || (mode === 'prioritized' && !standardCountsReady)) &&
         summary.phase !== 'cleanup-pending' ? (
           <p>Retained Content remains readable.</p>
-        ) : null}
-        {summary.access && summary.access !== 'fullAccess' ? (
-          <p>Calendar access is {summary.access}; this source cannot read events until full access is granted.</p>
         ) : null}
         {summary.pendingBodies || summary.pendingAttachments || summary.failedAttachments ? (
           <p>
@@ -1344,8 +1372,10 @@ function InboxViewPage({ pageView, composing = false }: { pageView: InboxView; c
   };
   const rereadRef = useRef(rereadPrioritized);
   rereadRef.current = rereadPrioritized;
-  const sectionsNow = useRef(sectionPages);
-  sectionsNow.current = sectionPages;
+  const windowFor = (bucket: AttentionBucket, groupId?: string) =>
+    (bucket === 'attention' && groupId ? priorityWindows.windowOf(groupId) : undefined) ?? sectionPages(bucket);
+  const sectionsNow = useRef(windowFor);
+  sectionsNow.current = windowFor;
   const sectionLists: Record<AttentionBucket, typeof listRef> = {
     attention: listRef,
     'caught-up': caughtUpRef,
@@ -1353,10 +1383,13 @@ function InboxViewPage({ pageView, composing = false }: { pageView: InboxView; c
   };
   /** Records the check for a row's section as it is now, after the write. */
   const checkAfterWrite = (key: string, bucket: AttentionBucket, notice: AfterWrite['notice'] = null): void => {
-    const hook = sectionsNow.current(bucket);
-    const group = hook.groups.find((value) => value.key === key);
+    const section = sectionsNow.current(bucket);
+    const group = section.groups.find((value) => value.key === key);
     if (!group) return;
+    const groupId = group.priorityGroup?.id;
+    const hook = sectionsNow.current(bucket, groupId);
     const check: AfterWrite = {
+      groupId,
       conversation: group.conversation,
       targetId: group.targetId,
       key,
@@ -1365,7 +1398,7 @@ function InboxViewPage({ pageView, composing = false }: { pageView: InboxView; c
       rows: hook.pages.rows,
       position: Math.max(
         0,
-        hook.rows.findIndex((row) => row.id === key),
+        section.rows.findIndex((row) => row.id === key),
       ),
       notice,
     };
@@ -1392,6 +1425,7 @@ function InboxViewPage({ pageView, composing = false }: { pageView: InboxView; c
   // The Contact's choice, read as Contact details reads it (getContact), once per opened card and only then.
   const [cardContact, setCardContact] = useState<{
     id: string;
+    detail: ContactDetail | null;
     attention: ContactAttention | null;
     error: string | null;
   } | null>(null);
@@ -1407,12 +1441,13 @@ function InboxViewPage({ pageView, composing = false }: { pageView: InboxView; c
           const one = detail?.attention ?? null;
           setCardContact({
             id: cardContactId,
+            detail,
             attention: one,
             error: one ? null : 'Attention preference unavailable.',
           });
         },
         (error: unknown) => {
-          if (live) setCardContact({ id: cardContactId, attention: null, error: messageOf(error) });
+          if (live) setCardContact({ id: cardContactId, detail: null, attention: null, error: messageOf(error) });
         },
       );
     // A late answer for a card that closed or changed fills nothing.
@@ -1480,11 +1515,16 @@ function InboxViewPage({ pageView, composing = false }: { pageView: InboxView; c
     });
     rereadRef.current();
   };
-  /** The focused row or card left: the focus moves to the row now in its place, else to the section's list. */
+  /**
+   * The focused row or card left: the focus moves to the row now in its place, else to the section's list. A list of
+   * the section that holds the focus is the row controls' fallback (`useListFocusOnRemoval`), which can run first on a
+   * slow machine: the row in the removed row's place still takes the focus then.
+   */
   const focusPlace = (bucket: AttentionBucket, position: number): void => {
     const active = document.activeElement;
-    if (active && active !== document.body && active.isConnected) return;
     const list = sectionLists[bucket].current;
+    const fallback = active instanceof HTMLOListElement && !!list?.contains(active);
+    if (active && active !== document.body && active.isConnected && !fallback) return;
     // Each entry's row sits in its own box (`li > .brief-inbox__item`), below a group's subheader when it has one. The
     // done rows of an open done list are not the section's rows.
     const rowsShown = list
@@ -1520,27 +1560,30 @@ function InboxViewPage({ pageView, composing = false }: { pageView: InboxView; c
    * Gone from the section: the row is held out of the shown page, its card closes, the notice shows and the focus
    * moves on. Still there: the row and its card stay, with no notice. Refresh this page stays a hint for the rest.
    */
+  const settling = useRef(new WeakSet<AfterWrite>());
   const settleByTarget = async (check: AfterWrite): Promise<void> => {
+    if (settling.current.has(check)) return;
+    settling.current.add(check);
     let target: Awaited<ReturnType<typeof sectionTarget>>;
     try {
       target = await sectionTarget(check.bucket, check.conversation, check.targetId);
     } catch {
       return;
     }
-    const rows = sectionsNow.current(check.bucket).pages.rows;
+    const rows = sectionsNow.current(check.bucket, check.groupId).pages.rows;
     if (target) {
       // Still in its section: its facts as they are now replace the page's, so the reason names what decides now.
       const facts = target.attention;
       if (facts)
         setFreshFacts((list) => [
           ...list.filter((value) => value.key !== check.key || value.bucket !== check.bucket),
-          { key: check.key, bucket: check.bucket, rows, attention: facts },
+          { key: check.key, bucket: check.bucket, groupId: check.groupId, rows, attention: facts },
         ]);
       return;
     }
     setHeldOut((list) => [
       ...list.filter((held) => held.key !== check.key || held.bucket !== check.bucket),
-      { key: check.key, bucket: check.bucket, rows },
+      { key: check.key, bucket: check.bucket, groupId: check.groupId, rows },
     ]);
     rowLeft(check);
     setFocusRequest({ bucket: check.bucket, position: check.position });
@@ -1564,17 +1607,17 @@ function InboxViewPage({ pageView, composing = false }: { pageView: InboxView; c
   // A new read of a section's page shows the truth again: its held-out rows and kept rows' facts go.
   useEffect(() => {
     const current = <T extends HeldOut>(list: readonly T[]): readonly T[] => {
-      const kept = list.filter((value) => sectionPages(value.bucket).pages.rows === value.rows);
+      const kept = list.filter((value) => windowFor(value.bucket, value.groupId).pages.rows === value.rows);
       return kept.length === list.length ? list : kept;
     };
     setHeldOut(current);
     setFreshFacts(current);
-  }, [attention.pages.rows, caughtUp.pages.rows, mutedView.pages.rows]);
+  }, [priorityWindows.windows, attention.pages.rows, caughtUp.pages.rows, mutedView.pages.rows]);
   useEffect(() => {
     if (!afterWrites.length) return;
     const settled: AfterWrite[] = [];
     for (const check of afterWrites) {
-      const hook = sectionPages(check.bucket);
+      const hook = windowFor(check.bucket, check.groupId);
       if (hook.pages.index !== check.page) {
         settled.push(check);
         continue;
@@ -1589,11 +1632,12 @@ function InboxViewPage({ pageView, composing = false }: { pageView: InboxView; c
       settled.push(check);
       if (hook.pages.rows.some((group) => group.key === check.key)) continue;
       rowLeft(check);
-      focusPlace(check.bucket, check.position);
+      setFocusRequest({ bucket: check.bucket, position: check.position });
     }
     if (settled.length) setAfterWrites((list) => list.filter((check) => !settled.includes(check)));
   }, [
     afterWrites,
+    priorityWindows.windows,
     attention.pages.rows,
     attention.pages.loading,
     attention.rowsStale,
@@ -1612,12 +1656,18 @@ function InboxViewPage({ pageView, composing = false }: { pageView: InboxView; c
   // the list. Declared after the write checks, so their focus on the next row comes first.
   const cardRowShown = !!cardRow;
   useEffect(() => {
-    if (!senderCardOpen || cardRowShown) return;
+    if (
+      !senderCardOpen ||
+      cardRowShown ||
+      afterWrites.some((check) => check.key === senderCardOpen.key) ||
+      focusRequest
+    )
+      return;
     setSenderCardOpen(null);
     const active = document.activeElement;
     if (active && active !== document.body && active.isConnected) return;
     (senderCardOpen.bucket ? sectionLists[senderCardOpen.bucket].current : listRef.current)?.focus();
-  }, [senderCardOpen, cardRowShown]);
+  }, [senderCardOpen, cardRowShown, afterWrites, focusRequest]);
   // One write per conversation and action at a time: a double click is one write.
   const doneRunning = useRef(new Set<string>());
   // A Done and its Undo move the done counts at once, also when main's change announcement comes later.
@@ -1723,6 +1773,7 @@ function InboxViewPage({ pageView, composing = false }: { pageView: InboxView; c
   ): InboxSenderCardSlot | undefined => {
     const name = senderTriggerName(row);
     if (!name) return undefined;
+    const contacts = senderProfileContacts(row);
     const open = senderCardOpen?.key === row.id && senderCardOpen.bucket === bucket;
     return {
       open,
@@ -1736,6 +1787,11 @@ function InboxViewPage({ pageView, composing = false }: { pageView: InboxView; c
           place={place}
           contact={shownContact?.attention ?? null}
           contactName={name}
+          contacts={contacts}
+          identity={row.who?.kind === 'person' ? (row.who.identity ?? undefined) : undefined}
+          loadedProfile={
+            contacts.length === 1 && cardContactId === contacts[0]?.id ? { detail: shownContact?.detail } : undefined
+          }
           contactError={shownContact?.error}
           priorities={row.attention?.priorities}
           onSave={(level) => saveSender(level)}
@@ -1769,6 +1825,7 @@ function InboxViewPage({ pageView, composing = false }: { pageView: InboxView; c
     const item = (
       <InboxRow
         row={row}
+        prioritySummary={bucket === 'attention' ? attention.summaries.get(group?.representative.id ?? '') : undefined}
         selected={selected}
         unread={unreadNow}
         messageCount={sectionCounts[bucket].get(row.id)}
@@ -1913,33 +1970,51 @@ function InboxViewPage({ pageView, composing = false }: { pageView: InboxView; c
    * Keep the counted group's toggle mounted as the list opens, closes, or loses its last waiting row.
    * Expanded done rows immediately follow the toggle, before any waiting rows.
    */
-  const countedGroupItems = (group: InboxPriorityGroup): JSX.Element[] => [
-    <li key={`done-group:${group.id}`} role="presentation" data-done-group={group.id}>
-      <InboxPriorityGroupHeader group={group} trailing={doneButton(group.id)} />
-    </li>,
-    ...doneItems(group.id),
-  ];
-  /** Needs your attention as shown: the waiting rows with their subheaders, and each group's done rows and bands. */
   const attentionItems = (): JSX.Element[] => {
-    const shown = shownSectionRows('attention', prioritized.rows);
-    const waiting = new Set(shown.flatMap((row) => (row.priorityGroup ? [row.priorityGroup.id] : [])));
-    const placement = placeDoneOnlyGroups(
-      shown.map((row) => (row.priorityGroup ? priorityDone.rankOf(row.priorityGroup.id) : null)),
-      priorityDone.groups.filter(({ group }) => !waiting.has(group.id)),
-      { first: !prioritized.attention.hasPrevious, last: !prioritized.attention.hasNext },
-    );
-    const items: JSX.Element[] = [];
-    shown.forEach((row, index) => {
-      for (const { group } of placement.before.get(index) ?? []) items.push(...countedGroupItems(group));
-      const group = priorityGroupStart(shown, index);
-      if (group && priorityDone.countOf(group.id) > 0) {
-        items.push(...countedGroupItems(group), prioritizedItem('attention', row));
-      } else {
-        items.push(prioritizedItem('attention', row, group));
-      }
+    const headings = [...priorityWindows.headings];
+    for (const { group, rank } of priorityDone.groups) {
+      if (!headings.some((h) => h.group.id === group.id)) headings.push({ group, rank, count: 0, unreadCount: 0 });
+    }
+    headings.sort((a, b) => (priorityDone.rankOf(a.group.id) ?? a.rank) - (priorityDone.rankOf(b.group.id) ?? b.rank));
+    return headings.flatMap(({ group, count, unreadCount }) => {
+      const page = priorityWindows.windowOf(group.id);
+      const title = 'text' in group ? group.text : 'Always';
+      const rows = shownSectionRows(
+        'attention',
+        prioritized.rows.filter((row) => row.priorityGroup?.id === group.id),
+      );
+      const items = [
+        <li key={`group:${group.id}`} data-done-group={group.id}>
+          <InboxPriorityGroupHeader group={group} unreadCount={unreadCount} trailing={doneButton(group.id)} />
+        </li>,
+      ];
+      items.push(...doneItems(group.id), ...rows.map((row) => prioritizedItem('attention', row)));
+      if (page?.pages.error || page?.rowsStale)
+        items.push(
+          <li key={`retry:${group.id}`} role="status">
+            {page.error || 'Refresh this group.'} <Button onClick={() => page.pages.retry()}>Retry</Button>
+          </li>,
+        );
+      if (page && (page.pages.hasNext || page.pages.hasPrevious))
+        items.push(
+          <li key={`pager:${group.id}`}>
+            <InboxPager
+              index={page.pages.index}
+              pageSize={INBOX_PAGE_SIZE}
+              rowCount={rows.length}
+              total={count}
+              hasPrevious={page.pages.hasPrevious}
+              hasNext={page.pages.hasNext}
+              loading={page.pages.loading}
+              onPrevious={page.pages.previous}
+              onNext={page.pages.next}
+              label={title}
+              noun="conversations"
+            />
+          </li>,
+        );
+      return items;
     });
-    for (const { group } of placement.end) items.push(...countedGroupItems(group));
-    return items;
   };
   // After a Done is taken back from a done list, the row leaves that list on the next read: the focus goes to the next
   // done row, else to the group's done toggle while it shows, else to the list. Focus the user moved stays.
@@ -2007,6 +2082,7 @@ function InboxViewPage({ pageView, composing = false }: { pageView: InboxView; c
               </div>
               <CheckStatus
                 rows={checkRows}
+                repair={repair}
                 accounts={menuAccounts.map((account) => account.accountId)}
                 stale={list.syncStatuses.stale}
                 loaded={list.syncStatuses.loaded !== false}
@@ -2110,11 +2186,14 @@ function InboxViewPage({ pageView, composing = false }: { pageView: InboxView; c
                       : undefined
                 }
               >
-                {filterToggles ? <InboxDateRangeFilter range={dateRange} onChoose={setDateRange} /> : null}
+                {filterToggles ? (
+                  <InboxDateRangeFilter defaultRange={defaultRange} range={dateRange} onChoose={setDateRange} />
+                ) : null}
               </InboxFiltersRow>
             ) : null}
             <div className="brief-inbox__tabs">
               <InboxListHead
+                unread={unreadOn}
                 view={pageView}
                 mode={mode}
                 // The list head names every active filter: the chosen Contact or Favorites, then Attachments, follow the
@@ -2126,11 +2205,7 @@ function InboxViewPage({ pageView, composing = false }: { pageView: InboxView; c
                   ...(withAttachments ? ['Attachments'] : []),
                   ...(customDateRange ? [inboxDateRangeLabel(dateRange)] : []),
                 ].join(' · ')}
-                // Conversations are counted per list read. Prioritized splits them into two buckets that can share one,
-                // so Prioritized All names no conversation total; Prioritized Unread names the conversations it lists,
-                // Needs your attention's own total (Muted by rule is collapsed and counts its own; REV-34, D8). Messages
-                // come from the Inbox counts in both modes: the sidebar's number, moved at once by a read choice made
-                // here (useReadState pends it).
+                // Prioritized Unread reports the waiting list's scoped total. All has no count subheading.
                 conversations={
                   starredView
                     ? (starred.meta?.conversationCount ?? null)
@@ -2145,7 +2220,12 @@ function InboxViewPage({ pageView, composing = false }: { pageView: InboxView; c
                 // People and Attachments narrow the list, so Mark all read, which reads the whole source choice, is
                 // withheld (D9).
                 action={
-                  pageView === 'unread' && !contactId && !favorites && !withAttachments && !customDateRange ? (
+                  pageView === 'unread' &&
+                  mode === 'standard' &&
+                  !contactId &&
+                  !favorites &&
+                  !withAttachments &&
+                  !customDateRange ? (
                     <InboxMarkAllRead
                       key={inboxChoiceKey(choice)}
                       choice={choice}
@@ -2236,15 +2316,11 @@ function InboxViewPage({ pageView, composing = false }: { pageView: InboxView; c
                     {!hiddenSource && summary.phase === 'cleanup-pending' ? (
                       <p role="status">{named(summary)}Deletion pending; its records are hidden.</p>
                     ) : null}
-                    {summary.phase === 'access-not-granted' ? (
-                      <p role="status">
-                        {named(summary)}Access not granted. Grant it in <Link to="/settings">Settings</Link> to read
-                        this source.
-                      </p>
-                    ) : null}
                     {summary.cleanupError ? (
+                      // The catalog text of the stored code, never the code (make-source-imports-resilient 13.3).
                       <p role="alert">
-                        {named(summary)}Last import: {summary.cleanupError}
+                        {named(summary)}
+                        {sourceFailureText(summary.cleanupError, summary.source)}
                       </p>
                     ) : null}
                   </Fragment>
@@ -2585,6 +2661,8 @@ function InboxViewPage({ pageView, composing = false }: { pageView: InboxView; c
                     </Button>
                   </p>
                 ) : null}
+                {priorityWindows.subscriptions}
+                <InboxMatchingStatus />
                 <section aria-label="Needs your attention" data-testid="inbox-attention-bucket">
                   <InboxBucketHeader
                     title="Needs your attention"
@@ -2595,9 +2673,6 @@ function InboxViewPage({ pageView, composing = false }: { pageView: InboxView; c
                       prioritized.total === null
                         ? '…'
                         : `${prioritized.total.toLocaleString()} waiting for you · ${messagesLabel(prioritized.messageTotal)}`
-                    }
-                    pager={
-                      attentionOpen && prioritized.ready ? sectionPager('attention', 'Needs your attention') : null
                     }
                   />
                   {attentionOpen ? (
@@ -2616,7 +2691,8 @@ function InboxViewPage({ pageView, composing = false }: { pageView: InboxView; c
                       {prioritized.ready &&
                       !prioritized.loading &&
                       !prioritized.error &&
-                      !shownSectionRows('attention', prioritized.rows).length ? (
+                      prioritized.total === 0 &&
+                      priorityDone.groups.length === 0 ? (
                         <p className="brief-inbox__empty">
                           {/* Unread is empty only when the other sections hold no unread conversation either (REV-34). */}
                           {narrowedBy

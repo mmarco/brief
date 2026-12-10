@@ -50,7 +50,11 @@ const row = (extra: Partial<InspectionItem> = {}): InspectionItem => ({
 });
 const cards = (detail: ContactDetail | null = null): PersonCards => ({ read: vi.fn(async () => detail) });
 
-function show(r: InspectionItem, c: PersonCards = cards()): void {
+function show(
+  r: InspectionItem,
+  c: PersonCards = cards(),
+  prioritySummary?: { summary: string; compact?: string; version: string; loadOriginal: () => Promise<string | null> },
+): void {
   act(() =>
     root.render(
       React.createElement(
@@ -63,13 +67,14 @@ function show(r: InspectionItem, c: PersonCards = cards()): void {
             null,
             React.createElement(
               'li',
-              null,
+              { className: 'brief-inbox__item' },
               React.createElement(InboxRow, {
                 row: r,
                 selected: false,
                 onSelect: () => undefined,
                 cards: c,
                 className: 'brief-inbox__row',
+                prioritySummary,
               }),
             ),
           ),
@@ -81,6 +86,78 @@ function show(r: InspectionItem, c: PersonCards = cards()): void {
 const text = (selector: string): string | null | undefined => container.querySelector(selector)?.textContent;
 
 describe('InboxRow', () => {
+  it('chooses complete wording when the available width crosses the measured detailed width', () => {
+    let resize = () => {};
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(onResize: () => void) {
+          resize = onResize;
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    try {
+      const summary = 'Move the Q3 launch review to Thursday morning.';
+      const compact = 'Move review to Thursday.';
+      show(row(), cards(), { summary, compact, version: 'v1', loadOriginal: async () => null });
+      const box = container.querySelector<HTMLElement>('.inbox-row__summary')!;
+      const ruler = container.querySelector<HTMLElement>('.inbox-row__summary-ruler')!;
+      const bounds = box.getBoundingClientRect();
+      let width = 465.5;
+      vi.spyOn(box, 'getBoundingClientRect').mockImplementation(() => ({ ...bounds, width }));
+      vi.spyOn(ruler, 'getBoundingClientRect').mockReturnValue({ ...bounds, width: 500 });
+      act(resize);
+      expect(text('.inbox-row__summary-text')).toBe(compact);
+      width = 500;
+      act(resize);
+      expect(text('.inbox-row__summary-text')).toBe(summary);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+  it('loads original wording only during inspection and keeps the source preview while it loads', async () => {
+    show(row());
+    expect(text('.inbox-row__excerpt')).toBe('“Can we move it?”');
+    expect(container.querySelector('[data-testid="inbox-row-summary"]')).toBeNull();
+    let finish: (value: string | null) => void = () => {};
+    const loadOriginal = vi.fn(
+      () =>
+        new Promise<string | null>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    show(row(), cards(), { summary: 'Move the meeting to next week.', version: 'v1', loadOriginal });
+    expect(text('[data-testid="inbox-row-summary"]')).toContain('Move the meeting to next week.');
+    expect(loadOriginal).not.toHaveBeenCalled();
+    const item = container.querySelector('.brief-inbox__item')!;
+    await act(async () => item.dispatchEvent(new MouseEvent('mouseenter')));
+    expect(loadOriginal).toHaveBeenCalledTimes(1);
+    expect(text('.inbox-row__source-preview')).toBe('“Can we move it?”');
+    await act(async () => finish('Can we move it next week?'));
+    expect(text('[data-testid="inbox-row-original"]')).toBe('“Can we move it next week?”');
+    expect(container.querySelector('[data-testid="inbox-row-summary"] .brief-icon')?.textContent).toBe('auto_awesome');
+    expect(container.querySelector('[data-inbox-record="r1"]')).not.toBeNull();
+  });
+  it('ignores an original read from a replaced source version', async () => {
+    let finishOld: (value: string | null) => void = () => {};
+    const old = {
+      summary: 'First summary',
+      version: 'v1',
+      loadOriginal: () =>
+        new Promise<string | null>((resolve) => {
+          finishOld = resolve;
+        }),
+    };
+    show(row(), cards(), old);
+    await act(async () => container.querySelector('.brief-inbox__item')!.dispatchEvent(new MouseEvent('mouseenter')));
+    show(row(), cards(), { summary: 'New summary', version: 'v2', loadOriginal: async () => 'New source wording' });
+    await act(async () => undefined);
+    await act(async () => finishOld('Stale source wording'));
+    expect(text('[data-testid="inbox-row-original"]')).toBe('“New source wording”');
+    expect(text('[data-testid="inbox-row-summary"]')).toContain('New summary');
+  });
   it('renders a supplied email name literally and keeps an unverified sender neutral', () => {
     show(
       row({
@@ -681,7 +758,7 @@ describe('InboxRow sender trigger', () => {
   });
 
   // Value: protects=Review Focus 5 and the keyboard scenario: a tap opens the card without selecting the row, Escape
-  // closes it with focus on the trigger, and the card's controls follow the setting, Reset, then What do these do?;
+  // closes it with focus on the trigger, and the card's controls follow Reset, the setting, then What do these do?;
   // fails_when=a coarse pointer cannot open the card, a tap selects the row, Escape leaves focus in the removed card, or
   // the Tab order changes; why_new=compact-inbox-density-and-controls 5.4
   it('opens on a tap without selecting the row', () => {
@@ -770,7 +847,7 @@ describe('InboxRow sender trigger', () => {
     });
   });
 
-  it('orders the card controls: the three choices, Reset, then What do these do?', () => {
+  it('orders the card controls: Reset, the three choices, then What do these do?', () => {
     withCard(
       row(),
       { initial: true },
@@ -797,7 +874,7 @@ describe('InboxRow sender trigger', () => {
           .map((node) => node.textContent)
           .join(''),
       ),
-    ).toEqual(['Always', 'By priority', 'Never', 'Reset', 'What do these do?']);
+    ).toEqual(['Reset', 'Always', 'By priority', 'Never', 'What do these do?']);
   });
 });
 

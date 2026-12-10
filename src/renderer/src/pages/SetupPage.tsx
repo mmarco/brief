@@ -4,10 +4,12 @@
  *   1. Sources: the checklist, grouped by brand as Settings groups it. Checking records intent (brief:updateSetup) and
  *      nothing else; a connected source shows as connected and is not offered.
  *   2. Import window: the shared BACKFILL_WINDOW_OPTIONS, handed to each brand hook's backfill days.
- *   3. macOS access: only with Mail, Notes or Messages checked. Settings' Full Disk Access deep link, the read-only
- *      brief:probeFda on window focus, and Relaunch after two misses following "I switched it on".
- *   4. Connect: the checked sources one at a time, Apple → Google → Microsoft → Slack → WhatsApp → Obsidian, each
- *      through Settings' own Connect or add action (useSettingsActions) and its dialogs.
+ *   3. macOS access: only with Messages checked. Settings' Full Disk Access deep link, the read-only brief:probeFda on
+ *      window focus, and Relaunch after two misses following "I switched it on". The Apple sources read iCloud and
+ *      need no macOS access (add-browser-session-sources 12.1).
+ *   4. Connect: the checked sources one at a time, Google → Microsoft → Slack → WhatsApp → Apple → Messages →
+ *      Obsidian, each through Settings' own Connect or add action (useSettingsActions) and its dialogs. A
+ *      browser-session step shows Settings' connect block, with the phases and the result of its sign-in.
  *   5. Ask and 6. Search: Settings' own AiSettingsSection and SourceEmbeddingSection.
  * Nothing runs on mount but reads. Only Connect, Download and Start (inside the reused sections) act; Skip setup and
  * Finish record the choice and open the Inbox.
@@ -23,14 +25,17 @@ import { StatusMark, type StatusMarkKind } from '../components/StatusMark.js';
 import { SourceLogo } from '../components/ui/SourceLogo.js';
 import { Segmented } from '../components/ui/segmented.js';
 import { brief } from '../lib/brief.js';
+import { ipcErrorText } from '../lib/ipcErrorText.js';
 import { rendererPlatform } from '../lib/platform';
 import { applePermissions, brandViews } from '../lib/settingsBrands.js';
 import { useSettingsActions, type SettingsActions } from '../lib/useSettingsActions.js';
+import { ConnectBlock, connectBlockView } from '../components/settings/ConnectBlock.js';
+import { useBrowserSignInProgressList } from '../lib/useBrowserSignInProgress.js';
 import {
-  FULL_DISK_ACCESS_SOURCES,
-  SETUP_SOURCE_LINES,
+  needsFullDiskAccess,
   resumeStep,
   setupChecklist,
+  SETUP_SOURCE_LINES,
   setupSteps,
   sourceConnected,
   unitConnected,
@@ -40,12 +45,15 @@ import {
 } from '../lib/setupWalk.js';
 import { BACKFILL_WINDOW_OPTIONS, type AllowedBackfillDays } from '../../../shared/web/backfillWindow.js';
 import { SOURCE_DESCRIPTORS, type SourceKind } from '../../../shared/web/sourceDescriptors.js';
+import {
+  BROWSER_SOURCE_PROVIDER,
+  isBrowserSource,
+  type BrowserProvider,
+  type BrowserSignInProgress,
+} from '../../../shared/web/browserSession.js';
 import type { SetupPatch, SetupState } from '../../../shared/web/types.js';
 import '../styles/settings.css';
 import '../styles/setup.css';
-
-export const GOOGLE_SETUP_TEXT =
-  "Add this Google address as a test user of Brief's Google Cloud app first. Google signs it out about every 7 days; Brief will ask you to Reconnect.";
 
 const STEP_LABEL: Record<SetupStep, string> = {
   sources: 'Sources',
@@ -82,7 +90,7 @@ function Setup(): JSX.Element {
       .catch((err) => {
         if (live) {
           setSetup(null);
-          setSaveError((err as Error).message);
+          setSaveError(ipcErrorText(err));
         }
       });
     return () => {
@@ -147,7 +155,7 @@ function Setup(): JSX.Element {
         if (id === saves.current) setSetup(saved);
         return true;
       } catch (err) {
-        setSaveError((err as Error).message);
+        setSaveError(ipcErrorText(err));
         const saved = await brief()
           .getSetup()
           .catch(() => null);
@@ -323,18 +331,14 @@ function SourcesStep({
           </header>
           {group.sources.map((source) => {
             const connected = sourceConnected(actions.statuses, source);
+            const line = SETUP_SOURCE_LINES[source];
             return (
-              <div
-                key={source}
-                className="settings-app"
-                data-testid={`setup-source-${source}`}
-                title={SETUP_SOURCE_LINES[source]}
-              >
+              <div key={source} className="settings-app" data-testid={`setup-source-${source}`} title={line}>
                 <SourceLogo source={source} size={20} className="settings-app__logo" />
                 <div className="settings-app__main">
                   <p className="settings-app__name">{SOURCE_DESCRIPTORS[source].displayName}</p>
                   <p className="settings-note" id={`setup-hint-${source}`}>
-                    {SETUP_SOURCE_LINES[source]}
+                    {line}
                   </p>
                 </div>
                 <div className="settings-app__actions">
@@ -421,12 +425,12 @@ function AccessStep({ actions, granted }: { actions: SettingsActions; granted: b
       setChecking(true);
       try {
         if ((await brief().probeFda()) === 'granted') {
-          // Observed now, in this process: the Apple Connect gate reads it without a restart. Main records the grant
-          // itself when Mail, Notes or Messages connects.
+          // Observed now, in this process: the Messages Connect gate reads it without a restart. Main records the grant
+          // itself when Messages connects.
           if (prefs) setPrefs({ ...prefs, permissions: { ...prefs.permissions, full_disk_access: 'granted' } });
         } else if (afterClaim) setMisses((n) => n + 1);
       } catch (err) {
-        setError((err as Error).message);
+        setError(ipcErrorText(err));
       } finally {
         setChecking(false);
       }
@@ -443,7 +447,7 @@ function AccessStep({ actions, granted }: { actions: SettingsActions; granted: b
   return (
     <StepSection
       title="Full Disk Access"
-      dek="Mail, Notes and Messages keep their data in files macOS protects. Brief reads them only after you switch Brief on under System Settings › Privacy & Security › Full Disk Access."
+      dek={`${SOURCE_DESCRIPTORS.imessage.displayName} keeps its data in files macOS protects. Brief reads them only after you switch Brief on under System Settings › Privacy & Security › Full Disk Access.`}
     >
       <div className="settings-permission" data-testid="setup-access">
         <div className="settings-app__main">
@@ -467,7 +471,7 @@ function AccessStep({ actions, granted }: { actions: SettingsActions; granted: b
                 setOpened(true);
                 void brief()
                   .openExternal(view.url)
-                  .catch((err: unknown) => setError((err as Error).message));
+                  .catch((err: unknown) => setError(ipcErrorText(err)));
               }}
               data-testid="setup-access-open"
             >
@@ -501,30 +505,36 @@ function AccessStep({ actions, granted }: { actions: SettingsActions; granted: b
   );
 }
 
-type Outcome = 'connected' | 'declined' | 'failed' | 'skipped' | 'open';
+/**
+ * `incomplete`: a browser sign-in whose connect block states a result that connected no account
+ * (clarify-source-connection-settings, first-run-setup "Setup shows the same sign-in phases as Settings").
+ */
+type Outcome = 'connected' | 'declined' | 'incomplete' | 'failed' | 'skipped' | 'open';
 const OUTCOME_MARK: Record<Outcome, { kind: StatusMarkKind; text: string }> = {
   connected: { kind: 'on', text: 'Connected' },
   declined: { kind: 'need', text: 'Declined' },
+  incomplete: { kind: 'need', text: 'Sign-in not completed' },
   failed: { kind: 'err', text: 'Failed' },
   skipped: { kind: 'off', text: 'Skipped' },
   open: { kind: 'off', text: 'Not connected' },
 };
+/** The add action of a step that has no connect block. */
 const ADD_LABEL: Partial<Record<WalkUnit['brand'], string>> = {
-  google: 'Add Google account',
-  microsoft: 'Add Microsoft account',
-  slack: 'Add Slack workspace',
-  whatsapp: 'Add WhatsApp account',
   obsidian: 'Add Obsidian vault',
 };
+/** A note under the current step of a source that has no connect block. */
 const UNIT_NOTE: Partial<Record<WalkUnit['brand'], string>> = {
-  google: GOOGLE_SETUP_TEXT,
   obsidian: 'New vaults start as Mixed (work and personal); change it in Settings › Obsidian.',
 };
 
 /**
  * Step 4: the walk. Each step starts Settings' own Connect or add action, which carries the import window; its
  * outcome comes from the connector status Settings reads, so a source connected in Settings meanwhile shows connected
- * and leaves the walk. A declined, failed or skipped step never stops the walk; imports go on in the background.
+ * and leaves the walk. A declined, failed, not completed or skipped step never stops the walk; imports go on in the
+ * background. A browser-session step shows Settings' connect block: its phases come from main, and the window opens
+ * only from the user's click (add-browser-session-sources D3, D13). The walk goes on from a browser-session step only
+ * after its connect returned and the block states the result. A result that connected nothing offers "Try again" in
+ * the block while the walk goes on; a cancel keeps the step current.
  */
 function ConnectStep({
   actions,
@@ -541,12 +551,23 @@ function ConnectStep({
   const [tried, setTried] = useState<ReadonlySet<string>>(new Set());
   const [attempt, setAttempt] = useState<string | null>(null);
   const [failures, setFailures] = useState<Readonly<Record<string, string>>>({});
+  const [settled, setSettled] = useState<ReadonlySet<string>>(new Set());
+  const signIns = useBrowserSignInProgressList();
   const failure = attempt === 'obsidian' ? actions.obsidianNotice : actions.error;
   // A connect's failure lands in Settings' shared error (or Obsidian's notice): keep it on the step that started it.
   useEffect(() => {
     if (attempt === null || !failure || actions.connectingId !== null) return;
     setFailures((old) => (old[attempt] === failure ? old : { ...old, [attempt]: failure }));
   }, [attempt, failure, actions.connectingId]);
+  // A step's connect has ended once Settings' connecting id returns to none after it was set.
+  const connecting = useRef<string | null>(null);
+  useEffect(() => {
+    if (actions.connectingId !== null) connecting.current = actions.connectingId;
+    else if (connecting.current !== null && attempt !== null) {
+      connecting.current = null;
+      setSettled((old) => new Set(old).add(attempt));
+    }
+  }, [actions.connectingId, attempt]);
 
   if (units.length === 0)
     return (
@@ -556,6 +577,20 @@ function ConnectStep({
     );
 
   const permissions = applePermissions(actions.prefs, actions.statuses);
+  // A browser-session sign-in (add-browser-session-sources D3): the window does not close by itself.
+  const providerOf = (unit: WalkUnit): BrowserProvider | null =>
+    unit.key === 'apple' || unit.sources.some(isBrowserSource)
+      ? (BROWSER_SOURCE_PROVIDER[unit.connectId] ?? null)
+      : null;
+  /**
+   * The sign-in progress that the step's connect block shows: a sign-in in progress, or the result of a sign-in that
+   * this Setup started. A result of an earlier sign-in, from before Setup, is not this step's.
+   */
+  const progressOf = (unit: WalkUnit): BrowserSignInProgress | null => {
+    const provider = providerOf(unit);
+    const progress = provider ? (signIns.find((each) => each.provider === provider) ?? null) : null;
+    return progress && (progress.phase !== 'done' || tried.has(unit.key)) ? progress : null;
+  };
   const outcomeOf = (unit: WalkUnit): Outcome => {
     if (unitConnected(unit, actions.statuses)) return 'connected';
     if (skipped.has(unit.key)) return 'skipped';
@@ -563,6 +598,16 @@ function ConnectStep({
       if (unit.sources.some((s) => actions.statuses.find((row) => row.id === s)?.status === 'permission-denied'))
         return 'declined';
       if (failures[unit.key]) return 'failed';
+      // The connect returned, and the block states a result that connected nothing.
+      const provider = providerOf(unit);
+      const progress = progressOf(unit);
+      if (
+        provider &&
+        settled.has(unit.key) &&
+        progress?.phase === 'done' &&
+        connectBlockView(provider, progress).mark === 'err'
+      )
+        return 'incomplete';
     }
     return 'open';
   };
@@ -573,6 +618,11 @@ function ConnectStep({
     setAttempt(unit.key);
     setTried((old) => new Set(old).add(unit.key));
     setFailures(({ [unit.key]: _dropped, ...rest }) => rest);
+    setSettled((old) => {
+      const next = new Set(old);
+      next.delete(unit.key);
+      return next;
+    });
     setSkipped((old) => {
       const next = new Set(old);
       next.delete(unit.key);
@@ -601,15 +651,17 @@ function ConnectStep({
         const outcome = outcomes[i]!;
         const isCurrent = i === currentIndex;
         const mark = isCurrent ? { kind: 'off' as const, text: 'Next' } : OUTCOME_MARK[outcome];
-        const permission = unit.sources.includes('apple-calendar')
-          ? permissions.find((p) => p.id === 'calendars')
-          : unit.sources.includes('apple-contacts')
-            ? permissions.find((p) => p.id === 'contacts')
-            : unit.sources.some((s) => FULL_DISK_ACCESS_SOURCES.includes(s))
-              ? permissions.find((p) => p.id === 'full_disk_access')
-              : undefined;
-        const offered = isCurrent || outcome === 'declined' || outcome === 'failed' || outcome === 'skipped';
-        const signingIn = actions.connectingId !== null && unit.sources.some((s) => s === actions.connectingId);
+        const provider = providerOf(unit);
+        const progress = progressOf(unit);
+        // macOS access applies only to Messages, which reads this Mac.
+        const permission = unit.sources.some((s) => needsFullDiskAccess(s))
+          ? permissions.find((p) => p.id === 'full_disk_access')
+          : undefined;
+        const retry = outcome === 'declined' || outcome === 'failed' || outcome === 'incomplete';
+        const offered = isCurrent || retry || outcome === 'skipped';
+        const signingIn =
+          (actions.connectingId !== null && unit.sources.some((s) => s === actions.connectingId)) ||
+          (progress !== null && progress.phase !== 'done');
         return (
           <div
             key={unit.key}
@@ -629,17 +681,19 @@ function ConnectStep({
             </div>
             {outcome !== 'connected' && offered ? (
               <div className="settings-app__actions">
-                <Button
-                  type="button"
-                  size="compact"
-                  variant={isCurrent ? 'default' : 'secondary'}
-                  disabled={off}
-                  onClick={() => connect(unit)}
-                  data-testid={`setup-connect-${unit.key}`}
-                >
-                  {outcome === 'declined' || outcome === 'failed' ? 'Retry' : (ADD_LABEL[unit.brand] ?? 'Connect')}
-                </Button>
-                {signingIn ? (
+                {provider ? null : (
+                  <Button
+                    type="button"
+                    size="compact"
+                    variant={isCurrent ? 'default' : 'secondary'}
+                    disabled={off}
+                    onClick={() => connect(unit)}
+                    data-testid={`setup-connect-${unit.key}`}
+                  >
+                    {retry ? 'Retry' : (ADD_LABEL[unit.brand] ?? 'Connect')}
+                  </Button>
+                )}
+                {signingIn && !provider ? (
                   <Button
                     type="button"
                     variant="secondary"
@@ -648,14 +702,14 @@ function ConnectStep({
                   >
                     Cancel
                   </Button>
-                ) : outcome !== 'skipped' ? (
+                ) : !signingIn && outcome !== 'skipped' ? (
                   <InlineAction disabled={off} onClick={() => skip(unit)} data-testid={`setup-skip-${unit.key}`}>
                     Skip
                   </InlineAction>
                 ) : null}
               </div>
             ) : null}
-            {outcome !== 'connected' && (isCurrent || outcome === 'declined' || outcome === 'failed') ? (
+            {outcome !== 'connected' && (isCurrent || retry || (provider && (offered || progress))) ? (
               <div className="settings-app__notes">
                 {isCurrent &&
                   windowLabel &&
@@ -665,6 +719,29 @@ function ConnectStep({
                     </p>
                   )}
                 {isCurrent && UNIT_NOTE[unit.brand] ? <p className="settings-note">{UNIT_NOTE[unit.brand]}</p> : null}
+                {provider ? (
+                  <ConnectBlock
+                    provider={provider}
+                    progress={progress}
+                    onConnect={() => connect(unit)}
+                    onTryAgain={() => connect(unit)}
+                    onCancel={() =>
+                      void actions.onCancelConnect(actions.connectingId ?? progress?.source ?? unit.connectId)
+                    }
+                    chooser={{
+                      choice: actions.signedInChoices.find((choice) => choice.provider === provider) ?? null,
+                      busy: actions.signedInBusy || off,
+                      onConnect: (from, keys) => void actions.onConnectSignedIn(from, keys),
+                      onDismiss: actions.onDismissSignedIn,
+                    }}
+                    disabled={off}
+                    actionTestIds={{
+                      connect: `setup-connect-${unit.key}`,
+                      'try-again': `setup-connect-${unit.key}`,
+                      cancel: `setup-cancel-${unit.key}`,
+                    }}
+                  />
+                ) : null}
                 {outcome === 'declined' ? (
                   <p className="settings-failure" role="note">
                     Access was declined. You can allow Brief under System Settings › Privacy &amp; Security

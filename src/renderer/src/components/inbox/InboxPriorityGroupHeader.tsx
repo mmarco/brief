@@ -104,10 +104,12 @@ const TODAY_PREFIX = 'Today:';
 export function InboxPriorityGroupHeader({
   group,
   trailing,
+  unreadCount,
 }: {
   group: InboxPriorityGroup;
   /** Drawn at the band's end, outside the heading: the group's count and toggle (`InboxPriorityDoneButton`). */
   trailing?: ReactNode;
+  unreadCount?: number;
 }): JSX.Element {
   const priority = 'text' in group ? group : null;
   // One set of parts draws the label and its title, so the two never differ.
@@ -119,15 +121,22 @@ export function InboxPriorityGroupHeader({
       className={`brief-inbox__group-head${priority ? '' : ' brief-inbox__group-head--always'}`}
       data-testid="inbox-priority-group"
     >
-      <h3 id={titleId} className="brief-inbox__group-title" title={prefix ? `${prefix} ${text}` : text}>
-        {prefix ? (
-          <>
-            <span className="brief-inbox__group-today">{prefix}</span>{' '}
-          </>
-        ) : null}
+      <h3 id={titleId} tabIndex={-1} className="brief-inbox__group-title" title={prefix ? `${prefix} ${text}` : text}>
+        {prefix ? prefix + ' ' : ''}
         {text}
       </h3>
-      <GroupTitle.Provider value={titleId}>{trailing}</GroupTitle.Provider>
+      <div className="brief-inbox__group-details">
+        {unreadCount !== undefined ? (
+          <span
+            className="brief-inbox__group-count"
+            aria-label={`${unreadCount} unread conversations`}
+            title={`${unreadCount} unread conversations`}
+          >
+            {unreadCount.toLocaleString()}
+          </span>
+        ) : null}
+        <GroupTitle.Provider value={titleId}>{trailing}</GroupTitle.Provider>
+      </div>
     </div>
   );
 }

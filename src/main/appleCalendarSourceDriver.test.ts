@@ -1,5 +1,5 @@
 /**
- * The Apple Calendar run: access refusal, the windowed walk and its
+ * The Apple Calendar run: account refusal, the windowed walk and its
  * checkpoints, resume, the moving future edge, and the keep-and-mark pass with
  * every gate that must hold before anything is marked gone.
  */
@@ -7,18 +7,20 @@ import { describe, expect, it } from 'vitest';
 import { open, type Db } from '../db';
 import { runAppleCalendarSource, settleAppleCalendarWalk } from './appleCalendarSourceDriver';
 import {
-  activateAppleCalendarAccount,
+  activateIcloudCalendarAccount,
   appleCalendarAccountState,
   disableAppleCalendarAccount,
 } from '../db/apple/appleCalendarAccounts';
 import { appleCalendarCalendars } from '../db/apple/appleCalendar';
+import { recordSetAside } from '../db/source/sourceSetAside';
 import { sourceCheckpoint } from '../db/source/sourceSync';
 import {
-  createFakeEventKit,
+  createFakeIcloudCalendar,
+  FAKE_ICLOUD_ADDRESS,
   fakeAllDayEvent,
   fakeCalendar,
   fakeEvent,
-} from '../connectors/apple-calendar/testing/fakeEventKit';
+} from '../connectors/apple-calendar/testing/fakeIcloudCalendar';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -31,25 +33,27 @@ import {
   SLICE_MS,
   parseAppleCalendarCheckpoint,
 } from '../connectors/apple-calendar/source-connector';
-import type { RawEvent } from '../connectors/apple-calendar/native/index';
+import type { RawEvent } from '../connectors/apple-calendar/rawEvent';
 import { activateGmail } from '../db/gmail/gmailAccounts';
 import { withRunActivity } from '../shared/node/runActivity';
+import { BrowserNeedsUpdateError } from '../shared/node/browser-session/errors';
+import { IcloudUnavailableError } from '../shared/node/browser-session/icloud';
 
 const NOW = Date.UTC(2026, 5, 1, 12, 0, 0);
 const DAY = 86_400_000;
 const SLICES = Math.ceil((PAST_WINDOW_MS + FUTURE_WINDOW_MS) / SLICE_MS);
 
-function setup(events: RawEvent[] = [], over: Parameters<typeof createFakeEventKit>[0] = {}) {
+function setup(events: RawEvent[] = [], over: Parameters<typeof createFakeIcloudCalendar>[0] = {}) {
   const db = open(':memory:');
-  const account = activateAppleCalendarAccount(db, 'ICLOUD-1', 'iCloud');
-  const native = createFakeEventKit({ events, ...over });
+  const account = activateIcloudCalendarAccount(db, FAKE_ICLOUD_ADDRESS);
+  const client = createFakeIcloudCalendar({ events, ...over });
   let walk = 0;
   const run = (opts: Partial<Parameters<typeof runAppleCalendarSource>[2]> = {}) =>
     runAppleCalendarSource(
       db,
       { ...account, generation: currentGeneration(db, account.id) },
       {
-        native,
+        client,
         workDomains: ['acme.test'],
         signal: new AbortController().signal,
         now: () => NOW,
@@ -58,7 +62,7 @@ function setup(events: RawEvent[] = [], over: Parameters<typeof createFakeEventK
         ...opts,
       },
     );
-  return { db, account, native, run };
+  return { db, account, client, run };
 }
 const currentGeneration = (db: Db, id: string): number =>
   (db.prepare('SELECT generation FROM source_connections WHERE account_id=?').get(id) as { generation: number })
@@ -71,25 +75,49 @@ const checkpoint = (db: Db, accountId: string) =>
   parseAppleCalendarCheckpoint(sourceCheckpoint(db, accountId, APPLE_CALENDAR_STREAM));
 
 describe('Apple Calendar source driver', () => {
-  it('refuses before reading when access is not full, and stores nothing', async () => {
-    for (const status of ['writeOnly', 'denied', 'restricted', 'notDetermined'] as const) {
-      const t = setup([fakeEvent()], { status });
-      try {
-        await expect(t.run()).rejects.toMatchObject({ code: 'apple-calendar-access-denied' });
-        expect(t.native.fetches).toEqual([]);
-        expect(rows(t.db)).toEqual([]);
-        expect(appleCalendarAccountState(t.db, t.account.id).last_error).toBe('apple-calendar-access-denied');
-      } finally {
-        t.db.close();
-      }
+  it('refuses before reading when the signed-in Apple Account is another account, and stores nothing', async () => {
+    const t = setup([fakeEvent()], { account: 'someone-else@icloud.example' });
+    try {
+      await expect(t.run()).rejects.toMatchObject({ code: 'apple-calendar-account-unavailable' });
+      expect(t.client.reads).toEqual([]);
+      expect(rows(t.db)).toEqual([]);
+    } finally {
+      t.db.close();
     }
   });
 
-  it("refuses when this launch's store does not expose the account", async () => {
-    const t = setup([fakeEvent()], { calendars: [fakeCalendar({ accountIdentifier: 'EXCHANGE-9' })] });
+  it('refuses before reading when the account has no calendar', async () => {
+    const t = setup([fakeEvent()], { calendars: [] });
     try {
       await expect(t.run()).rejects.toMatchObject({ code: 'apple-calendar-account-unavailable' });
-      expect(t.native.fetches).toEqual([]);
+      expect(t.client.reads).toEqual([]);
+      expect(appleCalendarAccountState(t.db, t.account.id).last_error).toBe('apple-calendar-account-unavailable');
+    } finally {
+      t.db.close();
+    }
+  });
+
+  // Value: protects=no class name reaches Content or Inbox as "Last import: BrowserNeedsUpdateError"; fails_when=the
+  // failure of a browser state or an unknown error is stored by its class name; why_new=make-source-imports-resilient
+  // 13.3; seam=runAppleCalendarSource recordFailure
+  it('stores the safe code of a failed walk, never the class name of its error', async () => {
+    const t = setup([fakeEvent()]);
+    try {
+      const fail = (error: Error) => {
+        t.client.eventsInRange = async () => {
+          throw error;
+        };
+      };
+      fail(new BrowserNeedsUpdateError('icloud.calendar.events'));
+      await expect(t.run()).rejects.toBeInstanceOf(BrowserNeedsUpdateError);
+      expect(appleCalendarAccountState(t.db, t.account.id).last_error).toBe('needs-update');
+      fail(new IcloudUnavailableError(503));
+      await expect(t.run()).rejects.toBeInstanceOf(IcloudUnavailableError);
+      expect(appleCalendarAccountState(t.db, t.account.id).last_error).toBe('icloud-unavailable');
+      // An error with no code of the table is the general code.
+      fail(new TypeError('boom'));
+      await expect(t.run()).rejects.toMatchObject({ code: 'apple-calendar-read-failed' });
+      expect(appleCalendarAccountState(t.db, t.account.id).last_error).toBe('apple-calendar-read-failed');
     } finally {
       t.db.close();
     }
@@ -97,22 +125,17 @@ describe('Apple Calendar source driver', () => {
 
   it("walks the fixed window in slices scoped to the account's calendars", async () => {
     const t = setup([fakeEvent({ startMs: NOW + DAY })], {
-      calendars: [
-        fakeCalendar(),
-        fakeCalendar({ identifier: 'cal-2', title: 'Personal' }),
-        fakeCalendar({ identifier: 'other', accountIdentifier: 'EXCHANGE-9' }),
-      ],
+      calendars: [fakeCalendar(), fakeCalendar({ identifier: 'cal-2', title: 'Personal' })],
     });
     try {
       const result = await t.run();
-      expect(t.native.fetches).toHaveLength(SLICES);
-      expect(t.native.fetches[0]).toMatchObject({
+      expect(t.client.reads).toHaveLength(SLICES);
+      expect(t.client.reads[0]).toMatchObject({
         startMs: NOW - PAST_WINDOW_MS,
         endMs: NOW - PAST_WINDOW_MS + SLICE_MS,
       });
-      // Another account's calendar is never in scope.
-      expect(t.native.fetches[0]!.calendarIdentifiers).toEqual(['cal-1', 'cal-2']);
-      expect(t.native.fetches.at(-1)).toMatchObject({ endMs: NOW + FUTURE_WINDOW_MS });
+      expect(t.client.reads[0]!.calendarIds).toEqual(['cal-1', 'cal-2']);
+      expect(t.client.reads.at(-1)).toMatchObject({ endMs: NOW + FUTURE_WINDOW_MS });
       expect(result.contentSeen).toBe(1);
       expect(rows(t.db)).toEqual([{ external_id: 'ext-1', removed_at: null, last_seen_walk: 'walk-1' }]);
       const cp = checkpoint(t.db, t.account.id)!;
@@ -122,7 +145,7 @@ describe('Apple Calendar source driver', () => {
         cutover_phase: 'complete',
         last_error: null,
       });
-      // Coverage records the account's calendars, not the other account's.
+      // Coverage records the account's calendars.
       expect(appleCalendarCalendars(t.db, t.account.id).map((c) => c.calendar_id)).toEqual(['cal-2', 'cal-1']);
     } finally {
       t.db.close();
@@ -136,7 +159,7 @@ describe('Apple Calendar source driver', () => {
       await expect(
         t.run({
           afterAccept: async () => {
-            if (t.native.fetches.length >= 3) throw new Error('stopped');
+            if (t.client.reads.length >= 3) throw new Error('stopped');
           },
         }),
       ).rejects.toThrow('stopped');
@@ -146,13 +169,13 @@ describe('Apple Calendar source driver', () => {
       expect(rows(t.db)).toHaveLength(1);
       expect(appleCalendarAccountState(t.db, t.account.id).first_walk_complete).toBe(0);
 
-      const fetchesBefore = t.native.fetches.length;
+      const fetchesBefore = t.client.reads.length;
       await t.run();
       // The same walk continued where it left off: no slice re-read from the start.
       const done = checkpoint(t.db, t.account.id)!;
       expect(done.walkId).toBe('walk-1');
-      expect(t.native.fetches.length - fetchesBefore).toBe(SLICES - 3);
-      expect(t.native.fetches[fetchesBefore]).toMatchObject({ startMs: interrupted.sliceStart });
+      expect(t.client.reads.length - fetchesBefore).toBe(SLICES - 3);
+      expect(t.client.reads[fetchesBefore]).toMatchObject({ startMs: interrupted.sliceStart });
       expect(rows(t.db)).toHaveLength(1);
     } finally {
       t.db.close();
@@ -182,7 +205,7 @@ describe('Apple Calendar source driver', () => {
       expect(slices.at(-1)?.yielded).toBe(false);
       for (const slice of slices) expect(slice.counted).toBe(slice.seen);
       // One walk, each slice read once across all dispatches.
-      expect(t.native.fetches).toHaveLength(SLICES);
+      expect(t.client.reads).toHaveLength(SLICES);
       expect(rows(t.db).map((r) => r.external_id)).toEqual(['a', 'b', 'c']);
       expect(t.db.prepare('SELECT max(revision) r FROM source_records WHERE account_id=?').get(t.account.id)).toEqual({
         r: 1,
@@ -199,7 +222,7 @@ describe('Apple Calendar source driver', () => {
       await t.run();
       const first = checkpoint(t.db, t.account.id)!;
       // A new occurrence appears beyond the old future edge.
-      t.native.setEvents([fakeEvent(), fakeEvent({ externalId: 'ext-2', startMs: NOW + FUTURE_WINDOW_MS + 10 * DAY })]);
+      t.client.setEvents([fakeEvent(), fakeEvent({ externalId: 'ext-2', startMs: NOW + FUTURE_WINDOW_MS + 10 * DAY })]);
       await t.run({ now: () => later, newWalkId: () => 'walk-2' });
       const second = checkpoint(t.db, t.account.id)!;
       expect(second.walkId).toBe('walk-2');
@@ -219,7 +242,7 @@ describe('Apple Calendar source driver', () => {
       expect(rows(t.db).map((r) => r.removed_at)).toEqual([null, null]);
 
       // The user deletes one meeting in Calendar.
-      t.native.setEvents([fakeEvent()]);
+      t.client.setEvents([fakeEvent()]);
       await t.run({ newWalkId: () => 'walk-2' });
       expect(rows(t.db)).toEqual([
         { external_id: 'ext-1', removed_at: null, last_seen_walk: 'walk-2' },
@@ -231,12 +254,81 @@ describe('Apple Calendar source driver', () => {
       ).toBe(2);
 
       // It comes back (it was a sync blip): the mark clears.
-      t.native.setEvents([fakeEvent(), fakeEvent({ externalId: 'ext-2', startMs: NOW + 2 * DAY })]);
+      t.client.setEvents([fakeEvent(), fakeEvent({ externalId: 'ext-2', startMs: NOW + 2 * DAY })]);
       await t.run({ newWalkId: () => 'walk-3' });
       expect(rows(t.db).map((r) => [r.external_id, r.removed_at])).toEqual([
         ['ext-1', null],
         ['ext-2', null],
       ]);
+    } finally {
+      t.db.close();
+    }
+  });
+
+  // Value: protects=a held occurrence that a walk could not read keeps its record; fails_when=its set-aside entry has
+  // a `page:` key or a key with no day, which the completion pass cannot read, so the pass marks the held occurrence
+  // removed; why_new=review M5; seam=settleAppleCalendarWalk
+  it.each([
+    ['a key with no usable key', 'page:home:0123456789abcdef'],
+    ['a key with no day', JSON.stringify(['evt-2', null])],
+  ])('marks no held occurrence removed when a walk set aside an occurrence with %s', async (_name, key) => {
+    const second = fakeEvent({ externalId: 'ext-2', eventIdentifier: 'evt-2', startMs: NOW + 2 * DAY });
+    const t = setup([fakeEvent(), second]);
+    try {
+      await t.run();
+      // The next walk gets the second occurrence in another form: it is set aside.
+      t.client.setEvents([fakeEvent()]);
+      const read = t.client.eventsInRange.bind(t.client);
+      t.client.eventsInRange = async (startMs, endMs, ids, o) => {
+        const range = await read(startMs, endMs, ids, o);
+        const has = second.startMs >= startMs && second.startMs < endMs;
+        return has
+          ? {
+              ...range,
+              setAside: [{ kind: 'event', key, containerKey: 'home', code: 'apple-calendar-event-unreadable' }],
+            }
+          : range;
+      };
+      await t.run({ newWalkId: () => 'walk-2' });
+      expect(rows(t.db).map((r) => [r.external_id, r.removed_at])).toEqual([
+        ['ext-1', null],
+        ['ext-2', null],
+      ]);
+    } finally {
+      t.db.close();
+    }
+  });
+
+  // Value: protects=an occurrence with no day leaves the list once iCloud gives it in its form; fails_when=its key
+  // has no day to read again, so it stays set aside for ever; why_new=review M5; seam=AppleCalendarSourceConnector
+  it('reads a due occurrence with no day again by the whole walk, and keeps it while the walk sets it aside', async () => {
+    const key = JSON.stringify(['evt-2', null]);
+    const t = setup([fakeEvent()]);
+    const tries = () =>
+      t.db.prepare('SELECT tries FROM source_set_aside_items WHERE item_key=?').pluck().get(key) as number | undefined;
+    try {
+      recordSetAside(
+        t.db,
+        t.account.id,
+        [{ kind: 'event', key, containerKey: 'home', code: 'apple-calendar-event-unreadable' }],
+        NOW - 2 * DAY,
+      );
+      const read = t.client.eventsInRange.bind(t.client);
+      let again = true;
+      t.client.eventsInRange = async (startMs, endMs, ids, o) => {
+        const range = await read(startMs, endMs, ids, o);
+        return again && startMs <= NOW && NOW < endMs
+          ? {
+              ...range,
+              setAside: [{ kind: 'event', key, containerKey: 'home', code: 'apple-calendar-event-unreadable' }],
+            }
+          : range;
+      };
+      await t.run();
+      expect(tries()).toBe(2);
+      again = false;
+      await t.run({ now: () => NOW + 3 * DAY, newWalkId: () => 'walk-2' });
+      expect(tries()).toBeUndefined();
     } finally {
       t.db.close();
     }
@@ -248,18 +340,18 @@ describe('Apple Calendar source driver', () => {
       await t.run();
 
       // 1. A complete walk that saw nothing at all: not evidence of an empty calendar.
-      t.native.setEvents([]);
+      t.client.setEvents([]);
       await t.run({ newWalkId: () => 'walk-empty' });
       expect(rows(t.db).map((r) => r.removed_at)).toEqual([null]);
       expect(appleCalendarAccountState(t.db, t.account.id).last_error).toBe('apple-calendar-empty-read');
 
       // 2. A partial walk: interrupted before its window was covered.
-      t.native.setEvents([fakeEvent({ externalId: 'ext-2', startMs: NOW - PAST_WINDOW_MS + 1000 })]);
+      t.client.setEvents([fakeEvent({ externalId: 'ext-2', startMs: NOW - PAST_WINDOW_MS + 1000 })]);
       await expect(
         t.run({
           newWalkId: () => 'walk-partial',
           afterAccept: async () => {
-            if (t.native.fetches.length >= 40) throw new Error('stopped');
+            if (t.client.reads.length >= 40) throw new Error('stopped');
           },
         }),
       ).rejects.toThrow('stopped');
@@ -292,7 +384,7 @@ describe('Apple Calendar source driver', () => {
         cancelled_at: null,
       });
 
-      t.native.setEvents([fakeEvent({ status: 3 })]);
+      t.client.setEvents([fakeEvent({ status: 3 })]);
       await t.run({ newWalkId: () => 'walk-2' });
       expect(t.db.prepare('SELECT status,cancelled_at,removed_at FROM apple_calendar_events').get()).toEqual({
         status: 'canceled',
@@ -320,10 +412,10 @@ describe('Apple Calendar source driver', () => {
       await first;
 
       disableAppleCalendarAccount(t.db, t.account.id);
-      activateAppleCalendarAccount(t.db, 'ICLOUD-1');
+      activateIcloudCalendarAccount(t.db, FAKE_ICLOUD_ADDRESS);
       await expect(
         runAppleCalendarSource(t.db, t.account, {
-          native: t.native,
+          client: t.client,
           workDomains: [],
           signal: new AbortController().signal,
           now: () => NOW,
@@ -383,15 +475,15 @@ describe('Apple Calendar all-day dates across migration 047', () => {
     const dir = mkdtempSync(join(tmpdir(), 'brief-047-walk-'));
     try {
       const path = join(dir, 'brief.db');
-      // EventKit's shape: no zone, 2026-06-05 from midnight to 23:59:59, within the walk window.
-      const native = createFakeEventKit({ events: [fakeAllDayEvent('2026-06-05')] });
+      // The mapper's input shape: no zone, 2026-06-05 from midnight to 23:59:59, within the walk window.
+      const client = createFakeIcloudCalendar({ events: [fakeAllDayEvent('2026-06-05')] });
       const walk = async (db: Db, id: string) => {
-        const account = activateAppleCalendarAccount(db, 'ICLOUD-1', 'iCloud');
+        const account = activateIcloudCalendarAccount(db, FAKE_ICLOUD_ADDRESS);
         await runAppleCalendarSource(
           db,
           { ...account, generation: currentGeneration(db, account.id) },
           {
-            native,
+            client,
             workDomains: [],
             signal: new AbortController().signal,
             now: () => NOW,
@@ -402,7 +494,7 @@ describe('Apple Calendar all-day dates across migration 047', () => {
       };
       const old = openAt(path, 44);
       await walk(old, 'walk-old');
-      // What an older build left: the end stored inclusive (EventKit's last day).
+      // What an older build left: the end stored inclusive (the last day).
       old.prepare('UPDATE apple_calendar_events SET end_date=start_date WHERE all_day=1').run();
       const before = old
         .prepare(
@@ -447,7 +539,7 @@ describe('Apple Calendar all-day dates across migration 047', () => {
 });
 
 describe('Apple Calendar keep-and-mark at the window edge (fix-all-day-calendar-dates)', () => {
-  it('marks an all-day occurrence EventKit walked at the lower edge once it is gone, though its date key is below the bound', async () => {
+  it('marks an all-day occurrence the walk read at the lower edge once it is gone, though its date key is below the bound', async () => {
     // 02:00Z is 22:00 the evening before in New York: the window's first all-day
     // date starts at 04:00Z, inside the window, while its UTC key 00:00Z is below it.
     const edgeNow = Date.UTC(2026, 5, 1, 2, 0, 0);
@@ -464,7 +556,7 @@ describe('Apple Calendar keep-and-mark at the window edge (fix-all-day-calendar-
         ['ext-edge', null],
         ['ext-mid', null],
       ]);
-      t.native.setEvents([timed]);
+      t.client.setEvents([timed]);
       await t.run({ now: () => edgeNow, zone: 'America/New_York' });
       expect(rows(t.db).map((r) => [r.external_id, r.removed_at === null])).toEqual([
         ['ext-edge', false],

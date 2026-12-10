@@ -16,7 +16,8 @@
   pointer-events: none;
 }
 .chat-action-message:hover .chat-message-actions,
-.chat-action-message:focus-within .chat-message-actions,
+.chat-action-message:where(:not(.chat-message--contact-actions)):focus-within .chat-message-actions,
+.chat-message--contact-actions .chat-message-actions:has(:focus-visible),
 .chat-message-actions[data-menu-open],
 .chat-message-actions[data-pending] {
   opacity: 1;
@@ -92,7 +93,7 @@
   .chat-action-message.chat-message:not(
     .chat-message--compact-reply,
     .chat-message--inline-actions,
-    .chat-message--actions-above
+    .chat-message--contact-actions
   )
   .chat-message__content
   > header:not(.chat-message--compact-reply *) {
@@ -117,9 +118,9 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
-/* Contact reserves the toolbar's height so a reveal never moves or covers the message. */
+/* Compact and touch layouts keep a wrapping action strip. */
 .brief-theme
-  :is(.contact-conversation__stack, .chat-message--actions-above .chat-message__content)
+  :is(.contact-conversation__stack, .chat-message--contact-actions .chat-message__content)
   > .chat-message-actions {
   position: static;
   width: fit-content;
@@ -131,11 +132,44 @@
   border: 0;
   background: transparent;
 }
-.brief-theme .chat-message.chat-message--actions-above .chat-message__content > .chat-message-actions {
-  margin-bottom: var(--brief-space-1);
+@media (max-width: 700px), (hover: none), (pointer: coarse) {
+  .brief-theme .chat-message--contact-actions .chat-message__content > .chat-message-actions {
+    margin-bottom: var(--brief-space-1);
+  }
+}
+@media (hover: hover) and (pointer: fine) and (min-width: 701px) {
+  /* Both Contact renderers put the toolbar beside the first visible line. Let its
+     own controls size the second column, including extra space for a failed star. */
+  .brief-theme
+    :is(
+      .chat-message--contact-actions > .chat-message__content,
+      .contact-conversation__stack.chat-message--contact-actions
+    ) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) fit-content(50%);
+    column-gap: var(--brief-space-2);
+    align-items: start;
+  }
+  .chat-message--contact-actions > .chat-message__content > *,
+  .contact-conversation__stack.chat-message--contact-actions > * {
+    grid-column: 1 / -1;
+    min-width: 0;
+  }
+  .brief-theme .chat-message--contact-actions > .chat-message__content > .chat-message-actions,
+  .brief-theme .contact-conversation__stack.chat-message--contact-actions > .chat-message-actions {
+    grid-area: 1 / 2;
+    margin: 0;
+    place-self: start end;
+  }
+  .chat-message--contact-actions > .chat-message__content > header,
+  .contact-conversation__stack.chat-message--contact-actions > .contact-conversation__sender,
+  [data-contact-body-first]
+    > :nth-child(1 of .chat-message__flags, .chat-message__bubble, .contact-conversation__bubble) {
+    grid-area: 1 / 1;
+  }
 }
 .brief-theme
-  :is(.contact-conversation__stack, .chat-message--actions-above)
+  :is(.contact-conversation__stack, .chat-message--contact-actions)
   .chat-message-actions
   > .brief-ui-icon-button {
   --chat-message-action-size: 24px;
@@ -147,13 +181,13 @@
 }
 @media (pointer: coarse) {
   .brief-theme
-    :is(.contact-conversation__stack, .chat-message--actions-above)
+    :is(.contact-conversation__stack, .chat-message--contact-actions)
     .chat-message-actions
     > .brief-ui-icon-button {
     --chat-message-action-size: 44px;
   }
 }
-.brief-theme :is(.contact-conversation__stack, .chat-message--actions-above) .chat-message-actions__feedback {
+.brief-theme :is(.contact-conversation__stack, .chat-message--contact-actions) .chat-message-actions__feedback {
   padding-right: 0;
 }
 .chat-message-actions__menu .brief-ui-menu-item {
@@ -249,7 +283,10 @@
   pointer-events: auto;
 }
 @media (hover: hover) and (pointer: fine) and (min-width: 701px) {
-  .chat-action-message:not(:hover, :focus-within)
+  :is(
+      .chat-action-message:not(:hover, :focus-within),
+      .chat-message--contact-actions:not(:hover):not(:has(.chat-message-actions :focus-visible))
+    )
     .chat-message-actions:not([data-menu-open], [data-pending]):has(
       > .message-star--set,
       > .message-star__retry,
@@ -257,15 +294,10 @@
     ) {
     border-color: transparent;
     background: transparent;
-  }
-  .chat-action-message:not(:hover, :focus-within)
-    .chat-message-actions:not([data-menu-open], [data-pending]):has(
-      > .message-star--set,
-      > .message-star__retry,
-      > .message-star[aria-busy='true']
-    )
-    > :not(.message-star, .message-star__retry, .brief-visually-hidden) {
-    visibility: hidden;
+
+    & > :not(.message-star, .message-star__retry, .brief-visually-hidden) {
+      visibility: hidden;
+    }
   }
 }
 /* React (Slack and WhatsApp) adds one control; the header keeps room for it. */
@@ -273,7 +305,7 @@
   .chat-action-message.chat-message:not(
     .chat-message--compact-reply,
     .chat-message--inline-actions,
-    .chat-message--actions-above
+    .chat-message--contact-actions
   ):has(.chat-message-actions [aria-label='React'])
   .chat-message__content
   > header:not(.chat-message--compact-reply *) {
@@ -284,7 +316,7 @@
   .chat-action-message.chat-message:not(
     .chat-message--compact-reply,
     .chat-message--inline-actions,
-    .chat-message--actions-above
+    .chat-message--contact-actions
   ):has(.message-star__retry)
   .chat-message__content
   > header:not(.chat-message--compact-reply *) {
@@ -294,7 +326,7 @@
   .chat-action-message.chat-message:not(
     .chat-message--compact-reply,
     .chat-message--inline-actions,
-    .chat-message--actions-above
+    .chat-message--contact-actions
   ):has(.message-star__retry):has(.chat-message-actions [aria-label='React'])
   .chat-message__content
   > header:not(.chat-message--compact-reply *) {

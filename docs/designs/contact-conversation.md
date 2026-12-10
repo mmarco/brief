@@ -17,12 +17,12 @@ changes to `paged-lists`, `content-media`, `manuscript-design-system` and
   records appear directly below the header. The timeline has a name for
   accessibility. Its date separators and provenance links identify each source
   conversation and can open the held record there.
-- **Chat message actions.** Each sent or received chat message reserves a right-aligned action row 4 px above its body.
+- **Chat message actions.** On desktop, actions share the sender line. Messages without a visible heading place actions beside their first content line. Each message keeps its own actions. A pointer click does not keep them visible after the pointer leaves. Keyboard focus on a control and an open menu keep the actions available.
   Desktop controls use 14 px icons in 24 px square buttons. Touch controls retain 44 px targets.
 - **Next event:** shows the nearest eligible event from stored Apple Calendar
-  and Google Calendar records above Ask. The first draft text collapses it to
-  the event title and time. A manual disclosure choice takes precedence for the
-  visit. Use Load more upcoming events to open up to 50 events at a time. Each
+  and Google Calendar records above Ask. A new visit starts with the event title
+  and time. Hover keeps the row at rest. Activate the disclosure to expand the
+  details. Brief remembers the choice for the visit. Use Load more upcoming events to open up to 50 events at a time. Each
   event opens in its Content reader. If a refresh fails, the last loaded events
   stay available with Retry.
 - **Reply box** (D148), pinned below the conversation: a channel picker and
@@ -287,8 +287,7 @@ stay in reach in both states. Mail keeps its explicit start and resume controls.
     compose id becomes `draft_ref`. A kept mail draft waits behind
     "Continue your draft to <first name>…" and resumes only on that click:
     a page view opens no compose session, so it never leases the D10 Gmail
-    read hold. A gone, sent or discarded draft drops it. A missing write
-    grant is the existing `ComposeGrantDialog`, raised only after a click.
+    read hold. A gone, sent or discarded draft drops it.
   - Steps come with each channel (`ContactReplyChannel.step`, read from the
     account's own row: Slack's `session_lost_at`, the WhatsApp store's
     `link_state`), not from the coverage summaries, which cost 300–480 ms

@@ -1,15 +1,172 @@
-import { expect, type Page } from '@playwright/test';
+/**
+ * WhatsApp through the browser session in fixture mode (add-browser-session-sources task 17.7). `BRIEF_WHATSAPP_FIXTURE=1`
+ * starts the test Chromium, the fixture pairing page and the fixture WhatsApp Web on loopback hosts
+ * (src/connectors/whatsapp/browser/__fixtures__/whatsappWeb.ts). The fixture account has 2 direct chats (Ana and Dee),
+ * the Family group, a Channel and the status list.
+ *
+ * The visible pairing window has no DevTools endpoint, so the spec plays the user through
+ * `globalThis.__briefBrowserFixture` in main: it completes the pairing, then it closes the window. The fixture keeps its
+ * session and its chats in main's memory: a relaunch starts with no paired number and the default chats.
+ */
+import { _electron as electron, expect, type ElectronApplication, type Page } from '@playwright/test';
 import Database from 'better-sqlite3';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { conversationHref } from '../../src/shared/web/chat';
-import { FIXTURE_NEW_RECIPIENT } from '../../src/connectors/whatsapp/fixture-core.mjs';
-import { openSettings } from './settings';
-import { launchServices } from './launchServices';
+import { signInInWindow } from './browserSessionWindow';
 
-export const ANCHOR = String(Math.floor(Date.now() / 86_400_000) * 86_400_000);
-export const ACCOUNT_KEY = 'whatsapp:+14155552699';
-export const ANA = '14155551234@s.whatsapp.net';
+export const NUMBER = '15550001234';
+export const ACCOUNT_KEY = `whatsapp:+${NUMBER}`;
+export const ANA = '15550002222@s.whatsapp.net';
+export const FAMILY = '120363001@g.us';
+/** Ana's chat as WhatsApp Web shows it. */
+export const ANA_PAGE = '15550002222@c.us';
+
+/** A message of the fixture WhatsApp Web (WaFixtureMessage without its media bytes). */
+export interface WhatsappFixtureMessage {
+  id: string;
+  fromMe?: boolean;
+  sender?: string;
+  senderName?: string;
+  at: number;
+  text?: string;
+}
+
+/** A send or upload that reached the fixture WhatsApp Web. */
+export interface WhatsappFixtureSend {
+  chat: string;
+  text: string;
+  quoted: string | null;
+  mentions: string[];
+  file: { name: string; size: number } | null;
+}
+
+/** What a spec reads and drives of the fixture in main. */
+interface WhatsappFixtureControl {
+  complete(provider: string, who: { number: string }): void;
+  signOut(provider: string): void;
+  whatsapp: {
+    opened(): Array<[string, number]>;
+    sends(): WhatsappFixtureSend[];
+    reactions(): Array<{ chat: string; id: string; emoji: string }>;
+    ownReactions(chat: string, id: string): string[];
+    add(jid: string, message: WhatsappFixtureMessage): void;
+    nextWrite(mode: 'ok' | 'drop' | 'fail'): void;
+    failNextUpload(): void;
+    revoke(jid: string, id: string): void;
+    acknowledge(): void;
+    addChat(chat: { jid: string; name: string; messages: WhatsappFixtureMessage[] }): void;
+    star(jid: string, id: string, starred: boolean): void;
+  };
+}
+
+type InMain = { __briefBrowserFixture: WhatsappFixtureControl };
+
+/** The fixture in main of `app`, read and driven from the spec. */
+export function whatsappFixture(app: ElectronApplication) {
+  return {
+    sends: () => app.evaluate(() => (globalThis as unknown as InMain).__briefBrowserFixture.whatsapp.sends()),
+    reactions: () => app.evaluate(() => (globalThis as unknown as InMain).__briefBrowserFixture.whatsapp.reactions()),
+    ownReactions: (chat: string, id: string) =>
+      app.evaluate(
+        (_e, a) => (globalThis as unknown as InMain).__briefBrowserFixture.whatsapp.ownReactions(a.chat, a.id),
+        { chat, id },
+      ),
+    add: (jid: string, message: WhatsappFixtureMessage) =>
+      app.evaluate((_e, a) => (globalThis as unknown as InMain).__briefBrowserFixture.whatsapp.add(a.jid, a.message), {
+        jid,
+        message,
+      }),
+    /** The next write: `drop` gets no acknowledgement (uncertain); `fail` is refused before dispatch. */
+    nextWrite: (mode: 'ok' | 'drop' | 'fail') =>
+      app.evaluate((_e, m) => (globalThis as unknown as InMain).__briefBrowserFixture.whatsapp.nextWrite(m), mode),
+    revoke: (jid: string, id: string) =>
+      app.evaluate((_e, a) => (globalThis as unknown as InMain).__briefBrowserFixture.whatsapp.revoke(a.jid, a.id), {
+        jid,
+        id,
+      }),
+    /** WhatsApp acknowledges every pending write. */
+    acknowledge: () =>
+      app.evaluate(() => (globalThis as unknown as InMain).__briefBrowserFixture.whatsapp.acknowledge()),
+    addChat: (chat: { jid: string; name: string; messages: WhatsappFixtureMessage[] }) =>
+      app.evaluate((_e, c) => (globalThis as unknown as InMain).__briefBrowserFixture.whatsapp.addChat(c), chat),
+    /** The user stars (`true`) or unstars a message in WhatsApp; `jid` is the page's chat id (`@c.us`, `@g.us`). */
+    star: (jid: string, id: string, starred: boolean) =>
+      app.evaluate(
+        (_e, a) => (globalThis as unknown as InMain).__briefBrowserFixture.whatsapp.star(a.jid, a.id, a.starred),
+        { jid, id, starred },
+      ),
+    /** WhatsApp ends the session: the phone removed the linked device. */
+    signOut: () => app.evaluate(() => (globalThis as unknown as InMain).__briefBrowserFixture.signOut('whatsapp')),
+  };
+}
+
+/** Launches Brief on `profileDir` in WhatsApp fixture mode; main's output goes to `output`. */
+export async function launchWhatsappFixture(
+  profileDir: string,
+  output: string[] = [],
+  env: Record<string, string> = {},
+): Promise<{ app: ElectronApplication; page: Page }> {
+  const app = await electron.launch({
+    args: ['.', `--user-data-dir=${profileDir}`],
+    timeout: 30_000,
+    env: {
+      ...process.env,
+      BRIEF_WHATSAPP_FIXTURE: '1',
+      ...env,
+    },
+  });
+  app.process().stdout?.on('data', (b: Buffer) => output.push(b.toString()));
+  app.process().stderr?.on('data', (b: Buffer) => output.push(b.toString()));
+  const page = await app.firstWindow();
+  await page.waitForFunction(() => !!window.brief);
+  return { app, page };
+}
+
+/**
+ * The user pairs `number` in the visible window after `start` opened it, then closes the window. `beforePairing` runs
+ * while the window shows the pairing page. Returns what `start` returns.
+ */
+export async function pairWhatsappFixture<T>(
+  app: ElectronApplication,
+  profileDir: string,
+  start: () => Promise<T>,
+  o: { number?: string; beforePairing?: () => Promise<unknown> } = {},
+): Promise<T> {
+  const started = start();
+  // Brief starts Chrome on the resolved profile path (on macOS the temporary folder is behind a link).
+  await signInInWindow(realpathSync(profileDir), async () => {
+    await o.beforePairing?.();
+    await app.evaluate((_electron, n) => {
+      (globalThis as unknown as InMain).__briefBrowserFixture.complete('whatsapp', { number: n });
+    }, o.number ?? NUMBER);
+  });
+  return started;
+}
+
+/** Add WhatsApp account through main's Connect, then wait for Ana's chat; returns the account id. */
+export async function connectWhatsappFixture(
+  app: ElectronApplication,
+  page: Page,
+  profileDir: string,
+  options: { accountKey?: string } = {},
+): Promise<string> {
+  const connected = await pairWhatsappFixture(app, profileDir, () =>
+    page.evaluate((o) => window.brief.connectConnector('whatsapp', o), options),
+  );
+  expect(connected.error).toBeUndefined();
+  await expect.poll(() => accountId(profileDir), { timeout: 30_000 }).not.toBeNull();
+  const account = accountId(profileDir)!;
+  await expect
+    .poll(
+      () => count(profileDir, 'SELECT count(*) n FROM whatsapp_chats WHERE account_id=? AND chat_jid=?', account, ANA),
+      {
+        timeout: 120_000,
+      },
+    )
+    .toBe(1);
+  return account;
+}
 
 export function count(profile: string, sql: string, ...args: unknown[]): number {
   const db = new Database(join(profile, 'brief.db'), { readonly: true });
@@ -20,52 +177,16 @@ export function count(profile: string, sql: string, ...args: unknown[]): number 
   }
 }
 
-export function accountId(profile: string): string | null {
+export function accountId(profile: string, key = ACCOUNT_KEY): string | null {
   const db = new Database(join(profile, 'brief.db'), { readonly: true });
   try {
     return (
-      (db.prepare('SELECT id FROM source_accounts WHERE account_key=?').get(ACCOUNT_KEY) as { id: string } | undefined)
-        ?.id ?? null
+      (db.prepare('SELECT id FROM source_accounts WHERE account_key=?').get(key) as { id: string } | undefined)?.id ??
+      null
     );
   } finally {
     db.close();
   }
-}
-
-export function counters(profile: string): { briefSends: number; briefUploads: number; briefCreates: number } {
-  const root = join(profile, 'whatsapp', 'stores');
-  const stores = existsSync(root) ? readdirSync(root) : [];
-  const totals = { briefSends: 0, briefUploads: 0, briefCreates: 0 };
-  for (const store of stores) {
-    const file = join(root, store, '.fixture-state.json');
-    if (!existsSync(file)) continue;
-    const state = JSON.parse(readFileSync(file, 'utf8')) as Partial<typeof totals>;
-    for (const key of Object.keys(totals) as (keyof typeof totals)[]) totals[key] += state[key] ?? 0;
-  }
-  return totals;
-}
-
-export function nativeOperation(profile: string, operationId: string): { request_digest: string; envelope: string } {
-  const root = join(profile, 'whatsapp', 'stores');
-  const stores = readdirSync(root).filter((store) => existsSync(join(root, store, 'wacli.db')));
-  expect(stores).toHaveLength(1);
-  const db = new Database(join(root, stores[0]!, 'wacli.db'), { readonly: true });
-  try {
-    const row = db
-      .prepare('SELECT request_digest,envelope FROM brief_operations WHERE operation_id=?')
-      .get(operationId) as { request_digest: string; envelope: string } | undefined;
-    expect(row).toBeDefined();
-    return row!;
-  } finally {
-    db.close();
-  }
-}
-
-export async function link(page: Page): Promise<void> {
-  await openSettings(page, 'whatsapp', { readyAction: 'add-whatsapp-account' });
-  await page.getByTestId('add-whatsapp-account').click();
-  await expect(page.getByTestId('whatsapp-linked')).toBeVisible({ timeout: 30_000 });
-  await page.getByTestId('whatsapp-pair-close').click();
 }
 
 export async function openConversation(page: Page, account: string, nativeConversationId: string): Promise<void> {
@@ -78,57 +199,11 @@ export async function openConversation(page: Page, account: string, nativeConver
   await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeVisible();
 }
 
-export const FAMILY = '120363000000000001@g.us';
-/** The fixture's verified new recipient, held in no chat: the stub's own constant, so the two cannot drift. */
-export const NEW_RECIPIENT = FIXTURE_NEW_RECIPIENT;
-export const NEW = `${NEW_RECIPIENT}@s.whatsapp.net`;
-
-export function launchEnv(profile: string, extra: Record<string, string> = {}): NodeJS.ProcessEnv {
-  return {
-    ...process.env,
-    BRIEF_WHATSAPP_FIXTURE: '1',
-    WACLI_STUB_NOW: ANCHOR,
-    WACLI_STUB_QR_MS: '100',
-    BRIEF_NOTESTORE_PATH: join(profile, 'absent'),
-    ...extra,
-  };
-}
-
-/** The one linked helper store (the fixture's gate files and counters live in it). */
-export function storeDir(profile: string): string {
-  const root = join(profile, 'whatsapp', 'stores');
-  const stores = readdirSync(root).filter((store) => existsSync(join(root, store, 'wacli.db')));
-  expect(stores).toHaveLength(1);
-  return join(root, stores[0]!);
-}
-
-export function fixtureState(profile: string): { briefChecks: number; syncs: number; linked: boolean } {
-  const state = JSON.parse(readFileSync(join(storeDir(profile), '.fixture-state.json'), 'utf8')) as {
-    briefChecks?: number;
-    syncs?: number;
-    linked?: boolean;
-  };
-  return { briefChecks: state.briefChecks ?? 0, syncs: state.syncs ?? 0, linked: state.linked ?? false };
-}
-
-export async function launchPage(app: Awaited<ReturnType<typeof launchServices>>): Promise<Page> {
-  const page = await app.firstWindow();
-  await page.waitForFunction(() => !!window.brief);
-  return page;
-}
-
-export async function prepareGroup(page: Page, name: string): Promise<void> {
-  await page.evaluate(() => {
-    location.hash = '/chat/new';
-  });
-  await expect(page.getByRole('heading', { name: 'New chat' })).toBeVisible();
-  const recipients = page.getByRole('combobox', { name: 'Add recipients' });
-  await recipients.fill('Ana');
-  await page.getByRole('option', { name: /Ana/ }).first().click();
-  await recipients.fill('Ben');
-  await page.getByRole('option', { name: /Ben/ }).first().click();
-  await page.getByRole('checkbox', { name: 'Create a WhatsApp group' }).check();
-  await page.getByLabel('Group name').fill(name);
-  await page.getByRole('button', { name: 'Continue', exact: true }).click();
-  await expect(page.getByRole('region', { name: 'WhatsApp group preparation' })).toBeVisible();
+/** The next Attach files in `page` chooses `files`; waits until the draft holds them, ready. */
+export async function attachFiles(app: ElectronApplication, page: Page, files: string[]): Promise<void> {
+  await app.evaluate(({ dialog }, paths) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: paths });
+  }, files);
+  await page.getByRole('button', { name: 'Attach files', exact: true }).click();
+  await expect(page.locator('.chat-draft-files')).toContainText('Ready', { timeout: 30_000 });
 }

@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { open } from '../index';
-import { appleNotesAccounts, appleNotesControlGeneration, appleNotesRepository } from './appleNotes';
+import { appleNotesAccounts, appleNotesRepository } from './appleNotes';
 import {
   beginSourceOperation,
   ensureSourceAccount,
@@ -12,8 +12,7 @@ import {
 } from '../source/sourceAccounts';
 import { getSourceRecord } from '../source/sourceRecords';
 import { SourceIngestion } from '../../index/sourceIngestion';
-import { makeSourceNoteStore } from '../../connectors/apple-notes/source-fixtures';
-import { runAppleNotesSource } from '../../main/appleNotesSourceDriver';
+import { seedLocalAppleNotes } from '../../main/testing/appleNotesSeed';
 import { inspectionSummaries, listInspectedContent, inspectContent } from '../source/sourceInspection';
 import type { SourcePayloads } from '../../source/contract';
 
@@ -26,16 +25,9 @@ describe('Apple Notes direct Content inspection', () => {
   it('keeps two accounts distinct, and paginates null dates', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'brief-note-inspection-'));
     dirs.push(dir);
-    const path = join(dir, 'NoteStore.sqlite');
-    makeSourceNoteStore(path).close();
     const db = open(join(dir, 'brief.db'));
     try {
-      await runAppleNotesSource(db, {
-        path,
-        activate: true,
-        controlGeneration: appleNotesControlGeneration(db),
-        signal: new AbortController().signal,
-      });
+      seedLocalAppleNotes(db);
       const accounts = appleNotesAccounts(db);
       expect(accounts).toHaveLength(2);
       expect(
@@ -77,16 +69,9 @@ describe('Apple Notes direct Content inspection', () => {
   it('sanitizes personal, work and ambiguous source reads without changing their context', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'brief-note-privacy-'));
     dirs.push(dir);
-    const path = join(dir, 'NoteStore.sqlite');
-    makeSourceNoteStore(path).close();
     const db = open(join(dir, 'brief.db'));
     try {
-      await runAppleNotesSource(db, {
-        path,
-        activate: true,
-        controlGeneration: appleNotesControlGeneration(db),
-        signal: new AbortController().signal,
-      });
+      seedLocalAppleNotes(db);
       const account = appleNotesAccounts(db)[0]!;
       const stored = db.prepare('SELECT id FROM source_records WHERE account_id=?').get(account.id) as { id: string };
       const record = getSourceRecord(db, stored.id)!;
@@ -141,16 +126,9 @@ describe('Apple Notes direct Content inspection', () => {
   it("lists an account until its deletion is pending, and refuses another source's account", async () => {
     const dir = mkdtempSync(join(tmpdir(), 'brief-note-listable-'));
     dirs.push(dir);
-    const path = join(dir, 'NoteStore.sqlite');
-    makeSourceNoteStore(path).close();
     const db = open(join(dir, 'brief.db'));
     try {
-      await runAppleNotesSource(db, {
-        path,
-        activate: true,
-        controlGeneration: appleNotesControlGeneration(db),
-        signal: new AbortController().signal,
-      });
+      seedLocalAppleNotes(db);
       const account = appleNotesAccounts(db)[0]!;
       const request = { source: 'apple-notes' as const, accountId: account.id, limit: 10 };
       expect(listInspectedContent(db, request).rows.length).toBeGreaterThan(0);

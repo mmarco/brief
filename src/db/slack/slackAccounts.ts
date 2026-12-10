@@ -1,5 +1,5 @@
 /**
- * Slack accounts and their Brief-owned slacrawl stores (add-slack-source).
+ * Slack accounts and their Brief-owned work folders (add-slack-source).
  *
  * An account is the signed-in user in one workspace, keyed
  * `slack:<team>:<user>` from what Slack's auth.test reported. Several run side
@@ -7,9 +7,10 @@
  * here enables an account on its own: activateSlack runs only after an explicit
  * Add Slack workspace or Sign in again whose session Slack verified.
  *
- * slack_accounts binds an account to its private store directory. The row goes
- * with the store at Disconnect (D121); a later sign-in makes a new store with
- * a new epoch, and the walk confirms records by identity.
+ * slack_accounts binds an account to its browser session and its work folder,
+ * named by the account. The row goes at Disconnect (D121); a later sign-in
+ * makes a new binding with a new epoch, and the walk confirms records by
+ * identity.
  */
 import { randomUUID } from 'node:crypto';
 import type { Db } from '../index';
@@ -28,8 +29,8 @@ export interface SlackSourceAccount {
 }
 export interface SlackAccountRow {
   account_id: string;
-  store_id: string;
-  store_epoch: string;
+  /** The binding's epoch (migration 106 kept store_epoch's value): new at each new binding, kept by Sign in again. */
+  epoch: string;
   team_id: string;
   enterprise_id: string | null;
   user_id: string;
@@ -92,14 +93,14 @@ export interface ActivateSlack {
   now: number;
 }
 /**
- * Enable the account Slack verified and bind a store to it: the existing one
- * on Sign in again, a new one (new id and epoch) when it has none. Clears a
- * lost session and a pause. Refused while the account's deletion is pending.
+ * Enable the account Slack verified and bind it: the existing binding on Sign
+ * in again, a new one (new epoch) when it has none. Clears a lost session and
+ * a pause. Refused while the account's deletion is pending.
  */
 export function activateSlack(
   db: Db,
   o: ActivateSlack,
-): SlackSourceAccount & { storeId: string; storeEpoch: string; newStore: boolean } {
+): SlackSourceAccount & { storeEpoch: string; newStore: boolean } {
   return db
     .transaction(() => {
       const key = slackAccountKey(o.teamId, o.userId);
@@ -117,40 +118,27 @@ export function activateSlack(
           id: account.id,
           key,
           generation: connection.generation,
-          storeId: existing.store_id,
-          storeEpoch: existing.store_epoch,
+          storeEpoch: existing.epoch,
           newStore: false,
         };
       }
-      const storeId = randomUUID(),
-        storeEpoch = randomUUID();
+      const storeEpoch = randomUUID();
       stmt(
         db,
-        `INSERT INTO slack_accounts(account_id,store_id,store_epoch,team_id,enterprise_id,user_id,team_name,team_url,window_days,created_at)
-      VALUES(?,?,?,?,?,?,?,?,?,?)`,
-      ).run(
-        account.id,
-        storeId,
-        storeEpoch,
-        o.teamId,
-        o.enterpriseId,
-        o.userId,
-        o.teamName,
-        o.teamUrl,
-        o.windowDays,
-        o.now,
-      );
-      // A new store walks every conversation again from the window start, from the top (none of the old store's walk
-      // marks hold for it); records are confirmed by identity. A workspace signed in for the first time has nothing to reset.
+        `INSERT INTO slack_accounts(account_id,epoch,team_id,enterprise_id,user_id,team_name,team_url,window_days,created_at)
+      VALUES(?,?,?,?,?,?,?,?,?)`,
+      ).run(account.id, storeEpoch, o.teamId, o.enterpriseId, o.userId, o.teamName, o.teamUrl, o.windowDays, o.now);
+      // A new binding walks every conversation again from the window start, from the top (none of the old binding's
+      // walk marks hold for it); records are confirmed by identity. A workspace signed in for the first time has nothing to reset.
       if (stmt(db, 'SELECT 1 FROM slack_conversations WHERE account_id=? LIMIT 1').get(account.id)) {
         stmt(
           db,
           'UPDATE slack_conversations SET imported_mark=NULL,reached_window=0,walked_oldest=NULL,walked_newest=NULL,import_since=NULL WHERE account_id=?',
         ).run(account.id);
-        // So may a new store's session: Slack's earlier refusals are forgotten (rows kept from a keep-Disconnect).
+        // So may a new binding's session: Slack's earlier refusals are forgotten (rows kept from a keep-Disconnect).
         resetSlackRefusals(db, account.id);
       }
-      return { id: account.id, key, generation: connection.generation, storeId, storeEpoch, newStore: true };
+      return { id: account.id, key, generation: connection.generation, storeEpoch, newStore: true };
     })
     .immediate();
 }
@@ -189,9 +177,9 @@ export function slackLowerBound(db: Db, accountId: string, now: number): number 
   return lower;
 }
 
-/** Slack refused the session read through this store: Sign in again. Scoped to the store's epoch. */
+/** Slack refused the session read through this binding: Sign in again. Scoped to the binding's epoch. */
 export function markSlackSessionLost(db: Db, accountId: string, storeEpoch: string, now: number): void {
-  stmt(db, 'UPDATE slack_accounts SET session_lost_at=? WHERE account_id=? AND store_epoch=?').run(
+  stmt(db, 'UPDATE slack_accounts SET session_lost_at=? WHERE account_id=? AND epoch=?').run(
     now,
     accountId,
     storeEpoch,
@@ -243,14 +231,14 @@ export function finishSlackCheck(
     ).run(now, firstImportDone ? 1 : 0, now, accountId);
   }).immediate();
 }
-/** The store binding goes with the store (D121); the conversation selection stays. */
+/** The binding goes with the work folder (D121); the conversation selection stays. */
 export function forgetSlackStore(db: Db, accountId: string): void {
   stmt(db, 'DELETE FROM slack_accounts WHERE account_id=?').run(accountId);
 }
-/** Every store directory Brief still knows, for boot's cleanup of unbound ones. */
+/** The work folder names Brief still knows (each bound account's id), for boot's cleanup of unbound ones. */
 export function slackStoreIds(db: Db): Set<string> {
   return new Set(
-    (stmt(db, 'SELECT store_id FROM slack_accounts').all() as Array<{ store_id: string }>).map((r) => r.store_id),
+    (stmt(db, 'SELECT account_id FROM slack_accounts').all() as Array<{ account_id: string }>).map((r) => r.account_id),
   );
 }
 /**

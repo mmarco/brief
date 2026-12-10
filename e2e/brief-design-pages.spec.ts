@@ -5,6 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { launchServices } from './helpers/launchServices';
+import { refreshInbox } from './helpers/inbox';
+import { connectGmailDefaultSix } from './helpers/fixtureMailSources';
+import { defaultSixWithQ3Files } from './helpers/gmailFixtureMail';
 
 test('five presentations use real stored records and inert unavailable sections', async ({}, testInfo) => {
   test.setTimeout(120_000);
@@ -14,14 +17,14 @@ test('five presentations use real stored records and inert unavailable sections'
     env: {
       ...process.env,
       BRIEF_GMAIL_FIXTURE: '1',
-      BRIEF_NOTESTORE_PATH: join(dir, 'absent'),
       BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
     },
   });
   try {
     const page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief);
-    await page.evaluate(() => window.brief.connectConnector('gmail'));
+    // Gmail signs in to the fixture Gmail web app over the removed gog fixture's default six, report.pdf on Q3.
+    await connectGmailDefaultSix(app, page, dir, defaultSixWithQ3Files());
     await expect
       .poll(() =>
         page.evaluate(async () => (await window.brief.inspectionSummaries()).find((s) => s.source === 'gmail')?.phase),
@@ -164,9 +167,9 @@ test('five presentations use real stored records and inert unavailable sections'
     // Gmail fixture senders are observed-only, so the user must opt Unknown into this positive Prioritized view.
     await page.evaluate(() => window.brief.setContactLevelDefaults({ unknown: 'usual' }));
     await page.getByRole('tab', { name: 'Prioritized', exact: true }).click();
-    // Prioritized is a live rule-based view with separate attention and muted buckets.
+    // Prioritized shows the waiting list. The rules preview retains the other classifications.
     await expect(page.getByTestId('inbox-attention-list')).toBeVisible();
-    await expect(page.getByTestId('inbox-muted-bucket')).toBeVisible();
+    await expect(page.getByTestId('inbox-muted-bucket')).toHaveCount(0);
     const afterChats = await page.evaluate(() => window.brief.listChats({ cursor: null }));
     expect(afterChats).toEqual(beforeChats);
     const afterDb = new Database(join(dir, 'brief.db'), { readonly: true });
@@ -208,7 +211,6 @@ test('Inbox pages a large isolated collection 25 at a time and keeps the page th
   const dir = mkdtempSync(join(tmpdir(), 'brief-design-large-list-'));
   const app = await launchServices(dir, {
     BRIEF_GMAIL_FIXTURE: '1',
-    BRIEF_NOTESTORE_PATH: join(dir, 'absent'),
     BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
   });
   try {
@@ -220,6 +222,20 @@ test('Inbox pages a large isolated collection 25 at a time and keeps the page th
         page.evaluate(async () => (await window.brief.inspectionSummaries()).find((s) => s.source === 'gmail')?.phase),
       )
       .toBe('complete');
+    // Record the original Always rows under each rule before inserting the paging corpus.
+    const originalWaiting = (unknown: 'usual' | 'quiet') =>
+      page.evaluate(async (level) => {
+        await window.brief.setContactLevelDefaults({ unknown: level });
+        const result = await window.brief.listInboxConversations({
+          source: 'gmail',
+          mode: 'prioritized',
+          bucket: 'attention',
+          limit: 25,
+        });
+        return result.rows.map((row) => row.targetId);
+      }, unknown);
+    const quietWaiting = await originalWaiting('quiet');
+    const usualWaiting = await originalWaiting('usual');
     const db = new Database(join(dir, 'brief.db'));
     try {
       const message = db.prepare('SELECT * FROM gmail_messages LIMIT 1').get() as Record<string, unknown>;
@@ -246,7 +262,8 @@ test('Inbox pages a large isolated collection 25 at a time and keeps the page th
             thread_id: id,
             title: `Design list record ${i}`,
             normalized_title: `Design list record ${i}`,
-            timestamp: i === 249 ? 1 : Date.now() - i,
+            // Keep the last row inside Standard's 30-day default while far below the other fixture rows.
+            timestamp: i === 249 ? Date.now() - 28 * 24 * 60 * 60 * 1000 : Date.now() - i,
           });
           db.prepare('INSERT INTO gmail_message_labels(record_id,label) VALUES(?,?)').run(id, 'INBOX');
         }
@@ -280,8 +297,7 @@ test('Inbox pages a large isolated collection 25 at a time and keeps the page th
     await page.getByTestId('inbox-close-reader').click();
     await expect(last).toBeFocused();
     await expect(label).toHaveText('Page 11 of 11 · 251–255 of 255 conversations');
-    // All three Prioritized sections page independently before the limit.
-    // An Always sender's incoming record waits (prioritized-attention-by-turn), so the collection is in Needs your attention.
+    // An Always sender's incoming record waits, so the collection pages in Needs your attention.
     await page.evaluate(() => window.brief.setContactLevelDefaults({ unknown: 'forward' }));
     await page.evaluate(() => {
       location.hash = '/inbox?source=gmail&mode=prioritized';
@@ -294,34 +310,21 @@ test('Inbox pages a large isolated collection 25 at a time and keeps the page th
     await expect(
       page.getByRole('navigation', { name: 'Needs your attention conversations pages' }).getByTestId('page-label'),
     ).toContainText('Page 2');
-    // By priority with no priority match never waits: the same collection moves to For your information.
-    await page.evaluate(() => window.brief.setContactLevelDefaults({ unknown: 'usual' }));
-    await expect(page.getByTestId('inbox-caught-up-bucket')).toContainText(/2\d\d conversations/);
-    await page
-      .getByTestId('inbox-caught-up-bucket')
-      .getByRole('button', { name: /For your information/ })
-      .click();
-    await expect(page.getByTestId('inbox-caught-up-list').locator(':scope > li')).toHaveCount(25);
-    await page
-      .getByRole('navigation', { name: 'For your information conversations pages' })
-      .getByTestId('page-next')
-      .click();
-    await expect(
-      page.getByRole('navigation', { name: 'For your information conversations pages' }).getByTestId('page-label'),
-    ).toContainText('Page 2');
-    expect(await page.getByTestId('inbox-caught-up-list').locator(':scope > li').count()).toBe(25);
-    await page.evaluate(() => window.brief.setContactLevelDefaults({ unknown: 'quiet' }));
-    await expect(page.getByTestId('inbox-muted-bucket')).toContainText('256');
-    await page
-      .getByTestId('inbox-muted-bucket')
-      .getByRole('button', { name: /Muted by rule/ })
-      .click();
-    await expect(page.getByTestId('inbox-muted-list').locator(':scope > li')).toHaveCount(25);
-    await page.getByRole('navigation', { name: 'Muted by rule conversations pages' }).getByTestId('page-next').click();
-    await expect(
-      page.getByRole('navigation', { name: 'Muted by rule conversations pages' }).getByTestId('page-label'),
-    ).toContainText('Page 2');
-    expect(await page.getByTestId('inbox-muted-list').locator(':scope > li').count()).toBe(25);
+    // Refresh the held page after changing the policy. Only the original Always conversations can still wait.
+    const waitingRows = page.getByTestId('inbox-attention-list').locator(':scope > li');
+    for (const [level, original] of [
+      ['usual', usualWaiting],
+      ['quiet', quietWaiting],
+    ] as const) {
+      await page.evaluate((unknown) => window.brief.setContactLevelDefaults({ unknown }), level);
+      await refreshInbox(page);
+      await expect(waitingRows).toHaveCount(original.length);
+      await expect(waitingRows.filter({ hasText: /Design list record/ })).toHaveCount(0);
+      await expect(page.getByTestId('inbox-caught-up-bucket')).toHaveCount(0);
+      await expect(page.getByTestId('inbox-muted-bucket')).toHaveCount(0);
+    }
+    await page.getByRole('tab', { name: 'Standard', exact: true }).click();
+    await expect(page.getByTestId('inbox-row').first()).toBeVisible();
     await testInfo.attach('list-measurements', {
       body: JSON.stringify(
         { storedRows: 256, conversationCount: 255, renderedAtStart, renderedAtEnd, pageToFinalPageMs: elapsed },

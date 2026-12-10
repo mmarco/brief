@@ -1,8 +1,8 @@
 /** Gmail's attachment files: the shared source-file store plus Gmail's download step. */
 import { writeFile } from 'node:fs/promises';
 import type { Db } from '../../db/index';
-import type { GogGmailClient } from '../../connectors/gmail/gog-client';
-import { GmailAuthRevokedError } from '../../connectors/gmail/auth';
+import type { GmailSourceClient } from '../../connectors/gmail/source-client';
+import { BrowserSignInNeededError } from '../../shared/node/browser-session/errors';
 import { requireSource } from '../../source/contract';
 import { gmailFileEngine, type GmailFileJob } from '../../db/gmail/gmailFiles';
 import {
@@ -36,7 +36,7 @@ export async function downloadGmailFiles(
   root: string,
   account: string,
   generation: number,
-  client: Pick<GogGmailClient, 'downloadSourceAttachment'>,
+  client: Pick<GmailSourceClient, 'downloadSourceAttachment'>,
   signal: AbortSignal,
   hooks: GmailFileHooks = {},
   maxJobs?: number,
@@ -79,8 +79,8 @@ export async function downloadGmailFiles(
             (job.error_code === 'attachment-auto-size-limit' && bytes >= MESSAGE_ATTACHMENT_AUTO_LIMIT),
           'attachment-size-mismatch',
         ),
-      // A revoked credential ends the pass once the failed job is recorded and cleaned.
-      stopOn: (e) => e instanceof GmailAuthRevokedError,
+      // A lost browser session ends the pass once the failed job is recorded and cleaned.
+      stopOn: (e) => e instanceof BrowserSignInNeededError,
     },
     {
       ...(hooks.afterWrite ? { afterWrite: hooks.afterWrite } : {}),

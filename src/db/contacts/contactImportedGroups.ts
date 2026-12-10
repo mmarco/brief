@@ -98,6 +98,44 @@ export function publishImportedGroupSnapshot(db: Db, snapshot: ImportedGroupSnap
     .immediate();
 }
 
+/**
+ * The held group facts of 1 account, in the form that `publishImportedGroupSnapshot` takes. A source that removes a
+ * group only on its own evidence (iCloud Contacts) merges a read into these facts and publishes the result whole.
+ */
+export function importedGroupFacts(db: Db, accountId: string): ImportedGroupSnapshot['groups'] {
+  const members = new Map<string, string[]>();
+  for (const row of db
+    .prepare(
+      `SELECT native_group_id,native_contact_key FROM contact_imported_group_members
+      WHERE account_id=? ORDER BY native_group_id,native_contact_key`,
+    )
+    .iterate(accountId) as IterableIterator<{ native_group_id: string; native_contact_key: string }>) {
+    const keys = members.get(row.native_group_id) ?? [];
+    keys.push(row.native_contact_key);
+    members.set(row.native_group_id, keys);
+  }
+  const groups = db
+    .prepare(
+      `SELECT native_group_id,name,member_total,complete,is_favorite FROM contact_imported_groups
+      WHERE account_id=? ORDER BY native_group_id`,
+    )
+    .all(accountId) as Array<{
+    native_group_id: string;
+    name: string;
+    member_total: number | null;
+    complete: number;
+    is_favorite: number;
+  }>;
+  return groups.map((group) => ({
+    nativeGroupId: group.native_group_id,
+    name: group.name,
+    nativeMemberCardKeys: members.get(group.native_group_id) ?? [],
+    memberTotal: group.member_total,
+    membersComplete: group.complete === 1,
+    isFavorite: group.is_favorite === 1,
+  }));
+}
+
 /** Stable account signature for committed group facts and coverage, excluding acquisition time. */
 export function contactImportedGroupSignature(db: Db, accountId: string): string {
   const hash = createHash('sha256');

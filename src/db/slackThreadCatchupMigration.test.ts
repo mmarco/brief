@@ -12,7 +12,7 @@ import { applyMigrations, LATEST_SCHEMA_VERSION, MIGRATIONS, open, type Db } fro
 import { openAt } from './testing/openAt';
 import { seedAllSources } from './rag/testing';
 import { activateSlack } from './slack/slackAccounts';
-import { upsertHistoricalSlackCatalog as upsertSlackCatalog } from './testing/slack';
+import { activateSlackAt, upsertHistoricalSlackCatalog as upsertSlackCatalog } from './testing/slack';
 import { catalogEntry } from './testing/slack';
 
 let dir: string;
@@ -74,7 +74,7 @@ describe('migration 057: Slack thread catch-up marks', () => {
     let before: ReturnType<typeof snapshot>;
     try {
       seedAllSources(old);
-      const a = activateSlack(old, {
+      const a = activateSlackAt(old, {
         teamId: 'T0FIXTURE',
         userId: 'U0ME',
         teamName: 'Fixture Co',
@@ -126,7 +126,13 @@ describe('migration 057: Slack thread catch-up marks', () => {
             return rest;
           },
         ),
-      ).toEqual(before.accounts);
+      ).toEqual(
+        // 106 drops the Slack helper store id and keeps the store epoch as epoch.
+        (before.accounts as Array<Record<string, unknown>>).map(({ store_id: _storeId, store_epoch, ...rest }) => ({
+          ...rest,
+          epoch: store_epoch,
+        })),
+      );
       expect(
         count(db, 'SELECT count(*) n FROM slack_threads WHERE latest_reply IS NOT NULL OR fetched_through IS NOT NULL'),
       ).toBe(0);

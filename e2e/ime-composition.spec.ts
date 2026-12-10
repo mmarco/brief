@@ -3,7 +3,9 @@
  * (`Input.imeSetComposition`, then `Input.insertText` to commit), with Enter, ⌘↵ and ⌘←/⌘→ pressed while the
  * composition is open. Nothing is sent, handed to Ask, picked or traversed, and the committed text is exactly what
  * was composed. Every send path is a fixture: Ask's backend is Bonsai at the scripted loopback model (requests are
- * counted there), Gmail writes go only to its in-process fake, and Slack posts only to the slacrawl stub.
+ * counted there), Gmail writes go only to the fixture Gmail web app, and Slack posts only to the fixture Slack web
+ * client. Gmail and Slack go through the browser session (add-browser-session-sources tasks 17.1 and 17.5): the user
+ * signs in to each in the visible window.
  */
 import {
   _electron as electron,
@@ -15,13 +17,20 @@ import {
   type Page,
 } from '@playwright/test';
 import Database from 'better-sqlite3';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { conversationHref } from '../src/shared/web/chat';
 import { addRecipient } from './helpers/emailComposeFixture';
+import { connectGoogleFixture } from './helpers/googleBrowserFixture';
+import {
+  chooseSlackConversations,
+  connectSlackFixture,
+  SLACK_ACME,
+  slackAccountId,
+  slackFixture,
+} from './helpers/slackBrowserFixture';
 import { createTestProfile } from './helpers/profileOwnership';
 import { ScriptedModel, text } from './helpers/scriptedModel';
-import { openContent, openSettings } from './helpers/settings';
+import { openContent } from './helpers/settings';
 
 function rows<T>(profile: string, sql: string, ...args: unknown[]): T[] {
   const db = new Database(join(profile, 'brief.db'), { readonly: true, fileMustExist: true });
@@ -32,21 +41,13 @@ function rows<T>(profile: string, sql: string, ...args: unknown[]): T[] {
   }
 }
 
-const slackPosts = (profile: string): number => {
-  const root = join(profile, 'slack', 'stores');
-  if (!existsSync(root)) return 0;
-  return readdirSync(root).reduce((sum, name) => {
-    const file = join(root, name, '.fixture-state.json');
-    return sum + (existsSync(file) ? ((JSON.parse(readFileSync(file, 'utf8')) as { posts?: number }).posts ?? 0) : 0);
-  }, 0);
-};
-
-const gmailSendCalls = (profile: string): number => {
-  const file = join(profile, 'gog-home', 'gmail-fixture-drafts.json');
-  return existsSync(file)
-    ? ((JSON.parse(readFileSync(file, 'utf8')) as { seq: { sendCalls?: number } }).seq.sendCalls ?? 0)
-    : 0;
-};
+/** The send calls of Gmail's compose form that reached the fixture Gmail web app. */
+const gmailSendCalls = (app: ElectronApplication): Promise<number> =>
+  app.evaluate(() =>
+    (
+      globalThis as unknown as { __briefBrowserFixture: { gmail: { sendCalls(): number } } }
+    ).__briefBrowserFixture.gmail.sendCalls(),
+  );
 
 const KEY_CODES = { Enter: 13, ArrowLeft: 37, ArrowRight: 39 } as const;
 
@@ -124,8 +125,6 @@ test('IME composition never sends, hands off, picks or traverses, and commits ex
         LLMAPI_API_KEY: '',
         BRIEF_GMAIL_FIXTURE: '1',
         BRIEF_SLACK_FIXTURE: '1',
-        SLACRAWL_STUB_NOW: String(Date.now() - 3_600_000),
-        BRIEF_NOTESTORE_PATH: join(profile, 'absent'),
         BRIEF_LLM_LLAMACPP_URL: model.url,
       },
     });
@@ -144,7 +143,7 @@ test('IME composition never sends, hands off, picks or traverses, and commits ex
       expect(await takeKeys(page)).toEqual(expected.map((k) => ({ ...k, composing: true })));
     };
 
-    expect((await page.evaluate(() => window.brief.connectConnector('gmail'))).status).toBe('connected');
+    await connectGoogleFixture(app, page, profile);
     await expect
       .poll(
         () =>
@@ -269,19 +268,16 @@ test('IME composition never sends, hands off, picks or traverses, and commits ex
     });
     await page.waitForTimeout(6_000);
     await expect(composer.getByRole('button', { name: 'Undo', exact: true })).toHaveCount(0);
-    expect(gmailSendCalls(profile)).toBe(0);
+    expect(await gmailSendCalls(app)).toBe(0);
     expect(rows<{ n: number }>(profile, 'SELECT COUNT(*) n FROM email_compose_attempts')[0]!.n).toBe(0);
     await composer.getByRole('button', { name: 'Close', exact: true }).click();
     await expect(page.locator('.mail-composer')).toHaveCount(0);
 
     // N03-d: the Slack composer (⌘↵) and its mention picker (Enter).
-    await openSettings(page, 'slack');
-    await page.getByTestId('add-slack-workspace').click();
-    await page.getByTestId('slack-sign-in-start').click();
-    // The picker opens when the user chooses it (show-import-progress D7).
-    await page.getByTestId('slack-sign-in-choose').click({ timeout: 30_000 });
-    await expect(page.getByTestId('slack-picker')).toBeVisible({ timeout: 30_000 });
-    await page.getByTestId('slack-picker-save').click();
+    await connectSlackFixture(app, page, profile, SLACK_ACME);
+    const slackAccount = slackAccountId(profile, SLACK_ACME);
+    // The direct messages with Ana Costa.
+    await chooseSlackConversations(page, slackAccount, ['D1001']);
     await expect
       .poll(
         () =>
@@ -292,8 +288,7 @@ test('IME composition never sends, hands off, picks or traverses, and commits ex
         { timeout: 60_000 },
       )
       .toBe(1);
-    const slackAccount = rows<{ id: string }>(profile, 'SELECT account_id id FROM slack_accounts')[0]!.id;
-    await go(page, conversationHref({ source: 'slack', accountId: slackAccount, nativeConversationId: 'D1ANA' }));
+    await go(page, conversationHref({ source: 'slack', accountId: slackAccount, nativeConversationId: 'D1001' }));
     const message = page.getByRole('textbox', { name: 'Message', exact: true });
     await expect(message).toBeVisible();
     await message.click();
@@ -322,7 +317,7 @@ test('IME composition never sends, hands off, picks or traverses, and commits ex
     await expect(message).toHaveValue('Hello 有難う @アナ');
     await page.waitForTimeout(1_000);
     await expect(message).toHaveValue('Hello 有難う @アナ');
-    expect(slackPosts(profile)).toBe(0);
+    expect(await slackFixture(app).posts(SLACK_ACME.team)).toEqual([]);
     expect(rows<{ n: number }>(profile, 'SELECT COUNT(*) n FROM slack_send_attempts')[0]!.n).toBe(0);
     expect(await askSends()).toBe(sentOnce);
     expect(chats()).toBe(1);

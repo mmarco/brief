@@ -156,6 +156,7 @@ function harness(opts: { limiter?: (clock: ManualClock) => MatchingGate } = {}) 
       tryStartMatch: vi.fn(() => limiter.tryStartMatch()),
       providerWait: vi.fn((ms: number) => limiter.providerWait(ms)),
     },
+    refreshEvidence: vi.fn(async () => false),
     provider: vi.fn(() => state.provider),
     enabled: vi.fn(() => state.enabled),
     decide: vi.fn(async (request: DecisionRequest, signal: AbortSignal) => {
@@ -205,8 +206,8 @@ describe('PriorityMatcher', () => {
     expect(h.deps.readWork).toHaveBeenCalledWith(h.clock.t, PRIORITY_MATCH_BATCH);
     expect(h.asked.map((a) => a.recordId)).toEqual(['m3', 'm2', 'm1']);
     expect(h.asked[0]!.questions).toEqual({ p1: 'Decide my birthday party plans', p2: 'Define pricing' });
-    expect(h.deps.writeAnswers).toHaveBeenCalledTimes(1);
-    const written = h.deps.writeAnswers.mock.calls[0]![0];
+    expect(h.deps.writeAnswers).toHaveBeenCalledTimes(3);
+    const written = h.deps.writeAnswers.mock.calls.flatMap(([answers]) => answers);
     expect(written).toEqual(
       ['m3', 'm2', 'm1'].flatMap((recordId) => [
         { recordId, priorityId: 'p1', textUpdatedAt: 100, probability: 0.8 },
@@ -216,13 +217,77 @@ describe('PriorityMatcher', () => {
     expect(h.matcher.status()).toEqual({ state: 'idle' });
   });
 
-  it('writes one batch per PRIORITY_MATCH_BATCH messages', async () => {
+  it('retries the local evidence refresh after a transient reader failure', async () => {
+    const h = harness();
+    h.addMessages('target');
+    h.deps.refreshEvidence.mockRejectedValueOnce(new Error('reader-unavailable'));
+    h.matcher.start();
+    await h.matcher.idle();
+    expect(h.matcher.status()).toEqual({ state: 'paused' });
+    await h.clock.advance(PRIORITY_RETRY_FIRST_MS);
+    await h.matcher.idle();
+    expect(h.deps.refreshEvidence).toHaveBeenCalledTimes(2);
+    expect(h.asked).toHaveLength(1);
+  });
+
+  it('checks previously stored evidence when a source changes while the provider is busy', async () => {
+    const h = harness();
+    h.addMessages('target');
+    h.state.respond = (_req, signal) => hang(signal);
+    h.matcher.start();
+    await vi.waitFor(() => expect(h.asked).toHaveLength(1));
+    h.deps.refreshEvidence.mockResolvedValue(true);
+    h.matcher.notifyChange();
+    await flush();
+    expect(h.deps.refreshEvidence).toHaveBeenCalledTimes(2);
+    expect(h.deps.announce).toHaveBeenCalled();
+    await h.matcher.stop();
+  });
+
+  it('drops a pending send-time read when the user changes the context setting', async () => {
+    const h = harness();
+    h.addMessages('target');
+    let finish = () => {};
+    h.deps.readText.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ kind: 'text', text: 'revoked history' });
+        }),
+    );
+    h.matcher.start();
+    await vi.waitFor(() => expect(h.deps.readText).toHaveBeenCalled());
+    h.matcher.settingsChanged();
+    finish();
+    await h.matcher.idle();
+    expect(h.deps.decide.mock.calls.map(([req]) => req.state)).toEqual(['text of target']);
+  });
+
+  it('commits each message before asking for the next', async () => {
     const h = harness();
     h.addMessages(...Array.from({ length: 12 }, (_, i) => `m${String(i).padStart(2, '0')}`));
     h.matcher.start();
     await h.matcher.idle();
-    expect(h.deps.writeAnswers.mock.calls.map((c) => c[0].length)).toEqual([20, 4]);
+    expect(h.deps.writeAnswers.mock.calls.map((c) => c[0].length)).toEqual(Array(12).fill(2));
     expect(h.asked).toHaveLength(12);
+  });
+
+  it('publishes the first match while the second decision is pending', async () => {
+    const h = harness();
+    h.addMessages('m1', 'm2');
+    let resume = () => {};
+    h.state.respond = (req) =>
+      h.asked.length === 1
+        ? okAll(req)
+        : new Promise((resolve) => {
+            resume = () => resolve(okAll(req));
+          });
+    h.matcher.start();
+    await vi.waitFor(() => expect(h.asked).toHaveLength(2));
+    expect(h.store.answers.has('m1|p1')).toBe(true);
+    expect(h.deps.announce).toHaveBeenCalledTimes(1);
+    expect(h.matcher.status()).toEqual({ state: 'matching', done: 1, total: 2 });
+    resume();
+    await h.matcher.idle();
   });
 
   it('drops the late answer for an old priority text and asks again for the new text', async () => {
@@ -751,15 +816,13 @@ describe('PriorityMatcher', () => {
     h.matcher.start();
     await h.matcher.idle();
     expect(h.statuses).toEqual([
-      { state: 'matching', done: 0, total: 12 },
-      { state: 'matching', done: 10, total: 12 },
-      { state: 'matching', done: 12, total: 12 },
+      ...Array.from({ length: 13 }, (_, done) => ({ state: 'matching', done, total: 12 })),
       { state: 'idle' },
     ]);
     h.matcher.notifyChange();
     await h.clock.advance(PRIORITY_MATCH_DEBOUNCE_MS);
     await h.matcher.idle();
-    expect(h.statuses).toHaveLength(4);
+    expect(h.statuses).toHaveLength(14);
   });
 
   it('keeps matching when onStatus throws and reports the error', async () => {

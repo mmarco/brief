@@ -11,7 +11,7 @@ import {
 } from '../../db/slack/slackEmoji';
 import { slackHarness } from '../../db/testing/slack';
 import { emojiImageUrl } from '../../shared/web/sourceEmoji';
-import { FIXTURE_EMOJI } from '../../connectors/slack/fixture-core.mjs';
+import { FIXTURE_EMOJI } from '../../connectors/slack/testing/emojiImages';
 import { createEmojiImages, emojiRequestAllowed, registerEmojiScheme } from './emojiProtocol';
 import { installMediaProtocol } from './sourceMediaProtocol';
 
