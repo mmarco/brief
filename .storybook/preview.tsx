@@ -19,6 +19,8 @@ import '../src/renderer/src/styles/content.css';
 import '../src/renderer/src/styles/tailwind.css';
 import '../src/renderer/src/styles/markdown.css';
 import '../src/renderer/src/styles/chat.css';
+// The Settings components (Import Entry, app rows) take their layout from the Settings page styles.
+import '../src/renderer/src/styles/settings.css';
 
 window.brief = createPreviewBridge(previewHandlers).api;
 const Content = createContext<ReactNode>(null);

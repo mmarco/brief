@@ -1,14 +1,13 @@
 /**
  * Test-only OS process for the Google Calendar crash tests (task 5.7): the
- * production driver and repository, a real GoogleCalendarClient, and the
- * test-only fake Calendar API. Blocks at a barrier until the parent kills it,
+ * production driver and repository, and the test-only in-memory Calendar
+ * source. Blocks at a barrier until the parent kills it,
  * or, for the disable race, until the parent has disabled the account.
  */
 import Database from 'better-sqlite3';
 import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { runGoogleCalendarSource } from '../googleCalendarSourceDriver';
-import { GoogleCalendarClient } from '../../connectors/google-calendar/api-client';
 import { crashCalendarApi, CRASH_T0 } from './googleCalendarCrashFixture';
 
 const [dir, accountJson, barrier] = (
@@ -17,13 +16,7 @@ const [dir, accountJson, barrier] = (
 const db = new Database(join(dir, 'db'));
 db.pragma('foreign_keys=ON');
 db.pragma('busy_timeout=5000');
-const api = crashCalendarApi();
-const client = new GoogleCalendarClient({
-  credentials: { clientId: 'c', clientSecret: 's' },
-  fetchImpl: api.fetchImpl,
-  now: () => CRASH_T0,
-  tokens: { accessToken: 'a', refreshToken: 'r', expiresAtMs: 9e15, refreshTokenExpiresAtMs: null, scope: '' },
-});
+const { client } = crashCalendarApi();
 const block = async () => {
   writeFileSync(join(dir, 'barrier'), barrier);
   await new Promise(() => undefined);

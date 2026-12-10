@@ -21,7 +21,6 @@ import {
   LOCAL_STATUS_LABEL,
   LocalModelPanel,
   localModelText,
-  PriorityMatchingSwitch,
 } from './AiSettingsSection.js';
 import { BONSAI_MODEL, type LocalAskModelStatus, type LocalAskState } from '../../../shared/web/localAskModels.js';
 import type {
@@ -41,10 +40,8 @@ import {
   type LlmSettings,
   type LlmSettingsPatch,
 } from '../../../shared/web/types.js';
-import type { PriorityMatchingStatus } from '../../../shared/web/types/priorities.js';
 import { brief, setBriefForTests } from '../lib/brief.js';
 import { resetAskReadinessForTests } from '../lib/useAskReadiness.js';
-import { priorityKeyRefusedText } from './priorities/priorityMatchingText.js';
 
 const h = React.createElement;
 
@@ -122,8 +119,7 @@ function stubBrief(
   models: ReturnType<typeof vi.fn>;
 } {
   let stored: LlmSettings = {
-    priorityMatching: true,
-    decisionModels: DEFAULT_LLM_SETTINGS.decisionModels,
+    ...DEFAULT_LLM_SETTINGS,
     ...settings,
   };
   const get = vi.fn(async () => stored);
@@ -145,16 +141,29 @@ function stubBrief(
       },
       priorityMatching: patch.priorityMatching ?? stored.priorityMatching,
       decisionModels: { ...stored.decisionModels, ...(patch.decisionModels ?? {}) },
+      priorityReranker: patch.priorityReranker ?? stored.priorityReranker,
+      priorityClassifier: patch.priorityClassifier ?? stored.priorityClassifier,
+      priorityMatchingConsent: patch.priorityMatchingConsent ?? stored.priorityMatchingConsent,
     };
     return stored;
   });
   const probe = vi.fn(async () => localStatus);
   const models = vi.fn(async () => list);
+  let context = { historyEnabled: false, includeSentReplies: false, modeRevision: 0 };
+  const getPriorityContextSettings = vi.fn(async () => context);
+  const setPriorityContextSettings = vi.fn(
+    async (patch: { historyEnabled?: boolean; includeSentReplies?: boolean }) => {
+      context = { ...context, ...patch, modeRevision: context.modeRevision + 1 };
+      return context;
+    },
+  );
   setBriefForTests({
     getLlmSettings: get,
     setLlmSettings: set,
     getLocalAskStatus: probe,
     getLlmapiModels: models,
+    getPriorityContextSettings,
+    setPriorityContextSettings,
   });
   return { get, set, probe, models };
 }
@@ -232,7 +241,7 @@ it('associates all six AI field labels and key feedback with their native contro
   ).toContain(byTestId('ai-ask-llmapi-list').id);
   mount(
     h(AskBackendEntry, {
-      ask: DEFAULT_LLM_SETTINGS.ask,
+      ask: { ...DEFAULT_LLM_SETTINGS.ask, backend: 'anthropic' },
       disabled: false,
       localStatus: null,
       llmapiModels: null,
@@ -302,7 +311,7 @@ describe('AskBackendEntry key status (complete-uat-ws06-ask-sessions D5, self-co
     }
     mount(entry('llmapi', readinessOf('saved', 'missing')));
     expect(byTestId('ai-ask-key-status').textContent).toBe('No key');
-    expect(byTestId('ai-ask-key-needed').textContent).toBe("Ask and matching can't run until a key is saved.");
+    expect(byTestId('ai-ask-key-needed').textContent).toBe("Ask can't run until a key is saved.");
     mount(entry('llamacpp', readinessOf('missing', 'missing')));
     expect(container.querySelector('[data-testid="ai-ask-key-status"]')).toBeNull();
     expect(container.querySelector('[data-testid="ai-ask-key-input"]')).toBeNull();
@@ -346,7 +355,7 @@ describe('AiSettingsSection cloud keys', () => {
       status = { ...status, [backend]: 'missing' };
       return { ...status };
     });
-    stubBrief(DEFAULT_LLM_SETTINGS);
+    stubBrief({ ...DEFAULT_LLM_SETTINGS, ask: { ...DEFAULT_LLM_SETTINGS.ask, backend: 'anthropic' } });
     Object.assign(brief(), { getAskBackendReadiness: readiness, saveAskKey, removeAskKey });
     return { readiness, saveAskKey, removeAskKey };
   }
@@ -510,7 +519,7 @@ it('keeps a saved OpenRouter model visible when the public catalog no longer lis
   const select = byTestId('ai-ask-openrouter-model') as HTMLSelectElement;
   expect(select.value).toBe('example/previous-model');
   expect([...select.options].map((option) => option.textContent)).toEqual([
-    'z-ai/glm-5.3 (default)',
+    'nvidia/nemotron-3.5-lightning:free (default)',
     'example/previous-model (not listed)',
     'Current Model · example/current-model',
   ]);
@@ -550,7 +559,7 @@ describe('LLM API model choice (add-llmapi-ask-backend)', () => {
     expect(document.querySelector('[data-testid="ai-ask-model"]')).toBeNull();
     const hint = byTestId('ai-ask-backend-hint').textContent ?? '';
     expect(hint).toContain("are sent to llmapi.ai and the model's provider.");
-    expect(hint).toContain('Ask and Inbox priority matching both use this provider.');
+    expect(hint).toContain('Ask uses this provider.');
   });
 
   it('keeps a saved model the list no longer has, marked as not listed', () => {
@@ -779,14 +788,14 @@ describe('AskPromptField', () => {
 });
 
 describe('AiSettingsSection', () => {
-  it('loads Ask settings with Claude selected by default and no question-filter or source settings', async () => {
+  it('loads the default Ask provider with no question-filter or source settings', async () => {
     const { probe } = stubBrief(DEFAULT_LLM_SETTINGS);
     mount(h(AiSettingsSection));
     await settle();
-    expect((byTestId('ai-ask-backend') as HTMLSelectElement).value).toBe('anthropic');
+    expect((byTestId('ai-ask-backend') as HTMLSelectElement).value).toBe(DEFAULT_LLM_SETTINGS.ask.backend);
     expect(document.querySelector('[data-testid="ai-ask-sources"]')).toBeNull();
     expect(document.querySelector('[data-testid="query-filter-settings"]')).toBeNull();
-    // Claude is selected: no llama-server status check.
+    // The default cloud provider needs no llama-server status check.
     expect(probe).not.toHaveBeenCalled();
     expect(container.querySelector('[data-testid="ai-briefs-paused"]')).toBeNull();
   });
@@ -842,16 +851,24 @@ describe('AiSettingsSection', () => {
     expect(set).toHaveBeenCalledWith({ ask: { systemPrompt: DEFAULT_ASK_SYSTEM_PROMPT } });
   });
 
-  it('shows the error when the settings cannot be read', async () => {
+  // The raw message of a refused read never shows (source-item-resilience "A row reports each failure by its kind").
+  it('shows a plain sentence when the settings cannot be read', async () => {
     setBriefForTests({
       getLlmSettings: vi.fn(async () => {
-        throw new Error('prefs unreadable');
+        throw new Error("Error invoking remote method 'brief:getLlmSettings': SqliteError: prefs-unreadable");
       }),
+      getPriorityContextSettings: vi.fn(async () => ({
+        historyEnabled: false,
+        includeSentReplies: false,
+        modeRevision: 0,
+      })),
       setLlmSettings: vi.fn(),
     });
     mount(h(AiSettingsSection));
     await settle();
-    expect(byTestId('ai-settings').textContent).toContain('prefs unreadable');
+    const text = byTestId('ai-settings').textContent ?? '';
+    expect(text).toContain('Brief could not do that. Try again.');
+    expect(text).not.toMatch(/remote method|SqliteError|prefs-unreadable/);
   });
 });
 
@@ -1007,6 +1024,9 @@ describe('AI provider section (unify-ai-provider 7.1)', () => {
     backend: AskBackendId;
     key?: AskKeyStatus;
     priorityMatching?: boolean;
+    priorityClassifier?: LlmSettings['priorityClassifier'];
+    priorityMatchingConsent?: boolean;
+    matchingKeys?: Partial<Record<KeyedAskBackendId, AskKeyStatus>>;
     decisionModels?: Partial<LlmSettings['decisionModels']>;
     decisionList?: AskModelList;
     openAiList?: AskModelList;
@@ -1015,6 +1035,9 @@ describe('AI provider section (unify-ai-provider 7.1)', () => {
     backend,
     key = 'saved',
     priorityMatching = true,
+    priorityClassifier = DEFAULT_LLM_SETTINGS.priorityClassifier,
+    priorityMatchingConsent = false,
+    matchingKeys = {},
     decisionModels = {},
     decisionList = DECISIONS,
     openAiList = { status: 'unavailable' },
@@ -1022,6 +1045,8 @@ describe('AI provider section (unify-ai-provider 7.1)', () => {
     const stub = stubBrief({
       ask: { ...DEFAULT_LLM_SETTINGS.ask, backend },
       priorityMatching,
+      priorityClassifier,
+      priorityMatchingConsent,
       decisionModels: { ...DEFAULT_LLM_SETTINGS.decisionModels, ...decisionModels },
     });
     let status: Record<KeyedAskBackendId, AskKeyStatus> = {
@@ -1030,6 +1055,7 @@ describe('AI provider section (unify-ai-provider 7.1)', () => {
       openrouter: 'missing',
       openai: 'missing',
       ...(backend === 'llamacpp' ? {} : { [backend]: key }),
+      ...matchingKeys,
     };
     const usable = (s: AskKeyStatus): boolean => s === 'saved' || s === 'environment';
     const readiness = vi.fn(async () => ({
@@ -1048,15 +1074,20 @@ describe('AI provider section (unify-ai-provider 7.1)', () => {
       return { ...status };
     });
     const getDecisionModels = vi.fn(async (_provider: DecisionProviderId) => decisionList);
+    const getOpenRouterStructuredModels = vi.fn(async () => ({
+      status: 'ok' as const,
+      models: [{ id: 'z-ai/glm-5.3', name: 'GLM 5.3', family: 'z-ai', deprecated: false }],
+    }));
     const getOpenAiModels = vi.fn(async () => openAiList);
     Object.assign(brief(), {
       getAskBackendReadiness: readiness,
       saveAskKey,
       removeAskKey,
       getDecisionModels,
+      getOpenRouterStructuredModels,
       getOpenAiModels,
     });
-    return { ...stub, saveAskKey, removeAskKey, getDecisionModels, getOpenAiModels };
+    return { ...stub, saveAskKey, removeAskKey, getDecisionModels, getOpenRouterStructuredModels, getOpenAiModels };
   }
   async function mountSection(focus?: 'matching'): Promise<HTMLInputElement> {
     mount(h(AiSettingsSection, focus === undefined ? {} : { focus }));
@@ -1077,6 +1108,15 @@ describe('AI provider section (unify-ai-provider 7.1)', () => {
   const optionTexts = (id: string): (string | null)[] =>
     [...(byTestId(id) as HTMLSelectElement).options].map((o) => o.textContent);
 
+  it('shows separate matching destinations and requires two-stage consent', async () => {
+    stubProvider({ backend: 'anthropic' });
+    await mountSection();
+    expect((byTestId('ai-reranker-provider') as HTMLSelectElement).value).toBe('openrouter');
+    expect((byTestId('ai-classifier-provider') as HTMLSelectElement).value).toBe('openrouter');
+    expect((byTestId('ai-priority-consent') as HTMLInputElement).checked).toBe(false);
+    expect(byTestId('ai-priority-matching-disclosure').textContent).toContain('OpenRouter forwards');
+  });
+
   it('orders the provider, its key, the Ask section and the Inbox priority matching section', async () => {
     stubProvider({ backend: 'openai' });
     await mountSection();
@@ -1088,7 +1128,7 @@ describe('AI provider section (unify-ai-provider 7.1)', () => {
       'ai-ask-prompt',
       'ai-priority-entry',
       'ai-priority-matching-switch',
-      'ai-decision-model',
+      'ai-classifier-model',
     ].map(byTestId);
     for (let i = 1; i < order.length; i++)
       expect(order[i - 1]!.compareDocumentPosition(order[i]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -1096,10 +1136,10 @@ describe('AI provider section (unify-ai-provider 7.1)', () => {
     expect(byTestId('ai-ask-section').querySelector('h3')?.textContent).toBe('Ask');
     expect(byTestId('ai-priority-entry').querySelector('h3')?.textContent).toBe('Inbox priority matching');
     expect(byTestId('ai-ask-backend-hint').textContent).toContain(
-      'Ask and Inbox priority matching both use this provider. Records they read, personal ones included, are sent to OpenAI.',
+      'Ask uses this provider. Records it reads, personal ones included, are sent to OpenAI.',
     );
-    // One key field on the page: the provider's.
-    expect(container.querySelectorAll('[data-testid$="-key"]')).toHaveLength(1);
+    expect(byTestId('ai-ask-key')).toBeTruthy();
+    expect(byTestId('ai-matching-openrouter-key')).toBeTruthy();
   });
 
   // Value: protects=the provider disclosure does not claim that matching uses a provider without decision models;
@@ -1112,337 +1152,121 @@ describe('AI provider section (unify-ai-provider 7.1)', () => {
     );
   });
 
-  it.each(['anthropic', 'llamacpp'] as const)(
-    'with %s, disables the switch, keeps the saved value, says why and asks for no decision model',
-    async (backend) => {
-      const { set, get, getDecisionModels } = stubProvider({ backend });
-      const sw = await mountSection();
-      const name = backend === 'anthropic' ? 'Anthropic' : 'Bonsai';
-      expect(sw.disabled).toBe(true);
-      expect(sw.checked).toBe(false);
-      expect(byTestId('ai-priority-matching').dataset.state).toBe('unavailable');
-      const note = byTestId('ai-priority-matching-unavailable');
-      expect(note.textContent).toBe(
-        `${name} has no decision models, so matching is off. Choose LLM API, OpenRouter or OpenAI to turn it on.`,
-      );
-      expect(sw.getAttribute('aria-describedby')?.split(/\s+/)).toContain(note.id);
-      expect(container.querySelector('[data-testid="ai-decision-model"]')).toBeNull();
-      expect(getDecisionModels).not.toHaveBeenCalled();
-      click(sw);
-      await settle();
-      expect(set).not.toHaveBeenCalled();
-      expect((await get()).priorityMatching).toBe(true);
-    },
-  );
-
-  it('with OpenRouter, lists only the decision models main gives, the default first and once', async () => {
-    const { getDecisionModels } = stubProvider({ backend: 'openrouter' });
+  it('keeps the matching route independent when Ask uses Anthropic or Bonsai', async () => {
+    const { getDecisionModels } = stubProvider({ backend: 'anthropic', matchingKeys: { openrouter: 'saved' } });
     const sw = await mountSection();
+    expect((byTestId('ai-classifier-provider') as HTMLSelectElement).value).toBe('openrouter');
     expect(getDecisionModels).toHaveBeenCalledWith('openrouter');
-    expect(optionTexts('ai-decision-model')).toEqual([
-      '~typesafe/jev-latest (default)',
-      'Gemini Decision 1 · google/gemini-decision-1',
-    ]);
-    expect(optionTexts('ai-decision-model')).not.toContain('z-ai/glm-5.3');
-    expect((byTestId('ai-decision-model') as HTMLSelectElement).labels?.[0]?.textContent).toBe('Decision model');
-    expect(byTestId('ai-decision-model-help').textContent).toBe(
-      'Only OpenRouter models that answer decisions are listed.',
+    expect(optionTexts('ai-classifier-model')).toContain('Gemini Decision 1 · google/gemini-decision-1');
+    const disclosure = byTestId('ai-priority-matching-disclosure').textContent;
+    expect(disclosure).toContain('The reranker sends each eligible message');
+    expect(disclosure).toContain('The classifier sends shortlisted targets');
+    expect(disclosure).toContain('OpenRouter forwards requests');
+    expect(disclosure).toContain(
+      'Row summaries are available when the Assistant provider is LLM API, OpenRouter or OpenAI.',
     );
-    expect(byTestId('ai-priority-matching-disclosure').textContent).toBe(
-      "Sends each Inbox message's title, text and participants, and your priorities, to OpenRouter and the model's provider in the background.",
-    );
+    expect((byTestId('ai-priority-consent') as HTMLInputElement).checked).toBe(false);
     expect(sw.checked).toBe(true);
     expect(sw.disabled).toBe(false);
-    // The accessible name states the data disclosure.
-    expect(sw.getAttribute('aria-label')).toBe(
-      "Match Inbox messages to my priorities. Sends each Inbox message's title, text and participants, and your priorities, to OpenRouter and the model's provider in the background.",
+    expect(sw.getAttribute('aria-describedby')?.split(/\s+/)).toContain('ai-priority-matching-disclosure');
+  });
+
+  it('names the separate Assistant destination for prioritized row summaries', async () => {
+    stubProvider({ backend: 'openai', matchingKeys: { openrouter: 'saved' } });
+    await mountSection();
+    expect(byTestId('ai-priority-matching-disclosure').textContent).toContain(
+      'Brief also sends longer message text in batches to OpenAI through your Assistant model to summarize each row.',
+    );
+    expect((byTestId('ai-priority-consent') as HTMLInputElement).getAttribute('aria-describedby')).toBe(
+      'ai-priority-matching-disclosure',
     );
   });
 
-  it('saves a decision model choice into the provider slot alone, and the default as null', async () => {
-    const { set } = stubProvider({ backend: 'openrouter' });
-    await mountSection();
-    choose(byTestId('ai-decision-model') as HTMLSelectElement, 'google/gemini-decision-1');
-    await settle();
-    expect(set).toHaveBeenLastCalledWith({ decisionModels: { openrouter: 'google/gemini-decision-1' } });
-    expect((byTestId('ai-decision-model') as HTMLSelectElement).value).toBe('google/gemini-decision-1');
-    choose(byTestId('ai-decision-model') as HTMLSelectElement, '');
-    await settle();
-    expect(set).toHaveBeenLastCalledWith({ decisionModels: { openrouter: null } });
-  });
-
-  it('keeps the saved decision model and says the list is unavailable when main cannot read it', async () => {
-    stubProvider({
-      backend: 'openrouter',
-      decisionModels: { openrouter: 'google/gemini-decision-1' },
-      decisionList: { status: 'unavailable' },
-    });
-    await mountSection();
-    expect((byTestId('ai-decision-model') as HTMLSelectElement).value).toBe('google/gemini-decision-1');
-    expect(optionTexts('ai-decision-model')).toEqual(['~typesafe/jev-latest (default)', 'google/gemini-decision-1']);
-    expect(byTestId('ai-decision-model-list').textContent).toBe(
-      "OpenRouter's decision model list is unavailable right now.",
-    );
-  });
-
-  it('with OpenAI, shows its key field, its Ask models from main and no reasoning effort', async () => {
-    const { getOpenAiModels, saveAskKey } = stubProvider({ backend: 'openai', key: 'missing' });
-    const sw = await mountSection();
-    const input = byTestId('ai-ask-key-input') as HTMLInputElement;
-    expect(input.labels?.[0]?.textContent).toBe('OpenAI key');
-    expect(input.placeholder).toBe('Paste your OpenAI key');
-    expect(byTestId('ai-ask-key-save').textContent).toBe('Save key');
-    expect(byTestId('ai-ask-key-needed').textContent).toBe("Ask and matching can't run until a key is saved.");
-    expect(container.querySelector('[data-testid="ai-ask-llmapi-effort"]')).toBeNull();
-    expect(getOpenAiModels).toHaveBeenCalled();
-    expect(optionTexts('ai-ask-openai-model')).toEqual(['gpt-6-sol (default)']);
-    expect(byTestId('ai-ask-openai-list').textContent).toBe("OpenAI's model list is unavailable until a key is saved.");
-    expect((byTestId('ai-ask-openai-model') as HTMLSelectElement).labels?.[0]?.textContent).toBe('Ask model');
-    expect(byTestId('ai-priority-matching').dataset.state).toBe('needs-key');
-    expect(sw.disabled).toBe(true);
-    expect(byTestId('ai-priority-matching-needs-key').textContent).toBe('Needs an OpenAI key saved in Settings.');
-    typeInto(input, 'sk-openai-typed');
-    click(byTestId('ai-ask-key-save'));
-    await settle();
-    await settle();
-    await settle();
-    expect(saveAskKey).toHaveBeenCalledWith({ backend: 'openai', key: 'sk-openai-typed' });
-    expect(document.body.innerHTML).not.toContain('sk-openai-typed');
-    // The list is read again with the saved key.
-    expect(getOpenAiModels.mock.calls.length).toBeGreaterThan(1);
-    expect(byTestId('ai-priority-matching').dataset.state).toBe('on');
-  });
-
-  it("with OpenAI and a key, offers the account's chat models and the decision model it holds", async () => {
-    stubProvider({
+  it('offers decision models from the classifier provider and saves a model edit alone', async () => {
+    const { set, getDecisionModels } = stubProvider({
       backend: 'openai',
-      openAiList: {
-        status: 'ok',
-        models: [
-          { id: 'gpt-6-sol', name: 'gpt-6-sol', family: 'gpt', deprecated: false },
-          { id: 'gpt-6-luna', name: 'gpt-6-luna', family: 'gpt', deprecated: false },
-        ],
-      },
-      decisionList: {
-        status: 'ok',
-        models: [{ id: 'gpt-6-luna', name: 'gpt-6-luna', family: 'gpt', deprecated: false }],
-      },
+      matchingKeys: { openrouter: 'saved' },
+      priorityMatchingConsent: true,
     });
     await mountSection();
-    expect(optionTexts('ai-ask-openai-model')).toEqual(['gpt-6-sol (default)', 'gpt-6-luna', 'gpt-6-sol']);
-    expect(optionTexts('ai-decision-model')).toEqual(['gpt-6-luna (default)']);
-    expect(byTestId('ai-ask-key-status').textContent).toBe('Key saved');
-    expect(byTestId('ai-ask-key-replace').textContent).toBe('Replace');
-    expect(byTestId('ai-ask-key-remove').textContent).toBe('Remove');
-    expect(container.querySelector('input[type="password"]')).toBeNull();
-    click(byTestId('ai-ask-key-replace'));
-    expect((byTestId('ai-ask-key-input') as HTMLInputElement).labels?.[0]?.textContent).toBe('OpenAI key');
-  });
-
-  it('says this OpenAI account has no decision model when the account lacks it', async () => {
-    stubProvider({ backend: 'openai', decisionList: { status: 'ok', models: [] } });
-    await mountSection();
-    expect(byTestId('ai-decision-model-list').textContent).toBe('This OpenAI account has no decision model.');
-  });
-
-  // Value: protects=a replaced OpenAI key shows the new account's models; fails_when=the list key follows the key status
-  // alone, which stays "saved" on a replace; why_new=unify-ai-provider review finding C
-  it('reads the OpenAI lists again after the saved key is replaced with another', async () => {
-    const { getOpenAiModels, getDecisionModels, saveAskKey } = stubProvider({ backend: 'openai' });
-    await mountSection();
-    const askReads = getOpenAiModels.mock.calls.length;
-    const decisionReads = getDecisionModels.mock.calls.length;
-    expect(askReads).toBeGreaterThan(0);
-    expect(decisionReads).toBeGreaterThan(0);
-    click(byTestId('ai-ask-key-replace'));
-    typeInto(byTestId('ai-ask-key-input') as HTMLInputElement, 'sk-openai-other-account');
-    click(byTestId('ai-ask-key-save'));
+    expect(getDecisionModels).toHaveBeenCalledWith('openrouter');
+    expect(optionTexts('ai-classifier-model')).toContain('Gemini Decision 1 · google/gemini-decision-1');
+    choose(byTestId('ai-classifier-model') as HTMLSelectElement, 'google/gemini-decision-1');
     await settle();
-    await settle();
-    await settle();
-    expect(saveAskKey).toHaveBeenCalledWith({ backend: 'openai', key: 'sk-openai-other-account' });
-    expect(getOpenAiModels.mock.calls.length).toBeGreaterThan(askReads);
-    expect(getDecisionModels.mock.calls.length).toBeGreaterThan(decisionReads);
-    expect(getDecisionModels).toHaveBeenLastCalledWith('openai');
-  });
-
-  it.each([
-    ['llmapi', 'LLM API', "llmapi.ai and the model's provider"],
-    ['openai', 'OpenAI', 'OpenAI'],
-  ] as const)('with %s, names the provider in the switch texts', async (backend, name, recipient) => {
-    stubProvider({ backend, key: 'environment' });
-    await mountSection();
-    expect(byTestId('ai-priority-matching-needs-key').textContent).toBe(
-      `Needs an ${name} key saved in Settings; the key from Brief's environment isn't used.`,
-    );
-    expect(byTestId('ai-decision-model-help').textContent).toBe(
-      `Only ${name} models that answer decisions are listed.`,
-    );
-    expect(byTestId('ai-priority-matching-disclosure').textContent).toContain(`to ${recipient} in the background.`);
-  });
-
-  it('turning the switch off saves priorityMatching: false alone, and a failed save puts it back', async () => {
-    const { set } = stubProvider({ backend: 'llmapi' });
-    const sw = await mountSection();
-    click(sw);
-    await settle();
-    expect(set).toHaveBeenLastCalledWith({ priorityMatching: false });
-    expect(sw.checked).toBe(false);
-    set.mockImplementationOnce(async () => {
-      throw new Error('prefs could not be written');
+    expect(set).toHaveBeenLastCalledWith({
+      priorityClassifier: { provider: 'openrouter', kind: 'decision', model: 'google/gemini-decision-1' },
     });
-    click(sw);
-    await settle();
-    expect(sw.checked).toBe(false);
-    expect(container.querySelector('[role="alert"]')?.textContent).toBe('prefs could not be written');
+    expect((byTestId('ai-priority-consent') as HTMLInputElement).checked).toBe(true);
   });
 
-  it('a saved key of another provider does not make the switch operable', async () => {
-    stubProvider({ backend: 'openrouter', key: 'missing' });
+  it('shows the structured-output catalog for OpenRouter chat classifiers', async () => {
+    const { getOpenRouterStructuredModels, getDecisionModels } = stubProvider({
+      backend: 'openai',
+      priorityClassifier: { provider: 'openrouter', kind: 'chat', model: 'z-ai/glm-5.3' },
+      matchingKeys: { openrouter: 'saved' },
+    });
+    await mountSection();
+    expect(getOpenRouterStructuredModels).toHaveBeenCalledOnce();
+    expect(getDecisionModels).not.toHaveBeenCalled();
+    expect(optionTexts('ai-classifier-model')).toEqual(['GLM 5.3 · z-ai/glm-5.3']);
+  });
+
+  it('holds a new classifier destination until the person applies its disclosure', async () => {
+    const { set } = stubProvider({
+      backend: 'openai',
+      matchingKeys: { openrouter: 'saved' },
+      priorityMatchingConsent: true,
+    });
+    await mountSection();
+    choose(byTestId('ai-classifier-provider') as HTMLSelectElement, 'llmapi');
+    expect(byTestId('ai-classifier-pending').textContent).toContain('saved route stays in use');
+    expect(byTestId('ai-priority-matching-disclosure').textContent).toContain('llmapi.ai');
+    expect(set).not.toHaveBeenCalled();
+    click(byTestId('ai-classifier-apply'));
+    await settle();
+    expect(set).toHaveBeenLastCalledWith({
+      priorityClassifier: { provider: 'llmapi', kind: 'decision', model: 'jev-latest' },
+      priorityMatchingConsent: true,
+    });
+  });
+
+  it('lets the person accept the two-stage disclosure separately from the matching switch', async () => {
+    const { set } = stubProvider({ backend: 'llamacpp', matchingKeys: { openrouter: 'saved' } });
+    await mountSection();
+    expect((byTestId('ai-priority-consent') as HTMLInputElement).checked).toBe(false);
+    expect(byTestId('ai-priority-paused').textContent).toContain('waits');
+    click(byTestId('ai-priority-consent'));
+    await settle();
+    expect(set).toHaveBeenLastCalledWith({ priorityMatchingConsent: true });
+    expect((byTestId('ai-priority-consent') as HTMLInputElement).checked).toBe(true);
+  });
+
+  it('names the matching provider that refused its saved key', async () => {
+    stubProvider({ backend: 'openai', matchingKeys: { openrouter: 'saved' } });
     Object.assign(brief(), {
-      getAskBackendReadiness: vi.fn(async () => ({
-        anthropic: false,
-        llmapi: true,
-        openrouter: false,
-        openai: false,
-        keyStatus: { anthropic: 'missing', llmapi: 'saved', openrouter: 'missing', openai: 'missing' },
-      })),
+      getPriorityMatchingStatus: vi.fn(async () => ({ state: 'key-refused', provider: 'openrouter' })),
     });
-    const sw = await mountSection();
-    expect(byTestId('ai-priority-matching').dataset.state).toBe('needs-key');
-    expect(sw.disabled).toBe(true);
+    await mountSection();
+    expect(byTestId('ai-priority-matching-key-refused').textContent).toBe('OpenRouter refused the OpenRouter key.');
+  });
+
+  it('keeps Slack history controls behind consent and saved matching keys', async () => {
+    stubProvider({ backend: 'anthropic', matchingKeys: { openrouter: 'saved' }, priorityMatchingConsent: true });
+    await mountSection();
+    expect((byTestId('ai-priority-history-switch') as HTMLInputElement).disabled).toBe(false);
+    expect(byTestId('ai-priority-history-disclosure').textContent).toContain('both matching stages');
   });
 
   it('scrolls the matching section into view when asked to', async () => {
+    stubProvider({ backend: 'openrouter' });
     const scroll = vi.fn();
-    Object.assign(HTMLElement.prototype, { scrollIntoView: scroll });
+    const old = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scroll;
     try {
-      stubProvider({ backend: 'llmapi' });
       await mountSection('matching');
-      expect(scroll).toHaveBeenCalledTimes(1);
-      expect(scroll.mock.contexts[0]).toBe(byTestId('ai-priority-entry'));
+      expect(scroll).toHaveBeenCalledWith({ block: 'start' });
     } finally {
-      delete (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+      Element.prototype.scrollIntoView = old;
     }
-  });
-
-  it('is not operable while the key state is still unknown', () => {
-    mount(
-      h(PriorityMatchingSwitch, { provider: 'llmapi', on: true, keyStatus: null, disabled: false, onChange: vi.fn() }),
-    );
-    const sw = byTestId('ai-priority-matching-switch') as HTMLInputElement;
-    expect(sw.disabled).toBe(true);
-    expect(container.querySelector('[data-testid="ai-priority-matching-needs-key"]')).toBeNull();
-  });
-
-  // Value: protects=inbox-priorities "Matching stays inside the provider's limits and reports its state", scenario "Key
-  // refused": Settings says which provider refused its key, with the switch, once, and stops when main reports another
-  // state; fails_when=Settings names another provider, says it twice, or keeps it after a new key starts matching
-  describe('when the provider refused its key', () => {
-    type StatusRead = PriorityMatchingStatus | 'unanswered' | 'rejects' | 'throws';
-    function stubStatus(read: StatusRead) {
-      let listener: ((next: PriorityMatchingStatus) => void) | null = null;
-      Object.assign(brief(), {
-        getPriorityMatchingStatus: () => {
-          if (read === 'throws') throw new Error('no status read');
-          if (read === 'rejects') return Promise.reject(new Error('status read failed'));
-          if (read === 'unanswered') return new Promise<never>(() => undefined);
-          return Promise.resolve(read);
-        },
-        onPriorityMatchingStatus: (cb: (next: PriorityMatchingStatus) => void) => {
-          listener = cb;
-          return () => {
-            listener = null;
-          };
-        },
-      });
-      return (next: PriorityMatchingStatus): void =>
-        act(() => {
-          listener?.(next);
-        });
-    }
-    const refused = (): HTMLElement | null =>
-      container.querySelector<HTMLElement>('[data-testid="ai-priority-matching-key-refused"]');
-
-    it.each([
-      ['llmapi', 'llmapi.ai refused the LLM API key.'],
-      ['openrouter', 'OpenRouter refused the OpenRouter key.'],
-      ['openai', 'OpenAI refused the OpenAI key.'],
-    ] as const)('with %s, says it once, announced, with the switch, and writes nothing', async (backend, text) => {
-      const { set, saveAskKey, removeAskKey } = stubProvider({ backend });
-      stubStatus({ state: 'key-refused', provider: 'llmapi' });
-      const sw = await mountSection();
-      const said = refused();
-      expect(said?.textContent).toBe(text);
-      expect(priorityKeyRefusedText(backend)).toBe(text);
-      expect(said?.getAttribute('role')).toBe('alert');
-      expect(byTestId('ai-priority-matching').contains(said)).toBe(true);
-      expect(sw.getAttribute('aria-describedby')?.split(/\s+/)).toContain(said?.id);
-      expect((container.textContent ?? '').split(text).length - 1).toBe(1);
-      expect(container.querySelectorAll('[role="alert"]')).toHaveLength(1);
-      expect(set).not.toHaveBeenCalled();
-      expect(saveAskKey).not.toHaveBeenCalled();
-      expect(removeAskKey).not.toHaveBeenCalled();
-    });
-
-    it.each([
-      { state: 'idle' },
-      { state: 'matching', done: 2, total: 5 },
-      { state: 'paused' },
-      { state: 'off' },
-      { state: 'no-key' },
-    ] as const)('says nothing for $state', async (status) => {
-      stubProvider({ backend: 'llmapi' });
-      stubStatus(status);
-      await mountSection();
-      expect(refused()).toBeNull();
-      expect(container.querySelector('[role="alert"]')).toBeNull();
-    });
-
-    it.each(['unanswered', 'rejects', 'throws'] as const)(
-      'says nothing while the status read is %s, and Settings still renders',
-      async (read) => {
-        stubProvider({ backend: 'llmapi' });
-        stubStatus(read);
-        const sw = await mountSection();
-        expect(sw.disabled).toBe(false);
-        expect(refused()).toBeNull();
-      },
-    );
-
-    it('leaves when a new key starts matching again, and returns on a new refusal', async () => {
-      const { saveAskKey } = stubProvider({ backend: 'openai' });
-      const emit = stubStatus({ state: 'key-refused', provider: 'llmapi' });
-      await mountSection();
-      expect(refused()).not.toBeNull();
-      click(byTestId('ai-ask-key-replace'));
-      typeInto(byTestId('ai-ask-key-input') as HTMLInputElement, 'sk-openai-new');
-      click(byTestId('ai-ask-key-save'));
-      await settle();
-      await settle();
-      expect(saveAskKey).toHaveBeenCalledWith({ backend: 'openai', key: 'sk-openai-new' });
-      emit({ state: 'matching', done: 0, total: 3 });
-      expect(refused()).toBeNull();
-      emit({ state: 'key-refused', provider: 'llmapi' });
-      expect(refused()?.textContent).toBe('OpenAI refused the OpenAI key.');
-    });
-
-    it('shows one message when the key field shows its own error', async () => {
-      const { saveAskKey } = stubProvider({ backend: 'llmapi' });
-      saveAskKey.mockImplementationOnce(async () => {
-        throw new Error("Error invoking remote method 'brief:saveAskKey': AskKeyRejected: ask-key-rejected-empty");
-      });
-      stubStatus({ state: 'key-refused', provider: 'llmapi' });
-      await mountSection();
-      expect(refused()).not.toBeNull();
-      click(byTestId('ai-ask-key-replace'));
-      typeInto(byTestId('ai-ask-key-input') as HTMLInputElement, 'x');
-      click(byTestId('ai-ask-key-save'));
-      await settle();
-      await settle();
-      expect(byTestId('ai-ask-key-error').textContent).toBe(KEY_REJECTION_TEXT.empty);
-      expect(refused()).toBeNull();
-      expect(container.querySelectorAll('[role="alert"]')).toHaveLength(1);
-    });
   });
 });

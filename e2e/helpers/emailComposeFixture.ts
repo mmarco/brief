@@ -3,9 +3,11 @@ import { _electron as electron, expect, type ElectronApplication, type Locator, 
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ComposeAccount, MailProvider } from '../../src/shared/web/emailCompose';
-import { openSettings } from './settings';
 import { createTestProfile } from './profileOwnership';
 import { launchServices } from './launchServices';
+import { connectGoogleFixture } from './googleBrowserFixture';
+import { connectAppleFixture, holdAppleCalendarBack } from './appleBrowserFixture';
+import { connectOutlookFixture } from './outlookBrowserFixture';
 export const mailFixtureProviders: readonly MailProvider[] =
   process.platform === 'darwin' ? ['gmail', 'apple-mail', 'outlook-mail'] : ['gmail', 'outlook-mail'];
 type FixtureAccounts = Partial<Record<MailProvider, ComposeAccount>>;
@@ -141,7 +143,8 @@ export async function launchEmailFixture(
     BRIEF_GMAIL_FIXTURE: '1',
     BRIEF_APPLE_MAIL_FIXTURE: '1',
     BRIEF_OUTLOOK_MAIL_FIXTURE: '1',
-    BRIEF_NOTESTORE_PATH: join(profile, 'absent'),
+    // The fixture Gmail outlives a restart, as Gmail does; its sign-in does not.
+    ...gmailFixtureStateEnv(profile),
     ...env,
   };
   const app =
@@ -151,6 +154,11 @@ export async function launchEmailFixture(
           args: ['.', `--user-data-dir=${profile}`],
           env: { ...process.env, ...fixtures },
         });
+  if ('process' in app) {
+    // Stock Electron: main's output goes to the same log as the Windows launcher's.
+    app.process().stdout?.on('data', (b: Buffer) => collect(b.toString()));
+    app.process().stderr?.on('data', (b: Buffer) => collect(b.toString()));
+  }
   const page = await app.firstWindow();
   await page.waitForFunction(() => !!window.brief);
   await page.setViewportSize({ width: 1600, height: 1000 });
@@ -158,15 +166,27 @@ export async function launchEmailFixture(
   return { app, page, launchLog };
 }
 
-export async function connectFixtureMail(page: Page): Promise<FixtureAccounts> {
-  await page.evaluate(() => window.brief.connectConnector('gmail'));
-  if (process.platform === 'darwin') await page.evaluate(() => window.brief.connectConnector('apple-mail'));
-  else
+/**
+ * Connects Gmail (the fixture user signs in to Google in the visible window), Apple Mail on macOS (the fixture user
+ * signs in to the fixture iCloud) and Outlook (the fixture user signs in to Microsoft), and returns their compose
+ * accounts.
+ */
+export async function connectFixtureMail(
+  page: Page,
+  app: Pick<ElectronApplication, 'evaluate'>,
+  profile: string,
+): Promise<FixtureAccounts> {
+  await connectGoogleFixture(app, page, profile);
+  if (process.platform === 'darwin') {
+    const apple = await connectAppleFixture(app, page, profile);
+    expect(apple.status, apple.error).toBe('connected');
+    await holdAppleCalendarBack(page, profile);
+  } else
     await expect(page.evaluate(() => window.brief.connectConnector('apple-mail'))).rejects.toThrow(
       'source-platform-unsupported',
     );
-  await openSettings(page, 'microsoft');
-  await page.getByTestId('add-microsoft').click();
+  // Outlook signs in through the fixture sign-in window (add-browser-session-sources task 17.3).
+  await connectOutlookFixture(app, page, profile);
   await expect
     .poll(async () => page.evaluate(() => window.brief.composeAccounts()), { timeout: 60_000 })
     .toEqual(expect.arrayContaining(mailFixtureProviders.map((provider) => expect.objectContaining({ provider }))));
@@ -219,17 +239,28 @@ export async function addRecipient(composer: Locator, label: RecipientLabel, ...
   }
 }
 
-/** The Gmail fixture's draft model in the profile's gog home (gmail-fixture-drafts.json): main's fake reads it too. */
+/**
+ * The fixture Gmail web app's mailboxes as main keeps them under `BRIEF_GMAIL_FIXTURE_STATE` (add-browser-session-sources
+ * task 17.1), by address: written after each change, read at the next start. A spec reads Gmail's drafts and send count
+ * from it, also after a quit.
+ */
 export type GmailFixtureState = {
-  seq?: { sendCalls?: number };
   mailboxes: Record<
     string,
-    { drafts: { draftId: string; messageId: string; body: string }[]; messages: { id: string }[] }
+    {
+      drafts: { draftId: string; messageId: string; subject: string; text: string; html: string }[];
+      messages: { id: string; labelIds: string[]; raw: string }[];
+      sendCalls: number;
+      labelChanges: string[];
+    }
   >;
 };
-export const gmailFixtureStateFile = (profile: string): string =>
-  join(profile, 'gog-home', 'gmail-fixture-drafts.json');
-/** The fixture creates its file on the first provider draft write: no file is an empty Gmail. */
+export const gmailFixtureStateFile = (profile: string): string => join(profile, 'gmail-fixture-state.json');
+/** The launch environment that keeps the fixture Gmail in the profile's state file. */
+export const gmailFixtureStateEnv = (profile: string): Record<string, string> => ({
+  BRIEF_GMAIL_FIXTURE_STATE: gmailFixtureStateFile(profile),
+});
+/** The fixture writes its file when it makes a mailbox and at each change: no file is no fixture Gmail yet. */
 export function gmailFixtureState(profile: string): GmailFixtureState {
   const file = gmailFixtureStateFile(profile);
   return existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as GmailFixtureState) : { mailboxes: {} };
@@ -237,10 +268,11 @@ export function gmailFixtureState(profile: string): GmailFixtureState {
 /** Every draft Gmail holds now, in the fixture's mailboxes, as draft id and text. */
 export const gmailFixtureDrafts = (profile: string): { draftId: string; body: string }[] =>
   Object.values(gmailFixtureState(profile).mailboxes).flatMap((box) =>
-    box.drafts.map(({ draftId, body }) => ({ draftId, body })),
+    box.drafts.map(({ draftId, text }) => ({ draftId, body: text })),
   );
-/** Every `drafts send` that reached the fixture's Gmail (its `seq.sendCalls`), whether or not it answered. */
-export const gmailFixtureSendCalls = (profile: string): number => gmailFixtureState(profile).seq?.sendCalls ?? 0;
+/** Every send of Gmail's compose form that reached the fixture's Gmail, whether or not it answered. */
+export const gmailFixtureSendCalls = (profile: string): number =>
+  Object.values(gmailFixtureState(profile).mailboxes).reduce((sum, box) => sum + box.sendCalls, 0);
 
 /** The Inbox reader's reply box (improve-inbox-reply-composers D4). */
 export const readerReplyBox = (page: Page) => page.getByRole('region', { name: 'Reply box', exact: true });

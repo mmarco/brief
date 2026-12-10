@@ -1,6 +1,6 @@
 /**
  * The Google Calendar walk and catch-up (tasks 5.3 and 5.4), through the real
- * client and driver into an in-memory database, against the test-only fake API.
+ * driver into an in-memory database, against the test-only in-memory source.
  */
 import { describe, expect, it } from 'vitest';
 import { open, type Db } from '../../db';
@@ -10,16 +10,19 @@ import { readSourceRecords } from '../../db/source/sourceRecords';
 import { sourceCheckpoint } from '../../db/source/sourceSync';
 import { setSourceEnabled } from '../../db/source/sourceAccounts';
 import { googleCalendarNativeKey, type SourceEnvelope } from '../../source/contract';
-import { GoogleCalendarClient } from './api-client';
 import { fakeCalendarApi, type FakeCalendarApiOptions } from './testing/fakeCalendarApi';
 import { runGoogleCalendarSource } from '../../main/googleCalendarSourceDriver';
 import {
+  eventAsideKey,
   FUTURE_WINDOW_MS,
   GOOGLE_CALENDAR_STREAM,
   MAX_CALENDARS,
   PAST_WINDOW_MS,
   parseGoogleCalendarCheckpoint,
+  seriesAsideKey,
 } from './source-connector';
+import { SET_ASIDE_MAX_WAIT_MS } from '../../db/source/sourceSetAside';
+import { accountImporting } from '../../db/source/accountImporting';
 import type { GcalCalendarEntry, GcalEvent } from './source-mapper';
 import { withRunActivity } from '../../shared/node/runActivity';
 import type { ImportProgressNote } from '../../shared/web/importProgress';
@@ -63,16 +66,8 @@ function harness(over: Partial<Omit<FakeCalendarApiOptions, 'now'>> = {}) {
   });
   const run = (opts: { stopAfter?: number; maxCommittedPages?: number } = {}) => {
     const abort = new AbortController();
-    const client = new GoogleCalendarClient({
-      credentials: { clientId: 'c', clientSecret: 's' },
-      tokens: { accessToken: 'a', refreshToken: 'r', expiresAtMs: 9e15, refreshTokenExpiresAtMs: null, scope: '' },
-      fetchImpl: api.fetchImpl,
-      now: () => clock,
-      sleep: async () => undefined,
-      signal: abort.signal,
-    });
     let accepted = 0;
-    return runGoogleCalendarSource(db, client, account, {
+    return runGoogleCalendarSource(db, api.client, account, {
       workDomains: [],
       signal: abort.signal,
       now: () => clock,
@@ -111,6 +106,13 @@ function harness(over: Partial<Omit<FakeCalendarApiOptions, 'now'>> = {}) {
   };
 }
 const close = (db: Db) => db.close();
+/** The set-aside items of the account, by kind and key. */
+const setAside = (h: ReturnType<typeof harness>): Array<{ kind: string; key: string; code: string }> =>
+  h.db
+    .prepare(
+      'SELECT kind, item_key AS key, reason_code AS code FROM source_set_aside_items WHERE account_id=? ORDER BY kind, item_key',
+    )
+    .all(h.account.id) as Array<{ kind: string; key: string; code: string }>;
 
 describe('first walk', () => {
   it('imports only occurrences starting inside [now - 730 d, now + 365 d), and an endless series up to the future edge', async () => {
@@ -268,13 +270,11 @@ describe('first walk', () => {
         events: h.events,
         now: () => T0,
       });
-      const client = new GoogleCalendarClient({
-        credentials: { clientId: 'c', clientSecret: 's' },
-        fetchImpl: other.fetchImpl,
-        tokens: { accessToken: 'a', refreshToken: 'r', expiresAtMs: 9e15, refreshTokenExpiresAtMs: null, scope: '' },
-      });
       await expect(
-        runGoogleCalendarSource(h.db, client, h.account, { workDomains: [], signal: new AbortController().signal }),
+        runGoogleCalendarSource(h.db, other.client, h.account, {
+          workDomains: [],
+          signal: new AbortController().signal,
+        }),
       ).rejects.toThrow('google-calendar-account-mismatch');
     } finally {
       close(h.db);
@@ -417,18 +417,11 @@ describe('catch-up and cancellation', () => {
     const h = harness({ pageSize: 1 });
     try {
       h.events.set(ME, [h.ev('a', T0), h.ev('b', T0 + DAY), h.ev('c', T0 + 2 * DAY)]);
-      const abort = new AbortController();
-      const client = new GoogleCalendarClient({
-        credentials: { clientId: 'c', clientSecret: 's' },
-        fetchImpl: h.api.fetchImpl,
-        signal: abort.signal,
-        tokens: { accessToken: 'a', refreshToken: 'r', expiresAtMs: 9e15, refreshTokenExpiresAtMs: null, scope: '' },
-      });
       let n = 0;
       await expect(
-        runGoogleCalendarSource(h.db, client, h.account, {
+        runGoogleCalendarSource(h.db, h.api.client, h.account, {
           workDomains: [],
-          signal: abort.signal,
+          signal: new AbortController().signal,
           now: () => T0,
           afterAccept: async () => {
             if (++n === 2) setSourceEnabled(h.db, h.account.id, false);
@@ -473,14 +466,15 @@ describe('calendar list', () => {
       );
       expect(states).toMatchObject({
         [TEAM.id]: ['unlisted', null],
-        [broken.id]: ['unavailable', 'google-calendar-calendar-unavailable'],
+        [broken.id]: ['unavailable', 'google-calendar-calendar-refused'],
         [extra.id]: ['listed', null],
       });
       const cp = h.checkpoint()!;
       expect(cp.calendars.find((c) => c.id === TEAM.id)).toMatchObject({ listing: 'unlisted' });
       expect(cp.calendars.find((c) => c.id === broken.id)).toMatchObject({ phase: 'walk' });
-      // An unavailable calendar means this run did not cover everything.
-      expect(cp.lastSuccessAt).toBe(T0);
+      // A refused calendar is set aside, and it counts as visited: the run records its success
+      // (make-source-imports-resilient D7).
+      expect(cp.lastSuccessAt).toBe(T0 + 3_600_000);
     } finally {
       close(h.db);
     }
@@ -523,11 +517,12 @@ describe('scheduled page budget', () => {
   });
 });
 
-// Value: protects=the accepted refusal of an impossible Google all-day date (user decision 2026-10-23): the page
-// fails rather than storing a guessed date, and occurrences already held stay readable; fails_when=a guessed date is
-// stored or held rows are dropped; why_new=complete-uat-ws07 task 3.2 (the whole-page failure is a WS-01 finding)
+// Value: protects=the accepted refusal of an impossible Google all-day date (user decision 2026-10-23): Brief stores no
+// guessed date, and occurrences already held stay readable. The refusal is now of that 1 event, which is set aside
+// (make-source-imports-resilient 5.2); fails_when=a guessed date is stored, held rows are dropped, or the page fails;
+// why_new=complete-uat-ws07 task 3.2 (the whole-page failure is a WS-01 finding)
 describe('unusable source time', () => {
-  it('fails the page holding an impossible all-day date and keeps held occurrences', async () => {
+  it('sets aside the event holding an impossible all-day date, commits the page and keeps held occurrences', async () => {
     const h = harness();
     try {
       h.events.set(ME, [h.ev('good', T0 + DAY)]);
@@ -542,9 +537,12 @@ describe('unusable source time', () => {
           updated: iso(h.clock),
         }),
       ]);
-      await expect(h.run()).rejects.toMatchObject({ code: 'google-calendar-invalid-response' });
+      await h.run();
       expect(h.stored(ME, 'impossible')).toBeUndefined();
       expect(h.stored(ME, 'good')).toBeDefined();
+      expect(setAside(h)).toEqual([
+        { kind: 'event', key: eventAsideKey(ME, 'impossible', '2026-02-30'), code: 'google-calendar-event-unreadable' },
+      ]);
     } finally {
       close(h.db);
     }
@@ -578,5 +576,301 @@ describe('import progress', () => {
     ]);
     expect(notes.some((n) => n.span)).toBe(false);
     close(h.db);
+  });
+});
+
+// Value: protects=each set-aside item of Calendar is read again by its own unit and leaves the list when it passes,
+// and a set-aside calendar does not hold the first import open for ever (make-source-imports-resilient 5.3, D6, D7);
+// fails_when=a healed item stays set aside, its occurrences are never stored, or the walk never completes;
+// why_new=make-source-imports-resilient 5.3; seam=none
+describe('set-aside items (make-source-imports-resilient 5.3)', () => {
+  const pastWait = SET_ASIDE_MAX_WAIT_MS + 1;
+
+  it('reads a due series again by id, stores its occurrences and takes it off the list', async () => {
+    let dead = true;
+    const h = harness({
+      masters: new Map([['w', { recurrence: ['RRULE:FREQ=WEEKLY'] }]]),
+      intercept: (u) => (dead && u.pathname.endsWith('/events/w') ? { status: 503 } : undefined),
+    });
+    try {
+      h.events.set(ME, [h.ev('a', T0 + DAY), h.ev('w_1', T0 + 2 * DAY, { recurringEventId: 'w' })]);
+      await h.run();
+      expect(setAside(h)).toEqual([
+        { kind: 'series', key: seriesAsideKey(ME, 'w'), code: 'google-calendar-series-unavailable' },
+      ]);
+      expect(h.stored(ME, 'w_1')).toBeUndefined();
+      dead = false;
+      h.advance(pastWait);
+      await h.run();
+      expect(h.stored(ME, 'w_1')).toMatchObject({ seriesId: 'w', series: { state: 'fetched' } });
+      expect(setAside(h)).toEqual([]);
+    } finally {
+      close(h.db);
+    }
+  });
+
+  it('reads a due event again by a read of its day, stores it and takes it off the list', async () => {
+    const h = harness();
+    try {
+      const odd = h.ev('odd', T0 + 3 * DAY);
+      h.events.set(ME, [h.ev('a', T0 + DAY), { ...odd, status: 'changed' } as unknown as GcalEvent]);
+      await h.run();
+      const day = new Date(T0 + 3 * DAY).toISOString().slice(0, 10);
+      expect(setAside(h)).toEqual([
+        { kind: 'event', key: eventAsideKey(ME, 'odd', day), code: 'google-calendar-event-unreadable' },
+      ]);
+      // Google gives the event in its usual form again. It did not change, so only the read of its day finds it.
+      h.events.set(ME, [h.ev('a', T0 + DAY), odd]);
+      h.advance(pastWait);
+      await h.run();
+      expect(h.stored(ME, 'odd')).toMatchObject({ eventId: 'odd' });
+      expect(setAside(h)).toEqual([]);
+      const days = h.api.calls.filter(
+        (u) => u.searchParams.get('timeMax') === new Date(Date.parse(day) + 2 * DAY).toISOString(),
+      );
+      expect(days).toHaveLength(1);
+    } finally {
+      close(h.db);
+    }
+  });
+
+  it('reads a due calendar again from its next page, and a calendar that waits is not read', async () => {
+    const h = harness({ calendars: [PRIMARY, TEAM] });
+    try {
+      h.events.get(ME)!.push(h.ev('mine', T0));
+      await h.run();
+      expect(setAside(h)).toEqual([{ kind: 'calendar', key: TEAM.id, code: 'google-calendar-calendar-refused' }]);
+      h.events.set(TEAM.id, [h.ev('team', T0 + DAY)]);
+      // Inside its wait, the calendar is not read.
+      h.advance(3_600_000 / 2);
+      const before = h.api.calls.length;
+      await h.run();
+      expect(h.api.calls.slice(before).some((u) => u.pathname.includes(encodeURIComponent(TEAM.id)))).toBe(false);
+      expect(h.stored(TEAM.id, 'team')).toBeUndefined();
+      h.advance(pastWait);
+      await h.run();
+      expect(h.stored(TEAM.id, 'team')).toBeDefined();
+      expect(setAside(h)).toEqual([]);
+      expect(googleCalendarCalendars(h.db, h.account.id).find((c) => c.calendar_id === TEAM.id)).toMatchObject({
+        state: 'listed',
+        error_code: null,
+      });
+    } finally {
+      close(h.db);
+    }
+  });
+
+  const tries = (h: ReturnType<typeof harness>, kind: string): number[] =>
+    h.db
+      .prepare('SELECT tries FROM source_set_aside_items WHERE account_id=? AND kind=? ORDER BY item_key')
+      .pluck()
+      .all(h.account.id, kind) as number[];
+  const teamEvents = (u: URL): boolean => u.pathname.includes(`/calendars/${encodeURIComponent(TEAM.id)}/events`);
+
+  // Review S1: a calendar that gave no answer is not visited. The walk does not complete, and the run records no success.
+  it('does not complete the walk when 1 calendar gives no answer', async () => {
+    const h = harness({ calendars: [PRIMARY, TEAM], intercept: (u) => (teamEvents(u) ? { status: 503 } : undefined) });
+    try {
+      h.events.get(ME)!.push(h.ev('mine', T0));
+      h.events.set(TEAM.id, [h.ev('team', T0)]);
+      await h.run();
+      expect(setAside(h)).toEqual([{ kind: 'calendar', key: TEAM.id, code: 'google-calendar-calendar-unavailable' }]);
+      expect(h.stored(ME, 'mine')).toBeDefined();
+      expect(h.checkpoint()).toMatchObject({ walkCompletedAt: null, lastSuccessAt: null });
+      // Inside its wait, the calendar is not read, and it still does not count as visited.
+      h.advance(3_600_000 / 2);
+      await h.run();
+      expect(h.checkpoint()).toMatchObject({ walkCompletedAt: null, lastSuccessAt: null });
+    } finally {
+      close(h.db);
+    }
+  });
+
+  it('ends the run as a Google Calendar outage when no calendar of the list answers', async () => {
+    const h = harness({
+      calendars: [PRIMARY, TEAM],
+      intercept: (u) => (u.pathname.includes('/events') ? { status: 503 } : undefined),
+    });
+    try {
+      h.events.set(TEAM.id, []);
+      await expect(h.run()).rejects.toMatchObject({ code: 'google-calendar-unavailable' });
+      expect(setAside(h).map((r) => r.code)).toEqual([
+        'google-calendar-calendar-unavailable',
+        'google-calendar-calendar-unavailable',
+      ]);
+    } finally {
+      close(h.db);
+    }
+  });
+
+  // Review S8: a due calendar whose first page answers and whose later page fails keeps its tries, so its wait grows.
+  it('keeps the tries of a due calendar whose later page fails in the same run', async () => {
+    let refused = true;
+    const h = harness({
+      calendars: [PRIMARY, TEAM],
+      pageSize: 1,
+      intercept: (u) =>
+        teamEvents(u) && (refused || u.searchParams.has('pageToken')) ? { status: refused ? 403 : 503 } : undefined,
+    });
+    try {
+      h.events.set(TEAM.id, [h.ev('t1', T0), h.ev('t2', T0 + DAY)]);
+      await h.run();
+      expect(tries(h, 'calendar')).toEqual([1]);
+      refused = false;
+      h.advance(pastWait);
+      await h.run();
+      expect(setAside(h)).toEqual([{ kind: 'calendar', key: TEAM.id, code: 'google-calendar-calendar-unavailable' }]);
+      expect(tries(h, 'calendar')).toEqual([2]);
+    } finally {
+      close(h.db);
+    }
+  });
+
+  /** The next try of each set-aside calendar of the account. */
+  const nextTries = (h: ReturnType<typeof harness>): number[] =>
+    h.db
+      .prepare("SELECT next_try_at FROM source_set_aside_items WHERE account_id=? AND kind='calendar'")
+      .pluck()
+      .all(h.account.id) as number[];
+
+  // Review S6: a due calendar is taken only where the run reads it. A run whose page budget ends before the walk reaches
+  // the calendar does not move its next try.
+  it('keeps a due calendar due when the page budget ends the run before the walk reaches it', async () => {
+    let refused = true;
+    const h = harness({
+      calendars: [PRIMARY, TEAM],
+      pageSize: 1,
+      intercept: (u) => (refused && teamEvents(u) ? { status: 403 } : undefined),
+    });
+    try {
+      h.events.set(TEAM.id, [h.ev('team', T0 + DAY)]);
+      await h.run();
+      expect(setAside(h)).toEqual([{ kind: 'calendar', key: TEAM.id, code: 'google-calendar-calendar-refused' }]);
+      refused = false;
+      h.advance(pastWait);
+      // The primary calendar has 2 changed events, 1 for each page: the budget ends the run on its first page.
+      h.events.set(ME, [
+        h.ev('c1', T0 + 2 * DAY, { updated: iso(h.clock - 1_000) }),
+        h.ev('c2', T0 + 3 * DAY, { updated: iso(h.clock - 1_000) }),
+      ]);
+      expect((await h.run({ maxCommittedPages: 1 })).yielded).toBe(true);
+      expect(h.stored(TEAM.id, 'team')).toBeUndefined();
+      expect(nextTries(h).every((at) => at <= h.clock)).toBe(true);
+      // The next run, at the same time, still reads the calendar.
+      await h.run();
+      expect(h.stored(TEAM.id, 'team')).toBeDefined();
+      expect(setAside(h)).toEqual([]);
+    } finally {
+      close(h.db);
+    }
+  });
+
+  // Review of 8df0c795: a due calendar whose pass the page budget cuts goes on at the next run. It does not wait for its
+  // next due time.
+  it('goes on with the pass of a due calendar at the next run when the page budget cuts it', async () => {
+    let refused = true;
+    const h = harness({
+      calendars: [PRIMARY, TEAM],
+      pageSize: 1,
+      intercept: (u) => (refused && teamEvents(u) ? { status: 403 } : undefined),
+    });
+    try {
+      h.events.set(TEAM.id, [h.ev('t1', T0 + DAY), h.ev('t2', T0 + 2 * DAY), h.ev('t3', T0 + 3 * DAY)]);
+      await h.run();
+      expect(tries(h, 'calendar')).toEqual([1]);
+      refused = false;
+      h.advance(pastWait);
+      // The budget ends the run after the first page of the calendar's walk.
+      expect((await h.run({ maxCommittedPages: 1 })).yielded).toBe(true);
+      expect(setAside(h)).toHaveLength(1);
+      // The next run, at the same time, goes on from the next page and completes the pass.
+      expect((await h.run()).yielded).toBeFalsy();
+      for (const id of ['t1', 't2', 't3']) expect(h.stored(TEAM.id, id)).toBeDefined();
+      expect(setAside(h)).toEqual([]);
+    } finally {
+      close(h.db);
+    }
+  });
+
+  // Review S5: the key of an event with no id is a digest of its stable fields, so each read of it gives the same key.
+  it('gives an event with no id the same key at each read, also after its etag and change time move', async () => {
+    const h = harness();
+    try {
+      const { id: _id, ...noId } = h.ev('x', T0 + 2 * DAY, { updated: iso(T0 + 3_600_000) });
+      h.events.set(ME, [h.ev('a', T0 + DAY), noId as GcalEvent]);
+      await h.run();
+      const first = setAside(h);
+      expect(first).toEqual([
+        { kind: 'event', key: expect.stringMatching(/^page:/), code: 'google-calendar-event-unreadable' },
+      ]);
+      // The catch-up of the next run lists the event again, with a new etag and change time.
+      h.advance(DAY);
+      h.events.set(ME, [h.ev('a', T0 + DAY), { ...noId, etag: '"x2"', updated: iso(h.clock - 1_000) } as GcalEvent]);
+      await h.run();
+      expect(setAside(h)).toEqual(first);
+    } finally {
+      close(h.db);
+    }
+  });
+
+  it('reads a due series that still fails once in its run, so its tries grow by 1', async () => {
+    const h = harness({
+      masters: new Map([['w', { recurrence: ['RRULE:FREQ=WEEKLY'] }]]),
+      intercept: (u) => (u.pathname.endsWith('/events/w') ? { status: 503 } : undefined),
+    });
+    try {
+      h.events.set(ME, [h.ev('w_1', T0 + 2 * DAY, { recurringEventId: 'w' })]);
+      await h.run();
+      expect(tries(h, 'series')).toEqual([1]);
+      h.advance(pastWait);
+      // The occurrence changed, so the catch-up of this run lists it again.
+      h.events.set(ME, [h.ev('w_1', T0 + 2 * DAY, { recurringEventId: 'w', updated: iso(h.clock - 1_000) })]);
+      await h.run();
+      expect(tries(h, 'series')).toEqual([2]);
+    } finally {
+      close(h.db);
+    }
+  });
+
+  // Review S9: the retry of a series sets aside an occurrence of another form in its range, as an event.
+  it('sets aside an occurrence of another form that the retry of a series reads', async () => {
+    let dead = true;
+    const h = harness({
+      masters: new Map([['w', { recurrence: ['RRULE:FREQ=WEEKLY'] }]]),
+      intercept: (u) => (dead && u.pathname.endsWith('/events/w') ? { status: 503 } : undefined),
+    });
+    try {
+      const odd = h.ev('w_2', T0 + 9 * DAY, { recurringEventId: 'w' });
+      h.events.set(ME, [h.ev('w_1', T0 + 2 * DAY, { recurringEventId: 'w' }), odd]);
+      await h.run();
+      h.events.set(ME, [
+        h.ev('w_1', T0 + 2 * DAY, { recurringEventId: 'w' }),
+        { ...odd, status: 'changed' } as unknown as GcalEvent,
+      ]);
+      dead = false;
+      h.advance(pastWait);
+      await h.run();
+      const day = new Date(T0 + 9 * DAY).toISOString().slice(0, 10);
+      expect(h.stored(ME, 'w_1')).toMatchObject({ seriesId: 'w' });
+      expect(setAside(h)).toEqual([
+        { kind: 'event', key: eventAsideKey(ME, 'w_2', day), code: 'google-calendar-event-unreadable' },
+      ]);
+    } finally {
+      close(h.db);
+    }
+  });
+
+  it('completes the first walk when the only calendar that is not read is set aside', async () => {
+    const h = harness({ calendars: [PRIMARY, TEAM] });
+    try {
+      h.events.get(ME)!.push(h.ev('mine', T0));
+      expect(accountImporting(h.db, 'google-calendar', h.account.id)).toBe(true);
+      await h.run();
+      expect(setAside(h)).toEqual([{ kind: 'calendar', key: TEAM.id, code: 'google-calendar-calendar-refused' }]);
+      expect(h.checkpoint()).toMatchObject({ walkCompletedAt: T0, lastSuccessAt: T0 });
+      expect(accountImporting(h.db, 'google-calendar', h.account.id)).toBe(false);
+    } finally {
+      close(h.db);
+    }
   });
 });

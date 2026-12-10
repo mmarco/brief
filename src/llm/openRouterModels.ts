@@ -8,6 +8,15 @@ import { createModelCatalog, type ModelCatalogOptions } from './modelCatalog.js'
 import { OPENROUTER_BASE_URL } from './providers/openrouter.js';
 
 export const OPENROUTER_MODELS_URL = `${OPENROUTER_BASE_URL}/models?supported_parameters=tools&output_modalities=text&input_modalities=text`;
+export const OPENROUTER_STRUCTURED_MODELS_URL = `${OPENROUTER_BASE_URL}/models?supported_parameters=structured_outputs&output_modalities=text&input_modalities=text`;
+
+/** Matching uses JSON Schema output, not Ask's tool-calling capability. Keep the catalogs independent. */
+export function createOpenRouterStructuredModelCatalog(): (opts?: ModelCatalogOptions) => Promise<AskModelList> {
+  const catalog = createModelCatalog(OPENROUTER_STRUCTURED_MODELS_URL, parseOpenRouterStructuredModels);
+  return (opts) => catalog.read(opts);
+}
+
+export const readOpenRouterStructuredModels = createOpenRouterStructuredModelCatalog();
 
 export function createOpenRouterModelCatalog(): (opts?: ModelCatalogOptions) => Promise<AskModelList> {
   const automatic = createModelCatalog(OPENROUTER_MODELS_URL, parseOpenRouterModels);
@@ -30,6 +39,14 @@ export function createOpenRouterModelCatalog(): (opts?: ModelCatalogOptions) => 
 export const readOpenRouterModels = createOpenRouterModelCatalog();
 
 export function parseOpenRouterModels(raw: unknown): AskModelOption[] | null {
+  return parseOpenRouterByParameter(raw, 'tools');
+}
+
+export function parseOpenRouterStructuredModels(raw: unknown): AskModelOption[] | null {
+  return parseOpenRouterByParameter(raw, 'structured_outputs');
+}
+
+function parseOpenRouterByParameter(raw: unknown, parameter: 'tools' | 'structured_outputs'): AskModelOption[] | null {
   const data = isRecord(raw) ? raw['data'] : undefined;
   if (!Array.isArray(data)) return null;
   const models = new Map<string, AskModelOption>();
@@ -45,7 +62,7 @@ export function parseOpenRouterModels(raw: unknown): AskModelOption[] | null {
     const parameters = entry['supported_parameters'];
     if (!Array.isArray(inputs) || !inputs.includes('text')) continue;
     if (!Array.isArray(outputs) || outputs.length !== 1 || outputs[0] !== 'text') continue;
-    if (!Array.isArray(parameters) || !parameters.includes('tools')) continue;
+    if (!Array.isArray(parameters) || !parameters.includes(parameter)) continue;
     const name = typeof entry['name'] === 'string' ? entry['name'].trim() : '';
     models.set(id, { id, name: (name || id).slice(0, 128), family: id.slice(0, id.indexOf('/')), deprecated: false });
   }

@@ -33,7 +33,6 @@ for (const fallback of [false, true])
           BRIEF_IMESSAGE_FIXTURE: '1',
           IMSG_STUB_NOW: anchor,
           IMSG_STUB_ATTACHMENTS_ROOT: attachments,
-          BRIEF_NOTESTORE_PATH: join(dir, 'absent'),
           BRIEF_BACKFILL_IN_PROCESS: fallback ? '1' : '0',
         },
       });

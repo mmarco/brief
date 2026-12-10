@@ -1,3 +1,4 @@
+import { supportedPriorityReranker } from '../types/settings';
 import type {
   GroupMemberCandidatesPage,
   GroupSuggestionDetail,
@@ -8,14 +9,25 @@ import type {
   GroupSuggestionStatus,
 } from '../contactGroupSuggestions.js';
 import type { AccountModeView } from '../accountMode';
+import type {
+  BrowserRepairCandidate,
+  BrowserRepairProgress,
+  BrowserRepairResult,
+  BrowserCheckOutcome,
+  BrowserSignedInChoice,
+  BrowserSignInProgress,
+  BrowserUpgradeNotice,
+} from '../browserSession';
 import type { PeopleFavoritesPage } from '../types/contacts.js';
 import {
   PRIORITY_LIMIT,
   type Priority,
   type PrioritiesView,
   type PriorityMatchingStatus,
+  type PriorityRowSummary,
   type PriorityWriteResult,
 } from '../types/priorities.js';
+import type { PriorityContextSettings } from '../types/priorities.js';
 import { INBOX_SCHEMA as ins } from './inboxSchema';
 import { ASK_THREAD_SCHEMA as ats, CONTACT_EMAIL_SCHEMA as ces } from './askThreadSchema';
 import type { ContactSlackThread } from '../contactSlackThread';
@@ -30,7 +42,6 @@ import type {
   ComposeStatus,
   EmailThreadReplyDraft,
   EmailRecipientSuggestion,
-  EnableSendingResult,
 } from '../emailCompose';
 import type {
   InboxConversationPage,
@@ -115,8 +126,7 @@ import type { ContentMediaManifest, ContentMediaDescriptor } from '../contentMed
  * links) is not length-capped, because D46 forbids a size check on the Ask
  * path and a refusal here would hide working input (Phase 2a review F1-F3).
  */
-import type { WhatsappPairingEvent } from '../whatsappPairing.js';
-import { SLACK_COOKIE_INPUT_MAX, SLACK_TOKEN_PATTERN, type SlackPicker, type SlackSignInEvent } from '../slack.js';
+import type { SlackPicker, SlackSignInEvent } from '../slack.js';
 import { ALLOWED_BACKFILL_DAYS } from '../backfillWindow.js';
 import { z } from 'zod';
 import { KNOWLEDGE_SCHEMA as ks } from './knowledgeSchema';
@@ -159,6 +169,7 @@ import {
 } from '../types.js';
 import type { RagResult, RagStatus } from '../ragSearch.js';
 import type { SourceSyncSnapshot } from '../sourceSyncStatus.js';
+import type { SetAsideEntry } from '../setAsideKinds.js';
 import type { DriveOnlineSearchResult } from '../googleDriveSearch.js';
 import { SEARCH_GROUP_IDS, type SearchCounts } from '../searchGroups.js';
 import type { DrivePreview } from '../googleDrivePreview.js';
@@ -235,8 +246,6 @@ import { SOURCE_DESCRIPTOR_KINDS } from '../sourceDescriptors.js';
 const MAX_LIMIT = 1000;
 /** An opaque identifier Brief issued: a record, Contact, chat, message or account id. */
 const id = z.string().min(1).max(65_536);
-/** Slack (D116): the dialog's id for one sign-in attempt, echoed on its onSlackSignIn events. */
-const slackSignInId = z.string().regex(/^[A-Za-z0-9_-]{8,64}$/);
 /** Opaque: a Contacts cursor carries a display name, so its length is the data's, not ours. */
 const cursor = z.string();
 const limit = z.number().int().min(1).max(MAX_LIMIT);
@@ -548,7 +557,7 @@ export const REQUESTS = {
   listInboxConversations: request<InboxConversationPage>()(
     REQUEST_CHANNELS.listInboxConversations,
     z.tuple([ins.page]),
-    { execution: 'reader', read: 'listInboxConversations' },
+    { execution: 'reader' },
   ),
   // add-inbox-priorities D8: each group's "N done" and one group's done conversations, in the section's scope.
   listPriorityDoneCounts: request<InboxPriorityDoneCount[]>()(
@@ -711,6 +720,16 @@ export const REQUESTS = {
     REQUEST_CHANNELS.answerPriorityDayPrompt,
     z.tuple([z.object({ choice: z.enum(['keep', 'reset']) }).strict()]),
     { execution: 'effect' },
+  ),
+  summarizeInboxPriorityRows: request<PriorityRowSummary[]>()(
+    REQUEST_CHANNELS.summarizeInboxPriorityRows,
+    z.tuple([ins.page, z.string().min(1).max(8192), id, z.array(id).max(50).optional()]),
+    { execution: 'effect' },
+  ),
+  getInboxPriorityRowOriginal: request<string | null>()(
+    REQUEST_CHANNELS.getInboxPriorityRowOriginal,
+    z.tuple([ins.page, z.string().min(1).max(8192), id, id, id]),
+    { execution: 'reader', read: 'getInboxPriorityRowOriginal' },
   ),
   // The matcher's state (D3); its changes arrive as onPriorityMatchingStatus.
   getPriorityMatchingStatus: request<PriorityMatchingStatus>()(REQUEST_CHANNELS.getPriorityMatchingStatus, none, {
@@ -1847,6 +1866,13 @@ export const REQUESTS = {
   listSourceSyncStatus: request<SourceSyncSnapshot[]>()(REQUEST_CHANNELS.listSourceSyncStatus, none, {
     execution: 'specialized-read',
   }),
+  /**
+   * The items and parts that 1 account's runs set aside (make-source-imports-resilient task 2.5): kind, reason code
+   * and times, oldest first, with no provider key.
+   */
+  sourceSetAside: request<SetAsideEntry[]>()(REQUEST_CHANNELS.sourceSetAside, z.tuple([id]), {
+    execution: 'specialized-read',
+  }),
   connectConnector: request<ConnectorState>()(
     REQUEST_CHANNELS.connectConnector,
     z.tuple([
@@ -1856,9 +1882,9 @@ export const REQUESTS = {
           backfillDays: z.number().int().min(1).max(3650).optional(),
           accountKey: z.string().min(1).optional(),
           googlePermissions: z.boolean().optional(),
+          /** Bind a signed-in session that the user chose after `several-signed-in`, with no window (D3). */
+          chooseSignedIn: z.boolean().optional(),
           context: z.enum(['personal', 'work', 'ambiguous']).optional(),
-          /** Slack (D116): the dialog's id for this sign-in, echoed on its onSlackSignIn events. */
-          signInId: slackSignInId.optional(),
         })
         .strict()
         .optional(),
@@ -1877,68 +1903,6 @@ export const REQUESTS = {
     z.tuple([id]),
     { execution: 'effect' },
   ),
-  /** Slack (D116): a sign-in link the user pasted, loaded in the open sign-in window only when it is a Slack link. */
-  slackSignInLink: request<{ ok: boolean }>()(
-    REQUEST_CHANNELS.slackSignInLink,
-    z.tuple([z.string().min(1).max(4000)]),
-    { execution: 'effect' },
-  ),
-  /**
-   * Slack (D116): sign in with a session the user pasted from their own
-   * browser (the supported fallback when the identity provider refuses Brief's
-   * window). The token and cookie cross here once; main never echoes them, and
-   * the reply is the source row, events go to `onSlackSignIn` under `signInId`.
-   */
-  slackSignInWithSession: request<ConnectorState>()(
-    REQUEST_CHANNELS.slackSignInWithSession,
-    z.tuple([
-      z
-        .object({
-          signInId: slackSignInId,
-          token: z.string().regex(SLACK_TOKEN_PATTERN),
-          cookie: z.string().min(1).max(SLACK_COOKIE_INPUT_MAX),
-          accountKey: z.string().min(1).max(200).optional(),
-          backfillDays: z.number().int().min(1).max(3650).optional(),
-        })
-        .strict(),
-    ]),
-    { execution: 'effect' },
-  ),
-  /** Slack, dev builds only: the same, with the session main reads from `.env`; refused in a packaged build. */
-  slackSignInWithDevSession: request<ConnectorState>()(
-    REQUEST_CHANNELS.slackSignInWithDevSession,
-    z.tuple([
-      z
-        .object({
-          signInId: slackSignInId,
-          accountKey: z.string().min(1).max(200).optional(),
-          backfillDays: z.number().int().min(1).max(3650).optional(),
-        })
-        .strict(),
-    ]),
-    { execution: 'effect' },
-  ),
-  /**
-   * Slack, macOS only (slack-sign-in-macos-sheet): sign in through macOS's
-   * sign-in sheet. Main keeps Slack's hand-off; only sign-in states cross back.
-   */
-  slackSignInWithBrowser: request<ConnectorState>()(
-    REQUEST_CHANNELS.slackSignInWithBrowser,
-    z.tuple([
-      z
-        .object({
-          signInId: slackSignInId,
-          accountKey: z.string().min(1).max(200).optional(),
-          backfillDays: z.number().int().min(1).max(3650).optional(),
-        })
-        .strict(),
-    ]),
-    { execution: 'effect' },
-  ),
-  /** Slack, dev builds only: whether `.env` holds a session (never the session itself). */
-  getSlackDevSession: request<{ available: boolean }>()(REQUEST_CHANNELS.getSlackDevSession, z.tuple([]), {
-    execution: 'main-state-read',
-  }),
   /** Slack: one workspace's channel picker (catalog, selection, suggestion signals). */
   getSlackPicker: request<SlackPicker>()(REQUEST_CHANNELS.getSlackPicker, z.tuple([id]), {
     execution: 'reader',
@@ -1976,18 +1940,6 @@ export const REQUESTS = {
   freeSlackFiles: request<{ files: number; bytes: number }>()(REQUEST_CHANNELS.freeSlackFiles, z.tuple([id]), {
     execution: 'effect',
   }),
-  /**
-   * Microsoft (add-microsoft-outlook-mail): the admin-approval link for one
-   * account's tenant, or (null) the organization-wide link when sign-in itself
-   * was blocked. The user copies it to their IT team; Brief opens nothing.
-   * Main builds it from the configured client ID and the account's verified
-   * tenant (credential state), so it stays a main-state read.
-   */
-  microsoftApprovalLink: request<string>()(
-    REQUEST_CHANNELS.microsoftApprovalLink,
-    z.tuple([z.string().min(1).max(512).nullable(), z.literal('outlook-mail')]),
-    { execution: 'main-state-read' },
-  ),
   /** A missing `retention` is refused by the retention rules themselves (a missing choice never deletes). */
   disconnectConnector: request<ConnectorState>()(
     REQUEST_CHANNELS.disconnectConnector,
@@ -2005,6 +1957,49 @@ export const REQUESTS = {
     z.tuple([id]),
     { execution: 'effect' },
   ),
+  /** The upgrade notice of the browser session (add-browser-session-sources D9), or null when none shows. */
+  browserUpgradeNotice: request<BrowserUpgradeNotice | null>()(REQUEST_CHANNELS.browserUpgradeNotice, none, {
+    execution: 'main-state-read',
+  }),
+  /** Settings showed the upgrade notice: the removal of earlier local Apple data can start (D9 step 5). */
+  browserUpgradeNoticeShown: request<void>()(REQUEST_CHANNELS.browserUpgradeNoticeShown, none, {
+    execution: 'effect',
+  }),
+  /** The accounts that Repair sign-ins offers, with their count (add-browser-session-sources D17). */
+  browserRepairCandidates: request<{ count: number; candidates: readonly BrowserRepairCandidate[] }>()(
+    REQUEST_CHANNELS.browserRepairCandidates,
+    none,
+    { execution: 'main-state-read' },
+  ),
+  /** Repair sign-ins: the one request that opens the browser for every account that needs sign-in. */
+  browserRepairStart: request<BrowserRepairResult>()(REQUEST_CHANNELS.browserRepairStart, none, {
+    execution: 'effect',
+  }),
+  /**
+   * Check again: reads the identity of a source's account that shows "Brief needs an update", and returns its state
+   * after the read (add-browser-session-sources D7). It reads only, and writes nothing at the provider.
+   */
+  /** The signed-in sessions that a Connect found and did not bind, for the user to choose (D3). */
+  browserSignedInChoices: request<readonly BrowserSignedInChoice[]>()(REQUEST_CHANNELS.browserSignedInChoices, none, {
+    execution: 'main-state-read',
+  }),
+  /** The current sign-in progress of every provider, for a window that opens during a sign-in (D1). */
+  browserSignInProgress: request<readonly BrowserSignInProgress[]>()(REQUEST_CHANNELS.browserSignInProgress, none, {
+    execution: 'main-state-read',
+  }),
+  /** Not now: the user closes the list of signed-in sessions of a provider. Binds nothing. */
+  dismissBrowserSignedInChoice: request<void>()(
+    REQUEST_CHANNELS.dismissBrowserSignedInChoice,
+    z.tuple([z.enum(['google', 'microsoft', 'slack', 'whatsapp', 'apple'])]),
+    { execution: 'effect' },
+  ),
+  checkBrowserAccount: request<BrowserCheckOutcome>()(
+    REQUEST_CHANNELS.checkBrowserAccount,
+    z.tuple([connectorId, id]),
+    {
+      execution: 'effect',
+    },
+  ),
   deleteSourceData: request<ConnectorState>()(
     REQUEST_CHANNELS.deleteSourceData,
     z.tuple([connectorId, z.object({ accountId: id.optional() }).strict().optional()]),
@@ -2018,7 +2013,7 @@ export const REQUESTS = {
   ),
   openExternal: request<void>()(REQUEST_CHANNELS.openExternal, z.tuple([z.string().min(1)]), { execution: 'effect' }),
   // Full Disk Access.
-  // Read-only: opens NoteStore read-only. Setup re-checks Full Disk Access with it when Brief's window regains focus.
+  // Read-only: opens the iMessage chat.db read-only. Setup re-checks Full Disk Access with it when Brief's window regains focus.
   probeFda: request<'granted' | 'denied' | 'no-file'>()(REQUEST_CHANNELS.probeFda, none, {
     execution: 'main-state-read',
   }),
@@ -2093,6 +2088,9 @@ export const REQUESTS = {
   getOpenRouterModels: request<AskModelList>()(REQUEST_CHANNELS.getOpenRouterModels, none, {
     execution: 'specialized-read',
   }),
+  getOpenRouterStructuredModels: request<AskModelList>()(REQUEST_CHANNELS.getOpenRouterStructuredModels, none, {
+    execution: 'specialized-read',
+  }),
   // The decision models one provider serves (unify-ai-provider D7): llmapi.ai and OpenRouter from their public lists,
   // OpenAI from Brief's list checked against the account with the key main holds. Never a key.
   getDecisionModels: request<AskModelList>()(
@@ -2119,6 +2117,16 @@ export const REQUESTS = {
   deleteChat: request<void>()(REQUEST_CHANNELS.deleteChat, z.tuple([id]), { execution: 'effect' }),
   // Per-feature LLM settings (D74).
   getLlmSettings: request<LlmSettings>()(REQUEST_CHANNELS.getLlmSettings, none, { execution: 'main-state-read' }),
+  getPriorityContextSettings: request<PriorityContextSettings>()(REQUEST_CHANNELS.getPriorityContextSettings, none, {
+    execution: 'main-state-read',
+  }),
+  setPriorityContextSettings: request<PriorityContextSettings>()(
+    REQUEST_CHANNELS.setPriorityContextSettings,
+    z.tuple([
+      z.object({ historyEnabled: z.boolean().optional(), includeSentReplies: z.boolean().optional() }).strict(),
+    ]),
+    { execution: 'effect' },
+  ),
   setLlmSettings: request<LlmSettings>()(
     REQUEST_CHANNELS.setLlmSettings,
     z.tuple([
@@ -2156,6 +2164,32 @@ export const REQUESTS = {
             })
             .strict()
             .optional(),
+          priorityReranker: z
+            .object({
+              provider: z.literal('openrouter'),
+              model: z.string().trim().max(256).refine(supportedPriorityReranker),
+            })
+            .strict()
+            .optional(),
+          priorityClassifier: z
+            .discriminatedUnion('kind', [
+              z
+                .object({
+                  kind: z.literal('decision'),
+                  provider: z.enum(DECISION_PROVIDER_IDS),
+                  model: z.string().trim().min(1).max(256),
+                })
+                .strict(),
+              z
+                .object({
+                  kind: z.literal('chat'),
+                  provider: z.enum(['openrouter', 'anthropic']),
+                  model: z.string().trim().min(1).max(256),
+                })
+                .strict(),
+            ])
+            .optional(),
+          priorityMatchingConsent: z.boolean().optional(),
         })
         .strict(),
     ]),
@@ -2264,10 +2298,6 @@ export const REQUESTS = {
   ),
   /** Enabled mail accounts and their provider identity for a New message's From. */
   composeAccounts: request<ComposeAccount[]>()(REQUEST_CHANNELS.composeAccounts, none, { execution: 'effect' }),
-  /** A user-triggered provider-specific grant; acquisition reads remain separate. */
-  enableMailSending: request<EnableSendingResult>()(REQUEST_CHANNELS.enableMailSending, z.tuple([id]), {
-    execution: 'effect',
-  }),
   /**
    * The compose guard's answer to onComposeQuit (R76): 'closed' (every composer closed; the quit goes on), 'unsaved'
    * (a save failed; the quit is cancelled for the leave prompt), or 'leave' (Leave anyway: quit without asking).
@@ -2317,9 +2347,14 @@ export const EVENTS = {
   onChatState: event<ChatStateEvent>(EVENT_CHANNELS.onChatState),
   onChatsChanged: event<ChatsChangedEvent>(EVENT_CHANNELS.onChatsChanged),
   /** WhatsApp pairing progress: a code to draw (a module matrix, never the raw payload), then linked, failed or cancelled. */
-  onWhatsappPairing: event<WhatsappPairingEvent>(EVENT_CHANNELS.onWhatsappPairing),
   /** Slack sign-in progress (D116): states and a fixed error code; never a token, cookie or URL. */
   onSlackSignIn: event<SlackSignInEvent>(EVENT_CHANNELS.onSlackSignIn),
+  /** The progress of each account in the open repair session (D17). */
+  onBrowserRepairProgress: event<BrowserRepairProgress>(EVENT_CHANNELS.onBrowserRepairProgress),
+  /** The accounts that Repair sign-ins offers changed. */
+  onBrowserRepairCandidatesChanged: event<void>(EVENT_CHANNELS.onBrowserRepairCandidatesChanged),
+  /** The sign-in progress of every provider changed: a phase or a result (clarify-source-connection-settings D1). */
+  onBrowserSignInProgress: event<readonly BrowserSignInProgress[]>(EVENT_CHANNELS.onBrowserSignInProgress),
 } as const;
 
 export type Requests = typeof REQUESTS;

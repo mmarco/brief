@@ -22,20 +22,26 @@ export function listedAppleCalendarIds(db: Db, accountId: string): string[] {
     ) as Array<{ calendar_id: string }>
   ).map((r) => r.calendar_id);
 }
+/**
+ * Marks the account's in-window occurrences that the walk did not see. `keep`: the event identifiers (guids) of the
+ * occurrences that are set aside; a set-aside occurrence is never marked (make-source-imports-resilient D6).
+ */
 export function markMissingAppleCalendarEvents(
   db: Db,
   accountId: string,
   at: number,
   walkId: string,
   bounds: RecordBounds,
+  keep: readonly string[] = [],
 ): number {
   const inWindow = recordBoundsSql('e', bounds)!;
   return stmt(
     db,
     `UPDATE apple_calendar_events AS e SET removed_at=?
       WHERE e.account_id=? AND e.removed_at IS NULL AND ${inWindow.sql}
-       AND (e.last_seen_walk IS NULL OR e.last_seen_walk<>?)`,
-  ).run(at, accountId, ...inWindow.params, walkId).changes;
+       AND (e.last_seen_walk IS NULL OR e.last_seen_walk<>?)
+       AND (e.event_identifier IS NULL OR e.event_identifier NOT IN (SELECT value FROM json_each(?)))`,
+  ).run(at, accountId, ...inWindow.params, walkId, JSON.stringify(keep)).changes;
 }
 import { getSourceConnection } from '../source/sourceAccounts';
 import {

@@ -36,18 +36,24 @@ describe('isAllowedExternalUrl', () => {
 /**
  * Regression from the pre-landing review (2026-09-12): the Content detail
  * screen's "Open in <source>" button stopped being a placeholder, which
- * required the two Apple schemes Brief's own connectors emit.
+ * required the schemes Brief's own connectors emit.
  */
 describe('isAllowedExternalUrl — connector deep links', () => {
   it('allows the deep-link schemes Brief generates', () => {
-    expect(isAllowedExternalUrl('message:%3Cabc%40me.com%3E')).toBe(true);
-    expect(isAllowedExternalUrl('message://?id=any%3B-%3B%2B15083176060')).toBe(true);
-    expect(isAllowedExternalUrl('applenotes://showNote?identifier=92DD6560')).toBe(true);
     expect(isAllowedExternalUrl('https://mail.google.com/mail/#all/1a07da6b')).toBe(true);
+    expect(isAllowedExternalUrl('https://www.icloud.com/notes/')).toBe(true);
+    expect(isAllowedExternalUrl('https://www.icloud.com/notes/note/UHJpdmF0ZTo6Tm90ZXM6OmN1cnJlbnRVc2VyOjpB')).toBe(
+      true,
+    );
   });
 
   it('still refuses everything else, including near-misses', () => {
     for (const url of [
+      // The removed local Apple Mail reader's "Open in Mail" link.
+      'message:%3Cabc%40me.com%3E',
+      // The removed local Apple Notes reader's "Open in Notes" link.
+      'applenotes://showNote?identifier=92DD6560',
+      'message://?id=any%3B-%3B%2B15083176060',
       'messages://open',
       'x-message:abc',
       'applenote://showNote',

@@ -28,20 +28,10 @@ describe('connectorStateChanged', () => {
       connectorStateChanged({ id: 'imessage', status: 'connected' }, { id: 'imessage', status: 'connected' }),
     ).toBe(false);
   });
-
-  it('counts a scopeMissing flip alone as a change (task 14.1)', () => {
-    // Same status and message, but the row's button changes between Connect and "Add Gmail".
-    const base: ConnectorState = { id: 'gmail', status: 'not-connected', error: 'x' };
-    expect(connectorStateChanged(base, { ...base, scopeMissing: true })).toBe(true);
-    expect(connectorStateChanged({ ...base, scopeMissing: true }, base)).toBe(true);
-    expect(connectorStateChanged({ ...base, scopeMissing: true }, { ...base, scopeMissing: true })).toBe(false);
-    // An absent flag and `false` mean the same thing.
-    expect(connectorStateChanged(base, { ...base, scopeMissing: false })).toBe(false);
-  });
 });
 
 describe('createConnectorStatusSetter', () => {
-  it('stores the row, carries scopeMissing only when set, and notifies only on a change', () => {
+  it('stores the row and notifies only on a change', () => {
     const statuses = new Map<string, ConnectorState>();
     const changed = vi.fn();
     const setStatus = createConnectorStatusSetter(statuses, { changed });
@@ -49,17 +39,10 @@ describe('createConnectorStatusSetter', () => {
     expect(changed).toHaveBeenCalledTimes(1);
     setStatus('gmail', 'connected');
     expect(changed).toHaveBeenCalledTimes(1);
-    const missing = setStatus('gmail', 'not-connected', 'add it', { scopeMissing: true });
-    expect(missing).toEqual({ id: 'gmail', status: 'not-connected', error: 'add it', scopeMissing: true });
-    expect(statuses.get('gmail')).toEqual(missing);
+    const failed = setStatus('gmail', 'not-connected', 'add it');
+    expect(failed).toEqual({ id: 'gmail', status: 'not-connected', error: 'add it' });
+    expect(statuses.get('gmail')).toEqual(failed);
     expect(changed).toHaveBeenCalledTimes(2);
-    // The flag clears on the next plain setStatus, and that is a change too.
-    expect(setStatus('gmail', 'not-connected', 'add it')).toEqual({
-      id: 'gmail',
-      status: 'not-connected',
-      error: 'add it',
-    });
-    expect(changed).toHaveBeenCalledTimes(3);
   });
 });
 

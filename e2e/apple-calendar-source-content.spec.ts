@@ -1,38 +1,42 @@
 import { openContent } from './helpers/settings';
 import { createTestProfile } from './helpers/profileOwnership';
 /**
- * Apple Calendar in Content, end to end, in an isolated profile.
+ * Apple Calendar in Content, end to end, in an isolated profile (add-browser-session-sources task 17.9).
  *
- * Apple Calendar has NO fixture (the user's decision), and the test-only
- * EventKit stub is deliberately unreachable from the app, so this spec cannot
- * make the app import events. What it can do — and what matters for Content —
- * is seed the source tables the way a committed walk leaves them, then drive
- * the app's REAL readers, list, detail and navigation over those rows. Import
- * behaviour itself is covered by the unit and crash tests, and by the
- * real-store spec (e2e/qa-real-apple-calendar.spec.ts).
- *
- * It also checks the one thing a machine without a Calendars grant proves
- * best: Connect refuses with the access state, and imports nothing.
+ * Apple Calendar has NO fixture (the user's decision, D10), so this spec cannot make the app import events. What it
+ * can do, and what matters for Content, is seed the source tables the way an iCloud walk leaves them, then drive the
+ * app's REAL readers, list, detail and navigation over those rows. The account is keyed by the Apple Account, as the
+ * iCloud session keys it. The first launch of an empty profile completes the Apple upgrade (D9 step 5), so the seeded
+ * account is not earlier local data. Import behaviour itself is covered by the Vitest tests of the iCloud Calendar
+ * client (`src/connectors/apple-calendar/browser`).
  */
-import { test, expect } from '@playwright/test';
+import { test, expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
-import { launchServices } from './helpers/launchServices';
-import { seedRetainedAppleFixtures } from './helpers/retainedAppleFixtures';
-import { isCalendarRefusalReason } from '../src/main/sources/apple-calendar/status';
 import { allDayKey } from '../src/shared/web/allDayDate';
 
 const T0 = Date.UTC(2026, 5, 1, 15, 0, 0);
 const DAY = 86_400_000;
+/** The Apple Account of the seeded calendar account. */
+const APPLE_ACCOUNT = 'fixture-user@icloud.com';
+
+/** Brief on the isolated profile `dir`, on stock Electron: the Apple sources need no macOS grant. */
+async function launch(dir: string): Promise<{ app: ElectronApplication; page: Page }> {
+  const app = await electron.launch({ args: ['.', `--user-data-dir=${dir}`], timeout: 30_000 });
+  const page = await app.firstWindow();
+  await page.waitForFunction(() => !!window.brief);
+  return { app, page };
+}
 
 /** Write one account and two occurrences exactly as the repository stores them. */
 function seed(dbPath: string): void {
   const db = new Database(dbPath);
   db.pragma('foreign_keys=ON');
   const account = 'acc-calendar-1';
-  db.prepare(
-    "INSERT INTO source_accounts(id,source,account_key,label) VALUES(?,'apple-calendar','calendar-account:ICLOUD-1','iCloud')",
-  ).run(account);
+  db.prepare("INSERT INTO source_accounts(id,source,account_key,label) VALUES(?,'apple-calendar',?,'iCloud')").run(
+    account,
+    APPLE_ACCOUNT,
+  );
   db.prepare(
     `INSERT INTO source_connections(account_id,enabled,generation,connection_operation_id,phase,last_sequence)
     VALUES(?,1,1,'op-1','idle',0)`,
@@ -143,16 +147,15 @@ function seed(dbPath: string): void {
   db.close();
 }
 
-test('Apple Calendar Content: coverage, list, detail, and a Connect that never fakes an empty calendar', async () => {
+test('Apple Calendar Content: coverage, list and detail', async () => {
   test.setTimeout(10 * 60_000);
   const profile = createTestProfile();
   const dir = profile.profileDir;
-  let app: Awaited<ReturnType<typeof launchServices>> | undefined;
+  let app: ElectronApplication | undefined;
   try {
-    // One launch creates the profile and applies every migration.
-    app = await launchServices(dir, {});
-    let page = await app.firstWindow();
-    await page.waitForFunction(() => !!window.brief);
+    // One launch creates the profile, applies every migration and completes the Apple upgrade of an empty profile.
+    let page: Page;
+    ({ app, page } = await launch(dir));
     expect(
       (await page.evaluate(() => window.brief.inspectionSummaries())).find((s) => s.source === 'apple-calendar'),
     ).toMatchObject({ count: 0 });
@@ -161,9 +164,7 @@ test('Apple Calendar Content: coverage, list, detail, and a Connect that never f
 
     seed(join(dir, 'brief.db'));
 
-    app = await launchServices(dir, {});
-    page = await app.firstWindow();
-    await page.waitForFunction(() => !!window.brief);
+    ({ app, page } = await launch(dir));
 
     const summary = (await page.evaluate(() => window.brief.inspectionSummaries())).find(
       (s) => s.source === 'apple-calendar' && s.accountId === 'acc-calendar-1',
@@ -201,49 +202,6 @@ test('Apple Calendar Content: coverage, list, detail, and a Connect that never f
     // Back returns to the list where it was.
     await page.goBack();
     await expect(page.getByText('2 stored items')).toBeVisible();
-
-    // Connect, on whatever this machine can do. Two outcomes are correct and
-    // one is not: it either imports (this Mac granted Calendar access), or it
-    // refuses WITH THE REASON. What must never happen is a silent success that
-    // reports an empty calendar (calendar-data.md, Findings). On a Mac with a
-    // grant this reads the user's own calendars into this temp profile,
-    // read-only, and the profile is deleted at the end.
-    if (process.platform === 'win32') {
-      await expect(page.evaluate(() => window.brief.connectConnector('apple-calendar'))).rejects.toThrow(
-        'source-platform-unsupported',
-      );
-      const held = new Database(join(dir, 'brief.db'), { readonly: true });
-      try {
-        expect(held.prepare('SELECT count(*) FROM apple_calendar_events').pluck().get()).toBe(2);
-        expect(
-          held.prepare('SELECT count(*) FROM apple_calendar_events WHERE removed_at IS NOT NULL').pluck().get(),
-        ).toBe(1);
-      } finally {
-        held.close();
-      }
-      return;
-    }
-    const connect = await page.evaluate(() => window.brief.connectConnector('apple-calendar'));
-    const after = new Database(join(dir, 'brief.db'));
-    const stored = (sql: string): number => (after.prepare(sql).get() as { n: number }).n;
-    if (connect.status === 'connected') {
-      // The seeded account is not this Mac's, so it keeps its two occurrences
-      // and neither is marked gone by a walk that never covered it.
-      expect(stored("SELECT count(*) n FROM apple_calendar_events WHERE account_id='acc-calendar-1'")).toBe(2);
-      expect(
-        stored(
-          "SELECT count(*) n FROM apple_calendar_events WHERE account_id='acc-calendar-1' AND removed_at IS NOT NULL",
-        ),
-      ).toBe(1);
-      expect(stored("SELECT count(*) n FROM source_accounts WHERE source='apple-calendar'")).toBeGreaterThan(1);
-    } else {
-      expect(['permission-denied', 'error'], connect.error).toContain(connect.status);
-      // One of the reasons Connect can give, never an empty one (task 14.10).
-      expect(isCalendarRefusalReason(connect.error), connect.error ?? '(no reason)').toBe(true);
-      expect(stored('SELECT count(*) n FROM apple_calendar_events')).toBe(2);
-      expect(stored('SELECT count(*) n FROM apple_calendar_events WHERE removed_at IS NOT NULL')).toBe(1);
-    }
-    after.close();
   } finally {
     await app?.close();
     profile.cleanup();
@@ -252,18 +210,19 @@ test('Apple Calendar Content: coverage, list, detail, and a Connect that never f
 
 /**
  * One all-day occurrence on `date` (exclusive end `next`), stored as the
- * repository stores it since fix-all-day-calendar-dates: dates from EventKit's
- * own all-day notation and the all-day date key as its timestamp. Its account
- * is disconnected with data kept, so boot starts no EventKit walk, while
- * Content and Search still show retained data.
+ * repository stores it since fix-all-day-calendar-dates: the all-day dates and
+ * the all-day date key as its timestamp. Its account is disconnected with data
+ * kept, so boot starts no walk, while Content and Search still show retained
+ * data.
  */
 function seedAllDay(dbPath: string, date: string, next: string): void {
   const db = new Database(dbPath);
   db.pragma('foreign_keys=ON');
   const account = 'acc-calendar-kept';
-  db.prepare(
-    "INSERT INTO source_accounts(id,source,account_key,label) VALUES(?,'apple-calendar','calendar-account:KEPT-1','Kept')",
-  ).run(account);
+  db.prepare("INSERT INTO source_accounts(id,source,account_key,label) VALUES(?,'apple-calendar',?,'Kept')").run(
+    account,
+    APPLE_ACCOUNT,
+  );
   db.prepare(
     `INSERT INTO source_connections(account_id,enabled,generation,connection_operation_id,phase,last_sequence)
     VALUES(?,0,1,'op-1','idle',0)`,
@@ -305,19 +264,17 @@ function redateAllDay(dbPath: string, date: string, next: string): void {
 }
 
 test('an all-day Apple Calendar event stays on its own day in Content and Search', async () => {
-  // The app cannot be given another clock or zone (dev-launch forwards neither
-  // TZ nor a test clock, and no product switch exists for one), so the event is
-  // dated TODAY in the zone this Mac and the app share. On a Mac west of UTC
+  // The app cannot be given another clock (no product switch exists for one),
+  // so the event is dated TODAY in the zone this Mac and the app share. On a Mac west of UTC
   // (this project's is America/New_York) a date read as an instant shows the
   // evening before; this pins that it does not.
   test.setTimeout(10 * 60_000);
   const profile = createTestProfile();
   const dir = profile.profileDir;
-  let app: Awaited<ReturnType<typeof launchServices>> | undefined;
+  let app: ElectronApplication | undefined;
   try {
-    app = await launchServices(dir, {});
-    let page = await app.firstWindow();
-    await page.waitForFunction(() => !!window.brief);
+    let page: Page;
+    ({ app, page } = await launch(dir));
     // Today and tomorrow in the app's own zone, and how a date-only value reads there.
     const appDays = (): Promise<AppDays> =>
       page.evaluate(() => {
@@ -346,9 +303,7 @@ test('an all-day Apple Calendar event stays on its own day in Content and Search
 
     seedAllDay(join(dir, 'brief.db'), days.today, days.tomorrow);
 
-    app = await launchServices(dir, {});
-    page = await app.firstWindow();
-    await page.waitForFunction(() => !!window.brief);
+    ({ app, page } = await launch(dir));
     // The app's clock cannot be pinned: if local midnight passed between the
     // launches, move the seeded event to the new today and launch once more.
     const now = await appDays();
@@ -357,9 +312,7 @@ test('an all-day Apple Calendar event stays on its own day in Content and Search
       app = undefined;
       redateAllDay(join(dir, 'brief.db'), now.today, now.tomorrow);
       days = now;
-      app = await launchServices(dir, {});
-      page = await app.firstWindow();
-      await page.waitForFunction(() => !!window.brief);
+      ({ app, page } = await launch(dir));
     }
 
     // A day read of the all-day event (the one-day end is exclusive) is held by sourceCalendar.test.ts ("shows a
@@ -400,73 +353,6 @@ test('an all-day Apple Calendar event stays on its own day in Content and Search
       .locator('.search-panel--full .search-row[data-source="apple-calendar"]')
       .filter({ hasText: 'Harvest holiday' });
     await expect(row.locator('.search-row__ts')).toHaveText(days.short);
-  } finally {
-    await app?.close();
-    profile.cleanup();
-  }
-});
-
-/**
- * Task 7.4 of add-inbox-priorities (source-today "Calendar occurrences stay distinct by source and account"): an Apple
- * Calendar account that Brief cannot read stays explicit in Settings and in the upcoming events of a Contact, and its
- * held events stay readable in Content. The offline calendar seed holds two upcoming meetings with Anna Lopez in a
- * disconnected account. Boot runs no EventKit discovery for it, so main reports its access as not granted: the state a
- * Calendar refusal also produces (status.test.ts maps each refusal to it). No step here asks macOS for access.
- */
-test('an Apple Calendar account without Calendar access stays explicit in Settings and on a Contact, with its events kept', async () => {
-  test.setTimeout(3 * 60_000);
-  const profile = createTestProfile();
-  const dir = profile.profileDir;
-  let app: Awaited<ReturnType<typeof launchServices>> | undefined;
-  try {
-    await seedRetainedAppleFixtures(dir, { upcomingContactEvents: true });
-    app = await launchServices(dir, {});
-    const page = await app.firstWindow();
-    await page.waitForFunction(() => !!window.brief);
-    await page.setViewportSize({ width: 1440, height: 900 });
-
-    // Main's own account row: the account is held, and its state names the missing access.
-    const row = await page.evaluate(async () =>
-      (await window.brief.listConnectorStatus())
-        .find((source) => source.id === 'apple-calendar')
-        ?.accounts?.find((account) => account.key === 'calendar-account:fixture'),
-    );
-    expect(row).toMatchObject({ state: 'permission-denied', count: 2 });
-
-    // Settings: the brand summary and the account's row both say Calendar access is needed.
-    await page.evaluate(() => {
-      location.hash = '/settings';
-    });
-    await page.getByTestId('settings-section-apple').click();
-    await expect(page.getByTestId('settings-brand-apple')).toContainText('Calendar access needed');
-    const status = page.getByTestId('account-calendar-account:fixture').getByTestId(/-status$/);
-    await expect(status).toContainText('Calendar access needed');
-    await expect(status).toContainText('2 events');
-
-    // The upcoming events of a Contact: the held meeting shows, marked as calendar access unavailable.
-    const anna = await page.evaluate(async () => {
-      const { items } = await window.brief.listContactsPage({ limit: 100, filter: 'all' });
-      for (const item of items)
-        if ((await window.brief.getContactSourceCounts(item.id))['apple-calendar']) return item.id;
-      return null;
-    });
-    expect(anna).not.toBeNull();
-    await page.evaluate((id) => {
-      location.hash = '/contact/' + encodeURIComponent(id);
-    }, anna!);
-    const upcoming = page.getByRole('region', { name: 'Next event' });
-    const next = upcoming.getByRole('list', { name: 'Upcoming events' }).getByRole('listitem');
-    await expect(next).toHaveCount(1, { timeout: 20_000 });
-    await expect(next).toContainText('Fixture design review');
-    await expect(next).toContainText('Calendar access unavailable, kept locally');
-
-    // Content keeps the account's events readable (last-imported data).
-    await page.evaluate(() => {
-      location.hash = '/content?source=apple-calendar';
-    });
-    await expect(page.getByRole('region', { name: 'Import coverage' })).toContainText('2 stored items');
-    await expect(page.locator('.record-row').filter({ hasText: 'Fixture design review' })).toBeVisible();
-    await expect(page.locator('.record-row').filter({ hasText: 'Fixture follow-up' })).toBeVisible();
   } finally {
     await app?.close();
     profile.cleanup();

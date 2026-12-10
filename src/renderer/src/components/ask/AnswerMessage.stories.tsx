@@ -54,6 +54,13 @@ const actions = {
 };
 
 export const Complete: Story = { args: { ...actions, message: answer } };
+export const TaggedContact: Story = {
+  args: {
+    ...actions,
+    message: { ...answer, content: '@Maya Chen recommended a quieter Inbox and clearer priority groups.' },
+    contacts: [{ id: 'preview-contact-maya', displayName: 'Maya Chen' }],
+  },
+};
 export const Streaming: Story = {
   args: {
     ...actions,

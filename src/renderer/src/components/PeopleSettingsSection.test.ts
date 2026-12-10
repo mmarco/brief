@@ -101,6 +101,8 @@ it('refuses a blank prompt locally, resets the draft before Save, and keeps the 
   await act(async () => button('Save').click());
   for (let i = 0; i < 2; i++) await act(async () => {});
   expect(q('people-instructions-problem')!.textContent).toContain('could not be saved');
+  // The raw message of the refused call never shows.
+  expect(q('people-instructions-problem')!.textContent).not.toContain('ipc-failed');
   expect(q<HTMLTextAreaElement>('people-instructions')!.value).toBe('Projects and family');
   // Saving while disabled saves the prompt and does not enable.
   await act(async () => button('Save').click());

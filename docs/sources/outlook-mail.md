@@ -6,7 +6,7 @@ change `openspec/changes/add-microsoft-outlook-mail/` (design D133–D143).
 
 ### Outlook Mail
 
-- `OutlookMailSourceConnector` (`src/connectors/outlook-mail/source-connector.ts`)
+- `OwaMailSourceConnector` (`src/connectors/outlook-mail/owa-source-connector.ts`)
   and `src/main/outlookMailSourceDriver.ts` in the backfill worker; main's
   module is `src/main/sources/microsoft/outlookMail.ts`. Migration 072's
   `outlook_mail_*` tables, through `src/db/outlook-mail/` (`outlookMail.ts`,
@@ -20,29 +20,31 @@ change `openspec/changes/add-microsoft-outlook-mail/` (design D133–D143).
   the top-level `backfillDays` is what the next Connect offers); run slots
   `outlook-mail:<accountId>` and `outlook-mail:files:<accountId>` plus the
   shared `microsoft:sign-in`; Cancel names the account and leaves it disabled
-  with its credential kept, which reads as Paused; Connect returns once the
-  tokens are saved and the import continues in the background. The one
+  with its browser session kept, which reads as Paused; Connect returns once
+  the sign-in binds the account and the import continues in the background. The one
   `microsoft` lane runs one account at a time, so a second account's first
   import waits (`gstack-shortcut(dec-microsoft-one-lane)`).
-- **Read-only Graph** (D133). `src/connectors/outlook-mail/graph-client.ts` is
-  the only module that imports `@microsoft/microsoft-graph-client` (exact pin).
-  Its middleware chain is Brief's own: a guard that refuses any method but GET
-  and any URL outside `GRAPH_ROOT` (`https://graph.microsoft.com/v1.0`) and the
-  `OPERATIONS` list (`/me`, the folder tree, the well-known folders, a folder's
-  message delta, one message, its attachment list, one attachment and its
-  `$value`; `isAllowedGraphUrl`, `isAllowedGraphRequest`). The links Microsoft
-  returns (`@odata.nextLink`, `@odata.deltaLink`) write a folder as OData's key,
-  `me/mailfolders('{id}')/messages/delta?$skiptoken=…`, so the guard accepts the
-  folder key as `/{id}` or `('{id}')` (quoted, percent-encoded or bare) and
-  matches segment names without regard to case; host, https, `v1.0`, GET only
-  and the operation set are unchanged. The fixture returns links in Microsoft's
-  form, so every e2e walk follows one. Then the access token, with `Prefer:
-  IdType="ImmutableId"` on every request; at most 4 requests in flight, each
-  holding its slot until its body is read, honouring `Retry-After` on 429 and
-  503 (up to 4 tries and 60 s a wait, then `outlook-mail-rate-limited`); and
-  the terminal `fetch`, or the fixture's. Acquisition never sends, moves, flags
-  or marks read anything at Microsoft; the only flag Brief writes is a message
-  star (below).
+- **Reads use the account's signed-in Outlook web app** (add-browser-session-sources
+  D5, D5a, D14; `src/connectors/outlook-mail/browser/client.ts`). The client
+  loads the web app for the account, observes the app's own service call, and
+  calls the app's read actions from inside the page with the page's own
+  headers (`app.ts`): `FindFolder`, `FindConversation`, `GetConversationItems`,
+  `GetItem`, `GetAttachment` and `FindItem` (`OUTLOOK_READ_ACTIONS`). Each
+  request is checked against `OUTLOOK_READ_CALLS` before it starts. The client
+  has no write action, so an import never sends, moves, deletes, flags,
+  categorizes or marks a message read. It maps each answer into the Graph-shaped
+  values of the acquisition seam (`OutlookMailSourceClient`), so the payload,
+  the mapper and the repositories do not change. Exchange ids and the REST ids
+  of held records differ only in 2 characters (`/` and `+` against `-` and
+  `_`). The session opens the plain `/mail/` page. Each load of the
+  `login_hint` page starts a silent authorize, and many loads in a short time
+  ended the session once, so the `login_hint` page opens only when the plain
+  page shows another account.
+- **Account state.** A signed-out page or an authentication refusal is
+  `BrowserSignInNeededError`, and the account goes to `sign-in-needed`. An
+  answer of another form is `BrowserNeedsUpdateError`, and the account goes to
+  `needs-update`. The scheduler and boot dispatch only accounts whose browser
+  state is `connected`.
 - **Folders held** (D142). Every mail folder except Junk Email, Deleted Items,
   Sync Issues and the Outbox, with their subfolders (`OUTLOOK_EXCLUDED_ROLES`,
   `src/source/payloads/outlook-mail.ts`). Each run reads the folder tree first
@@ -52,69 +54,47 @@ change `openspec/changes/add-microsoft-outlook-mail/` (design D133–D143).
   time, like WhatsApp's `deleted_at`: Inbox, Content, stars and Search read
   only held messages (`OUTLOOK_HELD_SQL`, and a `NOT EXISTS` in
   `sourceEligibleSql`), so a move needs no re-index.
-- **Delta walks** (D143). Each held folder is walked with Graph's message delta
-  inside the window (`receivedDateTime ge` the lower bound, 50 a page), in
-  folder-id order. A message keeps one identity across moves because every ID
-  is immutable. The checkpoint (`OutlookMailCheckpoint`, at most 64 KB) holds
-  the phase (`tree`, `walk`, `verify`, `done`), the folder and its next link;
-  it never lists folders, so its size does not grow with them. The page that
-  finishes a folder carries its new delta link (`saved`), and the driver writes
-  it to `outlook_mail_folders.delta_link` only after that page commits (and
-  again at its start, recovering a crash between the two), so a folder's link
-  is never newer than its records. A folder added mid-walk with a lower id
-  waits one check. An expired change point re-walks that folder from scratch
-  and then verifies every retained message, like Gmail's expired history. Each
-  folder counts its own expiries in a row; a third ends the run
-  (`outlook-mail-recovery-exhausted`).
-- **Bodies are Graph's full `body`, never `bodyPreview`** (D140), read as HTML
-  (`Prefer: outlook.body-content-type="html"`) and normalized to Markdown by
-  `normalizeContent` like Gmail's. A body equal to a non-empty preview while
+- **Conversation walks** (D143; `owa-source-connector.ts`). The web app gives
+  no change list for a folder, so each check walks each held folder's
+  conversations from the newest, 25 a page. A first walk goes down to the lower
+  bound fixed when the walk started. A later check reads only conversations
+  with activity after the folder's catch-up point, the newest conversation of
+  the last completed pass, and saves the new point only after every page above
+  it commits. The point is kept in `outlook_mail_folders.delta_link` with the
+  prefix `owa:`; a link without the prefix, which the earlier path stored, is
+  ignored. A lost catch-up point walks the folder again within the window. Each
+  check also walks 1 held folder in full, in turn, so changes without new
+  conversation activity arrive within as many checks as there are held
+  folders. Each page commits with its checkpoint, so an interrupted walk
+  resumes after its last committed page.
+- **Bodies are the message's full body, never its preview** (D140), asked as
+  HTML (`BodyType: 'HTML'`) and normalized to Markdown by `normalizeContent`
+  like Gmail's. A body equal to a non-empty preview while
   the content is longer fails the message (`outlook-mail-body-fallback`).
   Full readers show the stored HTML in the original email view
   (native-email-rendering); inline parts show only from held bytes.
-  `threadId` is Graph's `conversationId`, so Inbox groups by it. The deep link
-  is Graph's `webLink`, kept only when it is `https`.
-- **Deletion only on proof** (D137). A delta `@removed` entry, or a retained
-  message being verified, first reads the message's folder:
-  - `404` with `ErrorItemNotFound` is the proof: Brief keeps the message's
-    acquired content, even when no held folder remains, and marks it Deleted
-    at source (retain-deleted-source-records); any other `404` is
-    `outlook-mail-invalid-response`, never proof;
-  - in a held folder, the message is read and updated there;
-  - in an excluded folder (Deleted Items, Junk), a message Brief holds is
-    updated and stops being shown, like a trashed Gmail message; one Brief
-    does not hold is skipped with no body read;
-  - any other failure changes nothing, and the id waits for verification.
+  `threadId` is the message's conversation id, so Inbox groups by it. The deep
+  link opens the message in the Outlook web app, kept only when it is `https`.
+- **Deletion only on proof** (D137). After a full walk of a folder (a first
+  walk, a re-walk or the reconciliation walk), each held message of the folder
+  that the walk did not find is read again (`GetItem`). Only Microsoft's
+  `ErrorItemNotFound` for that item can delete it, and not alone. The ids of
+  this path are not immutable: the real app answered the same ids with and
+  without `Prefer: IdType="ImmutableId"` (2026-12-07), so a move can give a
+  message a new id. So Brief first searches every folder for the message's
+  Internet Message-ID (`FindItem`):
+  - found once: the message was moved, and its record keeps its key with the
+    new id in `outlook_mail_messages.message_id`;
+  - found nowhere: Brief keeps the message's acquired content and marks it
+    Deleted at source (retain-deleted-source-records);
+  - no Internet Message-ID, several matches or a failed search: no verdict, and
+    the message is read again later.
 
-  A failed read of a removal, a retained message or an addition joins
-  `verifyPending` (this run), then `verifyLater` (the next check), at most 500
-  each and giving way first near the checkpoint budget. Any drop makes the
-  next check re-walk every held folder and verify every retained message, so
-  nothing dropped is lost. Token expiry, a rejected token
-  (`outlook-mail-token-rejected`), `outlook-mail-rate-limited`,
-  `outlook-mail-credential-rejected`, a lost network (`outlook-mail-unavailable`
-  with no HTTP status, unlike a server's 5xx, which is that id's verification)
-  and Cancel end the run and never queue an id; the page replays from its
-  committed checkpoint. A folder's pass always saves its new link, so later changes there are
-  still seen.
-- **Token yield** (D141). Main renews the access token silently before each
-  dispatch and puts only `{ accessToken, expiresAtMs }` in the `outlook-mail`
-  `BackfillSpec`; no refresh token leaves main. The worker treats a token
-  within 2 minutes of expiry, or a 401 once the token is inside that margin, as
-  `OutlookTokenExpiredError`: the run stops after its last committed page and
-  yields (`outlook-mail-token-expired`). Scheduled checks re-dispatch through
-  the scheduler's yielded path; Connect renews and re-dispatches in main, at
-  most 20 times, and renewals that never finish the walk are a failure on the
-  row, never a quiet Connected. A 401 on a token that still had time left is
-  Microsoft rejecting it, not expiry: the run ends with
-  `outlook-mail-token-rejected`, and main (`dispatchMetadata`) renews once with
-  a forced refresh (MSAL `forceRefresh`) and dispatches again. A second
-  rejection records `outlook-mail-credential-rejected`: the account reads
-  Reconnect needed and is never retried automatically. A renewal Microsoft
-  refuses moves the account to a consent state ([Microsoft sign-in](microsoft.md))
-  and is never retried; the scheduler and boot dispatch only `granted`
-  accounts. An interrupted row names the failure in plain words
-  (`outlookFailureMessage`, `FAILURE_WORDS`).
+  A message that the walk finds under a new id keeps the key of the 1 live
+  record with its Internet Message-ID whose id Outlook no longer knows. A
+  message in an excluded folder (Deleted Items, Junk) that Brief holds is
+  updated and stops being shown, like a trashed Gmail message. Any other
+  failure changes nothing, and the id is read again later.
 - **Inbox, Unread, Starred, Drafts and Sent** (docs/inbox.md). Inbox
   membership is the Inbox folder (`provider_inbox`). Unread is Outlook's read
   flag, overridden by the user's choice in Brief and never written back. The
@@ -122,7 +102,7 @@ change `openspec/changes/add-microsoft-outlook-mail/` (design D133–D143).
   starred, `complete` and `notFlagged` are not); a conversation's Brief star
   goes in `inbox_mail_stars` (072 adds `outlook-mail` to its CHECK).
   Brief-owned private drafts open in the shared composer; imported drafts
-  require a verified exact Graph binding and current revision. A committed
+  require a verified exact provider binding and current revision. A committed
   private binding suppresses its imported twin. Sent is the Sent Items folder.
   Mark all read is local only. Outlook joins Email only in the
   source menu. It takes per-source Attention rules exactly as Gmail does
@@ -135,14 +115,14 @@ change `openspec/changes/add-microsoft-outlook-mail/` (design D133–D143).
 - **Files** (`src/main/storage/outlookMailFileStore.ts` over the shared
   `publishSourceFiles`, `outlook_mail_attachment_downloads` and
   `outlook_mail_file_cleanup`). After the walk, file attachments download as
-  private copies one at a time through `/$value`. Brief downloads files with a known size below 25 MB automatically. Choose Download for larger files or files with an unknown size. An attached email is copied
+  private copies one at a time through the web app's `GetAttachment`. Brief downloads files with a known size below 25 MB automatically. Choose Download for larger files or files with an unknown size. An attached email is copied
   as its MIME and not parsed. A cloud link (`referenceAttachment`) is never
   downloaded: it keeps its name and its `https` link only. Main's Content
   actions follow Gmail's: Reveal, Save a copy, Retry, Cancel and media viewing
   for copies (`src/main/ipc/content.ts`, `liveDetailFiles.ts`,
   `src/db/contentMedia.ts`), and Open only for a cloud link with an `https`
-  address. A file download that meets an expired or rejected token yields like
-  the walk, returning its job to the queue.
+  address. File downloads drain only while the account is enabled and its
+  browser state is `connected`.
 - **Content** (`OutlookMailDetailView` in
   `components/content-detail/MailDetail.tsx`). Outlook's own detail shows the
   folder, flag, categories and cloud links beside mail's shared parts, the
@@ -169,99 +149,93 @@ change `openspec/changes/add-microsoft-outlook-mail/` (design D133–D143).
   `mediaKind` filter never matches a cloud link as an image or document. A
   message no longer in a held folder reports unsupported coverage.
 - **Compose** ([validation](../validation/email-compose.md)) uses the
-  main-owned neutral draft service and a separate account-scoped Graph writer.
-  Read consent is independent of incremental Mail.Send consent, including
-  tenant admin approval; lacking a send grant leaves the read source usable.
-  Supported Markdown is rendered into HTML and text before Graph draft writes.
-  An exact draft/version check precedes mutation, and uncertainty never
-  automatically creates or dispatches a second message. Graph acceptance is
-  not an acquired Sent record or recipient delivery. After Graph accepts a
-  send, main checks the outcome at about 1, 3, 8, 20 and 60 seconds
-  (confirm-sends-soon-after-send D1). Each check is the existing read of that
-  one message: the send is confirmed when the message is not a draft and has a
-  sent time. The checks stop at confirmation, when the account is disabled or
-  disconnected, and at quit; Check again and launch recovery stay as before.
+  main-owned neutral draft service and a separate account-scoped browser writer
+  (`src/connectors/outlook-mail/browser/writer.ts`). Draft create, native reply,
+  reply-all and forward, update, attachments and discard call the web app's own
+  service actions from inside the page. Each saved draft is read back from
+  Drafts. A discarded draft moves to Deleted Items and must no longer be in
+  Drafts. Every request is checked against `OUTLOOK_WRITE_ACTIONS`, and every
+  change must act on one of the user's own drafts only. Supported Markdown is
+  rendered into HTML and text before a draft write. A send reads the draft back
+  just before it sends and compares its recipients with the attempt
+  (`runWriteStep`). A mismatch, an extra recipient, a draft with no recipient, a
+  lost session or a changed page stops before the send
+  (`OutlookWriteNotStartedError`). The send is 1 `UpdateItem` call with
+  `SendAndSaveCopy`, never repeated, and Sent Items confirms it. A reply sends
+  the original's change key. Uncertainty never automatically creates or
+  dispatches a second message. After Outlook accepts a send, main checks the
+  outcome at about 1, 3, 8, 20 and 60 seconds (confirm-sends-soon-after-send
+  D1). Each check reads that one message: the send is confirmed when the
+  message is not a draft and has a sent time. The checks stop at confirmation,
+  when the account is disabled or disconnected, and at quit; Check again and
+  launch recovery stay as before. Compose needs no grant of its own.
 - **Message stars** (complete-uat-ws03-chat-threads-stars D5–D7). A message's
-  Star writes its Outlook flag only after the user's Star, Unstar or Retry on
-  an account that allows star sync ([Microsoft sign-in](microsoft.md), Allow
-  star sync, `Mail.ReadWrite`); until then the star is kept in Brief as Not
-  synced with "Allow star sync in Outlook". Main's `MessageStarSync` sends it
-  through `GraphStarWriter` (`src/connectors/outlook-mail/graph-star-writer.ts`,
-  built per write by `buildOutlookStarWriter` over a star-write token of the
-  account's own credential), separate from the read client and the compose
-  writer: its guard (`isAllowedGraphStarWrite`) admits only `PATCH
-  https://graph.microsoft.com/v1.0/me/messages/{id}` with no query and the
-  body exactly `{"flag":{"flagStatus":"flagged"|"notFlagged"}}`. Success needs
-  the answer to name the message with that flag; a 404 is "Message no longer in
-  Outlook", 401 (after one token renewal) and 403 are the consent reason,
-  429, 5xx and a lost network are "Couldn't reach Outlook", anything else Not
-  synced. Nothing retries by itself. The driver hands its start time to
-  ingestion (`checkStartedAt`), and `outlookMailRepository.write` observes the
-  flag with it (`observeProviderStar`): a check that started before a
-  confirmed write never undoes it, and a later one makes Outlook's flag the
-  truth again.
+  Star sets its Outlook flag only after the user's Star, Unstar or Retry. Main's
+  `MessageStarSync` sends it through the browser star writer
+  (`src/connectors/outlook-mail/browser/starWriter.ts`, through
+  `src/main/stars/outlookStars.ts`), separate from the read client and the
+  compose writer. A star sets the flag of 1 exact message to Flagged and an
+  unstar to NotFlagged, with the web app's own `UpdateItem` service action. The
+  request carries 1 flag update and nothing more (`OUTLOOK_STAR_ACTIONS`:
+  `UpdateItem` and `GetItem`). The writer then confirms the flag from Outlook's
+  own record of that message. It writes once: a missing confirmation is
+  `interrupted`, never a second write. A lost session is `consent` (Reconnect),
+  a changed page `refused`, a message that is gone `gone`, and a server failure
+  or no confirmation `interrupted`. Nothing retries by itself. The driver
+  hands its start time to ingestion (`checkStartedAt`), and
+  `outlookMailRepository.write` observes the flag with it
+  (`observeProviderStar`): a check that started before a confirmed write never
+  undoes it, and a later one makes Outlook's flag the truth again.
 - **Disconnect** is per Microsoft account; see [Microsoft sign-in](microsoft.md).
-- **Fixture** (D139): `BRIEF_OUTLOOK_MAIL_FIXTURE=1|oauth-pending|admin-approval`,
-  owned by `src/main/devFixtures.ts` through `devFixturePort.ts`
-  (`outlookMailMode`, `microsoftAuth`, `outlookGraphFetch`) and ignored unless
-  dev. One corpus, `src/connectors/outlook-mail/test-fixtures.ts`, serves unit
-  tests and e2e: a fake MSAL sign-in (`src/main/microsoft/testing/fixtureAuth.ts`)
-  and a fake Graph at the SDK's terminal middleware. Two accounts:
+- **Fixture** (D139): `BRIEF_OUTLOOK_MAIL_FIXTURE=1` (dev builds only) starts
+  the test Chromium, the fixture sign-in page and the fixture Outlook web app
+  (`src/connectors/outlook-mail/browser/__fixtures__/owaWeb.ts`) on loopback
+  hosts (`src/main/browser-session/fixtureMode.ts`, `src/main/devFixtures.ts`).
+  The visible sign-in window has no DevTools endpoint, so a spec plays the user
+  through the dev-only `globalThis.__briefBrowserFixture` in main
+  (`e2e/helpers/outlookBrowserFixture.ts`). Two accounts:
   `fixture-user@outlook.com` (personal) and `fixture-work@contoso.example`
-  (work); Add Microsoft account grants the personal one first, then the work
-  one. `oauth-pending` makes sign-in hang until it is cancelled;
-  `admin-approval` refuses the work account's `Mail.Read` as its tenant would
-  (`AADSTS90094`). The fixture uses a plain cipher. Specs read
-  the dev-only `globalThis.__briefOutlookFixture` hook (the Graph call ledger,
-  per-account calls, sign-in count, and a hold on Graph replies). Message
-  stars (complete-uat-ws03-chat-threads-stars D11): the fake Graph answers the
-  star writer's `PATCH /me/messages/{id}` whose body is exactly the flag on any
-  held message (any other PATCH of a received message stays refused), setting
-  the flag with a new change key and a change the folder's next delta reports,
-  so the next check in the same process reads it. The hook adds `starWrites()`
-  (`"<flagStatus> <id>"`, each attempt in order), `setFlag(id, status)` (an
-  external change, no write) and `flagOf(id)`.
-  `BRIEF_OUTLOOK_MAIL_FIXTURE_STARS=fail|offline|gone|hang` (forwarded by
-  `scripts/dev-launch.cjs`) makes every star write a 400 refusal, an unreachable
-  network, a 404 or a request that never answers until aborted; the flag stays
-  as it was. `BRIEF_OUTLOOK_MAIL_FIXTURE_COMPOSE` (complete-uat-ws08-compose-sending
-  D8), a comma list read only while the Outlook fixture is on
-  (`devFixtures().outlookComposeOutcomes()`; forwarded by
-  `scripts/dev-launch.cjs`; unknown values are ignored), takes the send values of
-  `BRIEF_GMAIL_FIXTURE_COMPOSE`: `save-fail` (a draft create, native
-  reply/forward or update is a 500 before writing), `send-lost` (`POST
-  /me/messages/{id}/send` sends, then the reply is lost as a network failure),
-  `send-lost-unsent` (lost; the draft stays unsent), `send-lost-gone` (lost; the
-  draft is gone and nothing is in Sent Items) and `send-hang` (no reply until
-  aborted), with the same precedence (`send-hang`, `send-lost-unsent`,
-  `send-lost-gone`, `send-lost`), plus `check-fail` (Check again's message read
-  fails, so the outcome stays unknown; applied in
-  `src/main/emailComposeBindings.ts` like Gmail's). Each attempt the fake answers
-  this way is still in the hook's call ledger. The corpus lives in each process's memory, so a star write main
-  makes is seen by a check only when the walk runs in main too
-  (`BRIEF_BACKFILL_IN_PROCESS=1`), and a relaunch starts from the default
-  flags. Specs:
-  `e2e/outlook-mail.spec.ts` (in-process and worker-mode tests),
-  `e2e/outlook-mail-admin-approval.spec.ts` and `e2e/outlook-mail-signin.spec.ts`.
-  Unit tests also use the in-memory `testing/fakeGraph.ts`.
-- **Probe:** `npm run probe:outlook-mail -- --yes-real-account`
-  (`scripts/probe-outlook-mail.ts`). It needs `BRIEF_MICROSOFT_CLIENT_ID`,
-  signs in through Brief's own MSAL port into an in-memory cache, reads
-  through the guarded Graph client (Inbox delta pages of at most 5 messages,
-  following Microsoft's own nextLinks up to 20 pages, one message and its
-  attachments) and writes redacted shapes only to
-  `src/connectors/outlook-mail/__fixtures__/probe-shapes.json`. It also prints,
-  as booleans only (`linksAllowed`), whether each real `@odata.nextLink` and
-  `@odata.deltaLink` passed the guard, and a `linkCheck` summary per link kind
-  (`allowed`, `refused` or `not-seen`); both must read `allowed` before the
-  real-account check. Run it, with the user's go-ahead, before changing a
-  Graph type.
-- **Real-account check:** `BRIEF_OUTLOOK_MAIL_QA=1 npx playwright test
-  e2e/qa-real-outlook-mail.spec.ts`, with `BRIEF_MICROSOFT_CLIENT_ID` in `.env`
-  (or the shell, which wins, as in the app). A person completes the sign-in. It imports 3 months on
-  an isolated profile, logs aggregates only, and checks through
-  `BRIEF_QA_REQUEST_LOG` that Graph saw only GET. It is pending Brief's Entra
-  app registration (evidence).
-- **No macOS permission.** The source is network-only: no TCC category,
-  Info.plist key, helper binary or native binding, so the dev bundle is not
-  re-signed.
+  (work). The fixture keeps every mailbox in main's memory, so a relaunch
+  starts from the default mailboxes and with no signed-in session.
+  `__briefBrowserFixture.outlook` offers the service call ledger (`calls`,
+  `actionsOf`), the writes, send calls and Sent messages, `stateChanges`,
+  `flagOf` and `isRead`; `add` and `setFlag` for external changes;
+  `setMalformed` for a changed page; `setFlagOutcome` and `setSentVisible` for
+  write outcomes; and `hold`, `held` and `release`, which make the service calls
+  (of 1 action, when given) wait. Specs: `e2e/outlook-mail.spec.ts`
+  (in-process and worker-mode tests), `e2e/outlook-mail-signin.spec.ts`,
+  `e2e/outlook-mail-stars.spec.ts` and `e2e/browser-session-outlook.spec.ts`.
+  Unit tests use the in-memory `testing/fakeOwa.ts`.
+- **Real-account check:** `npx tsx scripts/browser-session-check.ts --profile
+  <dir> --source outlook-mail` on a test profile outside the real Brief data
+  folders. It prints counts only. `--write <approved recipients file>` also
+  runs the write proof (record).
+- **No macOS permission.** The source needs no TCC category, Info.plist key,
+  helper binary or native binding, so the dev bundle is not re-signed.
+
+## Proven on the real app
+
+- An import never marks a message as read. The unread counts did not change in any check (record).
+- Draft save and discard, send, reply, flag and unflag are proven (record). Forward, reply-all and a second Microsoft account are not proven on the real app.
+
+### Failure messages of a row (2026-12-08, changed by make-source-imports-resilient group 8)
+
+- The row reads its failure from the sync status: the outcome that the last run recorded on the schedule row. A
+  failure shows only while no page was committed after it (`last_committed_at` is not after `failed_at`). Main keeps
+  no failure text in memory.
+- The text comes from the 1 catalog of failure texts (`src/shared/web/sourceFailureCopy.ts`, `outlookFailureMessage`).
+  A failure of the whole connection reads "Importing Outlook Mail stopped: <cause>. Brief tries again at the next
+  check." Example cause: "Outlook did not answer" (`outlook-mail-unavailable`).
+- A part of the mail that Outlook cannot give does not stop the run (make-source-imports-resilient D3, D8):
+  - The client gives what Outlook answered for each conversation of a batch. The connector's item guard asks again
+    alone for a refused conversation. A second refusal sets it aside as 1 `thread`
+    (`outlook-mail-conversation-unavailable`), the page commits, and the walk goes on. The log has Outlook's own code
+    (`[outlook-mail] Outlook refused 1 conversation: <code>`).
+  - A message of another form is set aside as 1 `message` (`outlook-mail-message-unreadable`). A folder whose list
+    Outlook refuses twice is set aside as 1 `folder` (`outlook-mail-folder-unavailable`), and the walk goes to the
+    next folder without the folder's catch-up point.
+  - Many bad items in a run still stop the account as a changed page. 5 refusals in a row end the run as
+    `outlook-mail-unavailable`.
+- Each run first reads up to 20 due set-aside items again: a conversation and a message by id, a folder by its first
+  page. A message that Outlook no longer gives leaves the list and goes to the checkpoint's verification list, which
+  deletes only on Outlook's proof (D137).

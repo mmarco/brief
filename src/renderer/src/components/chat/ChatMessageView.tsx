@@ -59,7 +59,7 @@ export function ChatMessageView({
   displayed?: boolean;
   feed?: boolean;
   inboxContext?: boolean;
-  actionLayout?: 'overlay' | 'inbox' | 'above-body';
+  actionLayout?: 'overlay' | 'inbox' | 'contact';
   discussion?: { held: number; reported: number | null; incomplete: boolean } | undefined;
   renderDiscussion?: ((parentId: string) => ReactNode) | undefined;
   runPosition?: MessageRunPosition;
@@ -105,7 +105,7 @@ export function ChatMessageView({
   const avatarUri =
     avatarContact && message.who?.contact?.id === avatarContact.id ? message.who.contact.avatarUri : null;
   const inlineActions = actionLayout === 'inbox';
-  const aboveBody = actionLayout === 'above-body';
+  const contactActions = actionLayout === 'contact';
   const compactReply = inThread && inboxContext && message.conversation.source !== 'whatsapp';
   const outgoingBubble =
     message.direction === 'outgoing' &&
@@ -156,6 +156,9 @@ export function ChatMessageView({
   const continuation = !compactReply && (runPosition === 'middle' || runPosition === 'last');
   const inlineTime = compactReply || message.conversation.source === 'slack';
   const editedAt = d && 'editedAt' in d ? d.editedAt : null;
+  const bodyFirst =
+    contactActions &&
+    (outgoingBubble || (continuation && !(inlineTime && editedAt !== null) && !(d?.source === 'slack' && d.system)));
   const action = useCallback(
     (id: string, action: AttachmentAction): void => {
       void (action === 'save-copy' ? brief().saveSourceFileCopy(id) : brief().attachmentAction(id, action))
@@ -180,7 +183,7 @@ export function ChatMessageView({
       expected={message.conversation}
       unavailable={message.deleted}
       onReadChoice={onReadChoice}
-      density={aboveBody ? 'mini' : inlineActions || compactReply ? 'compact' : 'default'}
+      density={contactActions ? 'mini' : inlineActions || compactReply ? 'compact' : 'default'}
       canReact={canReact}
       onOpenRecord={onOpenRecord}
       // A Slack reply in its Thread: the Thread field is the reply target (refine-dock-citations-and-inbox-controls D5).
@@ -210,7 +213,7 @@ export function ChatMessageView({
         </div>
       )}
       <article
-        className={`chat-message chat-action-message chat-message--${message.conversation.source} chat-message--${message.direction} chat-message--${compactReply ? 'single' : runPosition}${current ? ' chat-message--current' : ''}${message.unread ? ' chat-message--unread' : ''}${compactReply ? ' chat-message--compact-reply' : inlineActions ? ' chat-message--inline-actions' : aboveBody ? ' chat-message--actions-above' : ''}${actionsTop !== null ? ' chat-message--actions-inside' : ''}`}
+        className={`chat-message chat-action-message chat-message--${message.conversation.source} chat-message--${message.direction} chat-message--${compactReply ? 'single' : runPosition}${current ? ' chat-message--current' : ''}${message.unread ? ' chat-message--unread' : ''}${compactReply ? ' chat-message--compact-reply' : inlineActions ? ' chat-message--inline-actions' : contactActions ? ' chat-message--contact-actions' : ''}${actionsTop !== null ? ' chat-message--actions-inside' : ''}`}
         style={actionsTop !== null ? ({ '--chat-message-actions-top': `${actionsTop}px` } as CSSProperties) : undefined}
         onMouseEnter={engageActions}
         onFocus={engageActions}
@@ -226,14 +229,20 @@ export function ChatMessageView({
         >
           <Avatar name={avatarName} nameKnown={!!avatarName} uri={avatarUri} round={!compactReply} />
         </span>
-        <div className="chat-message__content">
+        <div className="chat-message__content" data-contact-body-first={bodyFirst || undefined}>
           {!compactReply && actionLayout === 'overlay' && actions}
-          <header>
+          <header className={bodyFirst ? 'brief-visually-hidden' : undefined}>
             <strong className={continuation ? 'brief-visually-hidden' : undefined}>
               {message.direction === 'outgoing' ? (
                 <span title={d?.participants.find((p) => p.self)?.address}>{senderName}</span>
               ) : (
-                <PartyName text={senderName} contact={sender?.contact ?? message.who?.contact} />
+                <PartyName
+                  text={senderName}
+                  contact={sender?.contact ?? message.who?.contact}
+                  shared={
+                    sender?.shared ?? (message.who?.kind === 'group' ? message.who.senderShared : message.who?.shared)
+                  }
+                />
               )}
             </strong>
             {inlineTime && (
@@ -260,7 +269,7 @@ export function ChatMessageView({
                 {d.source === 'whatsapp' && d.forwarded && <span>Forwarded</span>}
               </div>
             )}
-          {!compactReply && (aboveBody || (inlineActions && outgoingBubble)) && actions}
+          {!compactReply && (contactActions || (inlineActions && outgoingBubble)) && actions}
           <div className="chat-message__bubble">
             {message.deleted ? (
               <>

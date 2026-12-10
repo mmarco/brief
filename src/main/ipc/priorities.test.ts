@@ -7,6 +7,7 @@ import { open, type Db } from '../../db/index';
 import { seedRecord } from '../../db/rag/testing';
 import { inboxConversationOfRecord } from '../../db/inbox/inboxConversations';
 import { setConversationDone } from '../../db/inbox/conversationDone';
+import { setConversationAttention } from '../../db/inbox/attentionConversationRules';
 import { setDefaultLevels } from '../../db/contacts/contactGroups';
 import {
   addPriority,
@@ -49,6 +50,7 @@ function fakeRuntime() {
   const statusListeners = new Set<(status: PriorityMatchingStatus) => void>();
   const announceListeners = new Set<() => void>();
   const runtime = {
+    summaries: { summarize: vi.fn(async () => []) },
     current: { state: 'idle' } as PriorityMatchingStatus,
     matcher: { notifyChange: vi.fn() },
     status: () => runtime.current,
@@ -85,6 +87,13 @@ function harness(over: Partial<PrioritiesIpcDeps> = {}) {
 
 const texts = () => listPriorities(db).map((p) => [p.quadrant, p.rank, p.text]);
 
+it('passes delivered row IDs to the summary coordinator', async () => {
+  const { ipc, runtime } = harness();
+  const request = { mode: 'prioritized', bucket: 'attention', limit: 25 } as const;
+  expect(await ipc.summarizeInboxPriorityRows(e, request, 'generation', 'priority', ['already-shown'])).toEqual([]);
+  expect(runtime.summaries.summarize).toHaveBeenCalledWith(request, 'generation', 'priority', ['already-shown']);
+});
+
 describe('the priority writes', () => {
   // Value: protects=a text add and a text edit are saved through main's write path, announce `priorities` and wake the
   // matcher, which asks again only when it is told (D4); fails_when=a write skips the write path, announces nothing or
@@ -113,10 +122,7 @@ describe('the priority writes', () => {
     expect(notifyChange).toHaveBeenCalledTimes(2);
   });
 
-  // Value: protects=a move, a Today mark, Clear today's focus, Remove and the prompt answer save and announce, and never
-  // wake the matcher (spec: "A move ... SHALL NOT cause a request to the model"); fails_when=one of them calls
-  // notifyChange, skips the write path or announces nothing; why_new=task 4.5; seam=createPrioritiesIpc
-  it('moves, marks, clears, removes and answers the prompt with an announce only', async () => {
+  it('rebuilds for active-set changes and only announces a pure display change', async () => {
     const { ipc, announce, notifyChange } = harness();
     const first = addPriority(db, 1, 'Ship the release', 1);
     const second = addPriority(db, 1, 'Hire a designer', 1);
@@ -140,7 +146,7 @@ describe('the priority writes', () => {
 
     expect(writes).toHaveBeenCalledTimes(6);
     expect(announce.mock.calls).toEqual(Array.from({ length: 6 }, () => ['priorities']));
-    expect(notifyChange).not.toHaveBeenCalled();
+    expect(notifyChange).toHaveBeenCalledTimes(2);
   });
 
   // Value: protects=a refused write reaches the window as `{ ok: false, reason }`, not a thrown error, and changes and
@@ -186,7 +192,7 @@ describe('the priority writes', () => {
 });
 
 describe('the priorities read', () => {
-  // Unknown senders are By priority, so a direct chat is a candidate and waits by its Always fact (not muted).
+  // Unknown senders use By priority. The fixture gives each test conversation its explicit Always rule.
   beforeEach(() => setDefaultLevels(db, { unknown: 'usual' }, 1));
   /** An incoming iMessage chat that waits by an Always fact, done at `at`. */
   const alwaysChatDone = (key: string, at: number) => {
@@ -198,7 +204,9 @@ describe('the priorities read', () => {
         }
       },
     });
-    setConversationDone(db, inboxConversationOfRecord(db, record.id)!, at - 60_000, at);
+    const conversation = inboxConversationOfRecord(db, record.id)!;
+    setConversationAttention(db, conversation, 'always', at - 60_000);
+    setConversationDone(db, conversation, at - 60_000, at);
   };
 
   // Value: protects=the Priorities page reads its list and the new-day prompt on the reader lane, with the day from

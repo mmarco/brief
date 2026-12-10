@@ -4,15 +4,16 @@
  * identity in the login Keychain, so it is not run here.
  */
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join, sep } from 'node:path';
+import { join, matchesGlob, sep } from 'node:path';
+import { parse as parseYaml } from 'yaml';
 import { afterEach, describe, expect, it } from 'vitest';
+import { ROOT } from './architecture/importGraph';
 
 const require = createRequire(import.meta.url);
 const pkg = require('../scripts/mac/package.cjs') as {
-  HELPERS: readonly string[];
   preflight(input: { env: NodeJS.ProcessEnv; identities: () => string; outputs: readonly string[] }): string[];
   identityListed(name: string, findIdentityOutput: string): boolean;
   underBriefDev(path: string): boolean;
@@ -23,7 +24,6 @@ const pkg = require('../scripts/mac/package.cjs') as {
   smokeLaunch(profile: string, base: NodeJS.ProcessEnv): { args: string[]; env: NodeJS.ProcessEnv };
   devSwitchesProblem(output: string): string | null;
   leafAuthority(codesignDetails: string): string | null;
-  entitlementsProblem(output: string): string | null;
   isMachO(head: Buffer): boolean;
   cdhash(codesignDetails: string): string | null;
   secretsFound(
@@ -33,7 +33,6 @@ const pkg = require('../scripts/mac/package.cjs') as {
   secretLiterals(fromFile: Record<string, string | undefined>, shellEnv: NodeJS.ProcessEnv): Literal[];
   secretScanTargets(app: string): string[];
   scanAppForSecrets(app: string, literals: readonly Literal[]): { file: string; found: string[] }[];
-  builtInClientsProblem(asar: Buffer, env: NodeJS.ProcessEnv): string | null;
 };
 
 type Literal = { name: string; value: string | undefined; from: string };
@@ -60,8 +59,8 @@ Authority=Brief Local Signing
 Signed Time=27 Oct 2026 at 08:00:00
 TeamIdentifier=not set
 `;
-const DETAILS_ADHOC = `Executable=/x/Brief.app/Contents/Resources/gog/gog
-Identifier=gog
+const DETAILS_ADHOC = `Executable=/x/Brief.app/Contents/Resources/imsg/imsg
+Identifier=imsg
 CDHash=0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c
 Signature=adhoc
 TeamIdentifier=not set
@@ -73,19 +72,6 @@ Authority=Apple Root CA
 TeamIdentifier=Y5PE65HELJ
 `;
 
-const ENTITLEMENTS_XML = `Executable=/x/Brief.app/Contents/MacOS/Brief
-[Dict]
-	[Key] com.apple.security.cs.allow-jit
-	[Value]
-		[Bool] true
-	[Key] com.apple.security.personal-information.addressbook
-	[Value]
-		[Bool] true
-	[Key] com.apple.security.personal-information.calendars
-	[Value]
-		[Bool] true
-`;
-
 const dirs: string[] = [];
 afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
@@ -95,16 +81,6 @@ function tempDir(): string {
   dirs.push(dir);
   return dir;
 }
-
-// Value: protects=self-contained-mac-install D8 (every helper Mach-O carries Brief's signature); fails_when=a new
-// Apple native binding is copied into Contents/Resources but left out of the signed-helper check; seam=HELPERS
-describe('package:mac helper list', () => {
-  it('covers every Apple native binding copied into Contents/Resources', async () => {
-    const { APPLE_NATIVE_BINDINGS } = await import('../src/shared/node/nativeBinding');
-    for (const binding of Object.values(APPLE_NATIVE_BINDINGS))
-      expect(pkg.HELPERS, binding.resource).toContain(binding.resource.split('/')[0]);
-  });
-});
 
 describe('package:mac preflight', () => {
   const outputs = ['/repo/release'];
@@ -209,15 +185,6 @@ describe('package:mac verification', () => {
     expect(pkg.cdhash('Executable=/x\n')).toBeNull();
   });
 
-  it('requires both personal-information entitlements', () => {
-    expect(pkg.entitlementsProblem(ENTITLEMENTS_XML)).toBeNull();
-    expect(
-      pkg.entitlementsProblem(
-        ENTITLEMENTS_XML.replace('personal-information.calendars', 'personal-information.location'),
-      ),
-    ).toMatch(/calendars/);
-  });
-
   it('recognizes Mach-O files by their magic', () => {
     expect(pkg.isMachO(Buffer.from([0xcf, 0xfa, 0xed, 0xfe]))).toBe(true);
     expect(pkg.isMachO(Buffer.from([0xca, 0xfe, 0xba, 0xbe]))).toBe(true);
@@ -319,23 +286,12 @@ describe('package:mac verification', () => {
     ]);
     expect(JSON.stringify(findings)).not.toMatch(/shell-llmapi-value|xoxp-1234|ABCDEFGHIJKL/);
   });
-
-  it('expects the built-in client IDs exactly when they were configured', () => {
-    const env = { BRIEF_GMAIL_OAUTH_CLIENT_ID: 'g-123.apps.googleusercontent.com', BRIEF_MICROSOFT_CLIENT_ID: '' };
-    expect(
-      pkg.builtInClientsProblem(Buffer.from('{"googleClientId":"g-123.apps.googleusercontent.com"}'), env),
-    ).toBeNull();
-    expect(pkg.builtInClientsProblem(Buffer.from('{"googleClientId":null}'), env)).toMatch(
-      /BRIEF_GMAIL_OAUTH_CLIENT_ID/,
-    );
-  });
 });
 
 describe('development switches (gate-dev-switches-at-build-time)', () => {
   it('never builds a package with development switches', () => {
     expect(pkg.packageBuildEnv({ BRIEF_BUILD_DEV_SWITCHES: '1', PATH: '/bin' })).toEqual({
       PATH: '/bin',
-      BRIEF_PACKAGE_OAUTH: '1',
     });
   });
 
@@ -346,7 +302,7 @@ describe('development switches (gate-dev-switches-at-build-time)', () => {
       '--user-data-dir=/tmp/brief-smoke-x',
       '--brief-env=BRIEF_DEV_PROJECT_DIR=/tmp/brief-smoke-x',
     ]);
-    expect(launch.env).toEqual({ PATH: '/bin', HOME: '/Users/x', BRIEF_GOG_BINARY: '/usr/bin/false' });
+    expect(launch.env).toEqual({ PATH: '/bin', HOME: '/Users/x', BRIEF_IMSG_BINARY: '/usr/bin/false' });
   });
 
   it('passes only when the packaged app reports development switches off', () => {
@@ -355,5 +311,38 @@ describe('development switches (gate-dev-switches-at-build-time)', () => {
     expect(pkg.devSwitchesProblem(lines('off'))).toBeNull();
     expect(pkg.devSwitchesProblem(lines('on'))).toMatch(/development switches are on/);
     expect(pkg.devSwitchesProblem('[smoke] better-sqlite3 ok\n[smoke] passed\n')).toMatch(/did not report/);
+  });
+});
+
+describe('playwright-core runtime dependency (add-browser-session-sources D16, task 1.3)', () => {
+  const root = ROOT;
+  const packageJson = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as {
+    dependencies: Record<string, string>;
+    devDependencies: Record<string, string>;
+  };
+
+  it('is a direct runtime dependency pinned to an exact version', () => {
+    expect(packageJson.dependencies['playwright-core']).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(packageJson.devDependencies['playwright-core']).toBeUndefined();
+  });
+
+  it('is not excluded by the packaging file rules', () => {
+    const config = parseYaml(readFileSync(join(root, 'electron-builder.yml'), 'utf8')) as Record<string, unknown>;
+    const ruleLists: unknown[] = [config['files']];
+    for (const platform of ['mac', 'win', 'linux']) {
+      const section = config[platform] as Record<string, unknown> | undefined;
+      if (section) ruleLists.push(section['files']);
+    }
+    const exclusions = ruleLists
+      .flatMap((list) => (Array.isArray(list) ? list : []))
+      .filter((rule): rule is string => typeof rule === 'string' && rule.startsWith('!'))
+      .map((rule) => rule.slice(1));
+    const packaged = [
+      'node_modules/playwright-core/package.json',
+      'node_modules/playwright-core/index.js',
+      'node_modules/playwright-core/lib/client/browser.js',
+      'node_modules/playwright-core/lib/server/chromium/crBrowser.js',
+    ];
+    expect(packaged.filter((file) => exclusions.some((glob) => matchesGlob(file, glob)))).toEqual([]);
   });
 });

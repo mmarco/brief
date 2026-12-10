@@ -13,7 +13,7 @@ import { slot } from './runtime.js';
 /**
  * The picker's suggestion search runs only while the picker needs it (D119):
  * when it is opened with suggestions older than this, or on Check again, and
- * never more often than the minimum interval per workspace (the helper paces
+ * never more often than the minimum interval per workspace (the source paces
  * its own searches at 10 a minute inside a run).
  */
 export const SLACK_SUGGEST_MAX_AGE_MS = 6 * 60 * 60_000;
@@ -27,7 +27,7 @@ export const SLACK_SUGGEST_MIN_INTERVAL_MS = 60_000;
 export const SLACK_CATALOG_RETRY_MS = 60_000;
 
 export function createSlackPicker(r: SlackRuntime, startImport: (account: SlackSourceAccount) => void) {
-  const { ctx, runs, pickerReads, catalogStarted, suggestStarted, unreadable, now, db, account, spec, settle } = r;
+  const { ctx, runs, pickerReads, catalogStarted, suggestStarted, now, db, account, spec, settle } = r;
   /** Whether the picker may ask Slack anything for this workspace now: enabled, signed in, not paused. */
   function pickerCanRead(accountId: string): boolean {
     const d = db();
@@ -35,7 +35,6 @@ export function createSlackPicker(r: SlackRuntime, startImport: (account: SlackS
     return (
       !!row &&
       !row.session_lost_at &&
-      !unreadable.has(accountId) &&
       !(row.paused_until && row.paused_until > now()) &&
       getSourceConnection(d, accountId).enabled === 1
     );

@@ -1,24 +1,39 @@
 /**
  * prioritized-attention-by-turn (task 6.8), compact-inbox-density-and-controls (tasks 7.1, 7.2) and add-inbox-priorities
- * (task 6.2): Needs your attention holds what waits for the user, For your information the rest, and each row has quick
- * actions and a sender card. A waiting row has its Done for now button on line 1, before the date.
- * Actual IPC on an owned fixture profile (the Gmail fixture with the filing corpus, and the Slack fixture for a channel
- * row); never the real profile.
+ * (task 6.2), then focus-prioritized-inbox: Needs your attention shows waiting rows with quick actions and sender
+ * cards. The rules preview retains the other attention classifications. Done for now sits on line 1 before the date.
+ * Actual IPC on an owned fixture profile; never the real profile. Gmail and Slack go through the browser session
+ * (add-browser-session-sources tasks 17.1 and 17.5): the fixture Gmail web app holds the removed gog fixture's default
+ * six and filing corpus in place of its own mail (e2e/helpers/gmailFixtureMail.ts), and the fixture Slack web client's
+ * #general gives a channel row.
  *
  * The Gmail fixture's senders are Unknown contacts. The Gmail tests set Unknown to Never and make Anna Lopez a
  * Favorite, so only her two direct mails are featured: "Q3 launch sync" (a thread that also holds an earlier message of
  * the user) and "Budget review notes" (unread).
  */
-import { test, expect, type Locator, type Page } from '@playwright/test';
+import { test, expect, _electron as electron, type Locator, type Page } from '@playwright/test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
+import { connectGoogleFixture } from './helpers/googleBrowserFixture';
+import {
+  addGmailMessages,
+  clearFixtureMailbox,
+  defaultSixGmailMessages,
+  filingGmailMessages,
+  gmailImportComplete,
+} from './helpers/gmailFixtureMail';
 import { launchServices } from './helpers/launchServices';
-import { launchSlackFixtureForTest } from './helpers/platformLaunch';
+import {
+  chooseSlackConversations,
+  launchSlackFixture,
+  SLACK_ACME,
+  slackAccountId,
+} from './helpers/slackBrowserFixture';
+import { addSlackConversation, connectSlackFixtureWith, slackTs } from './helpers/slackFixtureConversations';
 import { createTestProfile } from './helpers/profileOwnership';
 import { openInboxMore } from './helpers/inbox';
-import { openSettings } from './helpers/settings';
 import { closeSenderCard, openSenderCard, settledInboxFixtures } from './helpers/inbox';
 
 const go = (page: Page, hash: string) =>
@@ -35,8 +50,6 @@ async function openFixture(prefix: string) {
   const dir = mkdtempSync(join(tmpdir(), prefix));
   const env = {
     BRIEF_GMAIL_FIXTURE: '1',
-    BRIEF_GMAIL_FIXTURE_CORPUS: 'filing',
-    BRIEF_NOTESTORE_PATH: join(dir, 'absent'),
     BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
   };
   const sql = (statement: string) => {
@@ -55,7 +68,15 @@ async function openFixture(prefix: string) {
       db.close();
     }
   };
-  const app = await launchServices(dir, env);
+  // Stock Electron on macOS and Linux; the Windows launcher on Windows.
+  const app =
+    process.platform === 'win32'
+      ? await launchServices(dir, env)
+      : await electron.launch({
+          args: ['.', `--user-data-dir=${dir}`],
+          env: { ...process.env, ...env },
+          timeout: 30_000,
+        });
   const close = async () => {
     await app.close();
     rmSync(dir, { recursive: true, force: true });
@@ -64,7 +85,13 @@ async function openFixture(prefix: string) {
     const page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief);
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.evaluate(() => window.brief.connectConnector('gmail'));
+    await connectGoogleFixture(app, page, dir, undefined, {
+      beforeSignIn: async () => {
+        await clearFixtureMailbox(app);
+        await addGmailMessages(app, [...defaultSixGmailMessages(), ...filingGmailMessages()]);
+      },
+    });
+    await gmailImportComplete(page);
     await expect.poll(() => count('SELECT count(*) n FROM gmail_messages'), { timeout: 60_000 }).toBe(GMAIL_MESSAGES);
     const anna = await page.evaluate(async () => {
       await window.brief.setContactLevelDefaults({ unknown: 'quiet' });
@@ -83,13 +110,11 @@ async function openFixture(prefix: string) {
 }
 
 /**
- * A Prioritized section's header text: its name, then `N waiting for you · M messages` or `N conversations · …`. Level
- * 2 only: a priority group's subheader (the Always band after a Done, add-inbox-priorities 6.4) is a level 3 heading.
+ * The waiting section's header text: its name, then `N waiting for you · M messages`. Level 2 only:
+ * a priority group's subheader (the Always band after a Done) is a level 3 heading.
  */
 const header = (page: Page, bucket: 'attention' | 'caught-up' | 'muted'): Locator =>
   page.getByTestId(`inbox-${bucket}-bucket`).getByRole('heading', { level: 2 });
-const headingPager = (page: Page, bucket: 'attention' | 'caught-up' | 'muted'): Locator =>
-  page.getByTestId(`inbox-${bucket}-bucket`).locator('.brief-inbox__bucket-head').getByTestId('page-controls');
 /** The two numbers of a section's summary: conversations (or waiting), then messages. */
 async function summary(page: Page, bucket: 'attention' | 'caught-up' | 'muted'): Promise<[number, number]> {
   const text =
@@ -116,7 +141,7 @@ const pointerAway = async (page: Page) => {
  * resolution and the read-state writes. The sender card reads the Contact only (`brief:getContact`).
  */
 async function countRecordReads(
-  app: Awaited<ReturnType<typeof launchServices>>,
+  app: Pick<Awaited<ReturnType<typeof launchServices>>, 'evaluate'>,
 ): Promise<() => Promise<Record<string, number>>> {
   await app.evaluate(({ ipcMain }) => {
     const counts: Record<string, number> = {};
@@ -147,25 +172,16 @@ test('a waiting row: at rest, quick actions, Done and Undo, the sender card, Wha
     await expect(header(page, 'attention')).toHaveAccessibleName(
       `Needs your attention ${summaryText(2, 2, 'attention')}`,
     );
-    await expect(headingPager(page, 'attention').locator('.inbox-pager__range')).toHaveText('1–2 conversations');
-    await expect(headingPager(page, 'attention').getByRole('button')).toHaveCount(0);
-    for (const bucket of ['attention', 'caught-up', 'muted'] as const) {
-      const toggle = header(page, bucket).getByRole('button');
-      const title = toggle.locator('.brief-inbox__bucket-title');
-      const restingColor = await title.evaluate((node) => getComputedStyle(node).color);
-      await toggle.hover();
-      await expect(title).toHaveCSS('color', restingColor);
-    }
+    const count = header(page, 'attention').locator('.brief-inbox__bucket-count');
+    await expect(count).toHaveText('2 conversations');
+    const toggle = header(page, 'attention').getByRole('button');
+    const title = toggle.locator('.brief-inbox__bucket-title');
+    const restingColor = await title.evaluate((node) => getComputedStyle(node).color);
+    await toggle.hover();
+    await expect(title).toHaveCSS('color', restingColor);
     await expect(page.locator('.brief-inbox__list-scope')).toHaveCount(0);
-    // For your information and Muted by rule start collapsed.
-    await expect(page.getByTestId('inbox-caught-up-bucket').getByRole('button').first()).toHaveAttribute(
-      'aria-expanded',
-      'false',
-    );
-    await expect(page.getByTestId('inbox-muted-bucket').getByRole('button').first()).toHaveAttribute(
-      'aria-expanded',
-      'false',
-    );
+    await expect(header(page, 'caught-up').getByRole('button')).toHaveAttribute('aria-expanded', 'false');
+    await expect(header(page, 'muted').getByRole('button')).toHaveAttribute('aria-expanded', 'false');
     const budget = row(page, 'attention', 'Budget review notes');
     const q3 = row(page, 'attention', 'Q3 launch sync');
     await expect(budget).toHaveCount(1);
@@ -230,50 +246,13 @@ test('a waiting row: at rest, quick actions, Done and Undo, the sender card, Wha
     await page.getByRole('button', { name: /^Back to Inbox/ }).click();
     await expect(budget.getByTestId('inbox-row')).toHaveAttribute('data-unread', 'true');
 
-    // 3. Done from the keyboard (inbox-attention "Done from the keyboard", "Done without a reply"): Enter on the row's
-    // Done button marks the conversation done; the row leaves Needs your attention and joins no section, the waiting
-    // count goes down by one, For your information keeps its count, focus moves to a stable list target, and the
-    // notice says the conversation is done with Undo. Undo brings the row back, still unread. All three sections are
-    // open, so "in no section" is checked in each.
-    for (const bucket of ['caught-up', 'muted'] as const) {
-      const toggle = page.getByTestId(`inbox-${bucket}-bucket`).getByRole('button').first();
-      await expect(toggle.locator('.brief-inbox__bucket-count')).toBeVisible();
-      await expect(headingPager(page, bucket)).toHaveCount(0);
-      await toggle.click();
-      await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-    }
-    // Nothing is in For your information yet: every other fixture sender is an Unknown contact on Never.
-    await expect(page.getByText('No items for your information for this selection.')).toBeVisible();
-    const [waiting, waitingMessages] = await summary(page, 'attention');
-    const [caught, caughtMessages] = await summary(page, 'caught-up');
-    const [muted, mutedMessages] = await summary(page, 'muted');
-    expect([waiting, waitingMessages]).toEqual([2, 2]);
-    expect([caught, caughtMessages]).toEqual([0, 0]);
-    expect(muted).toBeGreaterThan(0);
-    await expect(headingPager(page, 'muted').locator('.inbox-pager__range')).toHaveText(
-      `1–${Math.min(25, muted)} conversations`,
-    );
-    await expect(headingPager(page, 'caught-up')).toHaveCount(0);
+    // 3. Done from the keyboard: the waiting row leaves the list and Undo restores it.
+    // The heading count stays readable at a narrow width.
+    expect(await summary(page, 'attention')).toEqual([2, 2]);
     await page.setViewportSize({ width: 900, height: 900 });
-    for (const bucket of ['attention', 'muted'] as const) {
-      const pager = headingPager(page, bucket);
-      await expect(pager).toBeVisible();
-      expect(await pager.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
-    }
-    const mutedToggle = header(page, 'muted').getByRole('button');
-    const mutedPager = headingPager(page, 'muted');
-    await mutedToggle.focus();
-    await page.keyboard.press('Tab');
-    await expect(mutedPager.getByRole('button', { name: 'Next page' })).toBeFocused();
-    await page.keyboard.press('Enter');
-    await expect(mutedPager.locator('.inbox-pager__range')).toHaveText(`26–${Math.min(50, muted)} conversations`);
-    await expect(mutedToggle).toHaveAttribute('aria-expanded', 'true');
-    await expect(header(page, 'caught-up').getByRole('button')).toHaveAttribute('aria-expanded', 'true');
-    await expect(headingPager(page, 'attention').locator('.inbox-pager__range')).toHaveText('1–2 conversations');
-    await mutedPager.getByRole('button', { name: 'Previous page' }).click();
-    await expect(mutedPager.locator('.inbox-pager__range')).toHaveText('1–25 conversations');
+    await expect(count).toBeVisible();
+    expect(await count.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
     await page.setViewportSize({ width: 1440, height: 900 });
-    await expect(row(page, 'muted', 'Budget review notes')).toHaveCount(0);
     await doneButton.focus();
     await page.keyboard.press('Enter');
     const toast = page.getByTestId('toast');
@@ -285,26 +264,20 @@ test('a waiting row: at rest, quick actions, Done and Undo, the sender card, Wha
     await expect(header(page, 'attention')).toHaveAccessibleName(
       `Needs your attention ${summaryText(1, 1, 'attention')}`,
     );
-    await expect(header(page, 'caught-up')).toHaveAccessibleName(
-      `For your information ${summaryText(caught, caughtMessages, 'caught-up')}`,
-    );
-    // In no section: not in Needs your attention (above), For your information or Muted by rule, and the counts of the
-    // two lower sections do not move.
-    await expect(row(page, 'caught-up', 'Budget review notes')).toHaveCount(0);
-    await expect(row(page, 'muted', 'Budget review notes')).toHaveCount(0);
-    await expect(header(page, 'muted')).toHaveAccessibleName(
-      `Muted by rule ${summaryText(muted, mutedMessages, 'muted')}`,
-    );
-    // The row now in the removed row's place takes the focus.
-    await expect(q3.getByTestId('inbox-row')).toBeFocused();
+    await expect(header(page, 'caught-up').getByRole('button')).toHaveAttribute('aria-expanded', 'false');
+    await expect(header(page, 'muted').getByRole('button')).toHaveAttribute('aria-expanded', 'false');
+    // Done keeps a stable keyboard target in the section, including its list when the group is rebuilt.
+    await expect
+      .poll(() =>
+        page
+          .getByTestId('inbox-attention-list')
+          .evaluate((list) => list === document.activeElement || list.contains(document.activeElement)),
+      )
+      .toBe(true);
     await toast.getByTestId('toast-action').click();
     await expect(budget).toHaveCount(1);
-    await expect(row(page, 'caught-up', 'Budget review notes')).toHaveCount(0);
     await expect(header(page, 'attention')).toHaveAccessibleName(
       `Needs your attention ${summaryText(2, 2, 'attention')}`,
-    );
-    await expect(header(page, 'caught-up')).toHaveAccessibleName(
-      `For your information ${summaryText(caught, caughtMessages, 'caught-up')}`,
     );
     await expect(budget.getByTestId('inbox-row')).toHaveClass(/inbox-row--unread/);
     await expect(budget.getByTestId('inbox-row-done')).toBeVisible();
@@ -323,17 +296,6 @@ test('a waiting row: at rest, quick actions, Done and Undo, the sender card, Wha
     await expect(header(page, 'attention')).toHaveAccessibleName(
       `Needs your attention ${summaryText(2, 2, 'attention')}`,
     );
-
-    // A row that does not wait (inbox-attention "A row that does not wait"): a Muted by rule row shows no Done for
-    // now, and its More offers none.
-    const mutedRow = page.getByTestId('inbox-muted-list').locator('.brief-inbox__item').first();
-    await expect(mutedRow).toBeVisible();
-    await expect(mutedRow.getByTestId('inbox-row-done')).toHaveCount(0);
-    const mutedMenu = await openInboxMore(page, mutedRow);
-    await expect(mutedMenu.getByRole('menuitem', { name: 'Mute conversation', exact: true })).toBeVisible();
-    await expect(mutedMenu.getByRole('menuitem', { name: 'Done for now', exact: true })).toHaveCount(0);
-    await page.keyboard.press('Escape');
-    await page.getByTestId('inbox-muted-bucket').getByRole('button').first().click();
 
     // A coarse pointer (touch emulation): the Done target is 44px, ends before the date, and stays inside its row,
     // top and bottom.
@@ -363,7 +325,7 @@ test('a waiting row: at rest, quick actions, Done and Undo, the sender card, Wha
     }
 
     // 4. Hover a mail sender (inbox-attention "Hover a mail sender"): the name is underlined, the card opens under the
-    // row with the source header, then "Show messages from Anna Lopez…" and the setting with Always selected; the help
+    // row with the Contact above the source, then Attention rules with Always selected; the help
     // is closed, the row is not selected, it stays unread, and nothing loads or marks a record.
     await pointerAway(page);
     const recordReads = await countRecordReads(app);
@@ -375,7 +337,15 @@ test('a waiting row: at rest, quick actions, Done and Undo, the sender card, Wha
     await expect(trigger).toHaveAttribute('aria-expanded', 'true');
     await expect(trigger.locator('.inbox-row__sender-name--open')).toHaveCount(1);
     await expect(card.getByTestId('inbox-sender-card-head')).toHaveText(/^Gmail · \S/);
-    await expect(card.getByTestId('inbox-sender-card-body')).toContainText('Show messages from Anna Lopez…');
+    await expect(card.getByTestId('inbox-sender-card-body')).toContainText('Attention rules');
+    await expect(card).not.toContainText('Show messages from Anna Lopez…');
+    const cardText = (await card.textContent())!;
+    expect(cardText.indexOf('Anna Lopez')).toBeLessThan(cardText.indexOf('Gmail'));
+    expect(cardText.indexOf('Gmail')).toBeLessThan(cardText.indexOf('Attention rules'));
+    await expect(card.getByRole('link', { name: 'Anna Lopez', exact: true })).toHaveAttribute(
+      'href',
+      `#/contact/${encodeURIComponent(anna)}`,
+    );
     const choice = setting(card, 'Anna Lopez');
     await expect(choice.getByRole('button', { name: 'Always', exact: true })).toHaveAttribute('aria-pressed', 'true');
     await expect(card.getByTestId('inbox-sender-card-help-toggle')).toHaveAttribute('aria-expanded', 'false');
@@ -420,8 +390,15 @@ test('a waiting row: at rest, quick actions, Done and Undo, the sender card, Wha
     await expect(trigger).toBeFocused();
     expect(await recordReads()).toEqual(readsBefore);
 
-    // 6. By priority (inbox-attention "A choice that keeps the row"): Direct messages still waits, so the row
-    // stays and the card stays open with the new value and no notice; Reset follows Favorites again.
+    // Keep Anna's two conversations waiting independently of her sender setting.
+    await page.evaluate(async () => {
+      const held = await window.brief.listInboxConversations({ source: 'gmail', mode: 'standard', limit: 50 });
+      for (const row of held.rows) {
+        if (row.representative.title === 'Budget review notes' || row.representative.title === 'Q3 launch sync') {
+          await window.brief.setConversationAttention({ conversation: row.conversation, level: 'always' });
+        }
+      }
+    });
     await trigger.click();
     await expect(card).toBeVisible();
     await expect(choice.getByRole('button', { name: 'Reset', exact: true })).toHaveCount(0);
@@ -456,7 +433,7 @@ test('a waiting row: at rest, quick actions, Done and Undo, the sender card, Wha
 
 // Anna is a Favorite (the Always path) and no priority exists, so a later sent message still clears the conversation
 // (inbox-attention "A reply clears the conversation"; only a priority-path row stays until Done).
-test('a later held sent message moves the conversation to For your information; Never from the card mutes the sender', async () => {
+test('a later held sent message clears the waiting row; Never from the card mutes the sender', async () => {
   test.setTimeout(240_000);
   const fixture = await openFixture('brief-attention-turn-sent-e2e-');
   try {
@@ -466,15 +443,13 @@ test('a later held sent message moves the conversation to For your information; 
       `Needs your attention ${summaryText(2, 2, 'attention')}`,
     );
     await expect(row(page, 'attention', 'Q3 launch sync')).toHaveCount(1);
-    const [caught, caughtMessages] = await summary(page, 'caught-up');
-    expect(Number.isFinite(caught) && Number.isFinite(caughtMessages)).toBe(true);
 
     // The user's sent mail (the filing corpus's SENT message) is held in Anna's Q3 thread, one second after her mail:
     // a held sent message later than the incoming one. The Sent tab lists it (provider_sent=1).
     sql(`UPDATE gmail_messages SET
-      thread_id=(SELECT thread_id FROM gmail_messages WHERE message_id='fx000001'),
-      timestamp=(SELECT timestamp FROM gmail_messages WHERE message_id='fx000001')+1000
-      WHERE message_id='fxfl0005'`);
+      thread_id=(SELECT thread_id FROM gmail_messages WHERE message_id='18c00000000000f1'),
+      timestamp=(SELECT timestamp FROM gmail_messages WHERE message_id='18c00000000000f1')+1000
+      WHERE message_id='18c0000000000305'`);
     // A fresh read of the Inbox (the page re-mounts), as after a source check.
     await go(page, '/content');
     await expect(page.getByTestId('inbox-page')).toHaveCount(0);
@@ -485,25 +460,18 @@ test('a later held sent message moves the conversation to For your information; 
     );
     await expect(row(page, 'attention', 'Q3 launch sync')).toHaveCount(0);
     await expect(row(page, 'attention', 'Budget review notes')).toHaveCount(1);
-    await expect(header(page, 'caught-up')).toHaveAccessibleName(
-      `For your information ${summaryText(caught + 1, caughtMessages + 1, 'caught-up')}`,
-    );
-    await page.getByTestId('inbox-caught-up-bucket').getByRole('button').first().click();
-    const replied = row(page, 'caught-up', /Q3 launch sync|Signed contract/);
+    await expect(header(page, 'caught-up').getByRole('button')).toHaveAttribute('aria-expanded', 'false');
+    await go(page, '/inbox?mode=standard&source=gmail');
+    const replied = page.getByTestId('inbox-list').locator('.brief-inbox__item', {
+      hasText: /Q3 launch sync|Signed contract/,
+    });
     await expect(replied).toHaveCount(1);
-    await expect(headingPager(page, 'caught-up').locator('.inbox-pager__range')).toHaveText(/^1–\d+ conversations$/);
-    // The row names no reason for its section (D3).
+    // Standard retains the held conversation and its ordinary row actions.
     await expect(replied).not.toContainText('You replied');
-    // A row in For your information does not wait: it shows no Done for now (inbox-attention "A row that does not
-    // wait").
     await expect(replied.getByTestId('inbox-row-done')).toHaveCount(0);
 
-    // Never from the card of the waiting row (inbox-attention "Never from the card"): every message of the sender moves
-    // to Muted by rule, the card closes, and a notice names the change with Undo.
-    await page.getByTestId('inbox-muted-bucket').getByRole('button').first().click();
-    const [muted, mutedMessages] = await summary(page, 'muted');
-    expect(Number.isFinite(muted) && Number.isFinite(mutedMessages)).toBe(true);
-    await expect(row(page, 'muted', 'Budget review notes')).toHaveCount(0);
+    // Never from the waiting row removes it. Standard still retains both conversations.
+    await go(page, PRIORITIZED);
     const budget = row(page, 'attention', 'Budget review notes');
     const card = await openSenderCard(page, budget);
     await setting(card, 'Anna Lopez').getByRole('button', { name: 'Never', exact: true }).click();
@@ -519,24 +487,7 @@ test('a later held sent message moves the conversation to For your information; 
       `Needs your attention ${summaryText(0, 0, 'attention')}`,
     );
     await expect(page.getByText('Nothing needs your attention for this selection.')).toBeVisible();
-    await expect(header(page, 'caught-up')).toHaveAccessibleName(
-      `For your information ${summaryText(caught, caughtMessages, 'caught-up')}`,
-    );
-    await expect(row(page, 'caught-up', /Q3 launch sync|Signed contract/)).toHaveCount(0);
-    await expect(row(page, 'muted', 'Budget review notes')).toHaveCount(1);
-    await expect(row(page, 'muted', /Q3 launch sync|Signed contract/)).toHaveCount(1);
-    // Anna's two messages join Muted by rule. The Q3 thread was already there by the user's own Inbox copy (fx000002,
-    // from the user's address, an Unknown sender on Never), so it adds messages, not a conversation.
-    await expect(header(page, 'muted')).toHaveAccessibleName(
-      `Muted by rule ${summaryText(muted + 1, mutedMessages + 2, 'muted')}`,
-    );
-    // The muted row's card reads the same choice, and so does the Contact.
-    const mutedCard = await openSenderCard(page, row(page, 'muted', 'Budget review notes'));
-    await expect(setting(mutedCard, 'Anna Lopez').getByRole('button', { name: 'Never', exact: true })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
-    await closeSenderCard(page);
+    await expect(header(page, 'muted').getByRole('button')).toHaveAttribute('aria-expanded', 'false');
     await expect
       .poll(() => page.evaluate((id) => window.brief.getContact(id), anna))
       .toMatchObject({ attention: { level: 'never', explicit: true } });
@@ -588,7 +539,7 @@ test('the sender card: a failed save keeps the value, and a shared sender shows 
     });
 
     await test.step('Shared sender shows no setting', async () => {
-      // A second Contact holds Anna's address: the card shows the source header only and offers no setting.
+      // A second Contact holds Anna's address: the card offers both profiles and no setting.
       await page.evaluate(() =>
         window.brief.createContact({
           name: 'Anna Shared',
@@ -600,8 +551,12 @@ test('the sender card: a failed save keeps the value, and a shared sender shows 
       await expect(shared.getByTestId('inbox-row-shared')).toHaveCount(1, { timeout: 30_000 });
       const card = await openSenderCard(page, shared);
       await expect(card.getByTestId('inbox-sender-card-head')).toHaveText(/^Gmail/);
-      await expect(card.getByTestId('inbox-sender-card-body')).toHaveCount(0);
       await expect(card.getByRole('group')).toHaveCount(0);
+      await expect(card.getByRole('link', { name: 'Anna Shared' })).toBeVisible();
+      await expect(card.getByRole('link', { name: 'Anna Lopez' })).toHaveAttribute(
+        'href',
+        `#/contact/${encodeURIComponent(anna)}`,
+      );
       await closeSenderCard(page);
     });
   } finally {
@@ -612,35 +567,30 @@ test('the sender card: a failed save keeps the value, and a shared sender shows 
 test('Writer on a channel row: the writer opens the card, the channel name does not', async ({}, info) => {
   test.setTimeout(240_000);
   const owned = createTestProfile();
-  const now = String(Date.now());
-  const app = await launchSlackFixtureForTest({
-    profileDir: owned.profileDir,
-    fixtureEnv: {
-      BRIEF_SLACK_FIXTURE: '1',
-      SLACRAWL_STUB_NOW: now,
-      BRIEF_NOTESTORE_PATH: join(owned.profileDir, 'absent'),
-      BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
-    },
+  const { app, page } = await launchSlackFixture(owned.profileDir, [], {
+    BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
   });
   try {
-    const page = await app.firstWindow();
-    await page.waitForFunction(() => !!window.brief);
     await page.setViewportSize({ width: 1440, height: 900 });
-    await openSettings(page, 'slack');
-    await page.getByTestId('add-slack-workspace').click();
-    await page.getByTestId('slack-sign-in-start').click();
-    await page.getByTestId('slack-sign-in-choose').click({ timeout: 30_000 });
-    for (const channel of ['C1DESIGN', 'C2RANDOM', 'C3ENG']) await page.getByTestId(`slack-picker-${channel}`).check();
-    await page.getByTestId('slack-picker-save').click();
+    // #design, as the removed Slack helper corpus had it: Ana Costa writes last, after the user. With #general and the
+    // DM in which the user answered Ana, it gives a channel row whose writer is a member with a Contact.
+    const now = Date.now();
+    await connectSlackFixtureWith(app, page, owned.profileDir, () =>
+      addSlackConversation(app, SLACK_ACME.team, {
+        conversation: { id: 'C1DESIGN', name: 'design', kind: 'channel', member: true, starred: true },
+        messages: [
+          { ts: slackTs(now, 3 * 86_400), user: 'U0002', text: 'New onboarding flow, thoughts?' },
+          { ts: slackTs(now, 3 * 86_400 - 120), user: SLACK_ACME.user, text: 'Love the second screen' },
+          { ts: slackTs(now, 2 * 86_400), user: 'U0002', text: 'Mockup attached' },
+        ],
+      }),
+    );
+    await chooseSlackConversations(page, slackAccountId(owned.profileDir, SLACK_ACME), ['C1001', 'C1DESIGN', 'D1001']);
     await settledInboxFixtures(page, ['slack']);
-    // Every sender is an Unknown contact: handled as usual, every channel row is in a section.
+    // Standard exposes every channel row, including ones outside the waiting list.
     await page.evaluate(() => window.brief.setContactLevelDefaults({ unknown: 'usual' }));
-    await go(page, '/inbox?mode=prioritized&source=slack');
-    await expect(page.getByTestId('inbox-attention-bucket')).toBeVisible();
-    for (const bucket of ['caught-up', 'muted'] as const) {
-      const toggle = page.getByTestId(`inbox-${bucket}-bucket`).getByRole('button').first();
-      if ((await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click();
-    }
+    await go(page, '/inbox?mode=standard&source=slack');
+    await expect(page.getByTestId('inbox-list')).toBeVisible();
     // A channel row reads "#channel | Writer": the writer, after the bar, is the trigger.
     const channelRows = page
       .locator('[data-testid$="-list"] .brief-inbox__item')
@@ -679,7 +629,8 @@ test('Writer on a channel row: the writer opens the card, the channel name does 
     await expect(card.getByTestId('inbox-sender-card-head')).toHaveText(
       new RegExp(`^Slack · .+ · ${channel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`),
     );
-    await expect(card.getByTestId('inbox-sender-card-body')).toContainText(`Show messages from ${writer}…`);
+    await expect(card.getByTestId('inbox-sender-card-body')).toContainText('Attention rules');
+    await expect(card).not.toContainText(`Show messages from ${writer}…`);
     await setting(card, writer).getByRole('button', { name: 'Never', exact: true }).click();
     // The writer's Contact holds the personal Never override.
     await expect
@@ -702,7 +653,8 @@ test('Writer on a channel row: the writer opens the card, the channel name does 
     await expect(standardRow).toBeVisible({ timeout: 30_000 });
     const standardCard = await openSenderCard(page, standardRow);
     await expect(standardCard.getByTestId('inbox-sender-card-head')).toHaveText(/^Slack · .+ · #/);
-    await expect(standardCard.getByTestId('inbox-sender-card-body')).toContainText(`Show messages from ${writer}…`);
+    await expect(standardCard.getByTestId('inbox-sender-card-body')).toContainText('Attention rules');
+    await expect(standardCard).not.toContainText(`Show messages from ${writer}…`);
     await expect(setting(standardCard, writer).getByRole('button', { name: 'Never', exact: true })).toHaveAttribute(
       'aria-pressed',
       'true',

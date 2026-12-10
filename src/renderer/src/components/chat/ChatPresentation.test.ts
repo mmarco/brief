@@ -198,14 +198,14 @@ it('bounds a large conversation rail through the owned virtualizer without dropp
   expect(props.data.filter((item) => typeof item !== 'string')).toEqual(items);
   expect(host.querySelector('a[href*="C0"]')).not.toBeNull();
 });
-it('acquires only displayed Slack files through existing hooks and releases the local media grant as the row leaves', async () => {
+it('opens the local media grant for a displayed Slack row without downloading files and releases it as the row leaves', async () => {
   const row = presentation.slack as ChatMessage;
   await message(row, false);
   expect(action).not.toHaveBeenCalled();
   expect(media).not.toHaveBeenCalled();
   expect(host.textContent).toContain('3');
   await message(row, true);
-  expect(action).toHaveBeenCalledWith(row.detail!.attachments[0]!.id, 'fetch');
+  expect(action).not.toHaveBeenCalled();
   expect(media.mock.calls[0]?.[0]).toBe(row.id);
   await message(row, false);
   expect(release).toHaveBeenCalledWith('a'.repeat(64));
@@ -308,7 +308,6 @@ it('shows iMessage service/reactions and exact native thread/full-record links',
 it('distinguishes actual connection, permission, import, pause, refusal, retained and removal facts', async () => {
   expect(chatCoverageLine(summary('imessage', { enabled: false, accountId: null }))).toContain('Connect this source');
   expect(chatCoverageLine(summary('imessage', { enabled: false }))).toContain('retained');
-  expect(chatCoverageLine(summary('whatsapp', { linkLost: true }))).toContain('Link again');
   expect(
     chatCoverageLine(
       summary('whatsapp', { history: { chats: 1, reached: 0, exhausted: 0, pending: 1, unanswered: 0 } }),
@@ -353,6 +352,50 @@ it('distinguishes actual connection, permission, import, pause, refusal, retaine
   expect(host.textContent).toContain('restricted_action');
   expect(host.textContent).toContain('committed history is retained');
 });
+// Value: protects=the chat notice gives the count of the set-aside Slack conversations in the words of Settings, and
+// never a failure code (make-source-imports-resilient 9.4, D11); fails_when=the notice keeps "refused by Slack" or
+// shows an item code; why_new=task 9.4; seam=none
+it('gives the set-aside Slack conversations as a count, and no failure code', async () => {
+  state.statuses = [];
+  await render(
+    React.createElement(ChatSourceNotice, {
+      source: 'slack',
+      summary: summary('slack', {
+        slack: {
+          selected: 3,
+          importing: 0,
+          pausedUntil: null,
+          sessionLost: false,
+          windowDays: 365,
+          refused: { count: 2, examples: [] },
+        },
+      }),
+    }),
+  );
+  expect(host.textContent).toContain('2 conversations set aside. Brief tries them again later');
+  expect(host.textContent).toContain('the Slack row in Settings shows the count');
+  expect(host.textContent).not.toContain('refused by Slack');
+  const conversation: SourceConversation = {
+    source: 'slack',
+    accountId: 'slack',
+    nativeConversationId: 'C1',
+    kind: 'private',
+    label: 'Private',
+    count: 10,
+    newest: 1,
+    unread: 0,
+    enabled: true,
+    coverage: null,
+    archived: false,
+    selected: true,
+    unavailable: false,
+    refusal: { code: 'slack-conversation-unavailable', at: 1 },
+  };
+  await render(React.createElement(ChatSourceNotice, { source: 'slack', summary: summary('slack'), conversation }));
+  expect(host.textContent).toContain('Slack did not answer for this conversation');
+  expect(host.textContent).not.toContain('slack-conversation-unavailable');
+});
+
 it('uses exact source/account controls, keeps Teams inactive and sends no Search or Teams request', async () => {
   state.summaries = [
     summary('slack', { accountId: 'one' }),
@@ -411,4 +454,43 @@ it('uses exact source/account controls, keeps Teams inactive and sends no Search
     accountIds: [],
     hiddenAccountIds: ['wa-other'],
   });
+});
+
+// Value: protects=the chat notice says a source failure in the catalog's words and never a code, and shows it only
+// while the sync status gives it (make-source-imports-resilient 15.4, D10, D11); fails_when=the notice prints the
+// connector's error text, or a failure stays after a later commit; why_new=task 15.4; seam=InspectionSummary
+it('says a current iMessage failure in plain words from the sync status, and no code', async () => {
+  state.statuses = [{ id: 'imessage', status: 'error', error: 'imessage-invalid-row' }];
+  await render(
+    React.createElement(ChatSourceNotice, {
+      source: 'imessage',
+      summary: summary('imessage', { failureCode: 'imessage-unavailable' }),
+    }),
+  );
+  expect(host.textContent).toContain(
+    'Importing Messages stopped: a part of Brief that reads this source stopped answering.',
+  );
+  expect(host.textContent).not.toMatch(/imessage-|Source check needs attention/);
+  // After a later commit the sync status gives no failure, and the notice shows none.
+  state.statuses = [];
+  await render(React.createElement(ChatSourceNotice, { source: 'imessage', summary: summary('imessage') }));
+  expect(host.textContent).not.toMatch(/stopped|imessage-|needs attention/);
+  // Review M6: a run that failed with an item code and committed nothing after it is stuck, and the notice says so.
+  await render(
+    React.createElement(ChatSourceNotice, {
+      source: 'imessage',
+      summary: summary('imessage', { failureCode: 'imessage-invalid-row' }),
+    }),
+  );
+  expect(host.textContent).toContain('Importing Messages stopped: 1 message has a form that Brief cannot read.');
+  expect(host.textContent).not.toMatch(/imessage-/);
+  state.statuses = [];
+});
+
+it('shows a source check error when Slack has no inspection failure code', async () => {
+  state.statuses = [{ id: 'slack', status: 'error', error: 'slack-unavailable' }];
+  await render(React.createElement(ChatSourceNotice, { source: 'slack', summary: summary('slack') }));
+  expect(host.textContent).toContain('Source check needs attention.');
+  expect(host.textContent).not.toContain('slack-unavailable');
+  state.statuses = [];
 });

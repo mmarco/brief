@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import type { ChatRecipient, ChatSource } from '../../../../shared/web/chat';
 import { createSingleFlight, type SingleFlight } from '../../lib/singleFlight';
 import { PartyName } from '../content-detail/DetailParts';
+import { ContactProfileHover } from '../ContactProfileHover';
 import { Icon } from '../ui/Icon';
 import { IconButton } from '../ui/button';
 export function RecipientInput({
@@ -100,7 +101,16 @@ export function RecipientInput({
       <div className="chat-recipient-chips">
         {recipients.map((recipient) => (
           <span className="chat-recipient-chip" key={recipient.nativeId}>
-            <PartyName text={recipient.label} contact={null} />
+            {recipient.contactId ? (
+              <ContactProfileHover
+                contacts={[{ id: recipient.contactId, displayName: recipient.label }]}
+                identity={recipient.nativeId}
+              >
+                {recipient.label}
+              </ContactProfileHover>
+            ) : (
+              <PartyName text={recipient.label} contact={null} />
+            )}
             <IconButton
               type="button"
               size="inline"

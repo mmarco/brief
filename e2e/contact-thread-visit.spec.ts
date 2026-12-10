@@ -1,37 +1,38 @@
 /** Contact Slack Thread keeps the Contact visit, Ask draft and timeline target across navigation. */
 import { expect, test } from '@playwright/test';
-import { join } from 'node:path';
-import { createTestProfile, launchSlackFixtureForTest } from './helpers/platformLaunch';
-import { openSettings } from './helpers/settings';
+import { createTestProfile } from './helpers/platformLaunch';
+import {
+  chooseSlackConversations,
+  launchSlackFixture,
+  SLACK_ACME,
+  slackAccountId,
+} from './helpers/slackBrowserFixture';
+import {
+  addSlackConversation,
+  connectSlackFixtureWith,
+  sourceTimelinesTrio,
+} from './helpers/slackFixtureConversations';
 
 test('a Contact Slack Thread restores through Back and Forward without losing the Ask draft', async () => {
   test.setTimeout(180_000);
   const owner = createTestProfile();
   const profile = owner.profileDir;
-  const anchor = String(Math.floor(Date.now() / 86_400_000) * 86_400_000);
-  let app: Awaited<ReturnType<typeof launchSlackFixtureForTest>> | undefined;
+  let app: Awaited<ReturnType<typeof launchSlackFixture>>['app'] | undefined;
   try {
-    app = await launchSlackFixtureForTest({
-      profileDir: profile,
-      fixtureEnv: {
-        BRIEF_SLACK_FIXTURE: '1',
-        SLACRAWL_STUB_SCENARIO: 'source-timelines',
-        SLACRAWL_STUB_NOW: anchor,
-        BRIEF_NOTESTORE_PATH: join(profile, 'absent'),
-        BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
-        ANTHROPIC_API_KEY: '',
-        LLMAPI_API_KEY: '',
-      },
+    // The fixture Slack web client (add-browser-session-sources task 17.5) with the group DM of the removed Slack helper
+    // `source-timelines` scenario, and Acme's DM with Ana. Stock Electron on every platform.
+    const launched = await launchSlackFixture(profile, [], {
+      BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
+      ANTHROPIC_API_KEY: '',
+      LLMAPI_API_KEY: '',
     });
-    const page = await app.firstWindow();
-    await page.waitForFunction(() => Boolean(window.brief));
+    app = launched.app;
+    const page = launched.page;
     await page.setViewportSize({ width: 1440, height: 900 });
-    await openSettings(page, 'slack');
-    await page.getByTestId('add-slack-workspace').click();
-    await page.getByTestId('slack-sign-in-start').click();
-    await page.getByTestId('slack-sign-in-choose').click({ timeout: 30_000 });
-    await expect(page.getByTestId('slack-picker')).toBeVisible({ timeout: 30_000 });
-    await page.getByTestId('slack-picker-save').click();
+    await connectSlackFixtureWith(launched.app, page, profile, () =>
+      addSlackConversation(launched.app, SLACK_ACME.team, sourceTimelinesTrio(Date.now())),
+    );
+    await chooseSlackConversations(page, slackAccountId(profile, SLACK_ACME), ['G1TRIO', 'D1001']);
     await expect
       .poll(
         async () =>

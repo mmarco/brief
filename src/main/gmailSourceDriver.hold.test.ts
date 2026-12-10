@@ -8,13 +8,12 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { open, type Db } from '../db';
 import { activateGmail } from '../db/gmail/gmailAccounts';
-import { GogGmailClient } from '../connectors/gmail/gog-client';
-import type { GogSpawnFn } from '../connectors/gmail/gog-process';
+import type { GmailSourceClient } from '../connectors/gmail/source-client';
 import {
   createGmailFixture,
-  fixtureTokens,
   FIXTURE_SELF_EMAIL,
   defaultFixtureMessages,
+  type GmailFixture,
 } from '../connectors/gmail/test-fixtures';
 import { createGmailReadHolds, gmailReadGate, type GmailReadHolds } from '../shared/node/gmailReadHold';
 import { runGmailSource } from './gmailSourceDriver';
@@ -25,15 +24,8 @@ import { listSourceSyncHealth } from '../db/source/sourceSyncSchedule';
 
 const count = (db: Db, sql: string): number => (db.prepare(sql).get() as { n: number }).n;
 
-function harness(spawnFn: GogSpawnFn, holds: GmailReadHolds, accountId: () => string, dir: string): GogGmailClient {
-  return new GogGmailClient({
-    binaryPath: '/unused',
-    gogHome: join(dir, 'gog'),
-    tokens: fixtureTokens(),
-    credentials: { clientId: 'c', clientSecret: 's' },
-    spawnFn,
-    beforeSpawn: () => gmailReadGate(accountId(), holds)(),
-  });
+function harness(fixture: GmailFixture, holds: GmailReadHolds, accountId: () => string): GmailSourceClient {
+  return fixture.client({ beforeRequest: () => gmailReadGate(accountId(), holds)() });
 }
 
 it('a run that meets the hold ends as yielded with its committed pages and checkpoint kept, then resumes to the whole corpus', async () => {
@@ -51,7 +43,7 @@ it('a run that meets the hold ends as yielded with its committed pages and check
     });
     const holds = createGmailReadHolds();
     const account = activateGmail(db, FIXTURE_SELF_EMAIL, 0);
-    const client = harness(fixture.spawnFn, holds, () => account.id, dir);
+    const client = harness(fixture, holds, () => account.id);
     let committedPages = 0;
     // The user opens a composer once the first page of messages is in.
     const afterAccept = async (envelope: SourceEnvelope, committed: boolean): Promise<void> => {
@@ -73,11 +65,11 @@ it('a run that meets the hold ends as yielded with its committed pages and check
       listSourceSyncHealth(db).filter((r) => r.account_id === account.id && (r.failure_count > 0 || r.error_code)),
     ).toEqual([]);
     // While held, the next run ends at once, reading nothing.
-    const calls = fixture.invocations.length;
+    const calls = fixture.calls.length;
     expect(
       (await runGmailSource(db, client, account, { workDomains: [], signal: new AbortController().signal })).yielded,
     ).toBe(true);
-    expect(fixture.invocations.length).toBe(calls);
+    expect(fixture.calls.length).toBe(calls);
     holds.release(account.id);
     const done = await runGmailSource(db, client, account, { workDomains: [], signal: new AbortController().signal });
     expect(done.yielded).not.toBe(true);
@@ -102,7 +94,7 @@ it('a Cancel during a hold still ends the run as cancelled, not as yielded', asy
     await expect(
       runGmailSource(
         db,
-        harness(fixture.spawnFn, holds, () => account.id, dir),
+        harness(fixture, holds, () => account.id),
         account,
         {
           workDomains: [],
@@ -125,13 +117,15 @@ it('a files step that meets the hold yields and puts the file back in the queue,
     const holds = createGmailReadHolds();
     const account = activateGmail(db, FIXTURE_SELF_EMAIL, 0);
     let holdOnAttachment = false;
-    const spawnFn: GogSpawnFn = (args, env, signal, stdin) => {
+    const base = harness(fixture, holds, () => account.id);
+    const client: GmailSourceClient = {
+      ...base,
       // The hold lands while the first attachment downloads: the next one is refused mid-pass.
-      if (holdOnAttachment && args[0] === 'gmail' && args[1] === 'attachment')
-        holds.hold(account.id, Date.now() + 60_000);
-      return fixture.spawnFn(args, env, signal, stdin);
+      downloadSourceAttachment: async (...args) => {
+        await base.downloadSourceAttachment(...args);
+        if (holdOnAttachment) holds.hold(account.id, Date.now() + 60_000);
+      },
     };
-    const client = harness(spawnFn, holds, () => account.id, dir);
     await runGmailSource(db, client, account, { workDomains: [], signal: new AbortController().signal });
     const pending = count(db, "SELECT count(*) n FROM gmail_attachment_downloads WHERE state='pending'");
     expect(pending).toBeGreaterThan(1);
@@ -148,7 +142,7 @@ it('a files step that meets the hold yields and puts the file back in the queue,
       count(db, "SELECT count(*) n FROM gmail_attachment_downloads WHERE state NOT IN ('pending','downloaded')"),
     ).toBe(0);
     // Held from the start, a files step reads nothing.
-    const calls = fixture.invocations.length;
+    const calls = fixture.calls.length;
     expect(
       (
         await runGmailSource(db, client, account, {
@@ -159,7 +153,7 @@ it('a files step that meets the hold yields and puts the file back in the queue,
         })
       ).yielded,
     ).toBe(true);
-    expect(fixture.invocations.length).toBe(calls);
+    expect(fixture.calls.length).toBe(calls);
   } finally {
     db.close();
     rmSync(dir, { recursive: true, force: true });

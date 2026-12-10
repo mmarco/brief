@@ -35,7 +35,6 @@ test('typed SMS needs explicit service, email rejects SMS, and restart does not 
         IMSG_STUB_NOW: anchor,
         IMSG_STUB_ATTACHMENTS_ROOT: attachments,
         IMSG_STUB_SEND_STATE: state,
-        BRIEF_NOTESTORE_PATH: join(profile, 'absent'),
       },
     });
   let app: ElectronApplication | undefined;
@@ -113,7 +112,6 @@ test('existing group sends text then a separate file, and a later file-only revi
         IMSG_STUB_NOW: String(Date.now()),
         IMSG_STUB_ATTACHMENTS_ROOT: attachments,
         IMSG_STUB_SEND_STATE: state,
-        BRIEF_NOTESTORE_PATH: join(profile, 'absent'),
       },
     });
     const page = await app.firstWindow();

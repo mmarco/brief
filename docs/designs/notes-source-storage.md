@@ -1,5 +1,7 @@
 # Apple Notes source storage (master increment 5)
 
+> **Task 17.10 of `add-browser-session-sources` (2026-12) removed the local NoteStore path that this document describes.** Apple Notes reads iCloud in the Brief-owned Chrome now; see [Apple Notes](../sources/apple-notes.md). The text below records the earlier local design. The Google Keep finding still applies.
+
 Google Keep is not implemented for Brief's personal-account target. The pinned `gog` helper describes Keep access as Workspace only, and the requested personal Gmail account's read-only consent failed with `invalid_scope` before token issuance. See redacted access evidence. Apple Notes remains its own source; there is no shared Notes/Keep account or storage table.
 
 ## Activation and ownership

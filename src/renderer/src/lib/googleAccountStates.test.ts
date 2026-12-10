@@ -4,18 +4,13 @@
  * page is in components/settings/BrandPage.test.ts.
  */
 import { it, expect } from 'vitest';
-
-it('uses shared consent for one-time review and star-only gaps without reconnecting retained accounts', () => {
-  expect(googleGrantSource([{ source: 'gmail', state: 'connected', googleConsentReview: true }])).toBe('gmail');
-  expect(googleGrantSource([{ source: 'gmail', state: 'connected', gmailStarSync: 'not-enabled' }])).toBe('gmail');
-  expect(googleGrantSource([{ source: 'gmail', state: 'disconnected-retained' }])).toBeNull();
-});
 import {
   GOOGLE_ACCOUNT_STATE,
   googleAccountActions,
-  googleGrantSource,
-  type GoogleAccountState,
+  googleActionLabel,
+  googleEntryActions,
 } from './googleAccountStates';
+import { BROWSER_DRIVE_DISCLOSURE } from '../../../shared/web/browserSession';
 import type { ConnectorState } from '../../../shared/web/types';
 
 type Account = NonNullable<ConnectorState['accounts']>[number];
@@ -25,31 +20,30 @@ it('offers each state only the actions the spec table allows', () => {
   expect(at('importing')).toEqual(['cancel', 'reimport', 'disconnect']);
   expect(at('connected')).toEqual(['reimport', 'disconnect']);
   expect(at('interrupted')).toEqual(['reimport', 'disconnect']);
-  expect(at('scope-missing')).toEqual([]);
   expect(at('reconnect-needed')).toEqual([]);
   expect(at('paused')).toEqual(['connect']);
   expect(at('available')).toEqual(['connect']);
   expect(at('disconnected-retained')).toEqual(['reimport', 'delete']);
   expect(at('disconnected-retained', 0)).toEqual(['reimport']);
   expect(at('cleanup-pending')).toEqual([]);
-  for (const state of Object.keys(GOOGLE_ACCOUNT_STATE) as GoogleAccountState[])
+  for (const state of Object.keys(GOOGLE_ACCOUNT_STATE) as Account['state'][])
     expect(GOOGLE_ACCOUNT_STATE[state], state).toBeTruthy();
 });
 
-it("sends Grant access to all through the account's first app that needs Google's consent", () => {
-  expect(
-    googleGrantSource([
-      { source: 'gmail', state: 'connected' },
-      { source: 'google-calendar', state: 'paused' },
-      { source: 'google-contacts', state: 'scope-missing' },
-      { source: 'google-drive', state: 'reconnect-needed' },
-    ]),
-  ).toBe('google-contacts');
-  expect(googleGrantSource([{ source: 'gmail', state: 'reconnect-needed' }])).toBe('gmail');
-  expect(
-    googleGrantSource([
-      { source: 'gmail', state: 'connected' },
-      { source: 'google-drive', state: 'available' },
-    ]),
-  ).toBeNull();
+it('offers Disconnect Drive on the Drive entry of a connected account only (D13)', () => {
+  const connected = { id: 'a', state: 'connected' as const, count: 3 };
+  expect(googleEntryActions(connected, 'google-drive')).toEqual(['reimport', 'disconnect']);
+  expect(googleActionLabel('disconnect', 'google-drive')).toBe('Disconnect Drive');
+  for (const source of ['gmail', 'google-calendar', 'google-contacts'] as const)
+    expect(googleEntryActions(connected, source)).toEqual(['reimport']);
+  // A Drive off by the user's choice offers Connect on its row; an account that needs sign-in offers nothing there.
+  expect(googleEntryActions({ id: 'a', state: 'paused', count: 3 }, 'google-drive')).toEqual(['connect']);
+  expect(googleEntryActions({ id: 'a', state: 'sign-in-needed', count: 3 }, 'google-drive')).toEqual([]);
+  expect(googleEntryActions({ id: 'a', state: 'sign-in-again', count: 3 }, 'google-drive')).toEqual([]);
+});
+
+it('puts the Drive disclosure in the notice before a Google sign-in (D13)', () => {
+  expect(BROWSER_DRIVE_DISCLOSURE).toMatch(/connects Google Drive/);
+  expect(BROWSER_DRIVE_DISCLOSURE).toMatch(/Search sends the words you type to Google/);
+  expect(BROWSER_DRIVE_DISCLOSURE).toMatch(/Ask reads and keeps a file’s text only when you ask/);
 });

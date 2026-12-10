@@ -7,28 +7,34 @@ import type { GoogleSyncSource } from '../../google/googleSyncDispatch.js';
 import type { SyncRunResult } from '../../sourceSyncScheduler.js';
 import type { ConnectOptions, SourceRetentionParts } from '../module.js';
 import type { SourceContext } from '../context.js';
-import { GoogleScopeStatus } from './scopeStatus.js';
+import { GoogleAccountRows } from './accountRows.js';
 import { GoogleAccountRuns } from './accountRuns.js';
 import { GoogleSignIn } from './signIn.js';
 import { GoogleBoot } from './boot.js';
 import { GoogleRetention } from './retention.js';
 import type { GoogleSourceBehavior, Live, RunAccount } from './model.js';
+import type { GoogleBrowserPort } from './browserGmail.js';
 
 export type { GoogleSourceBehavior, RunAccount } from './model.js';
 
 /** Public surface used by the four source modules; collaborators own the decisions. */
 export class GoogleShared {
   private readonly behaviors = new Map<GoogleSource, GoogleSourceBehavior>();
-  private readonly status: GoogleScopeStatus;
+  private readonly status: GoogleAccountRows;
   private readonly runs: GoogleAccountRuns;
   private readonly signIn: GoogleSignIn;
   private readonly boot: GoogleBoot;
   private readonly retention: GoogleRetention;
 
-  constructor(readonly ctx: SourceContext) {
-    this.status = new GoogleScopeStatus(ctx);
+  constructor(
+    readonly ctx: SourceContext,
+    /** Main's browser session (add-browser-session-sources task 4.5); null in tests. */
+    readonly browser: GoogleBrowserPort | null = null,
+  ) {
+    this.status = new GoogleAccountRows(ctx);
     this.runs = new GoogleAccountRuns({
       ctx,
+      browser,
       behavior: (kind) => this.behavior(kind),
       mark: (kind, key, next) => this.mark(kind, key, next),
       rowError: (kind, message) => this.rowError(kind, message),
@@ -65,12 +71,6 @@ export class GoogleShared {
   rowError(kind: GoogleSource, message: string): ConnectorState {
     return this.status.rowError(kind, message);
   }
-  liveRecords(accountId: string): number {
-    return this.status.liveRecords(accountId);
-  }
-  scopesFor(key: string, facts?: SourceStatusFacts): Set<string> {
-    return this.status.scopesFor(key, facts);
-  }
   accountRows(kind: GoogleSource, facts?: SourceStatusFacts): NonNullable<ConnectorState['accounts']> {
     return this.status.accountRows(kind, facts);
   }
@@ -90,9 +90,6 @@ export class GoogleShared {
   failure(kind: GoogleSource, key: string, err: unknown): void {
     this.runs.failure(kind, key, err);
   }
-  credentialRevoked(key: string, message: string): void {
-    this.runs.credentialRevoked(key, message);
-  }
   runScheduledGoogleSource(
     accountId: string,
     generation: number,
@@ -102,20 +99,18 @@ export class GoogleShared {
     return this.runs.runScheduledGoogleSource(accountId, generation, source, executionKey);
   }
 
-  signInFailure(kind: GoogleSource, err: unknown): ConnectorState {
-    return this.signIn.signInFailure(kind, err);
-  }
   connect(kind: GoogleSource, options?: ConnectOptions): Promise<ConnectorState> {
     return this.signIn.connect(kind, options);
   }
   cancel(kind: GoogleSource, accountId?: string): ConnectorState {
     return this.runs.cancel(kind, accountId);
   }
-  ensureAdopted(): void {
-    this.boot.ensureAdopted();
-  }
   resume(kind: GoogleSource): Promise<void> {
     return this.boot.resume(kind);
+  }
+  /** After a repair of the account's sign-in (D17): its enabled apps on the browser path resume. */
+  resumeBrowserAccount(key: string): void {
+    this.signIn.resumeAccount(key);
   }
 
   quiesce(kind: GoogleSource): (accountId?: string) => Promise<void> {

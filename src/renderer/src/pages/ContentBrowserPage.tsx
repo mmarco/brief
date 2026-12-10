@@ -33,6 +33,7 @@ import { useVisitRowAnchor } from '../lib/useVisitRowAnchor.js';
 import { formatDay, formatListDate, formatRecordDate } from '../lib/listDate.js';
 import { BACKFILL_WINDOW_OPTIONS } from '../../../shared/web/backfillWindow.js';
 import { SLACK_DELETIONS_NOTE, slackRefusedLine } from '../../../shared/web/slack.js';
+import { failureReason, failureWhat, sourceFailureText } from '../../../shared/web/sourceFailureCopy.js';
 import { contentSourceTabs } from '../lib/contentSourceTabs';
 import { StatusMark, type StatusMarkKind } from '../components/StatusMark';
 import { assertNever } from '../../../shared/web/assertNever';
@@ -46,17 +47,11 @@ const phaseLabels: Record<string, string> = {
   'not-imported': 'Not imported',
   'cleanup-pending': 'Cleanup pending',
   error: 'Import needs attention',
-  'access-not-granted': 'Calendar access not granted',
 };
 /** The coverage line's Status Mark (docs/DESIGN.md "Status Mark"). */
 function coverageKind(summary: InspectionSummary): StatusMarkKind {
-  if (
-    summary.phase === 'access-not-granted' ||
-    (summary.access && summary.access !== 'fullAccess') ||
-    summary.vaultAccess === 'permission-needed'
-  )
-    return 'need';
-  if (summary.phase === 'error' || summary.cleanupError || summary.slack?.sessionLost || summary.linkLost) return 'err';
+  if (summary.vaultAccess === 'permission-needed') return 'need';
+  if (summary.phase === 'error' || summary.cleanupError || summary.slack?.sessionLost) return 'err';
   if (!summary.enabled) return 'off';
   return summary.phase === 'complete' ? 'on' : 'busy';
 }
@@ -211,7 +206,11 @@ function ScopedContentBrowserPage(): JSX.Element {
     })[item];
   const coverageRows = result?.summaries.filter((summary) => source === 'all' || source === summary.source) ?? [];
   const lastCheck = Math.max(0, ...coverageRows.map((summary) => summary.lastSuccess ?? 0));
-  const coverageError = coverageRows.find((summary) => summary.errorCode)?.errorCode;
+  const coverageCode = coverageRows.find((summary) => summary.errorCode)?.errorCode;
+  // The failure in plain words from the catalog, never its code (make-source-imports-resilient D11).
+  const coverageError = coverageCode
+    ? capitalFirst(failureReason(coverageCode) ?? failureWhat(coverageCode))
+    : undefined;
   const coverageStatus = coverageRows.every((summary) => !summary.enabled)
     ? 'Disconnected'
     : (coverageError ?? (coverageRows.length === 1 ? coverageRows[0]?.phase : `${coverageRows.length} sources`));
@@ -249,24 +248,20 @@ function ScopedContentBrowserPage(): JSX.Element {
               ))}
             </div>
           </div>
-          <div className="content-scope__sources" role="tablist" aria-label="Account sources">
-            {(result.sources.length > 1 ? ['all', ...result.sources] : result.sources).map((item) => (
-              <button
-                key={item}
-                type="button"
-                role="tab"
-                aria-selected={source === item || (source === 'all' && result.sources.length === 1)}
-                onClick={() => selectSource(item)}
-              >
-                {item === 'all' ? 'All sources' : shortSource(item as InspectionSource)}
-              </button>
-            ))}
-            {result.cards.length ? (
-              <button type="button" role="tab" aria-selected="false" onClick={selectCards}>
-                Contacts
-              </button>
-            ) : null}
-          </div>
+          <ScopeTabs
+            label="Account sources"
+            className="content-scope__sources"
+            tabClassName="content-scope__source"
+            tabs={[
+              ...(result.sources.length > 1 ? ['all', ...result.sources] : result.sources).map((item) => ({
+                id: item,
+                label: item === 'all' ? 'All sources' : shortSource(item as InspectionSource),
+              })),
+              ...(result.cards.length ? [{ id: 'contacts', label: 'Contacts' }] : []),
+            ]}
+            selected={source === 'all' && result.sources.length === 1 ? result.sources[0]! : source}
+            onSelect={(item) => (item === 'contacts' ? selectCards() : selectSource(item))}
+          />
           {result.state === 'retained' ? (
             <p role="status" className="content-scope__retained">
               Disconnected · retained data remains available.
@@ -754,18 +749,12 @@ function GoogleDriveCoverage({ summary }: { summary: InspectionSummary }): JSX.E
 /**
  * WhatsApp coverage (add-whatsapp-source): the window, what happens to deleted
  * messages, media downloads and older history. Linking lives in Settings only,
- * so browsing here never starts a pairing, even for a revoked link.
+ * so browsing here never starts a pairing.
  */
 function WhatsappCoverage({ summary }: { summary: InspectionSummary }): JSX.Element {
   const h = summary.history;
   return (
     <>
-      {summary.linkLost ? (
-        <p role="status" data-testid="whatsapp-link-lost">
-          WhatsApp removed Brief as a linked device for this number. Link it again in Settings to keep importing; the
-          messages below are kept.
-        </p>
-      ) : null}
       <p>
         {summary.lowerBound ? `Import window starts ${formatDay(summary.lowerBound)}. ` : ''}A message deleted in
         WhatsApp stays listed as deleted, without its text.
@@ -794,6 +783,9 @@ function WhatsappCoverage({ summary }: { summary: InspectionSummary }): JSX.Elem
     </>
   );
 }
+
+/** The text with its first letter in capitals. */
+const capitalFirst = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 
 /**
  * A Slack workspace's coverage (add-slack-source, content-inspection spec):
@@ -861,7 +853,7 @@ function SlackCoverage({ summary }: { summary: InspectionSummary }): JSX.Element
 }
 
 /**
- * Apple Calendar coverage: the window, this Mac's calendars, and what is kept
+ * Apple Calendar coverage: the window, the account's calendars, and what is kept
  * rather than deleted. An account with only legacy rows says so and offers
  * Reimport Calendar; nothing here presents a refusal as an empty calendar.
  */
@@ -905,7 +897,7 @@ function AppleCalendarCoverage({
                 <li key={c.id}>
                   {c.name}
                   {c.state === 'unlisted'
-                    ? ' · no longer on this Mac, kept and not refreshed'
+                    ? ' · no longer in iCloud, kept and not refreshed'
                     : c.state === 'unavailable'
                       ? ' · could not be read, kept'
                       : ''}
@@ -919,7 +911,10 @@ function AppleCalendarCoverage({
           {summary.phase === 'cleanup-pending' ? (
             <p>Imported occurrences are being deleted; they are hidden until cleanup finishes.</p>
           ) : null}
-          {summary.cleanupError ? <p data-testid="apple-calendar-error">Last import: {summary.cleanupError}</p> : null}
+          {summary.cleanupError ? (
+            // The catalog text of the stored code, never the code (make-source-imports-resilient 13.3).
+            <p data-testid="apple-calendar-error">{sourceFailureText(summary.cleanupError, summary.source)}</p>
+          ) : null}
           {!summary.enabled && summary.accountId && summary.phase !== 'cleanup-pending' ? (
             <Button disabled={busy} onClick={onConnect} data-testid="reconnect-apple-calendar">
               Reconnect Calendar
@@ -944,51 +939,40 @@ function GoogleCalendarCoverage({
   const day = (ms: number | null | undefined) => (ms ? formatDay(ms) : null);
   return (
     <>
-      {summary.phase === 'access-not-granted' ? (
-        <>
-          <p>Your Google sign-in does not include Calendar access yet.</p>
-          <Button disabled={busy} onClick={onConnect} data-testid="add-google-calendar">
-            Add Google Calendar
-          </Button>
-        </>
-      ) : (
-        <>
-          <p data-testid="calendar-window">
-            {summary.lowerBound
-              ? `Import window: ${day(summary.lowerBound)} to ${day(summary.upperBound) ?? 'not yet complete'}. `
-              : ''}
-            Cancelled meetings stay here, labelled, until you delete imported data.
-          </p>
-          <p data-testid="calendar-cancelled-count">
-            {(summary.cancelledCount ?? 0).toLocaleString()} cancelled occurrences kept
-          </p>
-          {summary.calendars?.length ? (
-            <ul className="content-browser__calendars" data-testid="calendar-list">
-              {summary.calendars.map((c) => (
-                <li key={c.id}>
-                  {c.name}
-                  {c.state === 'unlisted'
-                    ? ' · no longer listed, kept and not refreshed'
-                    : c.state === 'unavailable'
-                      ? ' · unavailable at Google, kept'
-                      : ''}
-                </li>
-              ))}
-            </ul>
-          ) : null}
-          {summary.phase === 'importing' ? (
-            <p>Import in progress or interrupted. The list contains committed occurrences so far.</p>
-          ) : null}
-          {summary.phase === 'cleanup-pending' ? (
-            <p>Imported occurrences are being deleted; they are hidden until cleanup finishes.</p>
-          ) : null}
-          {!summary.enabled && summary.accountId && summary.phase !== 'cleanup-pending' ? (
-            <Button disabled={busy} onClick={onConnect} data-testid="reconnect-google-calendar">
-              Reconnect Google Calendar
-            </Button>
-          ) : null}
-        </>
-      )}
+      <p data-testid="calendar-window">
+        {summary.lowerBound
+          ? `Import window: ${day(summary.lowerBound)} to ${day(summary.upperBound) ?? 'not yet complete'}. `
+          : ''}
+        Cancelled meetings stay here, labelled, until you delete imported data.
+      </p>
+      <p data-testid="calendar-cancelled-count">
+        {(summary.cancelledCount ?? 0).toLocaleString()} cancelled occurrences kept
+      </p>
+      {summary.calendars?.length ? (
+        <ul className="content-browser__calendars" data-testid="calendar-list">
+          {summary.calendars.map((c) => (
+            <li key={c.id}>
+              {c.name}
+              {c.state === 'unlisted'
+                ? ' · no longer listed, kept and not refreshed'
+                : c.state === 'unavailable'
+                  ? ' · unavailable at Google, kept'
+                  : ''}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {summary.phase === 'importing' ? (
+        <p>Import in progress or interrupted. The list contains committed occurrences so far.</p>
+      ) : null}
+      {summary.phase === 'cleanup-pending' ? (
+        <p>Imported occurrences are being deleted; they are hidden until cleanup finishes.</p>
+      ) : null}
+      {!summary.enabled && summary.accountId && summary.phase !== 'cleanup-pending' ? (
+        <Button disabled={busy} onClick={onConnect} data-testid="reconnect-google-calendar">
+          Reconnect Google Calendar
+        </Button>
+      ) : null}
     </>
   );
 }

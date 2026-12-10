@@ -4,31 +4,24 @@ import {
   setSourceEnabled,
   type SourceAccount,
 } from '../../../db/source/sourceAccounts.js';
-import { GOOGLE_SOURCES, type GoogleSource } from '../../../db/google/googleAccounts.js';
-import { hasGoogleScope } from '../../../connectors/gmail/auth.js';
+import type { GoogleSource } from '../../../db/google/googleAccounts.js';
+import { accountImporting } from '../../../db/source/accountImporting.js';
 import { SCHEDULED_COMMITTED_PAGES } from '../../sourceWorkBudget.js';
 import { dispatchGoogleSync, type GoogleSyncSource } from '../../google/googleSyncDispatch.js';
-import { disableGoogleSourcesOnRevocation } from '../../google/googleRevocation.js';
 import { connectorStateDir, workDomainsFromEnv } from '../../env.js';
 import { gmailWindowDays } from '../../../connectors/gmail/config.js';
 import { CLEANUP_PENDING_MSG, runScheduledCheck } from '../context.js';
-import { GMAIL_NO_SAFE_STORAGE, GOOGLE_ACCOUNT_NEEDS_RECONNECT } from './status.js';
-import {
-  resolveGogBinaryPath,
-  gogHomeDir,
-  gmailFixtureMode,
-  gmailCredentials,
-  gmailCipher,
-  gmailNotConfigured,
-  googleConnection,
-} from './group.js';
-import { SCOPE, SIGN_IN, filesSlot, slot, type RunAccount } from './model.js';
+import { SIGN_IN, filesSlot, slot, type RunAccount } from './model.js';
 import type { ConnectorState } from '../../../shared/web/types.js';
 import type { SourceContext } from '../context.js';
 import type { GoogleSourceBehavior, Live } from './model.js';
+import { CHROME_NECESSARY, gmailBrowserState, type GoogleBrowserPort } from './browserGmail.js';
+import type { RunBackfillResult } from '../../workers/backfill-protocol.js';
+import { scheduledBrowserRunAllowed } from '../../browser-session/checkRuns.js';
 
 export interface GoogleRunHost {
   ctx: SourceContext;
+  browser?: GoogleBrowserPort | null;
   behavior(kind: GoogleSource): GoogleSourceBehavior;
   mark(kind: GoogleSource, key: string, next: Live | null): void;
   rowError(kind: GoogleSource, message: string): ConnectorState;
@@ -37,7 +30,7 @@ export interface GoogleRunHost {
   self: Parameters<GoogleSourceBehavior['failure']>[0];
 }
 
-/** Runs are fenced by the source account generation and use only that account's credential. */
+/** Runs are fenced by the source account generation and read only that account's page. */
 export class GoogleAccountRuns {
   constructor(private readonly shared: GoogleRunHost) {}
 
@@ -84,6 +77,10 @@ export class GoogleAccountRuns {
     }
   }
 
+  /**
+   * A run in the account's page (add-browser-session-sources task 4.5). Only a `connected` account runs; any other
+   * browser state shows on the account's row and waits for Reconnect or Repair sign-ins.
+   */
   private async run(
     kind: GoogleSource,
     account: RunAccount,
@@ -92,55 +89,46 @@ export class GoogleAccountRuns {
   ): Promise<void> {
     const db = this.shared.ctx.db;
     if (!db) return;
-    const credentials = gmailCredentials();
-    if (!credentials) {
+    if (gmailBrowserState(db, account.key) !== 'connected' || !this.shared.browser) {
       this.shared.mark(kind, account.key, null);
-      this.shared.rowError(kind, gmailNotConfigured());
+      if (!this.shared.browser) this.shared.rowError(kind, CHROME_NECESSARY);
       return;
     }
-    if (!gmailCipher()) {
+    let browser: Awaited<ReturnType<GoogleBrowserPort['spec']>>;
+    try {
+      browser = await this.shared.browser.spec(account.key);
+    } catch {
       this.shared.mark(kind, account.key, null);
-      this.shared.rowError(kind, GMAIL_NO_SAFE_STORAGE);
-      return;
-    }
-    const tokens = googleConnection().load(account.key);
-    if (!tokens) {
-      this.shared.mark(kind, account.key, { state: 'reconnect-needed', message: GOOGLE_ACCOUNT_NEEDS_RECONNECT });
-      return;
-    }
-    if (!hasGoogleScope(tokens, SCOPE[kind])) {
-      this.shared.mark(kind, account.key, null);
+      this.shared.rowError(kind, CHROME_NECESSARY);
       return;
     }
     const started = Date.now();
-    const result = await this.shared
-      .behavior(kind)
-      .run(this.shared.ctx, account, credentials, tokens, abort.signal, fullReimport);
-    if (abort.signal.aborted) return;
+    const result = await this.shared.behavior(kind).run(this.shared.ctx, account, browser, abort.signal, fullReimport);
+    this.finished(kind, account, abort, result, started);
+  }
+
+  private finished(
+    kind: GoogleSource,
+    account: RunAccount,
+    abort: AbortController,
+    result: RunBackfillResult,
+    started: number,
+  ): void {
+    const db = this.shared.ctx.db;
+    if (!db || abort.signal.aborted) return;
     const current = getSourceConnection(db, account.id);
     if (!current.enabled || current.generation !== account.generation) return;
     console.log(
       `[${kind}] import done: ${kind === 'google-contacts' ? result.contactsSeen : result.contentSeen} records in ${Date.now() - started}ms`,
     );
-    this.shared.mark(kind, account.key, null);
+    // The run records its end (Gmail: the walk complete) before the live state clears, so the status notice of the
+    // clear reads the row's durable state and not "Importing now…".
     this.shared.behavior(kind).completed?.(this.shared.self, db, account, result);
+    this.shared.mark(kind, account.key, null);
   }
 
   failure(kind: GoogleSource, key: string, err: unknown): void {
-    const message = (err as Error | null)?.message ?? String(err);
-    if ((err as { name?: string } | null)?.name === 'GmailAuthRevokedError') {
-      this.credentialRevoked(key, message);
-      return;
-    }
     this.shared.behavior(kind).failure(this.shared.self, key, err);
-  }
-
-  /** Stop only this account; its committed records stay and reconnect state lasts until relaunch. */
-  credentialRevoked(key: string, message: string): void {
-    if (this.shared.ctx.db) disableGoogleSourcesOnRevocation(this.shared.ctx.db, key);
-    googleConnection().forget(key);
-    console.warn("[google] an account's access was revoked or expired:", message);
-    for (const kind of GOOGLE_SOURCES) this.shared.mark(kind, key, { state: 'reconnect-needed', message });
   }
 
   cancel(kind: GoogleSource, accountId?: string): ConnectorState {
@@ -173,26 +161,33 @@ export class GoogleAccountRuns {
       if (!db) throw new Error('DB not open');
       const account = getSourceAccount(db, accountId);
       const key = account.account_key;
-      const result = await dispatchGoogleSync(source, account, generation, this.scheduledPorts(key), signal);
+      const walking = accountImporting(db, source, accountId);
+      const result = await dispatchGoogleSync(source, account, generation, this.scheduledPorts(key, accountId), signal);
       this.shared.behavior(source).scheduled?.(this.shared.self, db, { id: account.id, key, generation }, result);
+      // A check that completed the first walk changed the row from Importing now… to Connected: Settings reads it again.
+      // A routine check of a caught-up account sends nothing.
+      if (walking && !accountImporting(db, source, accountId)) this.shared.ctx.statusChanged?.();
       return result;
     });
   }
 
-  private scheduledPorts(key: string): Parameters<typeof dispatchGoogleSync>[3] {
+  private scheduledPorts(key: string, accountId: string): Parameters<typeof dispatchGoogleSync>[3] {
     return {
-      credential: () => {
-        const credentials = gmailCredentials(),
-          tokens = googleConnection().load(key);
-        return credentials && tokens ? { credentials, tokens } : null;
-      },
-      hasScope: (tokens, kind) => hasGoogleScope(tokens, SCOPE[kind]),
       backfill: (spec, runSignal) => this.shared.ctx.backfill(spec, runSignal, 'automatic', SCHEDULED_COMMITTED_PAGES),
-      revoked: () => this.credentialRevoked(key, 'google-credential-revoked'),
-      gmailPaths: () => ({ gogBinaryPath: resolveGogBinaryPath(), gogHome: gogHomeDir() }),
       gmailWindowDays: () => gmailWindowDays(connectorStateDir(), key),
       workDomains: () => workDomainsFromEnv(),
-      fixture: () => !!gmailFixtureMode(),
+      browser: async () => {
+        const db = this.shared.ctx.db;
+        // A needs-update account runs only the recovery check of the source that stopped it (D7).
+        if (!db || !scheduledBrowserRunAllowed(gmailBrowserState(db, key), accountId))
+          return { blocked: 'reconnect-required' as const };
+        if (!this.shared.browser) return { blocked: 'unavailable' as const };
+        try {
+          return await this.shared.browser.spec(key);
+        } catch {
+          return { blocked: 'unavailable' as const };
+        }
+      },
     };
   }
 }

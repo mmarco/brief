@@ -1563,3 +1563,17 @@ For all six message sources, Brief SHALL queue eligible attachments below 25,000
 #### Scenario: Standalone Drive record
 - **WHEN** Brief imports a 2 MB file from the standalone Drive library or a message contains its URL
 - **THEN** neither record queues a binary attachment download
+
+### Requirement: A walk completes with set-aside parts
+A first import or a later walk of a source SHALL be recorded as complete when every part of the account was read or is set aside as source-item-resilience defines. Set-aside parts SHALL NOT keep a source in "Importing". Coverage SHALL say how many parts are set aside. The edge of an import window SHALL NOT move because of a set-aside part.
+
+#### Scenario: A first import with 1 set-aside conversation
+- **WHEN** a first import of Outlook Mail reads every folder and 1 conversation is set aside
+- **THEN** the import is recorded as complete, the row shows the source as connected, and it shows 1 set-aside conversation
+
+### Requirement: Every run records its failure in one place
+A run that Connect, Reimport or the start of Brief began SHALL record a failure and its success in the same store as a scheduled check. Brief SHALL plan the retry of such a failure by the same backoff. Brief SHALL NOT keep a failure text of a source only in memory.
+
+#### Scenario: Reimport fails and a scheduled check passes
+- **WHEN** a Reimport of Google Contacts fails because the provider did not answer, and the next scheduled check completes
+- **THEN** the Contacts row shows no failure, without a restart of Brief

@@ -6,10 +6,9 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { open } from '../db';
 import { activateGmail } from '../db/gmail/gmailAccounts';
-import { GogGmailClient } from '../connectors/gmail/gog-client';
 import {
   createGmailFixture,
-  fixtureTokens,
+  FIXTURE_HISTORY_BASE,
   FIXTURE_SELF_EMAIL,
   defaultFixtureMessages,
 } from '../connectors/gmail/test-fixtures';
@@ -18,10 +17,14 @@ import { inboxAccountCounts, isInboxRecord } from '../db/inbox/inboxMembership';
 import { inspectionSummaries, listInspectedContent, inspectContent } from '../db/source/sourceInspection';
 import { sourceCheckpoint } from '../db/source/sourceSync';
 import { GMAIL_SOURCE_STREAM } from '../connectors/gmail/source-connector';
+import type { GmailSourceClient } from '../connectors/gmail/source-client';
 import { stepContactProjection } from '../db/contacts/contactProjection';
-import { makeSourceNoteStore } from '../connectors/apple-notes/source-fixtures';
+import type { IcloudNoteChange } from '../connectors/apple-notes/source-client';
 import { appleNotesControlGeneration } from '../db/apple/appleNotes';
 import { runAppleNotesSource } from './appleNotesSourceDriver';
+import { createEmailDraft, discardPrivateEmailDraft } from '../db/email-compose/drafts';
+import { beginEmailOperation, finishEmailOperation } from '../db/email-compose/operations';
+import { recordProviderRevision } from '../db/email-compose/revisions';
 it('yields after a committed page without terminal success and resumes to the same corpus', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'brief-gmail-yield-')),
     db = open(join(dir, 'fixture.db'));
@@ -35,14 +38,7 @@ it('yields after a committed page without terminal success and resumes to the sa
         internalDate: Date.now() - i * 60_000,
       })),
     });
-    const client = new GogGmailClient({
-      binaryPath: '/unused',
-      gogHome: join(dir, 'gog'),
-      tokens: fixtureTokens(),
-      credentials: { clientId: 'c', clientSecret: 's' },
-      spawnFn: fixture.spawnFn,
-      fetchImpl: fixture.fetchImpl,
-    });
+    const client = fixture.client();
     const account = activateGmail(db, FIXTURE_SELF_EMAIL, 0);
     const options = { workDomains: [], signal: new AbortController().signal, maxCommittedPages: 1 };
     const first = await runGmailSource(db, client, account, options);
@@ -52,10 +48,26 @@ it('yields after a committed page without terminal success and resumes to the sa
     expect(
       (db.prepare('SELECT count(*) n FROM source_participant_identifiers').get() as { n: number }).n,
     ).toBeGreaterThan(0);
-    const notePath = join(dir, 'NoteStore.sqlite');
-    makeSourceNoteStore(notePath).close();
+    // Another source commits between the yielded Gmail runs.
+    const note = (key: string): IcloudNoteChange => ({
+      kind: 'note',
+      key,
+      title: key,
+      snippet: null,
+      body: null,
+      locked: false,
+      folderKey: null,
+      createdAt: 1,
+      modifiedAt: 2,
+      deleted: false,
+    });
     const notes = await runAppleNotesSource(db, {
-      path: notePath,
+      client: {
+        account: async () => 'ada@icloud.example',
+        changes: async () => ({ changes: [note('n1'), note('n2')], syncToken: 't1', moreComing: false }),
+        folders: async () => [],
+        records: async () => [],
+      },
       activate: true,
       controlGeneration: appleNotesControlGeneration(db),
       signal: new AbortController().signal,
@@ -82,14 +94,7 @@ it('imports fixture mail through the real repository and hydrates the deferred b
     // The retrieval worker creates the search target at start; source writes then queue work for it.
     ensureProjectionTarget(db, RAG_TARGET, RAG_RECIPE);
     const fixture = createGmailFixture({ pageSize: 2 });
-    const client = new GogGmailClient({
-      binaryPath: '/unused',
-      gogHome: join(dir, 'gog'),
-      tokens: fixtureTokens(),
-      credentials: { clientId: 'c', clientSecret: 's' },
-      spawnFn: fixture.spawnFn,
-      fetchImpl: fixture.fetchImpl,
-    });
+    const client = fixture.client();
     const account = activateGmail(db, FIXTURE_SELF_EMAIL, 0);
     const opts = { workDomains: [], signal: new AbortController().signal, filesRoot: join(dir, 'files') };
     const result = await runGmailSource(db, client, account, opts);
@@ -122,16 +127,9 @@ it('keeps skipped mail in Content and reconciles Inbox label additions and remov
   const dir = mkdtempSync(join(tmpdir(), 'brief-gmail-labels-')),
     db = open(join(dir, 'fixture.db'));
   try {
-    const message = { ...defaultFixtureMessages()[0]!, labelIds: ['Custom'], historyId: 7_442_010 };
+    const message = { ...defaultFixtureMessages()[0]!, labelIds: ['Custom'], historyId: FIXTURE_HISTORY_BASE + 10 };
     const fixture = createGmailFixture({ messages: [message] });
-    const client = new GogGmailClient({
-      binaryPath: '/unused',
-      gogHome: join(dir, 'gog'),
-      tokens: fixtureTokens(),
-      credentials: { clientId: 'c', clientSecret: 's' },
-      spawnFn: fixture.spawnFn,
-      fetchImpl: fixture.fetchImpl,
-    });
+    const client = fixture.client();
     const account = activateGmail(db, FIXTURE_SELF_EMAIL, 0);
     const opts = { workDomains: [], signal: new AbortController().signal };
     await runGmailSource(db, client, account, opts);
@@ -139,7 +137,9 @@ it('keeps skipped mail in Content and reconciles Inbox label additions and remov
     expect(row).toBeDefined();
     expect(isInboxRecord(db, row.id)).toBe(false);
     expect(inboxAccountCounts(db).find((x) => x.accountId === account.id)?.count).toBe(0);
-    expect(fixture.calls.find((x) => x.joined.includes('users.messages.list'))?.joined).not.toContain('in:inbox');
+    const query = fixture.calls.find((x) => x.method === 'listSourceMessages')?.args[0];
+    expect(query).toEqual(expect.any(String));
+    expect(query).not.toContain('in:inbox');
     message.labelIds = ['Custom', 'INBOX'];
     message.historyId++;
     await runGmailSource(db, client, account, opts);
@@ -155,33 +155,100 @@ it('keeps skipped mail in Content and reconciles Inbox label additions and remov
     rmSync(dir, { recursive: true, force: true });
   }
 });
+it("a draft that Brief deleted through its own writer leaves Drafts at the next check; Gmail's absence alone deletes nothing", async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'brief-gmail-discard-')),
+    db = open(join(dir, 'fixture.db'));
+  try {
+    const template = defaultFixtureMessages()[0]!;
+    const discarded = { ...template, id: 'draft-brief-deleted', labelIds: ['DRAFT'], subject: 'Discarded' };
+    const elsewhere = { ...template, id: 'draft-deleted-elsewhere', labelIds: ['DRAFT'], subject: 'Gone' };
+    const messages = [discarded, elsewhere];
+    const fixture = createGmailFixture({ messages });
+    const account = activateGmail(db, FIXTURE_SELF_EMAIL, 0);
+    const opts = { workDomains: [], signal: new AbortController().signal };
+    await runGmailSource(db, fixture.client(), account, opts);
+    const drafts = () =>
+      (
+        db
+          .prepare(
+            "SELECT r.native_key k FROM gmail_messages m JOIN source_records r ON r.id=m.record_id WHERE m.provider_draft=1 AND r.state='live' ORDER BY k",
+          )
+          .all() as { k: string }[]
+      ).map((row) => row.k);
+    expect(drafts()).toEqual(['draft-brief-deleted', 'draft-deleted-elsewhere']);
+
+    // Brief saved the first draft, then deleted it through its writer, and Gmail confirmed it gone (task 17.1).
+    const draft = createEmailDraft(db, {
+      accountId: account.id,
+      provider: 'gmail',
+      generation: account.generation,
+      kind: 'draft',
+      fields: { to: 'ana@example.test', cc: '', bcc: '', subject: 'Discarded', markdown: 'Hello' },
+      now: 1,
+    });
+    recordProviderRevision(db, {
+      draftId: draft.id,
+      localRevision: 1,
+      operationId: 'save',
+      snapshot: {
+        binding: {
+          provider: 'gmail',
+          accountId: account.id,
+          generation: account.generation,
+          draftId: 'native-draft',
+          messageId: discarded.id,
+        },
+        revision: { provider: 'gmail', token: discarded.id, semanticFingerprint: 'a'.repeat(64) },
+        message: {
+          from: FIXTURE_SELF_EMAIL,
+          to: ['ana@example.test'],
+          cc: [],
+          bcc: [],
+          subject: 'Discarded',
+          html: '<p>Hello</p>',
+          text: 'Hello',
+          semanticFingerprint: 'a'.repeat(64),
+          files: [],
+          thread: null,
+        },
+      },
+      stage: 'committed',
+      now: 2,
+    });
+    const operation = beginEmailOperation(db, draft.id, 1, 'discard', 3);
+    finishEmailOperation(db, operation.id, 'settled', 4);
+    discardPrivateEmailDraft(db, draft.id, 4);
+    messages.splice(0, messages.length);
+    await runGmailSource(db, fixture.client(), account, opts);
+    expect(drafts()).toEqual(['draft-deleted-elsewhere']);
+  } finally {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 it('hydrates a deferred body using its MIME charset while keeping binary attachments out of the body', async () => {
   const { writeFileSync } = await import('node:fs');
   const dir = mkdtempSync(join(tmpdir(), 'gmail-charset-')),
     db = open(join(dir, 'db'));
   try {
     const fixture = createGmailFixture();
-    const client = new GogGmailClient({
-      binaryPath: '/unused',
-      gogHome: dir,
-      tokens: fixtureTokens(),
-      credentials: { clientId: 'c', clientSecret: 's' },
-      spawnFn: async (args, env, signal) => {
-        if (args[0] === 'gmail' && args[1] === 'attachment') {
-          const path = args[args.indexOf('--out') + 1]!;
-          writeFileSync(path, Buffer.from([99, 97, 102, 233]));
-          return { code: 0, stdout: '{}', stderr: '' };
+    const base = fixture.client();
+    const client: GmailSourceClient = {
+      ...base,
+      // The deferred body declares Latin-1 and its download returns Latin-1 bytes.
+      getSourceMessage: async (id) => {
+        const raw = await base.getSourceMessage(id);
+        const part = raw.payload.parts?.[0];
+        if (id === 'fx000004' && part?.body) {
+          part.headers = [{ name: 'Content-Type', value: 'text/html; charset=iso-8859-1' }];
+          part.body.size = 4;
         }
-        const result = await fixture.spawnFn(args, env, signal);
-        if (args[0] === 'gmail' && args[1] === 'raw' && args[2] === 'fx000004') {
-          const raw = JSON.parse(result.stdout);
-          raw.payload.parts[0].headers = [{ name: 'Content-Type', value: 'text/html; charset=iso-8859-1' }];
-          raw.payload.parts[0].body.size = 4;
-          return { ...result, stdout: JSON.stringify(raw) };
-        }
-        return result;
+        return raw;
       },
-    });
+      downloadSourceAttachment: async (_message, _attachment, path) => {
+        writeFileSync(path, Buffer.from([99, 97, 102, 233]));
+      },
+    };
     const account = activateGmail(db, FIXTURE_SELF_EMAIL, 0);
     await runGmailSource(db, client, account, {
       workDomains: [],
@@ -209,14 +276,7 @@ it('hydrates the next deferred body when the head of the body queue is oversized
         { ...template, id: 'fx000007', bodyAttachmentId: 'ANGjdJ_fixture_second_body' },
       ],
     });
-    const client = new GogGmailClient({
-      binaryPath: '/unused',
-      gogHome: dir,
-      tokens: fixtureTokens(),
-      credentials: { clientId: 'c', clientSecret: 's' },
-      spawnFn: fixture.spawnFn,
-      fetchImpl: fixture.fetchImpl,
-    });
+    const client = fixture.client();
     const account = activateGmail(db, FIXTURE_SELF_EMAIL, 0);
     const head = (): string =>
       (

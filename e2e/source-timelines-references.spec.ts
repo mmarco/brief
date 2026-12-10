@@ -3,14 +3,17 @@
  * Run only with BRIEF_REFERENCE_CAPTURE=1 and --project=references.
  * The PNG and geometry JSON files are test artifacts. The paired Subframe scoring is manual.
  */
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import Database from 'better-sqlite3';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { conversationHref } from '../src/shared/web/chat';
 import { createTestProfile, launchSlackFixtureForTest } from './helpers/platformLaunch';
 import { seedRetainedAppleFixtures } from './helpers/retainedAppleFixtures';
-import { openSettings } from './helpers/settings';
+import { SLACK_ACME, slackAccountId } from './helpers/slackBrowserFixture';
+import { addSlackCorpus, connectSlackFixtureWith, slackFirstImportDone } from './helpers/slackFixtureConversations';
+import { chooseDefaultSlackCorpus, sourceTimelinesCorpus } from './helpers/slackFixtureDefaultCorpus';
+import { annaLopezChat, connectWhatsappFixtureWith, weekendPlansChat } from './helpers/whatsappFixtureChats';
 import { ScriptedModel, text, toolCall } from './helpers/scriptedModel';
 
 test.skip(
@@ -218,7 +221,7 @@ function geometry(page: Page) {
 }
 
 test('capture six source timeline states at three widths and native 200% zoom', async ({}, info) => {
-  test.setTimeout(360_000);
+  test.setTimeout(600_000);
   const owner = createTestProfile();
   const profile = owner.profileDir;
   const model = new ScriptedModel();
@@ -245,16 +248,10 @@ test('capture six source timeline states at three widths and native 200% zoom', 
       profileDir: profile,
       fixtureEnv: {
         BRIEF_SLACK_FIXTURE: '1',
-        SLACRAWL_STUB_SCENARIO: 'source-timelines',
         BRIEF_WHATSAPP_FIXTURE: '1',
         BRIEF_IMESSAGE_FIXTURE: '1',
-        SLACRAWL_STUB_NOW: anchor,
-        WACLI_STUB_NOW: anchor,
-        WACLI_STUB_SCENARIO: 'source-timelines',
-        WACLI_STUB_QR_MS: '100',
         IMSG_STUB_NOW: anchor,
         IMSG_STUB_SCENARIO: 'source-timeline-reference',
-        BRIEF_NOTESTORE_PATH: join(profile, 'absent'),
         BRIEF_LLM_LLAMACPP_URL: model.url,
         ANTHROPIC_API_KEY: '',
         LLMAPI_API_KEY: '',
@@ -347,12 +344,13 @@ test('capture six source timeline states at three widths and native 200% zoom', 
       const state = await page.evaluate(() => window.brief.connectConnector('imessage'));
       expect(state.status).toBe('connected');
     }
-    await openSettings(page, 'slack');
-    await page.getByTestId('add-slack-workspace').click();
-    await page.getByTestId('slack-sign-in-start').click();
-    await page.getByTestId('slack-sign-in-choose').click({ timeout: 30_000 });
-    await expect(page.getByTestId('slack-picker')).toBeVisible({ timeout: 30_000 });
-    await page.getByTestId('slack-picker-save').click();
+    // The fixture Slack web client (task 17.6) with the removed `source-timelines` corpus; the picker saved as it came.
+    const fixtureApp = app as unknown as ElectronApplication;
+    await connectSlackFixtureWith(fixtureApp, page, profile, () =>
+      addSlackCorpus(fixtureApp, SLACK_ACME.team, sourceTimelinesCorpus(Number(anchor))),
+    );
+    await chooseDefaultSlackCorpus(page, slackAccountId(profile, SLACK_ACME), ['D1ANA', 'G1TRIO', 'C1DESIGN']);
+    await slackFirstImportDone(profile);
     for (const source of ['slack', 'imessage'] as const) {
       await expect
         .poll(
@@ -370,10 +368,11 @@ test('capture six source timeline states at three widths and native 200% zoom', 
         { timeout: 60_000 },
       )
       .toBe('complete');
-    await openSettings(page, 'whatsapp');
-    await page.getByTestId('add-whatsapp-account').click();
-    await expect(page.getByTestId('whatsapp-linked')).toBeVisible({ timeout: 30_000 });
-    await page.getByTestId('whatsapp-pair-close').click();
+    // The fixture WhatsApp Web (task 17.8) with Anna Lopez's chat and the removed scenario's "Weekend plans" group.
+    await connectWhatsappFixtureWith(fixtureApp, page, profile, [
+      annaLopezChat(Date.now()),
+      weekendPlansChat(Number(anchor)),
+    ]);
     await expect
       .poll(
         async () =>

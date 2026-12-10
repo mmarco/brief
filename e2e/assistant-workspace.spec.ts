@@ -3,8 +3,12 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createAskLab } from './helpers/askLab';
 import { text } from './helpers/scriptedModel';
-import { counters, launchEnv, link } from './helpers/whatsappSending';
-import { openSettings } from './helpers/settings';
+import { connectGmailDefaultSix } from './helpers/fixtureMailSources';
+import { SLACK_ACME, slackAccountId, slackFixture } from './helpers/slackBrowserFixture';
+import { addSlackCorpus, connectSlackFixtureWith, slackFirstImportDone } from './helpers/slackFixtureConversations';
+import { chooseDefaultSlackCorpus, defaultSlackCorpus } from './helpers/slackFixtureDefaultCorpus';
+import { connectWhatsappFixtureWith } from './helpers/whatsappFixtureChats';
+import { whatsappFixture } from './helpers/whatsappSending';
 
 const viewport = { width: 1440, height: 1100 };
 const output = resolve('test-results/assistant-workspace/app');
@@ -12,28 +16,40 @@ const sidebar = (page: Page) =>
   page.getByRole('complementary').filter({ has: page.getByRole('navigation', { name: 'Shared navigation' }) });
 
 test('Assistant and messaging captures the six reference states and keeps draft and navigation owners', async () => {
-  test.setTimeout(240_000);
+  test.setTimeout(420_000);
   mkdirSync(output, { recursive: true });
   const lab = await createAskLab();
   try {
     const page = await lab.launch({
       BRIEF_GMAIL_FIXTURE: '1',
       BRIEF_SLACK_FIXTURE: '1',
-      SLACRAWL_STUB_NOW: launchEnv(lab.dir).WACLI_STUB_NOW!,
       BRIEF_WHATSAPP_FIXTURE: '1',
-      WACLI_STUB_NOW: launchEnv(lab.dir).WACLI_STUB_NOW!,
-      WACLI_STUB_QR_MS: '100',
     });
     await page.setViewportSize(viewport);
     await page.evaluate(() => document.fonts.ready.then(() => undefined));
-    await page.evaluate(() => window.brief.connectConnector('gmail'));
-    await link(page);
-    await openSettings(page, 'slack', { readyAction: 'add-slack-workspace' });
-    await page.getByTestId('add-slack-workspace').click();
-    await page.getByTestId('slack-sign-in-start').click();
-    await page.getByTestId('slack-sign-in-choose').click({ timeout: 30_000 });
-    await page.getByTestId('slack-picker-C3ENG').check();
-    await page.getByTestId('slack-picker-save').click();
+    // The fixture pages (add-browser-session-sources group 17): Gmail with the removed default six, the fixture
+    // WhatsApp Web, and Slack with the removed default corpus and #eng chosen.
+    const app = lab.app();
+    const profile = resolve(lab.dir, 'profile');
+    await connectGmailDefaultSix(app, page, profile);
+    // Ben's chat, as the removed corpus held it: the browser path verifies a typed number by its direct chat.
+    await connectWhatsappFixtureWith(app, page, profile, [
+      {
+        jid: '14155552672@c.us',
+        name: 'Ben',
+        messages: [{ id: 'BEN1', at: Date.now() - 3_600_000, text: 'See you Saturday', senderName: 'Ben' }],
+      },
+    ]);
+    await connectSlackFixtureWith(app, page, profile, () =>
+      addSlackCorpus(app, SLACK_ACME.team, defaultSlackCorpus(Date.now())),
+    );
+    await chooseDefaultSlackCorpus(page, slackAccountId(profile, SLACK_ACME), ['D1ANA', 'G1TRIO', 'C1DESIGN', 'C3ENG']);
+    await slackFirstImportDone(profile);
+    /** What reached the fixture WhatsApp Web and Slack: no write may. */
+    const counters = async () => ({
+      whatsapp: (await whatsappFixture(app).sends()).length,
+      slack: (await slackFixture(app).posts(SLACK_ACME.team)).length,
+    });
     await lab.selectBackend('llamacpp');
     await expect
       .poll(() => page.evaluate(() => window.brief.composeAccounts()), { timeout: 30_000 })
@@ -86,8 +102,7 @@ test('Assistant and messaging captures the six reference states and keeps draft 
     });
     await expect(sidebar(page).getByTestId('chat-favorite-list').locator('a').first()).toBeVisible();
     await expect(page.getByRole('tab', { name: 'Prioritized' })).toBeVisible();
-    const muted = page.getByRole('button', { name: /^Muted by rule/ });
-    if ((await muted.getAttribute('aria-expanded')) === 'false') await muted.click();
+    await page.getByRole('tab', { name: 'Standard', exact: true }).click();
     const inboxRow = page.getByTestId('inbox-row').filter({ hasText: 'Q3 launch sync' }).first();
     await expect(inboxRow).toBeVisible({ timeout: 45_000 });
     await inboxRow.click();
@@ -95,10 +110,10 @@ test('Assistant and messaging captures the six reference states and keeps draft 
     const inboxWidth = await width('.brief-inbox__list-pane');
     const inboxReaderWidth = await width('[data-testid="conversation-reader-frame"]');
     const newMessageHeight = await newMessage.evaluate((node) => node.getBoundingClientRect().height);
-    const activePrioritizedHeight = await page
+    const prioritizedTabHeight = await page
       .getByRole('tab', { name: 'Prioritized' })
       .evaluate((node) => node.getBoundingClientRect().height);
-    expect(activePrioritizedHeight).toBe(newMessageHeight);
+    expect(prioritizedTabHeight).toBe(newMessageHeight);
     await shot('inbox-shared-sidebar');
     const pickerBox = await sourcePicker.boundingBox();
     await sourcePicker.click();
@@ -160,7 +175,7 @@ test('Assistant and messaging captures the six reference states and keeps draft 
     });
     await expect(page).toHaveURL(/#\/ask$/);
 
-    const sendCounts = counters(resolve(lab.dir, 'profile'));
+    const sendCounts = await counters();
     await newMessage.click();
     await expect(sendVia.locator('option:checked')).toHaveText(/^Gmail/);
     await expect(compose.getByLabel('Subject', { exact: true })).toBeVisible();
@@ -196,7 +211,7 @@ test('Assistant and messaging captures the six reference states and keeps draft 
     await expect(confirm).toBeVisible();
     await confirm.getByRole('button', { name: 'Keep editing' }).click();
     await expect(body).toHaveValue('Keep this private draft');
-    expect(counters(resolve(lab.dir, 'profile'))).toEqual(sendCounts);
+    expect(await counters()).toEqual(sendCounts);
     expect(lab.count('SELECT count(*) n FROM chat_drafts')).toBe(0);
     await body.clear();
     await compose.getByText('WhatsApp recipient options', { exact: true }).click();
@@ -215,7 +230,7 @@ test('Assistant and messaging captures the six reference states and keeps draft 
     await expect
       .poll(() => lab.count("SELECT count(*) n FROM chat_drafts WHERE body='Save this before changing Send via.'"))
       .toBe(1);
-    expect(counters(resolve(lab.dir, 'profile'))).toEqual(sendCounts);
+    expect(await counters()).toEqual(sendCounts);
     await compose.getByRole('button', { name: 'Close', exact: true }).click();
     await expect(page).toHaveURL(/#\/ask$/);
 
@@ -249,7 +264,7 @@ test('Assistant and messaging captures the six reference states and keeps draft 
           firstQuestionWidth,
           composeWidth,
           newMessageHeight,
-          activePrioritizedHeight,
+          prioritizedTabHeight,
           ...geometry,
           menu: menuBox,
           picker: pickerBox,

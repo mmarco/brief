@@ -288,37 +288,3 @@ export function bindWhatsappChosenGroupDraft(db: Db, accountId: string, batchId:
     .immediate();
   return getChatDraft(db, draftId)!;
 }
-
-export function validateWhatsappGroupDraftProofs(
-  db: Db,
-  draftId: string,
-  revision: number,
-  binding: WhatsappDraftBinding,
-): void {
-  const row = chatDraftRow(db, draftId);
-  const preparation = getWhatsappPreparation(db, draftId, revision);
-  if (
-    !row ||
-    row.source !== 'whatsapp' ||
-    row.account_id !== binding.accountId ||
-    row.revision !== revision ||
-    row.conversation_id ||
-    !preparation?.group ||
-    preparation.recipientProofs.length !== preparation.group.members.length
-  )
-    throw new Error('whatsapp-send-group-changed');
-  preparation.recipientProofs.forEach((proof, index) => {
-    if (
-      proof.proofKind !== 'held' ||
-      !same(proof, binding) ||
-      proof.draftRevision !== revision ||
-      proof.verifiedJid !== preparation.group!.members[index]
-    )
-      throw new Error('whatsapp-recipient-stale');
-    validateChatDraftRecipientProof(
-      db,
-      { recipient: proof.localRecipient, witness: proof.localWitness },
-      proof.localRecipient,
-    );
-  });
-}

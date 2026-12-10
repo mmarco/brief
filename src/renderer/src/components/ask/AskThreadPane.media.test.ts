@@ -123,15 +123,24 @@ beforeEach(() => {
   vi.stubGlobal(
     'IntersectionObserver',
     class {
+      targets = new Set<Element>();
       notify: (value: boolean) => void;
       constructor(cb: IntersectionObserverCallback) {
-        this.notify = (value) => cb([{ isIntersecting: value }] as IntersectionObserverEntry[], this as any); // Partial observer double supplies only the callback behavior under test.
+        this.notify = (value) => {
+          const entries = [...this.targets].map((target) => ({
+            target,
+            isIntersecting: value && !target.closest('[data-chat-record="context"]'),
+          }));
+          cb(entries as IntersectionObserverEntry[], this as unknown as IntersectionObserver);
+        };
         observers.add(this.notify);
       }
-      observe() {
+      observe(target: Element) {
+        this.targets.add(target);
         this.notify(visible);
       }
       disconnect() {
+        this.targets.clear();
         observers.delete(this.notify);
       }
     },

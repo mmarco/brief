@@ -65,3 +65,14 @@ See also: [Obsidian design](../designs/obsidian-source-storage.md).
   `==` as typed. Compact previews show a callout's title and text and a
   highlight's text (`readableMarkdown` with `{ obsidian: true }`).
 - Notes carry no participants and never become Contacts (a follow-up change).
+
+- **Set-aside notes and folders** (make-source-imports-resilient 15.5, `source-connector.ts`). Obsidian sets aside 1
+  `file` or 1 `folder`. The container kind is `folder`.
+  - A note that the disk does not let Brief read (`obsidian-file-unreadable`), or that is larger than Brief reads
+    (`obsidian-file-too-large`), is set aside. A held note stays as it is.
+  - A folder that the disk does not list is set aside (`obsidian-folder-unreadable`). Its notes are kept, and the check
+    marks nothing removed.
+  - A note that went away between the walk and the read is not set aside.
+  - Retry unit: the path. A set-aside path is read again only when it is due, at most 20 for each check. A due path that
+    a complete walk no longer finds leaves the list, and the vault's deletion rule decides about its note.
+  - A vault root that is gone, refused or replaced stays a failure of the source.

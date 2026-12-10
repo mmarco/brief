@@ -14,9 +14,10 @@
  * nested, and the button comes first so focus restore lands on it
  * (lib/usePageFocus.ts focusRow).
  */
-import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { DrilldownLink as Link } from '../NavigationLink.js';
 import type { InspectionItem, RowPerson } from '../../../../shared/web/sourceInspection';
+import type { RowSummaryWording } from '../../../../shared/web/types/priorities';
 import type { ContactDetail } from '../../../../shared/web/types';
 import { Avatar } from '../Avatar.js';
 import { Popover, PopoverAnchor, PopoverContent } from '../ui/popover';
@@ -32,6 +33,34 @@ import {
   type InboxAttentionActions,
 } from './InboxQuickActions';
 import { InboxRowStar, type InboxStarProps } from './InboxStar';
+
+function FittedSummary({ summary, compact }: RowSummaryWording): JSX.Element {
+  const container = useRef<HTMLSpanElement>(null);
+  const ruler = useRef<HTMLSpanElement>(null);
+  const [useCompact, setUseCompact] = useState(false);
+  useLayoutEffect(() => {
+    const box = container.current;
+    const text = ruler.current;
+    if (!box || !text) return;
+    const measure = () => {
+      const width = box.getBoundingClientRect().width;
+      if (width > 0) setUseCompact(text.getBoundingClientRect().width > width);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(box);
+    observer.observe(text);
+    return () => observer.disconnect();
+  }, [summary, compact]);
+
+  return (
+    <span ref={container} className="inbox-row__summary" data-testid="inbox-row-summary">
+      {compact && <span ref={ruler} className="inbox-row__summary-ruler" aria-hidden="true" data-wording={summary} />}
+      <span className="inbox-row__summary-text">{useCompact && compact ? compact : summary}</span>
+      <Icon name="auto_awesome" size={14} label="AI summary" className="inbox-row__sparkles" />
+    </span>
+  );
+}
 
 const contactHref = (id: string): string => `/contact/${encodeURIComponent(id)}`;
 
@@ -377,7 +406,15 @@ export function InboxRow({
   onOpenContact,
   senderCard,
   doneMark,
+  prioritySummary,
 }: {
+  /** A validated display value for the representative waiting message. */
+  prioritySummary?:
+    | (RowSummaryWording & {
+        version: string;
+        loadOriginal: () => Promise<string | null>;
+      })
+    | undefined;
   /**
    * A done row of a priority group's done list (add-inbox-priorities 6.4): drawn as done, with the control that takes
    * back its last Done where a waiting row has its Done button. It has no Done button. The caller adds the row class
@@ -407,6 +444,66 @@ export function InboxRow({
       : formatListDate(row.timestamp, row.when?.allDay ?? row.source === 'obsidian', Date.now());
   const subject = row.title?.trim() || null;
   const excerpt = row.preview?.trim() || null;
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const [inspecting, setInspecting] = useState(false);
+  const [original, setOriginal] = useState<{ owner: typeof prioritySummary; text: string } | null>(null);
+  const originalRequest = useRef<typeof prioritySummary>(undefined);
+  const currentSummary = useRef(prioritySummary);
+  currentSummary.current = prioritySummary;
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    const item = buttonRef.current?.closest('.brief-inbox__item') ?? buttonRef.current;
+    if (!item) return;
+    let hovered = item.matches(':hover');
+    let focused = item.contains(document.activeElement);
+    const update = () => setInspecting(hovered || focused);
+    const enter = () => {
+      hovered = true;
+      update();
+    };
+    const leave = () => {
+      hovered = false;
+      update();
+    };
+    const focus = () => {
+      focused = true;
+      update();
+    };
+    const blur = (event: Event) => {
+      focused =
+        event instanceof FocusEvent && event.relatedTarget instanceof Node && item.contains(event.relatedTarget);
+      update();
+    };
+    item.addEventListener('mouseenter', enter);
+    item.addEventListener('mouseleave', leave);
+    item.addEventListener('focusin', focus);
+    item.addEventListener('focusout', blur);
+    update();
+    return () => {
+      item.removeEventListener('mouseenter', enter);
+      item.removeEventListener('mouseleave', leave);
+      item.removeEventListener('focusin', focus);
+      item.removeEventListener('focusout', blur);
+    };
+  }, []);
+  useEffect(() => {
+    if (!prioritySummary || !inspecting || originalRequest.current === prioritySummary) return;
+    originalRequest.current = prioritySummary;
+    void prioritySummary.loadOriginal().then(
+      (text) => {
+        if (mounted.current && currentSummary.current === prioritySummary && text)
+          setOriginal({ owner: prioritySummary, text });
+      },
+      () => undefined,
+    );
+  }, [prioritySummary, inspecting]);
+  const originalText = original && original.owner === prioritySummary ? original.text : null;
   // Line 1 named a person (or a chat or sender label): the subject follows the bar.
   const leadsWithPerson = who !== null || (personRow && !!(row.from ?? row.label));
   const leadText = who
@@ -435,6 +532,7 @@ export function InboxRow({
   return (
     <>
       <button
+        ref={buttonRef}
         type="button"
         className={`${rowClassName}${personRow ? ' inbox-row--person' : ''}${unread ? ' inbox-row--unread' : ''}${hasActions ? ' inbox-row--with-more' : ''}${cardOpen ? ' inbox-row--open' : ''}`}
         data-testid="inbox-row"
@@ -474,8 +572,21 @@ export function InboxRow({
           <span className="inbox-row__date">{date}</span>
         </span>
         {/* Line 2 is the source's own words, quoted; a title-first row already led with its title. */}
-        <span className="inbox-row__line inbox-row__line2">
-          {excerpt ? (
+        <span className={`inbox-row__line inbox-row__line2${originalText ? ' inbox-row__line2--original-ready' : ''}`}>
+          {prioritySummary ? (
+            <>
+              <FittedSummary {...prioritySummary} />
+              <span className="inbox-row__source-preview">
+                {excerpt ? `\u201C${excerpt}\u201D` : 'No preview available'}
+              </span>
+              {originalText ? (
+                <span
+                  className="inbox-row__original"
+                  data-testid="inbox-row-original"
+                >{`\u201C${originalText}\u201D`}</span>
+              ) : null}
+            </>
+          ) : excerpt ? (
             <span className="inbox-row__excerpt">{`\u201C${excerpt}\u201D`}</span>
           ) : (
             <span className="inbox-row__excerpt">No preview available</span>

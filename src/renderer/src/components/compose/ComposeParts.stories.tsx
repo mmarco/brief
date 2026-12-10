@@ -1,8 +1,6 @@
 import { useState } from 'react';
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import { storyMailAccount } from '../../../preview/featureFixtures';
 import { ComposeConflict } from './ComposeConflict';
-import { ComposeGrantDialog } from './ComposeGrantDialog';
 import { ComposeLeavePrompt } from './ComposeLeavePrompt';
 import { ComposerActions, ComposerFormatRow, composerControlMeta, type ComposerControl } from './ComposerControls';
 import { EmailBodyEditor } from './EmailBodyEditor';
@@ -13,6 +11,13 @@ export default meta;
 type Story = StoryObj;
 
 export const RecipientChips: Story = {
+  parameters: {
+    briefHandlers: {
+      emailRecipientSuggestions: () => [
+        { address: 'maya@northwind.example', name: 'Maya Chen', contactId: null, kind: 'person' },
+      ],
+    },
+  },
   render: () => {
     function Example(): JSX.Element {
       const [value, setValue] = useState('Maya Chen <maya@northwind.example>');
@@ -82,19 +87,6 @@ export const UnknownOutcome: Story = {
       onLoadProviderVersion={() => {}}
       onKeepBriefSeparate={() => {}}
       onCheckAgain={() => {}}
-    />
-  ),
-};
-
-export const SendingGrant: Story = {
-  parameters: { briefHandlers: { enableMailSending: () => ({ allowed: true }) } },
-  render: () => (
-    <ComposeGrantDialog
-      accountId={storyMailAccount.accountId}
-      address={storyMailAccount.address}
-      byUser
-      onGranted={() => {}}
-      onClose={() => {}}
     />
   ),
 };

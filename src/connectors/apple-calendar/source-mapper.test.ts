@@ -9,7 +9,7 @@ import { mapRawSourceEvent, mapParticipant, calendarKind } from './source-mapper
 import { appleCalendarNativeKey, validatePayload } from '../../source/contract';
 import { allDayKey } from '../../shared/web/allDayDate';
 import { occurrenceKey } from './occurrence';
-import type { RawEvent, RawParticipant } from './native/index';
+import type { RawEvent, RawParticipant } from './rawEvent';
 
 const ACCOUNT = 'calendar-account:ICLOUD-1';
 const LEARNED = 1_700_000_000_000;

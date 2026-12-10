@@ -1,32 +1,39 @@
 import { validFileNodeId } from '../../shared/node/fileNodeId';
-import { fixtureHelperOptions } from '../devFixturePort.js';
 import type { Db } from '../../db/index';
 import { whatsappFileLease } from '../../db/whatsapp/whatsappSendFiles';
 import type { WhatsappOperationExecution } from '../../db/whatsapp/whatsappSendExecution';
 import { digestBriefRequest, type WhatsappHelperExecution } from '../../connectors/whatsapp/send-protocol';
 import { verifiedChatDraftFile } from './chatDraftFileWorker';
-import { WacliClient } from '../../connectors/whatsapp/wacli-client';
 import type {
   WhatsappHelperOutcome,
   WhatsappOperationLookup,
   WhatsappRecipientCheckInput,
   WhatsappRecipientCheckResult,
 } from '../../connectors/whatsapp/send-protocol';
-import { createWhatsappStoreOwnership } from './whatsappWorkOwnership';
-import { WacliStoreReader } from '../../connectors/whatsapp/store-reader';
 import {
   getWhatsappOperationExecution,
   listWhatsappRecoveryPage,
-  whatsappRecoveryHighWater,
   recordWhatsappHelperObservation,
   recordWhatsappWireRequest,
   validateWhatsappAcceptedOperation,
 } from '../../db/whatsapp/whatsappSendExecution';
-import { claimWhatsappOperation, settleWhatsappOperation } from '../../db/whatsapp/whatsappSendAttempts';
+import {
+  claimWhatsappOperation,
+  failUnclaimedWhatsappOperation,
+  settleWhatsappOperation,
+} from '../../db/whatsapp/whatsappSendAttempts';
 import type { WhatsappOperation, WhatsappGroupCreationResult } from '../../shared/web/whatsappSend';
 import { verifyWhatsappRecipients } from '../whatsappSendValidation';
 import { getSourceConnection } from '../../db/source/sourceAccounts';
 import { captureWhatsappOwnLid, whatsappStoreFor } from '../../db/whatsapp/whatsappAccounts';
+import type { BriefSendRequest } from '../../connectors/whatsapp/send-protocol';
+import { createWhatsappBrowserPort } from '../../connectors/whatsapp/browser/port';
+import { getWhatsappBrowserDispatch, recordWhatsappBrowserDispatch } from '../../db/whatsapp/whatsappBrowserDispatches';
+import type { Page } from '../../shared/node/browser-session/attach';
+import { createPacer, PACING } from '../../shared/node/browser-session/pacing';
+import { systemClock } from '../../shared/node/browser-session/clock';
+import type { BrowserAccountKey } from '../../shared/web/browserSession';
+import type { ProviderOriginSet } from '../../shared/node/browser-session/providerOrigins';
 
 export type WhatsappSendWork =
   | { action: 'execute'; operationId: string; authorizationId: string }
@@ -39,10 +46,15 @@ export interface WhatsappExecutionContext {
   accountJid: string;
   accountGeneration: number;
   storeBinding: string;
+  /** The account's Brief-owned folder. */
   storeDir: string;
-  binaryPath: string;
   draftFileRoot: string;
-  fixtureEnv?: Record<string, string>;
+  /**
+   * The account's WhatsApp Web page in the one Brief-owned Chrome (add-browser-session-sources task 9.5). The write
+   * runs in the page under the account's lease. Absent while the account's session is not connected: such a context
+   * only reads Brief's own journal.
+   */
+  browser?: { endpoint: string; account: BrowserAccountKey; origins: ProviderOriginSet };
 }
 
 interface WhatsappHelperPort {
@@ -57,6 +69,17 @@ interface WhatsappHelperPort {
 
 export interface WhatsappSendWorkerOptions {
   client?: WhatsappHelperPort;
+  /**
+   * The browser path's page under the account's lease (`withWorkerAccountPage` of browserLeaseClient.ts, D1). The
+   * worker entry passes it: this module does not import the lease client, which imports the worker protocol.
+   */
+  withPage?: <T>(
+    spec: NonNullable<WhatsappExecutionContext['browser']>,
+    run: (page: Page) => Promise<T>,
+    signal: AbortSignal,
+  ) => Promise<T>;
+  /** The browser path's port for the leased page; tests inject one. */
+  browserPort?: (page: Page) => WhatsappHelperPort;
   signal?: AbortSignal;
   now?: () => number;
   publish?: (db: Db, operation: WhatsappOperation, context: WhatsappExecutionContext) => Promise<void>;
@@ -201,6 +224,40 @@ function verifiedNativeResult(
   return { nativeId: outcome.nativeId };
 }
 
+/**
+ * Why the account's page refused the work before any claim, as the part's code, or null for any other error: main
+ * refused the lease because the account is not usable, or the page showed that the session ended.
+ */
+function pageRefusalCode(error: unknown): string | null {
+  const e = error as { name?: unknown; reason?: unknown } | null;
+  if (e?.name === 'BrowserLeaseDeniedError' && e.reason === 'not-usable') return 'sign-in-needed';
+  if (e?.name === 'BrowserSignInNeededError') return 'sign-in-needed';
+  return null;
+}
+
+/** The composer port in the account's leased page (add-browser-session-sources D1, D6, task 9.5). */
+function browserHelperPort(
+  db: Db,
+  context: WhatsappExecutionContext,
+  page: Page,
+  signal: AbortSignal,
+): WhatsappHelperPort {
+  const browser = context.browser!;
+  return createWhatsappBrowserPort(page, {
+    origins: browser.origins,
+    pacer: createPacer({ ...PACING.whatsapp, clock: systemClock }),
+    signal,
+    ownJid: context.accountJid,
+    // A status read after a restart looks for the request that Brief's journal froze before the claim.
+    requestFor: (operationId) =>
+      (getWhatsappOperationExecution(db, context.accountId, operationId)?.wireRequest?.request as
+        BriefSendRequest | undefined) ?? null,
+    // The dispatch evidence (review 14.1, finding 1): written before the click, read by a status read after a restart.
+    recordDispatch: (operationId, evidence) => recordWhatsappBrowserDispatch(db, operationId, evidence),
+    dispatchFor: (operationId) => getWhatsappBrowserDispatch(db, operationId),
+  });
+}
+
 /** One durable operation only. Main's account queue invokes this once per accepted part. */
 export async function runWhatsappSendWorker(
   db: Db,
@@ -208,19 +265,44 @@ export async function runWhatsappSendWorker(
   context: WhatsappExecutionContext,
   options: WhatsappSendWorkerOptions = {},
 ): Promise<WhatsappOperation> {
+  // The account's page under its lease (add-browser-session-sources task 9.5). A lease is granted only for a connected
+  // account, so a Disconnect fences the waiting work before any claim.
+  if (!options.client) {
+    const signal = options.signal ?? new AbortController().signal;
+    if (!options.withPage || !context.browser) throw new Error('whatsapp-send-browser-unavailable');
+    try {
+      return await options.withPage(
+        context.browser,
+        (page) =>
+          runWhatsappSendWorker(db, work, context, {
+            ...options,
+            client: options.browserPort?.(page) ?? browserHelperPort(db, context, page, signal),
+          }),
+        signal,
+      );
+    } catch (error) {
+      // The account's page could not be used (the session ended before a check recorded it): no claim, so nothing was
+      // sent. The part fails before dispatch with the reason, and Retry sends it after Reconnect (task 17.7).
+      const code = work.action === 'execute' && !signal.aborted ? pageRefusalCode(error) : null;
+      const failed =
+        code && work.action === 'execute'
+          ? failUnclaimedWhatsappOperation(
+              db,
+              work.operationId,
+              work.authorizationId,
+              code,
+              (options.now ?? Date.now)(),
+            )
+          : null;
+      if (failed) return failed;
+      throw error;
+    }
+  }
   if (work.action === 'check' || work.action === 'recover')
     return checkWhatsappOperation(db, work.operationId, context, options);
   const signal = options.signal ?? new AbortController().signal;
   const now = options.now ?? Date.now;
-  const client: WhatsappHelperPort =
-    options.client ??
-    new WacliClient({
-      ...fixtureHelperOptions('wacli'),
-      binaryPath: context.binaryPath,
-      storeDir: context.storeDir,
-      ...(context.fixtureEnv ? { fixtureEnv: context.fixtureEnv } : {}),
-      ownership: createWhatsappStoreOwnership(),
-    });
+  const client = options.client;
   let execution = getWhatsappOperationExecution(db, context.accountId, work.operationId);
   if (!execution || !sameContext(execution, context)) throw new Error('whatsapp-send-account-mismatch');
   if (work.action === 'cancel') {
@@ -324,7 +406,10 @@ export async function runWhatsappSendWorker(
   throw new Error('whatsapp-send-invalid-action');
 }
 
-/** Status-only path shared by explicit Check and bounded launch recovery. */
+/**
+ * Status-only path shared by explicit Check and bounded launch recovery. A sent operation only finishes its local
+ * publication; every other read needs the account's page (`options.client`).
+ */
 async function checkWhatsappOperation(
   db: Db,
   operationId: string,
@@ -333,15 +418,6 @@ async function checkWhatsappOperation(
 ): Promise<WhatsappOperation> {
   const signal = options.signal ?? new AbortController().signal;
   const now = options.now ?? Date.now;
-  const client: WhatsappHelperPort =
-    options.client ??
-    new WacliClient({
-      ...fixtureHelperOptions('wacli'),
-      binaryPath: context.binaryPath,
-      storeDir: context.storeDir,
-      ...(context.fixtureEnv ? { fixtureEnv: context.fixtureEnv } : {}),
-      ownership: createWhatsappStoreOwnership(),
-    });
   const execution = getWhatsappOperationExecution(db, context.accountId, operationId);
   if (!execution || !sameContext(execution, context)) throw new Error('whatsapp-send-account-mismatch');
   if (execution.operation.state === 'sent') {
@@ -363,6 +439,8 @@ async function checkWhatsappOperation(
     accountJid: context.accountJid,
     storeBinding: context.storeBinding,
   };
+  const client = options.client;
+  if (!client) throw new Error('whatsapp-send-browser-unavailable');
   const outcome = await client.operationStatus(lookup, { signal });
   if (outcome.requestDigest !== execution.wireRequest.digest || outcome.operationId !== operationId)
     throw new Error('whatsapp-send-status-mismatch');
@@ -472,99 +550,13 @@ async function observe(
   return operation;
 }
 
-interface WhatsappReceiptReader {
-  briefOperation(operationId: string): {
-    operationId: string;
-    authorizationId: string;
-    accountJid: string;
-    storeBinding: string;
-    requestDigest: string;
-    kind: string;
-    state: string;
-    nativeId: string | null;
-    envelope: unknown;
-    uploadFact: unknown;
-    reason: string | null;
-  } | null;
-  close(): void;
-}
-
-/** Read committed helper ledger facts before a store can be retired or removed. */
-export async function mirrorWhatsappOperationReceipts(
-  db: Db,
-  context: WhatsappExecutionContext,
-  options: { reader?: WhatsappReceiptReader; now?: () => number } = {},
-): Promise<number> {
-  if (!options.reader) await createWhatsappStoreOwnership().quiesce(context.storeDir);
-  const reader = options.reader ?? WacliStoreReader.open(context.storeDir);
-  const now = options.now ?? Date.now;
-  let mirrored = 0;
-  try {
-    const highWater = whatsappRecoveryHighWater(db, context.accountId);
-    const cutoff = now();
-    let after: { id: string; createdAt: number } | undefined;
-    for (;;) {
-      const page = listWhatsappRecoveryPage(db, context.accountId, {
-        cutoff,
-        highWater,
-        limit: 50,
-        ...(after ? { after } : {}),
-      });
-      if (!page.length) break;
-      for (const { id } of page) {
-        const execution = getWhatsappOperationExecution(db, context.accountId, id);
-        // Keep can run after the account generation was fenced. Only the old exact store may supply its receipt.
-        if (
-          !execution ||
-          execution.accountId !== context.accountId ||
-          execution.accountJid !== context.accountJid ||
-          execution.storeBinding !== context.storeBinding ||
-          !execution.wireRequest ||
-          !execution.authorization
-        )
-          continue;
-        const row = reader.briefOperation(id);
-        if (!row) continue;
-        if (
-          row.operationId !== id ||
-          row.authorizationId !== execution.authorization.id ||
-          row.accountJid !== context.accountJid ||
-          row.storeBinding !== context.storeBinding ||
-          row.requestDigest !== execution.wireRequest.digest ||
-          row.kind !== execution.operation.kind
-        )
-          throw new Error('whatsapp-send-store-receipt-mismatch');
-        const state = row.state === 'started' ? 'uncertain' : row.state;
-        if (!['acknowledged', 'uncertain', 'uploading', 'failed-before-dispatch'].includes(state))
-          throw new Error('whatsapp-send-store-state-invalid');
-        const outcome: WhatsappHelperOutcome = {
-          operationId: id,
-          requestDigest: row.requestDigest,
-          state: state as WhatsappHelperOutcome['state'],
-          ...(row.nativeId ? { nativeId: row.nativeId } : {}),
-          ...(row.envelope !== null ? { envelope: row.envelope } : {}),
-          ...(row.reason ? { reason: row.reason } : {}),
-        };
-        await observe(db, context, execution, outcome, now);
-        mirrored++;
-      }
-      after = page.at(-1);
-      if (page.length < 50) break;
-      await new Promise<void>((resolve) => setImmediate(resolve));
-    }
-  } finally {
-    reader.close();
-  }
-  return mirrored;
-}
-
 /** One launch's held operations are scanned in stable worker-owned pages; only status checks may use the network. */
 export async function recoverWhatsappLaunch(
   db: Db,
   context: WhatsappExecutionContext,
   input: { cutoff: number; highWater: number; batchLimit: 50; networkChecksPerAccount: 4 },
   options: WhatsappSendWorkerOptions & {
-    mirror?: () => Promise<unknown>;
+    /** A status read of one operation in the account's page; without it only sent operations finish locally. */
     check?: (operationId: string) => Promise<unknown>;
   } = {},
 ): Promise<{ pages: number; checks: number }> {
@@ -577,7 +569,7 @@ export async function recoverWhatsappLaunch(
         !!connection.enabled &&
         connection.phase === 'idle' &&
         connection.generation === context.accountGeneration &&
-        store?.store_epoch === context.storeBinding &&
+        store?.epoch === context.storeBinding &&
         store.link_state === 'linked' &&
         store.own_jid === context.accountJid
       );
@@ -586,7 +578,6 @@ export async function recoverWhatsappLaunch(
     }
   };
   if (!current()) return { pages: 0, checks: 0 };
-  await (options.mirror ? options.mirror() : mirrorWhatsappOperationReceipts(db, context));
   let after: { id: string; createdAt: number } | undefined;
   let pages = 0;
   let checks = 0;
@@ -610,7 +601,7 @@ export async function recoverWhatsappLaunch(
       if (!localOnly && checks >= input.networkChecksPerAccount) continue;
       if (!localOnly) checks++;
       try {
-        if (options.check) await options.check(row.id);
+        if (!localOnly && options.check) await options.check(row.id);
         else await checkWhatsappOperation(db, row.id, context, options);
       } catch {
         /* An exact held result remains available for explicit Check. */

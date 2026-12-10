@@ -1,5 +1,7 @@
 # Windows ARM64 native dependency validation
 
+> **Task 17.10 of `add-browser-session-sources` (2026-12) removed the Mac Apple bindings and `tests/nativeBindings.test.ts`.** The Mac binding lines below record the state of 2026-10-19. The Windows native pieces are unchanged.
+
 Task 11 Windows acceptance was executed natively on 2026-10-19 in the existing
 windows-tooling worktree, at base `0d6a2384e621d0c7c4d74a3bf3791f1da9c4a40f`
 plus the task 11 implementation. Steps 11.1–11.3 pass. The user explicitly deferred the genuine Mac native regression portion of step11.4 on 2026-10-19 and authorized continuing all remaining tasks. Task11 is now an accepted implementation checkpoint; the Mac run is not a pass.

@@ -8,11 +8,6 @@ import { GoogleShared, type GoogleSourceBehavior } from './shared';
 import { createGmailSource } from './gmail';
 
 vi.mock('electron', () => ({ app: { getPath: () => '/tmp', isPackaged: true } }));
-vi.mock('./group', () => ({
-  gmailCredentials: () => null,
-  gmailFixtureMode: () => undefined,
-  googleConnection: () => ({ load: () => null }),
-}));
 
 describe('Gmail source behavior', () => {
   it('finishes only the generation whose scheduled check completed', () => {

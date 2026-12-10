@@ -1,15 +1,14 @@
 import { useCallback, useState } from 'react';
 import { DEFAULT_BACKFILL_DAYS } from '../../../../shared/web/imessageBackfill.js';
 import { brief } from '../brief.js';
+import { ipcErrorText } from '../ipcErrorText.js';
 import type { SettingsState } from './shared.js';
 
 export function useWhatsappActions(state: SettingsState) {
   const [whatsappBackfillDays, setWhatsappBackfillDays] = useState<number>(DEFAULT_BACKFILL_DAYS);
-  const [whatsappPairing, setWhatsappPairing] = useState<{ relink?: string } | null>(null);
+  // The user pairs in the Brief-owned Chrome window that Connect opens (add-browser-session-sources D3).
   const connectWhatsapp = useCallback(
     async (accountKey?: string) => {
-      const relink = accountKey?.replace(/^whatsapp:/, '');
-      setWhatsappPairing(relink ? { relink } : {});
       state.setBusy(true);
       state.setConnectingId('whatsapp');
       state.setError(null);
@@ -21,7 +20,7 @@ export function useWhatsappActions(state: SettingsState) {
         if (result.error && result.status !== 'connected') state.setError(result.error);
         await state.refresh();
       } catch (err) {
-        state.setError((err as Error).message);
+        state.setError(ipcErrorText(err));
       } finally {
         state.setConnectingId(null);
         state.setBusy(false);
@@ -29,5 +28,5 @@ export function useWhatsappActions(state: SettingsState) {
     },
     [state, whatsappBackfillDays],
   );
-  return { whatsappBackfillDays, setWhatsappBackfillDays, whatsappPairing, setWhatsappPairing, connectWhatsapp };
+  return { whatsappBackfillDays, setWhatsappBackfillDays, connectWhatsapp };
 }

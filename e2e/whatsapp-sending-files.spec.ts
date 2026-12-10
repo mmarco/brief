@@ -1,51 +1,37 @@
-import { expect, test } from '@playwright/test';
+/**
+ * WhatsApp file sends on the browser path with fixture pages (add-browser-session-sources task 17.7;
+ * e2e/helpers/whatsappSending.ts). Brief chooses each file in WhatsApp Web's own document chooser; the fixture records
+ * each send and upload that reached it.
+ */
+import { expect, test, type ElectronApplication } from '@playwright/test';
 import Database from 'better-sqlite3';
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { launchServices } from './helpers/launchServices';
+import { createTestProfile } from './helpers/profileOwnership';
 import {
-  ANCHOR,
   ANA,
-  NEW,
-  NEW_RECIPIENT,
-  accountId,
+  ANA_PAGE,
+  attachFiles,
   count,
-  counters,
-  fixtureState,
-  launchEnv,
-  launchPage,
-  link,
+  connectWhatsappFixture,
+  launchWhatsappFixture,
   openConversation,
+  whatsappFixture,
 } from './helpers/whatsappSending';
 
-// Every case owns a temporary profile. Closing Brief also waits for its fixture helper and workers.
-test.describe.configure({ timeout: 150_000 });
+test.describe.configure({ timeout: 240_000 });
 
 test('native image and document fallback are distinct ordered WhatsApp file operations', async () => {
-  const profile = mkdtempSync(join(tmpdir(), 'brief-whatsapp-file-send-'));
-  let app: Awaited<ReturnType<typeof launchServices>> | undefined;
+  const profile = createTestProfile();
+  const dir = profile.profileDir;
+  let app: ElectronApplication | undefined;
   try {
-    app = await launchServices(profile, {
-      ...process.env,
-      BRIEF_WHATSAPP_FIXTURE: '1',
-      WACLI_STUB_NOW: ANCHOR,
-      WACLI_STUB_QR_MS: '100',
-      BRIEF_NOTESTORE_PATH: join(profile, 'absent'),
-    });
-    const page = await app.firstWindow();
-    await page.waitForFunction(() => !!window.brief);
-    await link(page);
-    await expect.poll(() => accountId(profile)).toBeTruthy();
-    const account = accountId(profile)!;
-    await expect
-      .poll(() =>
-        count(profile, 'SELECT COUNT(*) n FROM whatsapp_chats WHERE account_id=? AND chat_jid=?', account, ANA),
-      )
-      .toBe(1);
+    let page;
+    ({ app, page } = await launchWhatsappFixture(dir));
+    const account = await connectWhatsappFixture(app, page, dir);
     await openConversation(page, account, ANA);
-    const image = join(realpathSync(profile), 'chosen-image.png');
-    const document = join(realpathSync(profile), 'chosen-document.txt');
+    const image = join(realpathSync(dir), 'chosen-image.png');
+    const document = join(realpathSync(dir), 'chosen-document.txt');
     writeFileSync(
       image,
       Buffer.from(
@@ -54,38 +40,27 @@ test('native image and document fallback are distinct ordered WhatsApp file oper
       ),
     );
     writeFileSync(document, 'Fixture document bytes\n');
-    await app.evaluate(
-      ({ dialog }, files) => {
-        dialog.showOpenDialog = async () => ({ canceled: false, filePaths: files });
-      },
-      [image, document],
-    );
-    await page.getByRole('button', { name: 'Attach files', exact: true }).click();
-    await expect.poll(() => count(profile, 'SELECT COUNT(*) n FROM chat_draft_files'), { timeout: 5_000 }).toBe(2);
-    await expect(page.locator('.chat-draft-files')).toContainText('Ready', { timeout: 30_000 });
+    await attachFiles(app, page, [image, document]);
+    expect(count(dir, 'SELECT COUNT(*) n FROM chat_draft_files')).toBe(2);
     await expect(page.locator('.chat-draft-files')).toContainText('chosen-image.png');
     await expect(page.locator('.chat-draft-files')).toContainText('chosen-document.txt');
-    await page.getByRole('textbox', { name: 'Message', exact: true }).fill(`File fixture ${Date.now()}`);
+    const body = `File fixture ${Date.now()}`;
+    await page.getByRole('textbox', { name: 'Message', exact: true }).fill(body);
     await expect(page.locator('.chat-composer__status')).toContainText('Saved locally');
     await page.getByRole('button', { name: 'Send', exact: true }).click();
-    try {
-      await expect.poll(() => counters(profile).briefUploads, { timeout: 30_000 }).toBe(2);
-    } catch (error) {
-      const state = new Database(join(profile, 'brief.db'), { readonly: true });
-      const operations = state
-        .prepare('SELECT kind,state,error_code FROM whatsapp_send_operations ORDER BY part_index')
-        .all();
-      state.close();
-      throw new Error(
-        `WhatsApp file operation diagnostic: ${JSON.stringify(operations)}; counters=${JSON.stringify(counters(profile))}`,
-        { cause: error },
-      );
-    }
-    await expect.poll(() => counters(profile).briefSends, { timeout: 30_000 }).toBe(3);
     await expect
-      .poll(() => count(profile, "SELECT COUNT(*) n FROM whatsapp_send_operations WHERE kind='file' AND state='sent'"))
+      .poll(() => count(dir, "SELECT COUNT(*) n FROM whatsapp_send_operations WHERE kind='file' AND state='sent'"), {
+        timeout: 120_000,
+      })
       .toBe(2);
-    const db = new Database(join(profile, 'brief.db'), { readonly: true });
+    expect(count(dir, "SELECT COUNT(*) n FROM whatsapp_send_operations WHERE kind='text' AND state='sent'")).toBe(1);
+    // One dispatch each, in order: the text, then the two files.
+    expect((await whatsappFixture(app).sends()).map((s) => [s.chat, s.text || null, s.file?.name ?? null])).toEqual([
+      [ANA_PAGE, body, null],
+      [ANA_PAGE, null, 'chosen-image.png'],
+      [ANA_PAGE, null, 'chosen-document.txt'],
+    ]);
+    const db = new Database(join(dir, 'brief.db'), { readonly: true });
     const row = db
       .prepare("SELECT snapshot_json FROM whatsapp_send_batches WHERE action='send' ORDER BY created_at DESC LIMIT 1")
       .get() as { snapshot_json: string };
@@ -97,44 +72,30 @@ test('native image and document fallback are distinct ordered WhatsApp file oper
     ).toEqual(['image', 'document']);
   } finally {
     await app?.close();
-    rmSync(profile, { recursive: true, force: true });
+    profile.cleanup();
   }
 });
 
 test('misleading media bytes show actual document presentation before file Send', async () => {
-  const profile = mkdtempSync(join(tmpdir(), 'brief-whatsapp-preview-send-'));
-  let app: Awaited<ReturnType<typeof launchServices>> | undefined;
+  const profile = createTestProfile();
+  const dir = profile.profileDir;
+  let app: ElectronApplication | undefined;
   try {
-    app = await launchServices(profile, {
-      ...process.env,
-      BRIEF_WHATSAPP_FIXTURE: '1',
-      WACLI_STUB_NOW: ANCHOR,
-      WACLI_STUB_QR_MS: '100',
-      BRIEF_NOTESTORE_PATH: join(profile, 'absent'),
-    });
-    const page = await app.firstWindow();
-    await page.waitForFunction(() => !!window.brief);
-    await link(page);
-    await expect.poll(() => accountId(profile)).toBeTruthy();
-    const account = accountId(profile)!;
-    await expect
-      .poll(() =>
-        count(profile, 'SELECT COUNT(*) n FROM whatsapp_chats WHERE account_id=? AND chat_jid=?', account, ANA),
-      )
-      .toBe(1);
+    let page;
+    ({ app, page } = await launchWhatsappFixture(dir));
+    const account = await connectWhatsappFixture(app, page, dir);
     await openConversation(page, account, ANA);
-    const misleading = join(realpathSync(profile), 'portrait.jpg');
+    const misleading = join(realpathSync(dir), 'portrait.jpg');
     writeFileSync(misleading, 'These bytes are not an image.\n');
-    await app.evaluate(({ dialog }, file) => {
-      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] });
-    }, misleading);
-    await page.getByRole('button', { name: 'Attach files', exact: true }).click();
-    await expect(page.locator('.chat-draft-files')).toContainText('Ready', { timeout: 30_000 });
+    await attachFiles(app, page, [misleading]);
     const preview = page.getByRole('region', { name: 'WhatsApp send preview' });
-    const probeDb = new Database(join(profile, 'brief.db'), { readonly: true });
+    const probeDb = new Database(join(dir, 'brief.db'), { readonly: true });
     const probeDraft = probeDb
       .prepare('SELECT id,revision FROM chat_drafts ORDER BY updated_at DESC LIMIT 1')
-      .get() as { id: string; revision: number };
+      .get() as {
+      id: string;
+      revision: number;
+    };
     probeDb.close();
     const withoutPreview = await page.evaluate(async ({ id, revision }) => {
       try {
@@ -145,16 +106,17 @@ test('misleading media bytes show actual document presentation before file Send'
       }
     }, probeDraft);
     expect(withoutPreview).toContain('whatsapp-send-preview-stale');
-    expect(counters(profile).briefUploads).toBe(0);
     await expect(preview.getByText('portrait.jpg · Document fallback')).toBeVisible({ timeout: 30_000 });
-    expect(counters(profile).briefUploads).toBe(0);
+    expect(await whatsappFixture(app).sends()).toEqual([]);
     await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeEnabled();
     await page.getByRole('button', { name: 'Send', exact: true }).click();
-    await expect.poll(() => counters(profile).briefUploads, { timeout: 30_000 }).toBe(1);
     await expect
-      .poll(() => count(profile, "SELECT COUNT(*) n FROM whatsapp_send_operations WHERE kind='file' AND state='sent'"))
+      .poll(() => count(dir, "SELECT COUNT(*) n FROM whatsapp_send_operations WHERE kind='file' AND state='sent'"), {
+        timeout: 120_000,
+      })
       .toBe(1);
-    const db = new Database(join(profile, 'brief.db'), { readonly: true });
+    expect((await whatsappFixture(app).sends()).map((s) => s.file?.name)).toEqual(['portrait.jpg']);
+    const db = new Database(join(dir, 'brief.db'), { readonly: true });
     const operation = db.prepare("SELECT part_json FROM whatsapp_send_operations WHERE kind='file'").get() as {
       part_json: string;
     };
@@ -162,60 +124,54 @@ test('misleading media bytes show actual document presentation before file Send'
     expect((JSON.parse(operation.part_json) as { file: { presentation: string } }).file.presentation).toBe('document');
   } finally {
     await app?.close();
-    rmSync(profile, { recursive: true, force: true });
+    profile.cleanup();
   }
 });
 
 test('new recipient with a file dispatches once each', async () => {
-  const profile = mkdtempSync(join(tmpdir(), 'brief-whatsapp-number-file-'));
-  let app: Awaited<ReturnType<typeof launchServices>> | undefined;
+  const profile = createTestProfile();
+  const dir = profile.profileDir;
+  let app: ElectronApplication | undefined;
+  // A number that WhatsApp lists, in a chat that Brief does not hold yet: someone who just wrote first.
+  // A number that the phone-number check accepts (the fixture's 555 numbers are not valid E.164 numbers).
+  const recipient = '14155550199';
+  const target = `${recipient}@s.whatsapp.net`;
   try {
-    app = await launchServices(profile, launchEnv(profile));
-    const page = await launchPage(app);
-    await link(page);
-    await expect.poll(() => accountId(profile)).toBeTruthy();
-    const account = accountId(profile)!;
-    await expect
-      .poll(() => count(profile, 'SELECT COUNT(*) n FROM whatsapp_messages WHERE account_id=?', account))
-      .toBeGreaterThan(0);
-    expect(fixtureState(profile).briefChecks).toBe(0);
+    let page;
+    ({ app, page } = await launchWhatsappFixture(dir));
+    const account = await connectWhatsappFixture(app, page, dir);
+    await whatsappFixture(app).addChat({ jid: `${recipient}@c.us`, name: 'Eve', messages: [] });
     await page.evaluate(() => {
       location.hash = '/chat/new';
     });
     await expect(page.getByRole('heading', { name: 'New chat' })).toBeVisible();
-    // The fixture's new recipient: registered on WhatsApp, held in no chat (FIXTURE_NEW_RECIPIENT).
-    expect(
-      count(profile, 'SELECT COUNT(*) n FROM whatsapp_chats WHERE account_id=? AND chat_jid=?', account, NEW),
-    ).toBe(0);
-    await page.getByLabel('New WhatsApp number').fill(`+${NEW_RECIPIENT}`);
+    expect(count(dir, 'SELECT COUNT(*) n FROM whatsapp_chats WHERE account_id=? AND chat_jid=?', account, target)).toBe(
+      0,
+    );
+    await page.getByLabel('New WhatsApp number').fill(`+${recipient}`);
     await page.getByRole('button', { name: 'Continue', exact: true }).click();
     const composer = page.getByRole('textbox', { name: 'Message', exact: true });
-    await expect(composer).toBeVisible();
-    // Continue checks only the selected number, once, and sends nothing.
-    expect(fixtureState(profile).briefChecks).toBe(1);
-    expect(counters(profile)).toEqual({ briefSends: 0, briefUploads: 0, briefCreates: 0 });
-    const document = join(realpathSync(profile), 'new-recipient.txt');
+    await expect(composer).toBeVisible({ timeout: 60_000 });
+    // Continue checks the number and sends nothing.
+    expect(await whatsappFixture(app).sends()).toEqual([]);
+    const document = join(realpathSync(dir), 'new-recipient.txt');
     writeFileSync(document, 'New recipient fixture document\n');
-    await app.evaluate(({ dialog }, file) => {
-      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] });
-    }, document);
-    await page.getByRole('button', { name: 'Attach files', exact: true }).click();
-    await expect(page.locator('.chat-draft-files')).toContainText('Ready', { timeout: 30_000 });
+    await attachFiles(app, page, [document]);
     const body = `New recipient file fixture ${Date.now()}`;
     await composer.fill(body);
     await expect(page.locator('.chat-composer__status')).toContainText('Saved locally');
     await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeEnabled();
-    expect(counters(profile)).toEqual({ briefSends: 0, briefUploads: 0, briefCreates: 0 });
     await page.getByRole('button', { name: 'Send', exact: true }).click();
-    await expect.poll(() => counters(profile).briefUploads, { timeout: 30_000 }).toBe(1);
-    // The aggregate briefSends counter includes the file message: one text and one file dispatch.
-    await expect.poll(() => counters(profile).briefSends, { timeout: 30_000 }).toBe(2);
     await expect
-      .poll(() => count(profile, "SELECT COUNT(*) n FROM whatsapp_send_operations WHERE state='sent'"), {
-        timeout: 30_000,
+      .poll(() => count(dir, "SELECT COUNT(*) n FROM whatsapp_send_operations WHERE state='sent'"), {
+        timeout: 120_000,
       })
       .toBe(2);
-    const db = new Database(join(profile, 'brief.db'), { readonly: true });
+    expect((await whatsappFixture(app).sends()).map((s) => [s.chat, s.file?.name ?? null])).toEqual([
+      [`${recipient}@c.us`, null],
+      [`${recipient}@c.us`, 'new-recipient.txt'],
+    ]);
+    const db = new Database(join(dir, 'brief.db'), { readonly: true });
     try {
       const batches = db
         .prepare(
@@ -223,7 +179,7 @@ test('new recipient with a file dispatches once each', async () => {
         )
         .all(account) as { id: string; target_jid: string; recipient_target_kind: string }[];
       expect(batches).toHaveLength(1);
-      expect(batches[0]).toMatchObject({ target_jid: NEW, recipient_target_kind: 'new-recipient' });
+      expect(batches[0]).toMatchObject({ target_jid: target, recipient_target_kind: 'new-recipient' });
       const operations = db
         .prepare('SELECT id,kind FROM whatsapp_send_operations WHERE batch_id=? ORDER BY part_index')
         .all(batches[0]!.id) as { id: string; kind: string }[];
@@ -242,19 +198,15 @@ test('new recipient with a file dispatches once each', async () => {
     await expect
       .poll(() =>
         count(
-          profile,
+          dir,
           "SELECT COUNT(*) n FROM whatsapp_messages WHERE account_id=? AND body=? AND direction='outgoing'",
           account,
           body,
         ),
       )
       .toBe(1);
-    expect(counters(profile)).toEqual({ briefSends: 2, briefUploads: 1, briefCreates: 0 });
-    // Only registration checks were repeated, never a send: Continue (1), the recheck at Send acceptance (1) and the
-    // worker's recheck before each of the two dispatches (2).
-    expect(fixtureState(profile).briefChecks).toBe(4);
   } finally {
     await app?.close();
-    rmSync(profile, { recursive: true, force: true });
+    profile.cleanup();
   }
 });

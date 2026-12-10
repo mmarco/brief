@@ -7,7 +7,7 @@
  *   openrouter  createProviderGate: no published request limit, so no window; the Ask-in-progress hold and the
  *   openai      provider wait (429 with Retry-After, 60 s when absent) only
  *
- * Matching sends one request at a time on every provider. A gate sends nothing and never sleeps.
+ * The scheduler limits concurrency. A gate separately enforces provider waits and Ask holds.
  */
 import type { LlmapiLimiter } from './llmapiLimiter';
 

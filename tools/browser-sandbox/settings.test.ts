@@ -33,3 +33,20 @@ it('saves priority edits, focus and position', async () => {
   expect(row).toMatchObject({ quadrant: 1, rank: 0, text: 'Renew the pilot' });
   expect(row?.todayMarkedAt).toBeTruthy();
 });
+
+it('starts with Slack history off and saves both choices across sandbox reads', async () => {
+  const runtime = createRuntime(null, '/', vi.fn());
+  const api = priorityActions(runtime);
+  expect(await api.getPriorityContextSettings!()).toEqual({
+    historyEnabled: false,
+    includeSentReplies: false,
+    modeRevision: 0,
+  });
+  await api.setPriorityContextSettings!({ includeSentReplies: true });
+  await api.setPriorityContextSettings!({ historyEnabled: true });
+  expect(await priorityActions(runtime).getPriorityContextSettings!()).toEqual({
+    historyEnabled: true,
+    includeSentReplies: true,
+    modeRevision: 1,
+  });
+});

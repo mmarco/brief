@@ -13,7 +13,7 @@
 import type { Db } from '../index';
 import { stmt } from '../statements';
 import { slackCatalogMembers } from '../../shared/node/slackCatalogMembers';
-import type { SlackPickerRow } from '../../shared/web/slack';
+import { slackConversationLabel, type SlackPickerRow } from '../../shared/web/slack';
 export type { SlackPickerRow } from '../../shared/web/slack';
 
 export type SlackKind = 'channel' | 'private' | 'im' | 'mpim';
@@ -619,7 +619,7 @@ export function slackPickerRows(db: Db, accountId: string, now: number): SlackPi
       return {
         conversationId: r.conversation_id,
         kind: r.kind,
-        name: r.name,
+        name: slackConversationLabel({ kind: r.kind, name: r.name, dmUserId: r.dm_user_id }),
         starred: r.starred === 1,
         muted: r.muted === 1,
         archived: r.is_archived === 1,

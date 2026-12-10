@@ -21,11 +21,52 @@ export interface SourceConnection {
   ingestion_generation: number | null;
   ingestion_status: 'active' | 'completed' | 'abandoned' | null;
   last_sequence: number;
+  /** The time of the last committed page of any operation (make-source-imports-resilient D10), or null. */
+  last_committed_at: number | null;
 }
 export function sourceAccountIds(db: Db, source: SourceKind): string[] {
   return (db.prepare('SELECT id FROM source_accounts WHERE source=?').all(source) as Array<{ id: string }>).map(
     (row) => row.id,
   );
+}
+/** The distinct keys of the enabled accounts of `sources`, in key order. */
+export function enabledSourceAccountKeys(db: Db, sources: readonly SourceKind[]): string[] {
+  return db
+    .prepare(
+      `SELECT DISTINCT a.account_key FROM source_accounts a JOIN source_connections c ON c.account_id=a.id
+    WHERE c.enabled=1 AND a.source IN (SELECT value FROM json_each(?)) ORDER BY a.account_key`,
+    )
+    .pluck()
+    .all(JSON.stringify(sources)) as string[];
+}
+/** Whether an account with `key` is enabled for one of `sources`. */
+export function enabledSourceAccountWithKey(db: Db, sources: readonly SourceKind[], key: string): boolean {
+  return !!db
+    .prepare(
+      `SELECT 1 FROM source_accounts a JOIN source_connections c ON c.account_id=a.id
+    WHERE a.account_key=? AND c.enabled=1 AND a.source IN (SELECT value FROM json_each(?)) LIMIT 1`,
+    )
+    .get(key, JSON.stringify(sources));
+}
+/** The ids of the enabled accounts of `source`, in id order. */
+export function enabledSourceAccountIds(db: Db, source: SourceKind): string[] {
+  return db
+    .prepare(
+      `SELECT a.id FROM source_accounts a JOIN source_connections c ON c.account_id=a.id
+    WHERE a.source=? AND c.enabled=1 ORDER BY a.id`,
+    )
+    .pluck()
+    .all(source) as string[];
+}
+/** The ids of the enabled accounts of `sources` with `key`. */
+export function enabledSourceAccountIdsWithKey(db: Db, sources: readonly SourceKind[], key: string): string[] {
+  return db
+    .prepare(
+      `SELECT a.id FROM source_accounts a JOIN source_connections c ON c.account_id=a.id
+    WHERE a.account_key=? AND c.enabled=1 AND a.source IN (SELECT value FROM json_each(?)) ORDER BY a.id`,
+    )
+    .pluck()
+    .all(key, JSON.stringify(sources)) as string[];
 }
 export function sourceAccountKey(db: Db, id: string): string | undefined {
   return (
@@ -52,15 +93,6 @@ export function connectedWhatsappAccount(db: Db, id: string): boolean {
       "SELECT 1 FROM source_accounts a JOIN source_connections c ON c.account_id=a.id WHERE a.id=? AND a.source='whatsapp' AND c.phase!='deleting'",
     )
     .get(id);
-}
-export function hasEnabledAppleAccount(db: Db, source: 'apple-mail' | 'apple-notes'): boolean {
-  return !!db
-    .prepare<[string]>(
-      `SELECT 1 FROM source_accounts a
-    JOIN source_connections c ON c.account_id=a.id
-    WHERE a.source=? AND c.enabled=1 AND c.phase='idle' LIMIT 1`,
-    )
-    .get(source);
 }
 /**
  * Whether any source account is enabled, or disconnected with its records kept (first-run Setup's launch rule,

@@ -5,6 +5,13 @@ const now = new Date(2024, 4, 31, 14).getTime();
 const time = (year: number, month: number, day: number) => new Date(year, month - 1, day).getTime();
 
 describe('Inbox date ranges', () => {
+  it('includes 14 local dates across the spring clock change', () => {
+    expect(inboxDateBounds('14-days', new Date(2026, 2, 9, 12).getTime())).toEqual({
+      from: time(2026, 2, 24),
+      before: time(2026, 3, 10),
+    });
+  });
+
   it('includes today in the 30-day default', () => {
     expect(inboxDateBounds('30-days', now)).toEqual({ from: time(2024, 5, 2), before: time(2024, 6, 1) });
   });

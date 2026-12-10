@@ -66,8 +66,8 @@ const refusal = (edit: (p: Record<string, unknown>) => void): string | null => {
 
 describe('validateOutlookMailPayload', () => {
   it('accepts a full message, duplicate headers included', () => expect(refusal(() => {})).toBeNull());
-  it('requires the native key to be the immutable message id', () =>
-    expect(refusal((p) => (p.nativeKey = 'other'))).toBe('outlook-native-key-mismatch'));
+  it('keeps the first key of a message whose id a move changed (review 14.1, finding 4)', () =>
+    expect(refusal((p) => (p.nativeKey = 'other'))).toBeNull());
   it('refuses an unknown folder role', () =>
     expect(refusal((p) => ((p.folder as { role: string }).role = 'clutter'))).toBe('invalid-folder-role'));
   it('allows a folder without a role', () =>

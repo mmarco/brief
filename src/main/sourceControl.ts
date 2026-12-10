@@ -4,6 +4,7 @@ import { accountImporting } from '../db/source/accountImporting.js';
 import { MICROSOFT_SOURCES } from '../shared/web/microsoft';
 import { SOURCE_DESCRIPTORS, SOURCE_DESCRIPTOR_KINDS } from '../shared/web/sourceDescriptors';
 import { sourceSyncBase } from '../db/source/sourceSyncStatus';
+import { sourceSetAsideList } from '../db/source/sourceSetAsideReads';
 /**
  * The source operations Settings reaches through src/main/ipc/sources.ts
  * (status rows, sync status, Connect, Cancel, the keep/delete Disconnect and
@@ -19,10 +20,12 @@ import type { SourceStatusFacts, WhatsappHistory } from '../shared/web/sourceSta
 import type { RetrievalClient } from './workers/retrieval-client';
 import {
   connectedWhatsappAccount,
+  getSourceAccount,
   getSourceConnection,
   googleDriveAccountId,
   sourceAccountGenerations,
   sourceAccountIds,
+  sourceAccountKey,
 } from '../db/source/sourceAccounts.js';
 import { googleKeyOfAccount, isGoogleSource } from '../db/google/googleAccounts.js';
 import { removeInboxAccountState } from '../db/inbox/inboxRetention.js';
@@ -80,6 +83,8 @@ import type { SourceSyncScheduler } from './sourceSyncScheduler.js';
 import { CLEANUP_PENDING_MSG, settleBounded, type SourceContext } from './sources/context.js';
 import type { SourceModule } from './sources/module.js';
 import { SOURCE_FACTS, isSourceKind, retentionPortsFor } from './sources/registry.js';
+import { appleImportAllowed, isAppleSource } from './browser-session/appleUpgrade.js';
+import { BROWSER_APPLE_SOURCES } from '../shared/web/browserSession.js';
 
 // Increment 6/8/9/11/12 — connector state surface. Order matches Settings UI, a
 // human choice; tests/sourceRegistries.test.ts fails until a new kind is placed.
@@ -97,6 +102,8 @@ export interface SourceControlDeps {
   deleteMedia?(source: SourceKind, account: string): Promise<void>;
   quiesceEmailAccount?(accountId: string): Promise<void>;
   deleteEmailAccount?(accountId: string): Promise<void>;
+  /** Release the browser session of a disconnected account (src/main/browser-session/disconnect.ts). */
+  releaseBrowserSession?: RetentionPorts['releaseBrowserSession'];
   /** An account's records were deleted: storage maintenance returns the space (src/main/storage/storageMaintenance.ts). */
   afterDataDeleted?(): void;
   /** Tell open views an account's data changed (sourceBackfill's coalesced `onSourceDataChanged`). */
@@ -105,8 +112,6 @@ export interface SourceControlDeps {
   announceEvidencePurged?(change: SourceEvidencePurge): void;
   /** Main's media owner: Delete from Brief revokes a record's media at acceptance and cleans its derived outputs. */
   recordMedia?: RecordPurgePorts['media'];
-  /** Erase a purged message from its account's own helper store (WhatsApp, Slack). */
-  helperErase?: RecordPurgePorts['helperErase'];
   metadata(): Pick<RetrievalClient, 'sourceFacts' | 'syncStatus' | 'whatsappHistory'>;
 }
 
@@ -152,10 +157,10 @@ export function createSourceControl({
   announceSourceChange,
   announceEvidencePurged,
   recordMedia,
-  helperErase,
   chatFilesRoot,
   quiesceEmailAccount,
   deleteEmailAccount,
+  releaseBrowserSession,
 }: SourceControlDeps): SourceControl {
   const { connectorStatus, setStatus, scheduledAborts, scheduledSettlements } = ctx;
   const db = (): Db | undefined => ctx.db;
@@ -176,6 +181,7 @@ export function createSourceControl({
    */
   function retentionPorts(): RetentionPorts {
     return retentionPortsFor(SOURCE_MODULES, {
+      ...(releaseBrowserSession ? { releaseBrowserSession } : {}),
       removeScheduled(source, accountIds) {
         connectEpoch.set(source, (connectEpoch.get(source) ?? 0) + 1);
         for (const id of accountIds) {
@@ -245,7 +251,6 @@ export function createSourceControl({
       },
       ...(announceEvidencePurged ? { invalidateEvidence: announceEvidencePurged } : {}),
       ...(recordMedia ? { media: recordMedia } : {}),
-      ...(helperErase ? { helperErase } : {}),
     };
   }
   async function acceptPurge(preview: Pick<RecordDeletePreview, 'recordId' | 'token'>): Promise<RecordPurgeJob> {
@@ -361,6 +366,11 @@ export function createSourceControl({
    * together; a source with several accounts may name one, and the others keep
    * importing.
    */
+  /** The Apple Account of an Apple source's Disconnect: the named account's key, else the source's 1 account's. */
+  function appleGroupKey(open: Db, source: MigratedSource, accountId?: string): string | undefined {
+    if (accountId !== undefined) return sourceAccountKey(open, accountId);
+    return migratedAccounts(open, source).find((a) => getSourceConnection(open, a.id).enabled)?.account_key;
+  }
   async function disconnectSourceNow(
     source: MigratedSource,
     retention: unknown,
@@ -372,11 +382,19 @@ export function createSourceControl({
       throw new Error('Choose whether to keep or delete imported data before disconnecting.');
     const mode: RetentionMode = retention;
     requireMicrosoftAccount(source, accountId);
-    const { group } = SOURCE_FACTS[source];
+    // The Apple sources disconnect as 1 group: 1 Apple connection (D12).
+    const group = isAppleSource(source) ? BROWSER_APPLE_SOURCES : SOURCE_FACTS[source].group;
     // The Google group is one Google account's connected sources: the account is
-    // required, so a Disconnect can never reach every Google account at once.
+    // required, so a Disconnect can never reach every Google account at once. The Apple group has 1 account: its
+    // Apple Account, named by any of its sources' accounts.
     const googleKey =
-      group.length > 1 ? (accountId === undefined ? undefined : googleKeyOfAccount(open, accountId)) : undefined;
+      group.length > 1
+        ? isAppleSource(source)
+          ? appleGroupKey(open, source, accountId)
+          : accountId === undefined
+            ? undefined
+            : googleKeyOfAccount(open, accountId)
+        : undefined;
     if (group.length > 1 && !googleKey) throw new Error('account-required');
     const result =
       group.length > 1
@@ -409,6 +427,24 @@ export function createSourceControl({
     ctx.statusChanged?.();
   }
 
+  /** Each account row carries the set-aside counts of its status facts (make-source-imports-resilient D10). */
+  function withSetAside(state: ConnectorState, facts: SourceStatusFacts): ConnectorState {
+    const counts = (id: string) => (id ? facts[id]?.setAside : undefined);
+    const accounts = state.accounts?.map((a) => {
+      const setAside = counts(a.id);
+      return setAside ? { ...a, setAside } : a;
+    });
+    const retainedAccounts = state.retainedAccounts?.map((a) => {
+      const setAside = counts(a.id);
+      return setAside ? { ...a, setAside } : a;
+    });
+    return {
+      ...state,
+      ...(accounts ? { accounts } : {}),
+      ...(retainedAccounts ? { retainedAccounts } : {}),
+    };
+  }
+
   async function connectorStates(): Promise<ConnectorState[]> {
     const facts = await metadata().sourceFacts();
     const open = db();
@@ -419,7 +455,7 @@ export function createSourceControl({
     const out: ConnectorState[] = [];
     for (const id of CONNECTOR_IDS) {
       const state = connectorStatus.get(id) ?? { id, status: 'not-connected' as const };
-      out.push({ ...state, ...sourceStatus(id, facts) });
+      out.push(withSetAside({ ...state, ...sourceStatus(id, facts) }, facts));
     }
     return out;
   }
@@ -483,6 +519,11 @@ export function createSourceControl({
         return Object.fromEntries(Object.entries(history).filter(([id]) => connectedWhatsappAccount(open, id)));
       },
       syncStatus: sourceSyncStates,
+      setAside: (accountId) => {
+        const open = db();
+        if (!open) throw new Error('DB not open');
+        return sourceSetAsideList(open, accountId, getSourceAccount(open, accountId).source);
+      },
       connect: (id, options) => {
         if (!db()) throw new Error('DB not open');
         if (!isSourceKind(id)) throw new Error(`Unknown connector id: ${id}`);
@@ -501,6 +542,8 @@ export function createSourceControl({
               ? undefined
               : migratedAccounts(open, id).find((a) => a.account_key === options.accountKey)?.id,
           );
+        // An iCloud import of an Apple source starts only after the upgrade removed its earlier local data (D9 step 5).
+        if (isAppleSource(id) && !appleImportAllowed(open, id)) throw new Error('apple-removal-pending');
         const epoch = connectEpoch.get(id) ?? 0;
         return SOURCE_MODULES[id].connect({ ...options, isCurrent: () => (connectEpoch.get(id) ?? 0) === epoch });
       },

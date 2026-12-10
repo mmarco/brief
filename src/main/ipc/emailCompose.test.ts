@@ -54,7 +54,6 @@ function harness() {
     pickAttachments: vi.fn(async () => ({ session, refused: 0, unreadable: 0 })),
     removeAttachment: vi.fn(async () => session),
     accounts: vi.fn(async () => [{ accountId: 'a1', address: 'me@example.com', provider: 'gmail' as const }]),
-    enableMailSending: vi.fn(async () => ({ allowed: true })),
     quitAnswer: vi.fn(),
   };
   return { call: registered(createEmailComposeIpc(deps)), deps };

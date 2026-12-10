@@ -2,8 +2,8 @@
  * Which Content sources get a tab (content-inspection "Content source
  * navigation"; polish-manuscript-red-screens). A source has a tab when it has
  * an account, enabled or retained, or a state that asks the user to act
- * (Calendar access not granted on a Google account, an Apple Calendar account
- * available but not connected, a pending deletion): anything but the one
+ * (an import that needs attention, an Apple Calendar account available but
+ * not connected, a pending deletion): anything but the one
  * no-account summary a source reports as `not-imported`. The rest are named
  * once, in a "Not connected" line. The selected source always keeps its tab,
  * so a deep link still opens it. Until summaries are read, every source shows,

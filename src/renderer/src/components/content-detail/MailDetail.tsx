@@ -30,7 +30,7 @@ export const MailEnvelopeInHeaderContext = createContext<boolean | null>(null);
 const mailParties = (participants: MailParticipant[]): PartyRow[] =>
   participants.map((p) => [
     ROLE[p.role],
-    { text: [p.name, p.address].filter(Boolean).join(' · '), contact: p.contact },
+    { text: [p.name, p.address].filter(Boolean).join(' · '), contact: p.contact, shared: p.shared },
   ]);
 
 /** What a file's state reads as on its chip, before the source's own explanation. */

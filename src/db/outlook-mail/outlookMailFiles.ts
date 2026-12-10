@@ -1,7 +1,7 @@
 import { outlookInlineImageSql } from '../source/mailAttachmentPolicy';
 import type { Db } from '../index';
 import { queueOutlookMailFileRemoval, type OutlookAttachmentRow } from './outlookMail';
-import { createFileJobs } from '../source/sourceFileJobs';
+import { createFileJobs, fileRetrySql } from '../source/sourceFileJobs';
 import { stmt } from '../statements';
 import { hasRetainedVersionStore } from '../source/sourceLifecycle';
 import { acquisitionRetiredSql } from '../source/sourceRecordFiles';
@@ -55,10 +55,11 @@ export const {
   finishCleanup: finishOutlookMailCleanup,
 } = outlookMailFileEngine;
 /**
- * The account's attachments still waiting to download, as the Settings row's count ('' when none). A message Deleted at
- * source (or from Brief) downloads nothing more, so none of its files waits (retain-deleted-source-records).
+ * The account's attachments still to download, as the file drain's count ('' when none): the waiting files and a
+ * failed file whose next try came (make-source-imports-resilient D9). A message Deleted at source (or from Brief)
+ * downloads nothing more, so none of its files waits (retain-deleted-source-records).
  */
-export function outlookMailRemainingFiles(db: Db, accountId: string): string {
+export function outlookMailRemainingFiles(db: Db, accountId: string, now: number = Date.now()): string {
   const retired = hasRetainedVersionStore(db)
     ? ` AND NOT ${acquisitionRetiredSql('outlook_mail_attachments', 'j.attachment_id')}`
     : '';
@@ -66,9 +67,9 @@ export function outlookMailRemainingFiles(db: Db, accountId: string): string {
     stmt(
       db,
       `SELECT count(*) n FROM outlook_mail_attachment_downloads j JOIN outlook_mail_attachments a ON a.id=j.attachment_id
-       WHERE j.account_id=? AND j.state='pending' AND
+       WHERE j.account_id=? AND (j.state='pending' OR ${fileRetrySql('j').due}) AND
        (j.requested_at IS NOT NULL OR ${outlookInlineImageSql} OR (a.declared_size IS NOT NULL AND a.declared_size>=0 AND a.declared_size<${MESSAGE_ATTACHMENT_AUTO_LIMIT}))${retired}`,
-    ).get(accountId) as { n: number }
+    ).get(accountId, now) as { n: number }
   ).n;
   return n ? String(n) : '';
 }

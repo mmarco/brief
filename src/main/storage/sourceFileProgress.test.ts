@@ -92,7 +92,7 @@ it('aborts at once when progress cannot be read for a reason other than a missin
   expect(h.abort.signal.reason).toMatchObject({ code: 'download-progress-unavailable' });
 });
 
-// Value: protects=a transfer inside its own idle budget keeps its source run alive even when nothing is written until the end (wacli media), and stops doing so once the budget is spent; fails_when=activity is reported only on growth, so the 10-minute run deadline ends a 10-30 minute WhatsApp download and requeues it forever; why_new=R5 adversarial review P1; seam=none (the watcher's existing now/stat/every options)
+// Value: protects=a transfer inside its own idle budget keeps its source run alive even when nothing is written until the end (a WhatsApp page download), and stops doing so once the budget is spent; fails_when=activity is reported only on growth, so the 10-minute run deadline ends a 10-30 minute WhatsApp download and requeues it forever; why_new=R5 adversarial review P1; seam=none (the watcher's existing now/stat/every options)
 it('a transfer counts as its source run moving on every poll inside its idle budget, not after (D9)', async () => {
   let notes = 0;
   let size = 0;

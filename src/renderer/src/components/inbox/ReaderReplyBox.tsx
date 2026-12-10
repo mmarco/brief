@@ -57,7 +57,6 @@ function sendStep(conversation: SourceConversation): ReplyStep | null {
   if (conversation.unavailable) return { text: 'The source no longer exposes this conversation.' };
   if (coverage?.phase === 'cleanup-pending') return { text: 'This account is being removed from Brief.' };
   if (conversation.source === 'slack' && coverage?.slack?.sessionLost) return replyStepOf('slack-session-lost');
-  if (conversation.source === 'whatsapp' && coverage?.linkLost) return replyStepOf('whatsapp-link-lost');
   if (!conversation.enabled)
     return {
       text: `${CHAT_SOURCE_LABELS[conversation.source]} is disconnected. Your draft stays in Brief.`,

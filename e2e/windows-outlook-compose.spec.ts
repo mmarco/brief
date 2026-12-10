@@ -12,8 +12,14 @@ import {
 } from './helpers/emailComposeFixture';
 import { readonlySqlText } from './helpers/readonlySql';
 import { installComposeStatusDiagnostics, reportComposeStatusFailure } from './helpers/emailComposeFixture';
+import { connectOutlookFixture, OUTLOOK_PERSONAL, restoreMicrosoftSessions } from './helpers/outlookBrowserFixture';
 
-test('Windows Outlook fixture: separate write consent, formatted attachment draft, Undo and explicit recovery after restart', async () => {
+/** The fixture Outlook web app in main (src/main/devFixtures.ts), on the browser path (add-browser-session-sources 17.3). */
+type Hooked = typeof globalThis & {
+  __briefBrowserFixture: { outlook: { calls(): string[]; sendCalls(email: string): number } };
+};
+
+test('Windows Outlook fixture: formatted attachment draft, Undo and explicit recovery after restart', async () => {
   test.skip(process.platform !== 'win32', 'Native Windows acceptance');
   test.setTimeout(180000);
   const profile = createTestProfile();
@@ -22,7 +28,6 @@ test('Windows Outlook fixture: separate write consent, formatted attachment draf
     launchServices(profile.profileDir, {
       BRIEF_OUTLOOK_MAIL_FIXTURE: '1',
       BRIEF_BACKFILL_IN_PROCESS: '1',
-      BRIEF_NOTESTORE_PATH: join(profile.root, 'absent'),
     });
   const sql = (query: string) => readonlySqlText(join(profile.profileDir, 'brief.db'), query);
   const note = 'Windows Outlook formatted note';
@@ -31,7 +36,7 @@ test('Windows Outlook fixture: separate write consent, formatted attachment draf
     page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief);
     await installComposeStatusDiagnostics(page);
-    await page.evaluate(() => window.brief.connectConnector('outlook-mail'));
+    await connectOutlookFixture(app, page, profile.profileDir, OUTLOOK_PERSONAL);
     await expect
       .poll(
         () =>
@@ -47,11 +52,7 @@ test('Windows Outlook fixture: separate write consent, formatted attachment draf
     );
     expect(account).toBeTruthy();
     await navigateMail(page, '/inbox/compose?source=outlook-mail&account=' + encodeURIComponent(account.accountId));
-    const grant = page.getByRole('dialog', { name: 'Enable sending' });
-    await expect(grant).toBeVisible();
-    await expect(grant).toContainText(account.address);
-    await grant.getByRole('button', { name: 'Enable sending' }).click();
-    await expect(grant).toHaveCount(0);
+    // One sign-in gives reads and writes: the composer opens with no consent.
     let composer = composeRegion(page);
     await expect(composer).toBeVisible();
     await addRecipient(composer, 'To', 'owned-fixture@example.test');
@@ -77,13 +78,7 @@ test('Windows Outlook fixture: separate write consent, formatted attachment draf
       await reportComposeStatusFailure(page, 'outlook-mail');
       console.error(
         '[owned-outlook-requests] ' +
-          JSON.stringify(
-            await app.evaluate(() =>
-              (
-                globalThis as typeof globalThis & { __briefOutlookFixture: { calls(): string[] } }
-              ).__briefOutlookFixture.calls(),
-            ),
-          ),
+          JSON.stringify(await app.evaluate(() => (globalThis as Hooked).__briefBrowserFixture.outlook.calls())),
       );
       throw error;
     }
@@ -99,6 +94,7 @@ test('Windows Outlook fixture: separate write consent, formatted attachment draf
     app = await launch();
     page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief);
+    await restoreMicrosoftSessions(app, [OUTLOOK_PERSONAL]);
     await installComposeStatusDiagnostics(page);
     await navigateMail(page, '/inbox/drafts');
     const row = page.getByTestId('inbox-outbox-list').getByTestId('inbox-row').filter({ hasText: note });
@@ -107,7 +103,7 @@ test('Windows Outlook fixture: separate write consent, formatted attachment draf
     composer = composeRegion(page, 'Edit draft');
     await expect(composer.getByRole('textbox', { name: 'editable markdown' })).toContainText(note);
     await expect(composer.getByRole('list', { name: 'Attachments' })).toContainText('outlook');
-    // The existing Outlook fixture is process-local: restart deliberately loses its remote draft.
+    // The fixture Outlook web app is process-local: restart deliberately loses its remote draft.
     // Brief must preserve private bytes and require an explicit separate draft, with no automatic send.
     await composer.getByRole('button', { name: 'Send', exact: true }).click();
     await expect(
@@ -120,17 +116,12 @@ test('Windows Outlook fixture: separate write consent, formatted attachment draf
     });
     await composer.getByRole('button', { name: 'Send', exact: true }).click();
     await expect(composer.getByRole('button', { name: 'Undo', exact: true })).toBeVisible();
-    await expect(composer.getByRole('button', { name: 'Check again', exact: true })).toBeVisible({ timeout: 15000 });
     const sendCalls = () =>
       app!.evaluate(
-        () =>
-          (globalThis as typeof globalThis & { __briefOutlookFixture: { calls(): string[] } }).__briefOutlookFixture
-            .calls()
-            .filter((call) => /^POST .*\/send$/.test(call)).length,
+        (_electron, email) => (globalThis as Hooked).__briefBrowserFixture.outlook.sendCalls(email),
+        OUTLOOK_PERSONAL.email,
       );
-    expect(await sendCalls()).toBe(1);
-    await composer.getByRole('button', { name: 'Check again', exact: true }).click();
-    expect(await sendCalls()).toBe(1);
+    await expect.poll(sendCalls, { timeout: 30000 }).toBe(1);
     try {
       await expect(composer).toHaveCount(0, { timeout: 30000 });
     } catch (error) {

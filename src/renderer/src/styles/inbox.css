@@ -145,8 +145,9 @@ html:has(#root .brief-inbox) {
   flex: none;
   align-items: center;
   flex-wrap: wrap;
-  gap: var(--brief-space-1);
-  padding: 6px var(--brief-space-2);
+  justify-content: space-between;
+  gap: 2px;
+  padding: 4px;
 }
 /* The neutral hairline and Hover Wash distinguish a filter that narrows the list. */
 .brief-inbox__filter {
@@ -157,17 +158,30 @@ html:has(#root .brief-inbox) {
   background: var(--brief-hover);
   color: var(--brief-ink);
 }
-.brief-inbox__clear-filters {
+.brief-inbox__range-actions {
+  display: contents;
+}
+@container inbox-list (max-width: 410px) {
+  .brief-inbox__range-actions {
+    display: inline-flex;
+    gap: 2px;
+    align-items: center;
+    margin-inline-start: auto;
+  }
+}
+.brief-inbox__clear-filters:only-child {
   margin-inline-start: auto;
 }
 /* The row's controls are compact text triggers in Small type with an 8 px inset (Clear filters 4 px); an active filter
    takes the Label weight. So source, People, Attachments and Clear filters fit on one line in the 444 px pane. */
 .brief-theme .brief-inbox__filters-row :is(.brief-inbox__filter, .brief-inbox__clear-filters) {
-  gap: var(--brief-space-1);
-  padding: 0 var(--brief-space-2);
+  gap: 2px;
+  padding: 0 4px;
   font: var(--brief-type-small);
 }
 .brief-theme .brief-inbox__filters-row .brief-inbox__clear-filters {
+  min-width: 24px;
+  color: var(--brief-muted);
   padding: 0 var(--brief-space-1);
 }
 .brief-theme .brief-inbox__filters-row .brief-inbox__filter--active {
@@ -679,12 +693,17 @@ html:has(#root .brief-inbox) {
 /* A section header (harmonize-inbox-view-controls D8; compact-inbox-density-and-controls D10): one disclosure button
    on a 36px Paper band between thin rules: the chevron and the name in Body 700 at the start, one count in Small Muted
    at the end. */
+.brief-theme[data-theme='dark'] .brief-inbox__prioritized {
+  --inbox-section-fill: #49443c;
+  --inbox-priority-fill: #343638;
+  --inbox-section-ink: #f5f4f1;
+}
 .brief-inbox__bucket-head {
   display: flex;
   align-items: stretch;
   border-block: 1px solid var(--brief-outline);
-  background: var(--brief-paper);
-  color: var(--brief-ink);
+  background: var(--inbox-section-fill, #f4f1ea);
+  color: var(--inbox-section-ink, #20282b);
 }
 .brief-inbox__bucket-heading {
   flex: 1;
@@ -709,7 +728,7 @@ html:has(#root .brief-inbox) {
 .brief-inbox__bucket-title {
   min-width: 0;
   overflow: hidden;
-  color: var(--brief-ink);
+  color: inherit;
   font: var(--brief-type-body-line);
   font-weight: 700;
   text-overflow: ellipsis;
@@ -718,17 +737,18 @@ html:has(#root .brief-inbox) {
 .brief-inbox__bucket-count {
   flex: none;
   margin-left: auto;
-  color: var(--brief-muted);
+  color: inherit;
   font: var(--brief-type-small);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 .brief-inbox__bucket-chevron {
   flex: none;
-  color: var(--brief-ink);
+  color: inherit;
 }
 .brief-theme .brief-inbox__bucket-toggle:hover {
-  background: var(--brief-hover);
+  background: transparent;
+  color: inherit;
 }
 .brief-inbox__prioritized .brief-inbox__list {
   flex: none;
@@ -746,6 +766,13 @@ html:has(#root .brief-inbox) {
   --brief-inbox-band: 38px; /* one band: the 36 px toggle and its two 1 px rules */
   scroll-padding-bottom: calc(2 * var(--brief-inbox-band));
 }
+.brief-inbox__prioritized[data-state='active'] {
+  display: flex;
+  flex-direction: column;
+}
+.brief-inbox__prioritized > section:first-of-type {
+  flex: 1 0 auto;
+}
 .brief-inbox__prioritized > section ~ section {
   display: contents;
 }
@@ -757,26 +784,48 @@ html:has(#root .brief-inbox) {
 .brief-inbox__prioritized > section ~ section:not(:last-of-type) > .brief-inbox__bucket-head {
   bottom: var(--brief-inbox-band);
 }
-/*
- * A priority group's subheader in Needs your attention (add-inbox-priorities D11): a quiet band above the group's
- * first row, lined up with the row's text, lighter than the section band. The Always band has no tint. It is a
- * sibling above the row's own box (`li > .brief-inbox__item`), so the row's positioned parts and hover rules never
- * reach it. Its border box is exactly 30px in every case: the title and the "N done" button are centered in the 25px
- * under the 4px top inset, so the title's line box never sets the height and the text sits a little below the middle,
- * as the mock places it.
- */
+/* Static priority subheadings own their unread count and keyboard-accessible Done action. */
 .brief-inbox__group-head {
-  box-sizing: border-box;
   display: flex;
   align-items: center;
-  gap: var(--brief-space-2);
-  height: 30px;
-  padding: var(--brief-space-1) 22px 0 20px;
+  min-height: 32px;
+  padding-inline: 12px;
+  gap: 6px;
   border-bottom: 1px solid var(--brief-outline);
-  background: color-mix(in srgb, var(--brief-paper) 40%, var(--brief-surface));
+  background: var(--inbox-priority-fill, #eeeff0);
 }
-.brief-inbox__group-head--always {
-  background: var(--brief-surface);
+.brief-inbox__group-details {
+  display: grid;
+  align-items: center;
+  justify-items: end;
+}
+.brief-inbox__group-details > * {
+  grid-area: 1 / 1;
+}
+.brief-inbox__group-count {
+  color: var(--brief-muted);
+  font: var(--brief-type-small);
+  font-variant-numeric: tabular-nums;
+}
+.brief-inbox__group-details:has(button) .brief-inbox__group-done {
+  opacity: 0;
+  pointer-events: none;
+}
+.brief-inbox__group-head:is(:hover, :focus-within) .brief-inbox__group-details:has(button) .brief-inbox__group-count {
+  visibility: hidden;
+}
+.brief-inbox__group-head:is(:hover, :focus-within) .brief-inbox__group-details .brief-inbox__group-done {
+  opacity: 1;
+  pointer-events: auto;
+}
+@media (hover: none) {
+  .brief-inbox__group-details:has(button) .brief-inbox__group-count {
+    visibility: hidden;
+  }
+  .brief-inbox__group-details:has(button) .brief-inbox__group-done {
+    opacity: 1;
+    pointer-events: auto;
+  }
 }
 .brief-inbox__group-title {
   flex: 1;
@@ -787,6 +836,9 @@ html:has(#root .brief-inbox) {
   font: var(--brief-type-small);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.brief-inbox__group-title {
+  font-weight: 700;
 }
 .brief-inbox__group-today {
   color: var(--brief-ink);
@@ -813,10 +865,11 @@ html:has(#root .brief-inbox) {
 .brief-theme .brief-inbox__group-done.brief-inbox__group-done[aria-expanded='true'] {
   border-color: transparent;
   background: transparent;
-  color: var(--brief-ink);
+  color: var(--brief-muted);
 }
 /* An inset ring: it stays inside the 30px band, so a filled row under the band (a done row, a selected row) cannot
    cover it. On the band's fill the Focus token keeps at least 5.4:1 in light and 8.6:1 in dark. */
+
 .brief-theme .brief-inbox__group-done:focus-visible {
   outline: 2px solid var(--brief-focus);
   outline-offset: -2px;
@@ -1027,12 +1080,74 @@ html:has(#root .brief-inbox) {
 }
 .brief-theme .inbox-row__line2 {
   display: block;
+  position: relative;
   min-width: 0;
   overflow: hidden;
   color: var(--brief-ink-soft);
   font: var(--brief-type-body-line);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.brief-theme .inbox-row__summary {
+  --sparkle-size: 14px;
+  --sparkle-gap: 4px;
+  position: relative;
+  display: flex;
+  align-items: center;
+  column-gap: var(--sparkle-gap);
+}
+.brief-theme .inbox-row__summary-ruler {
+  position: absolute;
+  visibility: hidden;
+  width: max-content;
+  padding-inline-end: calc(var(--sparkle-size) + var(--sparkle-gap));
+  white-space: nowrap;
+  pointer-events: none;
+}
+.brief-theme .inbox-row__summary-ruler::before {
+  content: attr(data-wording);
+}
+.brief-theme .inbox-row__summary-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.brief-theme .inbox-row__sparkles {
+  flex: none;
+  color: var(--brief-muted);
+}
+.brief-theme .inbox-row__source-preview {
+  position: absolute;
+  inset: 0 0 auto;
+  display: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.brief-theme .inbox-row__original {
+  position: absolute;
+  inset: 0 0 auto;
+  display: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.brief-theme .brief-inbox__item:is(:hover, :focus-within) .inbox-row__summary {
+  visibility: hidden;
+}
+.brief-theme .brief-inbox__item:is(:hover, :focus-within) .inbox-row__source-preview {
+  display: block;
+}
+.brief-theme .brief-inbox__item:is(:hover, :focus-within) .inbox-row__line2--original-ready .inbox-row__source-preview {
+  display: none;
+}
+.brief-theme .brief-inbox__item:is(:hover, :focus-within) .inbox-row__line2 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.brief-theme .brief-inbox__item:is(:hover, :focus-within) .inbox-row__original {
+  display: block;
 }
 
 /* The avatar column: a 42px square as tall as the two lines, 12px inside the row's 2px leading rule. Anyone not
@@ -1816,15 +1931,28 @@ html:has(#root .brief-inbox) {
   list-style: none;
   border-left: 1px solid var(--brief-outline);
 }
+.brief-theme .inbox-starred-messages__list li {
+  display: flex;
+  align-items: center;
+}
 .brief-theme .inbox-starred-messages button.inbox-starred-messages__item {
   display: flex;
   flex-direction: column;
   align-items: stretch;
   gap: 2px;
   width: 100%;
+  flex: 1 1 auto;
+  min-width: 0;
   padding: var(--brief-space-2) var(--brief-space-3);
   color: var(--brief-ink);
   text-align: left;
+}
+.brief-theme .inbox-starred-messages__profile {
+  flex: 0 0 auto;
+  margin-right: var(--brief-space-2);
+  padding: var(--brief-space-1);
+  color: var(--brief-action);
+  cursor: pointer;
 }
 .brief-theme .inbox-starred-messages__item:hover {
   background: var(--brief-hover);
@@ -1980,12 +2108,11 @@ html:has(#root .brief-inbox) {
   justify-content: flex-start;
 }
 
-/* The sender card (compact-inbox-density-and-controls D4): a 364px owned Popover on Surface with the Outline hairline
-   and the floating shadow, 4px under the row at the start of its text column. The header is a 14px / 8px band with the
-   14px source mark; the body is inset 14px / 12px; the help is a Paper panel. The card scrolls inside the window. */
+/* Contact identity and source share the first section. The rules section owns its divider. */
 .brief-theme .brief-ui-popover.inbox-sender-card__surface {
-  width: 364px;
-  max-width: calc(100vw - 16px);
+  box-sizing: border-box;
+  width: 356px;
+  max-width: calc(100vw - 24px);
   max-height: var(--radix-popover-content-available-height, 80vh);
   padding: 0;
   overflow: auto;
@@ -1993,52 +2120,61 @@ html:has(#root .brief-inbox) {
 }
 .brief-theme .inbox-sender-card {
   display: grid;
+  min-width: 0;
   color: var(--brief-ink);
   font: var(--brief-type-small);
+}
+.brief-theme .inbox-sender-card__identity {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  padding: 14px 16px;
+}
+.brief-theme .inbox-sender-card__identity > * {
+  min-width: 0;
+  max-width: 100%;
+}
+.brief-theme .inbox-sender-card__identity > a.contact-profile-card__person {
+  flex-grow: 1;
 }
 .brief-theme .inbox-sender-card__head {
   display: flex;
   align-items: center;
   gap: 6px;
-  min-width: 0;
   margin: 0;
-  padding: 8px 14px;
+  padding-bottom: 2px;
   color: var(--brief-muted);
+}
+.brief-theme .inbox-sender-card__head:not(:first-child) {
+  margin-inline-start: auto;
 }
 .brief-theme .inbox-sender-card__head > .brief-source-logo {
   flex: none;
   line-height: 0;
 }
 .brief-theme .inbox-sender-card__place {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .brief-theme .inbox-sender-card__body {
   display: grid;
-  gap: var(--brief-space-2);
-  padding: 12px 14px;
+  min-width: 0;
+  gap: 10px;
+  padding: 12px 16px;
   border-top: 1px solid var(--brief-outline);
 }
-.brief-theme .inbox-sender-card__title {
-  margin: 0;
-  font: var(--brief-type-body-line);
-  font-weight: 700;
-}
-/* What do these do?: an Ink text action with the help icon before it and a chevron after; only its words take the
-   underline. */
 .brief-theme .inbox-sender-card__help-toggle {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: var(--brief-space-1);
   text-decoration: none;
   --brief-inline-action-ink: var(--brief-ink);
   --brief-inline-action-hover: var(--brief-ink);
 }
-.brief-theme .inbox-sender-card__help-toggle-text {
-  text-decoration: underline;
-  text-underline-offset: 3px;
+.brief-theme .inbox-sender-card__help-toggle > .material-symbols-outlined {
+  color: var(--brief-muted);
 }
 /* The help: a Paper panel; each line is the mark, the choice's name, then what it does, which wraps. */
 .brief-theme .inbox-sender-card__help {
@@ -2063,19 +2199,22 @@ html:has(#root .brief-inbox) {
 .brief-theme .inbox-sender-card__help-text {
   grid-column: 2;
 }
-/* The matching priorities (add-inbox-priorities, mock page 3): plain Muted lines under the setting, one per priority,
-   each after a bullet; a Today mark leads in Ink Soft bold. Long texts wrap, so the card keeps its width. */
+.brief-theme .inbox-sender-card__matches {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 6px;
+  color: var(--brief-muted);
+}
 .brief-theme .inbox-sender-card__priorities {
   display: grid;
+  min-width: 0;
   gap: var(--brief-space-1);
   margin: 0;
-  padding: 0 0 0 var(--brief-space-4);
-  color: var(--brief-muted);
-  list-style: disc;
+  padding: 0;
+  color: var(--brief-ink);
+  list-style: none;
   overflow-wrap: anywhere;
-}
-.brief-theme .inbox-sender-card__priorities li {
-  margin: 0;
 }
 .brief-theme .inbox-sender-card__priority-today {
   color: var(--brief-ink-soft);

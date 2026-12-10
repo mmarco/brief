@@ -1,6 +1,6 @@
 /**
  * Test-only OS process for the Apple Calendar crash tests: the production
- * driver and repository against the test-only EventKit stub. Blocks at a
+ * driver and repository against the test-only fake iCloud Calendar client. Blocks at a
  * barrier until the parent kills it, or, for the disable race, until the
  * parent has disabled the account.
  */
@@ -8,7 +8,7 @@ import Database from 'better-sqlite3';
 import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { runAppleCalendarSource } from '../appleCalendarSourceDriver';
-import { crashEventKit, CRASH_T0 } from './appleCalendarCrashFixture';
+import { crashCalendar, CRASH_T0 } from './appleCalendarCrashFixture';
 
 const [dir, accountJson, barrier] = (
   process.env.BRIEF_CRASH_ARGS ? JSON.parse(process.env.BRIEF_CRASH_ARGS) : process.argv.slice(2)
@@ -28,7 +28,7 @@ const timer = setInterval(() => undefined, 1000);
 let pages = 0;
 try {
   await runAppleCalendarSource(db, JSON.parse(accountJson), {
-    native: crashEventKit(),
+    client: crashCalendar(),
     workDomains: [],
     signal: new AbortController().signal,
     now: () => CRASH_T0,

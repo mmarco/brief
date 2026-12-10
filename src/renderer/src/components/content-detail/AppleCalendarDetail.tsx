@@ -48,7 +48,7 @@ export function appleCalendarParty(p: AppleCalendarParty): PartyRow {
 }
 
 /**
- * No Open in Apple Calendar: EventKit gives no link to an event, and the stored `deepLinkUri` is the event's own
+ * No Open in Apple Calendar: Brief holds no link to an event, and the stored `deepLinkUri` is the event's own
  * URL field (a meeting or web page), which must not be offered as the event.
  */
 export function AppleCalendarDetailView({ detail }: { detail: AppleCalendarDetail }): JSX.Element {

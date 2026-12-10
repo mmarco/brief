@@ -19,7 +19,7 @@ export function publishWhatsappChatPreferences(
       !aborted &&
         connection.enabled &&
         connection.generation === account.generation &&
-        whatsappStoreFor(db, account.id)?.store_epoch === epoch,
+        whatsappStoreFor(db, account.id)?.epoch === epoch,
       'stale-whatsapp-request',
     );
     // Only a chat whose mute facts differ, or whose acquisition was never recorded, is written: an unchanged

@@ -65,7 +65,6 @@ test.describe('iMessage source storage against the real Messages store', () => {
     const originalsBefore = listOriginals();
     const dir = mkdtempSync(join(tmpdir(), 'brief-qa-imessage-'));
     const result: Record<string, unknown> = { days: DAYS, originalsListed: originalsBefore.size };
-    const env = { BRIEF_NOTESTORE_PATH: join(dir, 'absent') };
     let app: Awaited<ReturnType<typeof launchServices>> | undefined;
     const query = <T>(sql: string, ...params: unknown[]): T => {
       const db = new Database(join(dir, 'brief.db'), { readonly: true });
@@ -85,7 +84,7 @@ test.describe('iMessage source storage against the real Messages store', () => {
     };
     const n = (sql: string, ...params: unknown[]) => query<{ n: number }>(sql, ...params).n;
     const open = async (): Promise<Page> => {
-      app = await launchServices(dir, env);
+      app = await launchServices(dir);
       const page = await app.firstWindow();
       await page.waitForFunction(() => !!window.brief, null, { timeout: 30_000 });
       return page;
@@ -228,8 +227,8 @@ test.describe('iMessage source storage against the real Messages store', () => {
       await page.evaluate(() => {
         location.hash = '#/settings/apple';
       });
-      await page.getByTestId('more-imessage').click();
-      await page.getByTestId('disconnect-imessage').click();
+      // Disconnect… is the Messages account block's own action (clarify-source-connection-settings D3).
+      await page.locator('[data-testid^="disconnect-account-"]').click();
       await expect(page.getByTestId('delete-imported-data')).not.toBeChecked();
       t = Date.now();
       await page.getByTestId('confirm-disconnect').click();

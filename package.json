@@ -1,6 +1,6 @@
 {
   "name": "brief",
-  "version": "1.102.0",
+  "version": "1.110.0",
   "private": true,
   "description": "Brief — the Relationship Intelligence Layer",
   "license": "AGPL-3.0-only",
@@ -10,9 +10,6 @@
     "setup": "bash scripts/setup.sh",
     "postinstall": "node scripts/postinstall.cjs && node scripts/install-helper.cjs",
     "install:imsg": "node scripts/install-helper.cjs imsg",
-    "install:gog": "node scripts/install-helper.cjs gog",
-    "install:wacli": "node scripts/install-helper.cjs wacli",
-    "install:slacrawl": "node scripts/install-helper.cjs slacrawl",
     "install:ollama": "node scripts/install-helper.cjs ollama",
     "install:llama-prism": "node scripts/install-helper.cjs llama-prism",
     "install:helpers": "node scripts/install-helper.cjs",
@@ -48,13 +45,7 @@
     "generate:slack-emoji": "node scripts/generate-slack-emoji.mjs",
     "verify:imsg-signing": "bash scripts/verify-imsg-signing.sh",
     "qa:tcc-probe": "bash scripts/qa-imsg-tcc-probe.sh",
-    "probe:gmail": "node scripts/probe-gmail-api.mjs",
-    "probe:gmail-compose": "vite-node scripts/probe-gmail-compose.ts --",
-    "probe:google-calendar": "node scripts/probe-google-calendar-api.mjs",
-    "probe:whatsapp": "node scripts/probe-whatsapp.mjs",
-    "probe:slack": "node scripts/probe-slack.mjs",
     "probe:hot-reads": "npx vite-node --script scripts/probe-hot-reads.ts",
-    "probe:outlook-mail": "vite-node --script scripts/probe-outlook-mail.ts",
     "install:electron": "install-electron",
     "install:reader-media": "node scripts/install-helper.cjs reader-media",
     "package:mac": "node scripts/mac/package.cjs",
@@ -62,7 +53,6 @@
     "package:win:arm64:dir": "node scripts/windows/package.cjs --dir"
   },
   "dependencies": {
-    "@azure/msal-node": "7.0.1",
     "@dnd-kit/core": "6.3.1",
     "@dnd-kit/sortable": "10.0.0",
     "@dnd-kit/utilities": "3.2.2",
@@ -72,7 +62,6 @@
     "@fontsource/material-symbols-outlined": "5.3.7",
     "@fontsource/newsreader": "5.3.0",
     "@mdxeditor/editor": "4.3.3",
-    "@microsoft/microsoft-graph-client": "3.0.7",
     "@modelcontextprotocol/sdk": "1.30.0",
     "@radix-ui/react-dialog": "1.1.23",
     "@radix-ui/react-dropdown-menu": "2.1.24",
@@ -93,8 +82,8 @@
     "libheif-js": "1.23.2",
     "libphonenumber-js": "1.13.13",
     "lucide-react": "1.47.0",
+    "playwright-core": "1.59.1",
     "plyr": "3.8.4",
-    "qrcode-generator": "2.0.4",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-markdown": "10.1.0",
@@ -150,12 +139,8 @@
     "vitest": "^2.1.2"
   },
   "optionalDependencies": {
-    "brief-apple-calendar-native": "file:./src/connectors/apple-calendar/native",
-    "brief-apple-contacts-native": "file:./src/connectors/apple-contacts/native",
-    "brief-mac-web-auth-native": "file:./src/native/mac-web-auth",
     "brief-sqlite-vec-win32-arm64": "file:./src/native/sqlite-vec-win32-arm64",
     "brief-windows-file-facts": "file:src/native/windows-file-facts",
-    "brief-windows-process-host": "file:./src/native/windows-process-host",
-    "node-mac-permissions": "^2.5.0"
+    "brief-windows-process-host": "file:./src/native/windows-process-host"
   }
 }

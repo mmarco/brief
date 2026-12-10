@@ -19,8 +19,8 @@ export const BACKFILL_WINDOW_OPTIONS: ReadonlyArray<{
   label: string;
   days: AllowedBackfillDays;
 }> = [
-  { label: '3 months', days: 90 },
-  { label: '6 months', days: 180 },
-  { label: '12 months', days: 365 },
-  { label: '24 months', days: 730 },
+  { label: '3 mo', days: 90 },
+  { label: '6 mo', days: 180 },
+  { label: '12 mo', days: 365 },
+  { label: '24 mo', days: 730 },
 ];

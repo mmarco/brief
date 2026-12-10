@@ -23,25 +23,20 @@ import { sourceCheckpoint } from '../db/source/sourceSync';
 import type { SourceEnvelope } from '../source/contract';
 // Gmail
 import { activateGmail } from '../db/gmail/gmailAccounts';
-import { GogGmailClient, type GogSpawnFn } from '../connectors/gmail/gog-client';
-import {
-  createGmailFixture,
-  fixtureTokens,
-  FIXTURE_SELF_EMAIL,
-  type GmailFixture,
-} from '../connectors/gmail/test-fixtures';
+import { GmailApiError } from '../connectors/gmail/errors';
+import type { GmailSourceClient } from '../connectors/gmail/source-client';
+import { createGmailFixture, FIXTURE_SELF_EMAIL } from '../connectors/gmail/test-fixtures';
 import { GMAIL_SOURCE_STREAM, type GmailCheckpoint } from '../connectors/gmail/source-connector';
 import { runGmailSource } from './gmailSourceDriver';
 // Google Calendar
 import { activateGoogleCalendar } from '../db/google/googleCalendarAccounts';
-import { GoogleCalendarClient } from '../connectors/google-calendar/api-client';
 import { fakeCalendarApi } from '../connectors/google-calendar/testing/fakeCalendarApi';
 import { GOOGLE_CALENDAR_STREAM, parseGoogleCalendarCheckpoint } from '../connectors/google-calendar/source-connector';
 import type { GcalCalendarEntry, GcalEvent } from '../connectors/google-calendar/source-mapper';
 import { runGoogleCalendarSource } from './googleCalendarSourceDriver';
 // Google Contacts
 import { activateGoogleContacts } from '../db/google/googleContactsAccounts';
-import type { PeoplePage } from '../connectors/google-contacts/api-client';
+import type { PeoplePage } from '../connectors/google-contacts/source-client';
 import { GoogleContactsError } from '../connectors/google-contacts/errors';
 import { GOOGLE_CONTACTS_STREAM, parseGoogleContactsCheckpoint } from '../connectors/google-contacts/source-connector';
 import { runGoogleContactsSource } from './googleContactsSourceDriver';
@@ -59,16 +54,6 @@ const tempDir = (prefix: string) => mkdtempSync(join(tmpdir(), prefix));
 
 // ─── Gmail ──────────────────────────────────────────────────────────────────
 
-function gmailClient(dir: string, spawnFn: GogSpawnFn, fixture: GmailFixture): GogGmailClient {
-  return new GogGmailClient({
-    binaryPath: '/unused',
-    gogHome: join(dir, 'gog'),
-    tokens: fixtureTokens(),
-    credentials: { clientId: 'c', clientSecret: 's' },
-    spawnFn,
-    fetchImpl: fixture.fetchImpl,
-  });
-}
 const gmailCheckpoint = (db: Db, accountId: string) =>
   sourceCheckpoint(db, accountId, GMAIL_SOURCE_STREAM) as unknown as GmailCheckpoint | null;
 
@@ -78,7 +63,7 @@ describe('Gmail source invariants', () => {
       db = open(join(dir, 'brief.db'));
     try {
       const fixture = createGmailFixture({ pageSize: 2 });
-      const client = gmailClient(dir, fixture.spawnFn, fixture);
+      const client = fixture.client();
       const account = activateGmail(db, FIXTURE_SELF_EMAIL, 0);
       await runGmailSource(db, client, account, { workDomains: [], signal: new AbortController().signal });
       expect(recordStates(db, account.id)).toEqual([{ state: 'live', n: 6 }]);
@@ -115,15 +100,18 @@ describe('Gmail source invariants', () => {
       const fixture = createGmailFixture({ pageSize: 2 });
       let failing = false,
         failures = 0;
-      const spawnFn: GogSpawnFn = async (args, env, signal) => {
-        // Once armed, every listing page after the first fails as a helper crash.
-        if (failing && args.includes('users.messages.list') && args.some((a) => a.includes('"pageToken"'))) {
-          failures++;
-          return { code: 1, stdout: '', stderr: 'helper crashed' };
-        }
-        return fixture.spawnFn(args, env, signal);
+      const base = fixture.client();
+      const client: GmailSourceClient = {
+        ...base,
+        // Once armed, every listing page after the first fails as a lost connection.
+        listSourceMessages: async (q, pageToken) => {
+          if (failing && pageToken !== undefined) {
+            failures++;
+            throw new GmailApiError(503, null, 'source-read');
+          }
+          return base.listSourceMessages(q, pageToken);
+        },
       };
-      const client = gmailClient(dir, spawnFn, fixture);
       const account = activateGmail(db, FIXTURE_SELF_EMAIL, 0);
       await runGmailSource(db, client, account, { workDomains: [], signal: new AbortController().signal });
       expect(recordStates(db, account.id)).toEqual([{ state: 'live', n: 6 }]);
@@ -139,7 +127,7 @@ describe('Gmail source invariants', () => {
             if (committed && e.type === 'batch' && e.mutations.length > 0) pages++;
           },
         }),
-      ).rejects.toThrow('gog source-read exited 1');
+      ).rejects.toThrow('Gmail source-read failed: HTTP 503');
       expect(pages).toBe(1); // The walk really was partial: one listing page landed before the failure.
       expect(failures).toBeGreaterThan(0);
       expect(recordStates(db, account.id)).toEqual([{ state: 'live', n: 6 }]);
@@ -156,7 +144,7 @@ describe('Gmail source invariants', () => {
       db = open(join(dir, 'brief.db'));
     try {
       const fixture = createGmailFixture({ pageSize: 2 });
-      const client = gmailClient(dir, fixture.spawnFn, fixture);
+      const client = fixture.client();
       const account = activateGmail(db, FIXTURE_SELF_EMAIL, 0);
       const abort = new AbortController();
       let committedPage: SourceEnvelope | undefined;
@@ -196,7 +184,7 @@ describe('Gmail source invariants', () => {
       main = open(path);
     try {
       const fixture = createGmailFixture({ pageSize: 2 });
-      const client = gmailClient(dir, fixture.spawnFn, fixture);
+      const client = fixture.client();
       const account = activateGmail(db, FIXTURE_SELF_EMAIL, 0);
       let firstPage: SourceEnvelope | undefined;
       const offered: number[] = [];
@@ -231,7 +219,7 @@ describe('Gmail source invariants', () => {
       db = open(join(dir, 'brief.db'));
     try {
       const fixture = createGmailFixture({ pageSize: 2 });
-      const client = gmailClient(dir, fixture.spawnFn, fixture);
+      const client = fixture.client();
       const stale = activateGmail(db, FIXTURE_SELF_EMAIL, 0);
       setSourceEnabled(db, stale.id, false); // Disconnect …
       const current = activateGmail(db, FIXTURE_SELF_EMAIL, 0); // … then Connect again.
@@ -239,7 +227,7 @@ describe('Gmail source invariants', () => {
       await expect(
         runGmailSource(db, client, stale, { workDomains: [], signal: new AbortController().signal }),
       ).rejects.toThrow('stale-gmail-request');
-      expect(fixture.invocations).toHaveLength(0);
+      expect(fixture.calls).toHaveLength(0);
       expect(recordStates(db, stale.id)).toEqual([]);
       expect(gmailCheckpoint(db, stale.id)).toBeNull();
     } finally {
@@ -288,15 +276,7 @@ function calendarHarness(intercept?: (url: URL) => { status: number; body?: unkn
   const envelopes: SourceEnvelope[] = [];
   const run = () => {
     const abort = new AbortController();
-    const client = new GoogleCalendarClient({
-      credentials: { clientId: 'c', clientSecret: 's' },
-      tokens: { accessToken: 'a', refreshToken: 'r', expiresAtMs: 9e15, refreshTokenExpiresAtMs: null, scope: '' },
-      fetchImpl: api.fetchImpl,
-      now: () => clock,
-      sleep: async () => undefined,
-      signal: abort.signal,
-    });
-    return runGoogleCalendarSource(db, client, account, {
+    return runGoogleCalendarSource(db, api.client, account, {
       workDomains: [],
       signal: abort.signal,
       now: () => clock,
@@ -358,7 +338,9 @@ describe('Google Calendar source invariants', () => {
     }
   });
 
-  it('(B) a re-walk that fails after its first page deletes and marks nothing, and rejects', async () => {
+  // A calendar whose pages give no answer is set aside, and the walk goes on (make-source-imports-resilient D7). The
+  // invariant stays: a partial re-walk deletes and marks nothing.
+  it('(B) a re-walk that fails after its first page deletes and marks nothing, and sets the calendar aside', async () => {
     let failing = false,
       failures = 0;
     const h = calendarHarness((url) => {
@@ -382,18 +364,19 @@ describe('Google Calendar source invariants', () => {
       failing = true;
       h.envelopes.length = 0;
       h.advance(40 * DAY); // the change query is now too old: 410, then a full re-walk
-      await expect(h.run()).rejects.toThrow('google-calendar-unavailable');
+      await h.run();
       expect(failures).toBeGreaterThan(0);
       // The walk really was partial: its first page (two occurrences) landed before the failure.
       expect(h.envelopes.filter((e) => e.type === 'batch' && e.mutations.length > 0)).toHaveLength(1);
       expect(h.marks()).toEqual(untouched);
       expect(recordStates(h.db, h.account.id)).toEqual([{ state: 'live', n: 6 }]);
       expect(maxRevision(h.db, h.account.id)).toBe(1);
-      // No success is recorded for the failed run.
-      expect(h.checkpoint()).toMatchObject({
-        lastSuccessAt: before.lastSuccessAt,
-        walkCompletedAt: before.walkCompletedAt,
-      });
+      expect(
+        h.db.prepare('SELECT kind, reason_code FROM source_set_aside_items WHERE account_id=?').all(h.account.id),
+      ).toEqual([{ kind: 'calendar', reason_code: 'google-calendar-calendar-unavailable' }]);
+      // The calendar keeps the page that failed, so its next try goes on from there. The first walk stays complete.
+      expect(h.checkpoint()!.calendars[0]).toMatchObject({ phase: 'walk', page: expect.any(String) });
+      expect(h.checkpoint()!.walkCompletedAt).toBe(before.walkCompletedAt);
     } finally {
       h.db.close();
     }

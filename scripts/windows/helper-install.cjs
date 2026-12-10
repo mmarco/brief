@@ -3,7 +3,6 @@ const path = require('node:path');
 const os = require('node:os');
 const { randomUUID, createHash } = require('node:crypto');
 const { execFileSync } = require('node:child_process');
-const { selectArtifact } = require('./helper-artifact.cjs');
 const { requireArm64 } = require('./native-artifact.cjs');
 function writeExclusiveJson(file, value) {
   const temporary = path.join(path.dirname(file), '.' + path.basename(file) + '-pending-' + randomUUID());
@@ -320,12 +319,6 @@ async function installWindowsPayload({
     release();
   }
 }
-function installWindowsHelper(options) {
-  if (!['gog', 'wacli', 'slacrawl'].includes(options.name)) throw Error('helper-not-supported-on-windows');
-  const artifact = selectArtifact(options.lock, { platform: 'win32', arch: 'arm64' });
-  if (!artifact.available) throw Error(artifact.reason);
-  return installWindowsPayload({ ...options, artifact });
-}
 function mediaArtifact(lock) {
   const entry = lock.artifacts?.['win32-arm64'];
   if (
@@ -351,4 +344,4 @@ function mediaArtifact(lock) {
 function installWindowsMedia(options) {
   return installWindowsPayload({ ...options, name: 'reader-media', artifact: mediaArtifact(options.lock) });
 }
-module.exports = { validateArchiveNames, installWindowsHelper, installWindowsMedia, mediaArtifact, installed };
+module.exports = { validateArchiveNames, installWindowsMedia, mediaArtifact, installed };

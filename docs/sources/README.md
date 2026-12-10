@@ -37,13 +37,13 @@ Next event read both calendars (`src/db/source/sourceCalendar.ts`,
   suppressed against sync, Reimport and reconnect. See
   source record lifecycle.
 - **Read-only acquisition.** Acquisition never writes to a provider or to a
-  local store (Mail, Notes, Messages, Contacts, Calendar); every local store is
-  opened read-only. Brief writes in two places outside acquisition: Disconnect
-  ending the session Brief itself created (Slack's `auth.signout`, D121;
-  WhatsApp's `auth logout` of its linked device, D91), and Gmail compose, which
-  creates, saves, deletes and sends the Gmail drafts the user writes, through
-  main's write-only gog client ([gmail.md](gmail.md)). No other source is ever
-  sent to, edited, deleted from or marked.
+  local store; every local store (Messages, the Obsidian vault) is opened
+  read-only, and a browser-session import never marks mail read. Brief writes
+  to a provider only through a separate writer that the user's explicit action
+  starts: mail compose (Gmail, Outlook Mail, Apple Mail), Slack and WhatsApp
+  sending and reactions, Messages sending, and message stars. Each writer is
+  separate from acquisition ([gmail.md](gmail.md), [outlook-mail.md](outlook-mail.md)).
+  Disconnect ends nothing at the provider.
 - **Continuous sync** (`src/main/sourceSyncScheduler.ts`, migration 026): finite,
   resumable checks run while Brief is open, coordinated with boot, Connect,
   Reimport, Retry, file batches and Disconnect. A completed check is not
@@ -65,8 +65,7 @@ Next event read both calendars (`src/db/source/sourceCalendar.ts`,
   normalization version and payload hash are all unchanged writes no record
   row and moves no attention generation; its sighting is still recorded
   (`src/index/sourceIngestion.ts`, stop-unchanged-source-rewrites D1). Source changes refresh mounted views but never
-  rewrite a saved Ask copy. Evidence: `docs/validation/continuous-source-ingestion.md`,
-  `scripts/qa-continuous-sync.mjs`.
+  rewrite a saved Ask copy. Evidence: `docs/validation/continuous-source-ingestion.md`.
 - **Private file copies** live in `<userData>/source-files/<source>/<account>/`
   (Obsidian is the exception: it keeps none, and its embedded media is
   displayed from the vault through `sourceFileSafety.ts`'s vault mode, D104),
@@ -139,8 +138,8 @@ Next event read both calendars (`src/db/source/sourceCalendar.ts`,
   `retention: 'keep' | 'delete'`; a missing or unknown choice never deletes
   (`DisconnectDialog`). Both modes disable the account first (generation++),
   atomically with a retention-operation journal (the whole Google group in
-  one transaction), cancel and settle the run, and release helpers and local
-  credentials. Keep retains records, versions, copies, Ask source evidence and checkpoints. Delete marks accounts `deleting` and
+  one transaction), cancel and settle the run, and release the account's
+  local state. Keep retains records, versions, copies, Ask source evidence and checkpoints. Delete marks accounts `deleting` and
   removes records, retained versions and their Ask source evidence page by page in the backfill worker (`delete-source-data`),
   cleans journaled files and resets checkpoints; every stage is journaled and
   boot replays it. Content hides accounts whose deletion is pending, and
@@ -157,7 +156,7 @@ Next event read both calendars (`src/db/source/sourceCalendar.ts`,
   continues unrelated sources and replays the original choice. Database failures
   propagate to the startup error handler. Settings exposes pending keep separately
   from pending delete; `brief:retrySourceRetention` takes only the saved operation
-  id. Pending operations fence conflicting Connect/Reimport and Google consent;
+  id. Pending operations fence conflicting Connect/Reimport and Google sign-in;
   independent Apple accounts remain usable. A pending Google operation fences
   only its own Google account, and a pending operation of every other source,
   Apple's included, only its own account, by id or key (`retentionConflict`),
@@ -166,17 +165,19 @@ Next event read both calendars (`src/db/source/sourceCalendar.ts`,
   (`disconnectSources` with `{ accountKey }`; a Google Disconnect without an
   account is refused with `account-required`), and other Google accounts keep
   importing. The retention `release` port receives the operation's
-  `RetentionScope` (`accountKeys` from every member, so a Calendar-only
-  account's empty Gmail member still releases its credential). Deleting one
-  Google source's retained data keeps the credential its siblings still need:
-  only Gmail's release touches it, and `releaseGoogleCredential` signs out that
-  account only when `googleSiblingCredentialNeeded(db, key)` finds no enabled
-  Google Calendar or Google Contacts account of that Google account (a group
-  Disconnect disables those first, so it still signs out). A Microsoft
-  source's Disconnect must name its account (`account-required`) and never
-  revokes the grant at Microsoft; it forgets Brief's own token cache once no
-  other enabled Microsoft source of that account needs it (D138,
-  [Microsoft sign-in](microsoft.md)).
+  `RetentionScope` (`accountKeys` from every member). Only Gmail's release
+  clears the Google account's live row state, and only when
+  `googleSiblingEnabled(db, key)` finds no enabled sibling app of that Google
+  account (`src/main/sources/google/retention.ts`). No token exists to revoke.
+  A Microsoft source's Disconnect must name its account (`account-required`)
+  and revokes nothing at Microsoft ([Microsoft sign-in](microsoft.md)). When no
+  other account of a provider stays connected, Disconnect removes the
+  provider's site data from the Brief-owned Chrome profile
+  ([browser-session sources](../designs/browser-session-sources.md#disconnect-and-the-upgrade)).
 - **Saved chats keep their questions and answers through Disconnect**; Delete
   removes the account's Ask source evidence and citations show Deleted from
   Brief (replacing D50's surviving copies): see "Ask".
+
+## Browser-session path
+
+11 sources sign in, read and write through 1 Brief-owned Google Chrome profile: Gmail, Google Calendar, Google Contacts, Google Drive, Outlook Mail, Slack, WhatsApp, Apple Mail, Apple Contacts, Apple Calendar and Apple Notes. iMessage and Obsidian do not use it. Task group 17 of `add-browser-session-sources` removed every earlier path of these sources. Each source page below describes its browser-session reads, writes and limits. Reference: [browser-session sources](../designs/browser-session-sources.md).

@@ -11,7 +11,6 @@ test('Settings scrolls to its last control and Light is the saved default', asyn
       args: ['.', `--user-data-dir=${profile}`],
       env: {
         ...process.env,
-        BRIEF_NOTESTORE_PATH: join(profile, 'absent-notes'),
       },
     });
     const page = await app.firstWindow();

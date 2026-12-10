@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { validatePayload } from '../../source/contract';
 import { mapOutlookMessage } from './mapper';
-import type { GraphAttachmentMeta, GraphMessage } from './graph-client';
+import type { GraphAttachmentMeta, GraphMessage } from './types';
 
 const msg = (over: Partial<GraphMessage> = {}): GraphMessage => ({
   id: 'AAMk-1',

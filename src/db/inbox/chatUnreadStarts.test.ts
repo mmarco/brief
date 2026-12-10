@@ -5,7 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { open, type Db } from '../index';
 import { activateImessage, IMESSAGE_FIXTURE_STORE } from '../imessage/imessageAccounts';
-import { activateWhatsapp, createPairingStore } from '../whatsapp/whatsappAccounts';
+import { activateWhatsapp } from '../whatsapp/whatsappAccounts';
 import { beginSourceDisconnect, finishSourceAccountDeletion } from '../source/sourceRetention';
 import { getSourceConnection } from '../source/sourceAccounts';
 import { CHAT_UNREAD_SEED_MS, chatUnreadStartsOf, recordChatUnreadStart } from './chatUnreadStarts';
@@ -34,7 +34,7 @@ const imessage = (now: number) => activateImessage(db, IMESSAGE_FIXTURE_STORE, n
 const whatsapp = (e164: string, now: number) =>
   activateWhatsapp(db, {
     e164,
-    storeId: createPairingStore(db, now).store_id,
+    rebind: true,
     ownJid: `${e164.slice(1)}@s.whatsapp.net`,
     lowerBound: now - 365 * DAY,
     now,

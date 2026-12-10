@@ -9,7 +9,9 @@ import type { WhatsappRuntime } from './runtime';
 
 afterEach(() => vi.useRealTimers());
 
-function harness(results: Array<boolean | { yielded: boolean; batchesProcessed: number }>) {
+type Turn = boolean | { yielded: boolean; batchesProcessed: number; moreDue?: boolean; unreachable?: boolean };
+
+function harness(results: Turn[]) {
   const account: WhatsappSourceAccount = { id: randomUUID(), key: 'whatsapp:+14155550100', generation: 1 };
   const calls: Array<{ step: string; sync?: boolean; maxPages?: number }> = [];
   const events: string[] = [];
@@ -29,6 +31,8 @@ function harness(results: Array<boolean | { yielded: boolean; batchesProcessed: 
         contentSeen: 1,
         durationMs: 0,
         yielded: typeof next === 'boolean' ? next : next.yielded,
+        ...(typeof next !== 'boolean' && next.moreDue ? { moreDue: true } : {}),
+        ...(typeof next !== 'boolean' && next.unreachable ? { unreachable: true } : {}),
       };
     },
   );
@@ -63,6 +67,34 @@ describe('WhatsApp checked helper turns', () => {
       { step: 'messages', sync: true, maxPages: 1 },
       { step: 'messages', sync: true, maxPages: 1 },
     ]);
+  });
+
+  it('reads the next batch of due chats at once while a read leaves due chats (browser path)', async () => {
+    const due = { yielded: false, batchesProcessed: 1, moreDue: true };
+    const { account, calls, checks } = harness([due, due, false]);
+    await checks.runImport(account, { sync: true });
+    // Each next batch is a new read of the page (sync), not an import of what the last read held.
+    expect(calls).toEqual([
+      { step: 'messages', sync: true, maxPages: 1 },
+      { step: 'messages', sync: true, maxPages: 1 },
+      { step: 'messages', sync: true, maxPages: 1 },
+    ]);
+  });
+
+  it('does not read a next batch for an import without a read', async () => {
+    const { account, calls, checks } = harness([{ yielded: false, batchesProcessed: 1, moreDue: true }, false]);
+    await checks.runImport(account, { sync: false });
+    expect(calls).toEqual([{ step: 'messages', sync: false, maxPages: 1 }]);
+  });
+
+  it('ends at once when the page did not load, also with due chats left from an earlier read', async () => {
+    const { account, calls, checks } = harness([
+      { yielded: false, batchesProcessed: 1, moreDue: true, unreachable: true },
+      { yielded: false, batchesProcessed: 1, moreDue: true, unreachable: true },
+      false,
+    ]);
+    await checks.runImport(account, { sync: true });
+    expect(calls).toEqual([{ step: 'messages', sync: true, maxPages: 1 }]);
   });
 
   it('runs a queued acquisition between outbound parts on the same account', async () => {

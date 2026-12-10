@@ -26,7 +26,6 @@ it('names every account state a calendar account can be in', () => {
     'disconnected-retained',
     'cleanup-pending',
     'permission-denied',
-    'account-missing',
   ];
   for (const state of states) {
     const text = CALENDAR_ACCOUNT_STATE[state];
@@ -39,12 +38,12 @@ it('names every account state a calendar account can be in', () => {
   expect(CALENDAR_ACCOUNT_STATE['permission-denied']).toMatch(/access/i);
 });
 
-it('promises the other accounts and Calendar itself are untouched', () => {
+it('says the other accounts keep importing and Brief does not sign out of iCloud (browser-session-sources D11)', () => {
   const copy = disconnectDialogCopy('apple-calendar', 'Apple Calendar', 'disconnect', 'Work');
   expect(copy.title).toContain('Work');
-  expect(copy.stop).toMatch(/other calendar accounts keep importing/i);
-  expect(copy.stop).toMatch(/events in Calendar are not changed/i);
-  expect(copy.stop).toMatch(/access stays granted/i);
+  expect(copy.stop).toMatch(/other accounts keep importing/i);
+  expect(copy.stop).toMatch(/Brief does not sign you out of iCloud/);
+  expect(copy.stop).not.toMatch(/access stays granted/i);
   expect(copy.removes).toMatch(/this account's imported events/i);
   // Deleting one account never claims to remove everything.
   expect(copy.removes).not.toMatch(/all events|every event/i);

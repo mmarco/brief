@@ -9,9 +9,12 @@
  */
 import { assertJson, date, key, list, object, requireSource, SourceContractError, type JsonValue } from './checks';
 import type { SourceKind } from './kinds';
+import { isSetAsideKind, type SetAsideItem, type SetAsideKind } from './itemErrors';
+import { failureScope, isFailureCode } from '../shared/web/sourceFailureCodes';
 import { validateBasePayload } from './payloads/base';
 import { PAYLOAD_VALIDATORS, type PayloadValidator, type SourcePayloads } from './payloads';
 export { SOURCE_KINDS, type SourceKind } from './kinds';
+export { SET_ASIDE_KINDS, SourceItemError, type SetAsideItem, type SetAsideKind } from './itemErrors';
 export { assertJson, requireSource, SourceContractError, type JsonValue } from './checks';
 export { BODY_STATES, type BasePayload, type LabeledValue, type SourceContext } from './payloads/base';
 export type { MailFields, SourceParticipant } from './payloads/mailFields';
@@ -79,6 +82,10 @@ export type SourceEnvelope = EnvelopeIdentity &
         type: 'batch';
         mutations: SourceMutation[];
         terminal: boolean;
+        /** The items that this page set aside (make-source-imports-resilient D4). Committed with the page. */
+        setAside?: SetAsideItem[];
+        /** The set-aside items that this page read after all. Their rows go in the same transaction. */
+        restored?: Array<{ kind: SetAsideKind; key: string }>;
       }
     | {
         type: 'snapshot-begin';
@@ -130,6 +137,42 @@ export function validatePayload(value: unknown, source: SourceKind): asserts val
   const validate: PayloadValidator = PAYLOAD_VALIDATORS[source];
   validate(value);
 }
+/** True for a non-empty string. */
+const filled = (value: unknown): boolean => typeof value === 'string' && value.length > 0;
+/**
+ * The set-aside fields of a batch (make-source-imports-resilient D4): each kind is known, each key is not empty, and each
+ * code is in the shared table with the scope `item`. Any other envelope carries neither field.
+ */
+function validateSetAside(value: Record<string, unknown>): void {
+  const { setAside, restored } = value;
+  if (value.type !== 'batch') {
+    requireSource(setAside === undefined && restored === undefined, 'invalid-mutation');
+    return;
+  }
+  if (setAside !== undefined) {
+    requireSource(Array.isArray(setAside), 'invalid-mutation');
+    for (const item of setAside as unknown[]) {
+      requireSource(item !== null && typeof item === 'object' && !Array.isArray(item), 'invalid-mutation');
+      const { kind, key: itemKey, containerKey, code } = item as Record<string, unknown>;
+      requireSource(
+        isSetAsideKind(kind) &&
+          filled(itemKey) &&
+          (containerKey === undefined || filled(containerKey)) &&
+          isFailureCode(code) &&
+          failureScope(code) === 'item',
+        'invalid-mutation',
+      );
+    }
+  }
+  if (restored !== undefined) {
+    requireSource(Array.isArray(restored), 'invalid-mutation');
+    for (const item of restored as unknown[]) {
+      requireSource(item !== null && typeof item === 'object' && !Array.isArray(item), 'invalid-mutation');
+      const { kind, key: itemKey } = item as Record<string, unknown>;
+      requireSource(isSetAsideKind(kind) && filled(itemKey), 'invalid-mutation');
+    }
+  }
+}
 export function validateEnvelope(
   value: unknown,
   account: {
@@ -151,6 +194,7 @@ export function validateEnvelope(
   );
   assertJson(value.checkpoint);
   requireSource(Buffer.byteLength(JSON.stringify(value.checkpoint)) <= 65536, 'checkpoint-limit');
+  validateSetAside(value);
   switch (value.type) {
     case 'batch':
     case 'snapshot-page':

@@ -2,13 +2,14 @@
 /**
  * Electron 42+ needs an explicit binary download. Network download failures
  * retain the existing retry advice. Native rebuild failures must fail install:
- * npm may suppress optional Mac package build failures, but Brief requires them
- * on Mac. Node-API bindings need no host-Node/Electron ABI swap before tests.
+ * npm may suppress optional native package build failures, but Brief requires
+ * them. Node-API bindings need no host-Node/Electron ABI swap before tests.
  */
 const { spawnSync } = require('node:child_process');
 const { existsSync } = require('node:fs');
 const path = require('node:path');
-const { ROOT } = require('./native-bindings.cjs');
+
+const ROOT = path.resolve(__dirname, '..');
 
 function postinstall({
   root = ROOT,

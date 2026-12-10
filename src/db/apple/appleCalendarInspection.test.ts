@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { open, type Db } from '../index';
 import { appleCalendarSummaries, inspectAppleCalendar, listAppleCalendarContent } from './appleCalendarInspection';
 import { inspectContent, inspectionSummaries, listInspectedContent } from '../source/sourceInspection';
-import { activateAppleCalendarAccount, updateAppleCalendarAccountState } from './appleCalendarAccounts';
+import { activateIcloudCalendarAccount, updateAppleCalendarAccountState } from './appleCalendarAccounts';
 import { appleCalendarRepository, recordListedAppleCalendars } from './appleCalendar';
 import { beginSourceOperation, ensureSourceAccount, setSourceEnabled } from '../source/sourceAccounts';
 import { SourceIngestion } from '../../index/sourceIngestion';
@@ -16,7 +16,7 @@ import { appleCalendarNativeKey, type SourcePayloads } from '../../source/contra
 import { APPLE_CALENDAR_STREAM } from '../../connectors/apple-calendar/source-connector';
 
 type Payload = SourcePayloads['apple-calendar'];
-const ACCOUNT = 'calendar-account:ICLOUD-1';
+const ACCOUNT = 'ada@icloud.example';
 const T0 = Date.UTC(2026, 5, 1, 12);
 
 function occurrence(externalId: string, over: Partial<Payload> = {}): Payload {
@@ -44,7 +44,7 @@ function setup(): {
   send(payloads: Payload[]): void;
 } {
   const db = open(':memory:');
-  const account = activateAppleCalendarAccount(db, 'ICLOUD-1', 'iCloud');
+  const account = activateIcloudCalendarAccount(db, ACCOUNT);
   const op = beginSourceOperation(db, account.id, APPLE_CALENDAR_STREAM);
   const ingest = new SourceIngestion(
     db,
@@ -252,7 +252,7 @@ describe('Apple Calendar inspection', () => {
       const detail = inspectAppleCalendar(t.db, id)!;
       expect(detail).toMatchObject({
         source: 'apple-calendar',
-        accountLabel: 'iCloud',
+        accountLabel: ACCOUNT,
         title: 'Weekly review',
         bodyFormat: 'text',
         status: 'confirmed',

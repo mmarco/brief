@@ -33,6 +33,14 @@ describe('source freshness', () => {
     expect(html).not.toContain('projection');
     expect(html).toContain('role="group"');
   });
+  // Value: protects=failed files show apart from waiting files, in 1 wording for every source
+  // (make-source-imports-resilient 16.3); fails_when=failed files are added to the waiting count, or the words differ;
+  // why_new=16.3; seam=none
+  it('shows failed files apart from waiting files', () => {
+    expect(sourceBacklogText({ ...quiet, filePending: 5, fileFailed: 3 })).toBe(
+      'Files: 5 waiting to copy, 3 need attention',
+    );
+  });
   it('omits backlog segments whose counts are zero', () => {
     expect(sourceBacklogText(quiet)).toBe('');
     expect(sourceBacklogText({ ...quiet, fileFailed: 2 })).toBe('Files: 2 need attention');
@@ -109,6 +117,11 @@ describe('source freshness', () => {
   });
   it('says a check ended for making no progress (run-stalled) in plain words', () => {
     expect(syncReason('run-stalled', 'waiting-to-retry')).toBe('the check stopped making progress and was ended');
+    // A refused conversation is not a source that Brief could not reach.
+    expect(syncReason('outlook-mail-conversation-unavailable', 'waiting-to-retry')).toBe(
+      'Outlook could not give 1 conversation',
+    );
+    expect(syncReason('outlook-mail-unavailable', 'waiting-to-retry')).toBe('Brief could not reach this source');
     const text = sourceFreshnessText(
       { ...quiet, status: 'waiting-to-retry', errorCode: 'run-stalled', nextEligibleAt: NOW + 60_000 },
       NOW,
@@ -116,6 +129,33 @@ describe('source freshness', () => {
     expect(text).toContain('the check stopped making progress and was ended');
     expect(text).not.toContain('run-stalled');
   });
+  it('reads its reasons from the failure catalog (make-source-imports-resilient D11)', () => {
+    // A source of a stopped account waits for the account: a sign-in does not help.
+    const waits = syncReason('needs-update', 'reconnect-required', 'apple-contacts');
+    expect(waits).toBe('waits for the Apple Account to be checked');
+    expect(
+      sourceFreshnessText(
+        { ...base, source: 'google-contacts', status: 'reconnect-required', errorCode: 'needs-update' },
+        NOW,
+      ),
+    ).toContain('Reconnect needed: waits for Google to be checked');
+    expect(
+      sourceFreshnessText(
+        { ...base, source: 'google-contacts', status: 'reconnect-required', errorCode: 'needs-update' },
+        NOW,
+      ),
+    ).not.toContain('sign in again');
+    // Data that Advanced Data Protection keeps from the web.
+    const protectedText = syncReason('icloud-data-protected', 'unavailable', 'apple-notes');
+    expect(protectedText).toContain('protected');
+    expect(protectedText).not.toContain('try');
+    // An item code gives its part text.
+    expect(syncReason('gmail-message-unavailable', 'waiting-to-retry', 'gmail')).toBe('Gmail could not give 1 message');
+    expect(syncReason('google-drive-not-found', 'waiting-to-retry', 'google-drive')).toBe(
+      '1 file is no longer available',
+    );
+  });
+
   it('marks a stale snapshot instead of repeating its old state', () => {
     const text = sourceFreshnessText({ ...base, status: 'checking', lastSuccessAt: NOW - 60_000 }, NOW, true);
     expect(text).toBe('Status unavailable · Checked 1m ago');

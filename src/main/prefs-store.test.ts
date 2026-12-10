@@ -1,5 +1,6 @@
 import { describe, expect, it, beforeEach, afterEach } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import { resolveGroupSuggestionRoute } from '../ask/groupSuggestions.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DEFAULT_LLM_SETTINGS, DEFAULT_PREFERENCES } from '../shared/web/types.js';
@@ -31,6 +32,20 @@ describe('readPrefs', () => {
     expect(readPrefs(path)).toEqual(DEFAULT_PREFERENCES);
   });
 
+  it('routes fresh Ask and Inbox summaries to free Nemotron on OpenRouter and keeps the ranked matching defaults', () => {
+    const llm = readPrefs(path).llm!;
+    const { backend, models, efforts } = llm.ask;
+    expect(
+      resolveGroupSuggestionRoute(
+        { backend, modelId: models[backend], llmapiEffort: efforts.llmapi },
+        { OPENROUTER_API_KEY: 'test-key' },
+      ),
+    ).toMatchObject({ ready: true, route: { backend: 'openrouter', modelId: 'nvidia/nemotron-3.5-lightning:free' } });
+    expect(llm.priorityReranker).toEqual({ provider: 'openrouter', model: 'mongodb/rerank-2.5-lite' });
+    expect(llm.priorityClassifier).toEqual({ provider: 'openrouter', kind: 'decision', model: '~typesafe/jev-latest' });
+    expect(llm.priorityMatchingConsent).toBe(false);
+  });
+
   it('returns defaults when the file is malformed JSON', () => {
     writeFileSync(path, '{not json', 'utf-8');
     expect(readPrefs(path)).toEqual(DEFAULT_PREFERENCES);
@@ -51,14 +66,13 @@ describe('readPrefs', () => {
       'utf-8',
     );
     expect(readPrefs(path)).toEqual({
+      // The contacts and calendars keys are read no more (v23).
       permissions: {
-        contacts: 'granted',
-        calendars: 'unprompted',
         full_disk_access: 'denied',
         automation: 'unprompted',
       },
       // A v2 file predates the LLM block, so it reads as the defaults (D74).
-      llm: DEFAULT_LLM_SETTINGS,
+      llm: { ...DEFAULT_LLM_SETTINGS, ask: { ...DEFAULT_LLM_SETTINGS.ask, backend: 'anthropic' } },
       sourceEmbeddings: DEFAULT_PREFERENCES.sourceEmbeddings,
       setup: null,
       people: DEFAULT_PREFERENCES.people,
@@ -80,11 +94,10 @@ describe('readPrefs', () => {
       'utf-8',
     );
     const prefs = readPrefs(path);
-    expect(prefs.permissions.contacts).toBe('granted');
     expect(prefs.permissions.full_disk_access).toBe('granted');
-    // calendars/automation were not in v1; default to unprompted.
-    expect(prefs.permissions.calendars).toBe('unprompted');
+    // automation was not in v1; it defaults to unprompted. contacts is read no more (v23).
     expect(prefs.permissions.automation).toBe('unprompted');
+    expect(prefs.permissions).not.toHaveProperty('contacts');
   });
 
   it('fills in missing per-TCC-category permissions with unprompted', () => {
@@ -92,15 +105,13 @@ describe('readPrefs', () => {
       path,
       JSON.stringify({
         version: 2,
-        permissions: { contacts: 'granted' },
+        permissions: { automation: 'granted' },
       }),
       'utf-8',
     );
     const prefs = readPrefs(path);
-    expect(prefs.permissions.contacts).toBe('granted');
+    expect(prefs.permissions.automation).toBe('granted');
     expect(prefs.permissions.full_disk_access).toBe('unprompted');
-    expect(prefs.permissions.calendars).toBe('unprompted');
-    expect(prefs.permissions.automation).toBe('unprompted');
   });
 
   it('preserves fda_check_pending across reads', () => {
@@ -121,23 +132,19 @@ describe('writePrefs', () => {
   it('writes a file that includes the version 12 field', () => {
     writePrefs(path, {
       permissions: {
-        contacts: 'granted',
-        calendars: 'unprompted',
         full_disk_access: 'unprompted',
-        automation: 'unprompted',
+        automation: 'granted',
       },
     });
     const onDisk = JSON.parse(readFileSync(path, 'utf-8'));
-    expect(onDisk.version).toBe(22);
-    expect(onDisk.permissions.contacts).toBe('granted');
+    expect(onDisk.version).toBe(23);
+    expect(onDisk.permissions.automation).toBe('granted');
     expect(onDisk.permissions.full_disk_access).toBe('unprompted');
   });
 
   it('readPrefs round-trips writePrefs', () => {
     const prefs: Parameters<typeof writePrefs>[1] = {
       permissions: {
-        contacts: 'denied',
-        calendars: 'unprompted',
         full_disk_access: 'granted',
         automation: 'unprompted',
       },
@@ -249,15 +256,13 @@ describe('updatePrefs', () => {
   it('partial permissions patch keeps unspecified TCC categories', () => {
     writePrefs(path, {
       permissions: {
-        contacts: 'granted',
-        calendars: 'unprompted',
         full_disk_access: 'unprompted',
-        automation: 'unprompted',
+        automation: 'granted',
       },
     });
     updatePrefs(path, { permissions: { full_disk_access: 'granted' } });
     const after = readPrefs(path);
-    expect(after.permissions.contacts).toBe('granted');
+    expect(after.permissions.automation).toBe('granted');
     expect(after.permissions.full_disk_access).toBe('granted');
   });
 
@@ -295,14 +300,17 @@ it('drops the retired QMD consent key while preserving current source model inte
     }),
   );
   expect(readPrefs(path)).not.toHaveProperty('semanticSearch');
-  updatePrefs(path, { permissions: { contacts: 'granted' } });
+  updatePrefs(path, { permissions: { full_disk_access: 'granted' } });
   expect(JSON.parse(readFileSync(path, 'utf-8'))).not.toHaveProperty('semanticSearch');
 });
 
 describe('per-feature LLM settings (PREFS_VERSION 5, D74)', () => {
   it('a v4 file reads as Anthropic for every feature, with the shipped prompt', () => {
     writeFileSync(path, JSON.stringify({ version: 4, permissions: DEFAULT_PREFERENCES.permissions }), 'utf-8');
-    expect(readPrefs(path).llm).toEqual(DEFAULT_LLM_SETTINGS);
+    expect(readPrefs(path).llm).toEqual({
+      ...DEFAULT_LLM_SETTINGS,
+      ask: { ...DEFAULT_LLM_SETTINGS.ask, backend: 'anthropic' },
+    });
     expect(readPrefs(path).llm?.ask.systemPrompt).toBe(DEFAULT_ASK_SYSTEM_PROMPT);
   });
 
@@ -358,7 +366,7 @@ describe('per-feature LLM settings (PREFS_VERSION 5, D74)', () => {
 
   it('keeps an edited prompt across unrelated patches, and Reset to default restores it', () => {
     updatePrefs(path, { llm: { ask: { systemPrompt: 'Cite everything.' } } });
-    updatePrefs(path, { permissions: { contacts: 'granted' } });
+    updatePrefs(path, { permissions: { full_disk_access: 'granted' } });
     expect(readPrefs(path).llm?.ask.systemPrompt).toBe('Cite everything.');
     updatePrefs(path, { llm: { ask: { systemPrompt: DEFAULT_ASK_SYSTEM_PROMPT } } });
     expect(readPrefs(path).llm?.ask.systemPrompt).toBe(DEFAULT_ASK_SYSTEM_PROMPT);
@@ -391,10 +399,13 @@ describe('Ask backends (PREFS_VERSION 11, mcp-tool-ask)', () => {
       },
       priorityMatching: true,
       decisionModels: DEFAULT_LLM_SETTINGS.decisionModels,
+      priorityReranker: DEFAULT_LLM_SETTINGS.priorityReranker,
+      priorityClassifier: DEFAULT_LLM_SETTINGS.priorityClassifier,
+      priorityMatchingConsent: false,
     });
-    updatePrefs(path, { permissions: { contacts: 'granted' } });
+    updatePrefs(path, { permissions: { full_disk_access: 'granted' } });
     const onDisk = JSON.parse(readFileSync(path, 'utf-8'));
-    expect(onDisk.version).toBe(22);
+    expect(onDisk.version).toBe(23);
     expect(onDisk.llm).not.toHaveProperty('queryFilters');
     expect(onDisk.llm.ask).not.toHaveProperty('sources');
   });
@@ -478,9 +489,9 @@ describe('no Ask switch (PREFS_VERSION 12, ask-always-on)', () => {
         JSON.stringify({ version: 11, permissions: DEFAULT_PREFERENCES.permissions, features: { ask } }),
       );
       expect(readPrefs(path)).not.toHaveProperty('features');
-      updatePrefs(path, { permissions: { contacts: 'granted' } });
+      updatePrefs(path, { permissions: { full_disk_access: 'granted' } });
       const onDisk = JSON.parse(readFileSync(path, 'utf-8'));
-      expect(onDisk.version).toBe(22);
+      expect(onDisk.version).toBe(23);
       expect(onDisk).not.toHaveProperty('features');
     }
   });
@@ -508,9 +519,9 @@ describe('Ollama Ask replaced by llama.cpp (PREFS_VERSION 15, replace-ollama-ask
       efforts: { llmapi: null },
       systemPrompt: 'Mine.',
     });
-    updatePrefs(path, { permissions: { contacts: 'granted' } });
+    updatePrefs(path, { permissions: { full_disk_access: 'granted' } });
     const onDisk = JSON.parse(readFileSync(path, 'utf-8'));
-    expect(onDisk.version).toBe(22);
+    expect(onDisk.version).toBe(23);
     expect(onDisk.llm.ask).toEqual({
       backend: 'llamacpp',
       models: { ...DEFAULT_LLM_SETTINGS.ask.models, anthropic: 'claude-opus-5' },
@@ -565,9 +576,9 @@ describe('LLM API model slot (PREFS_VERSION 16, add-llmapi-ask-backend)', () => 
       efforts: { llmapi: null },
       systemPrompt: 'Mine.',
     });
-    updatePrefs(path, { permissions: { contacts: 'granted' } });
+    updatePrefs(path, { permissions: { full_disk_access: 'granted' } });
     const onDisk = JSON.parse(readFileSync(path, 'utf-8'));
-    expect(onDisk.version).toBe(22);
+    expect(onDisk.version).toBe(23);
     expect(onDisk.llm.ask.models).toEqual({
       ...DEFAULT_LLM_SETTINGS.ask.models,
       anthropic: 'claude-opus-5',
@@ -644,7 +655,7 @@ describe('Briefs retired (PREFS_VERSION 13, refactor-reliability-foundation)', (
       path,
       JSON.stringify({
         version: 12,
-        permissions: { ...DEFAULT_PREFERENCES.permissions, contacts: 'granted' },
+        permissions: { ...DEFAULT_PREFERENCES.permissions, full_disk_access: 'granted' },
         llm: {
           ask: { backend: 'ollama', models: { anthropic: null, ollama: 'qwen2.5:14b' }, systemPrompt: 'Mine.' },
           briefs: { provider: 'local', modelId: 'llama3.1:8b' },
@@ -662,11 +673,14 @@ describe('Briefs retired (PREFS_VERSION 13, refactor-reliability-foundation)', (
       },
       priorityMatching: true,
       decisionModels: DEFAULT_LLM_SETTINGS.decisionModels,
+      priorityReranker: DEFAULT_LLM_SETTINGS.priorityReranker,
+      priorityClassifier: DEFAULT_LLM_SETTINGS.priorityClassifier,
+      priorityMatchingConsent: false,
     });
-    expect(prefs.permissions.contacts).toBe('granted');
+    expect(prefs.permissions.full_disk_access).toBe('granted');
     updatePrefs(path, { llm: { ask: { systemPrompt: 'Mine.' } } });
     const onDisk = JSON.parse(readFileSync(path, 'utf-8'));
-    expect(onDisk.version).toBe(22);
+    expect(onDisk.version).toBe(23);
     expect(onDisk.llm).not.toHaveProperty('briefs');
     expect(onDisk.llm.ask).toEqual({
       backend: 'llamacpp',
@@ -674,7 +688,7 @@ describe('Briefs retired (PREFS_VERSION 13, refactor-reliability-foundation)', (
       efforts: { llmapi: null },
       systemPrompt: 'Mine.',
     });
-    expect(onDisk.permissions.contacts).toBe('granted');
+    expect(onDisk.permissions.full_disk_access).toBe('granted');
   });
 
   it('reads a malformed file as the defaults rather than failing to launch', () => {
@@ -701,7 +715,7 @@ describe('LLM API reasoning effort (PREFS_VERSION 17, benchmark-fast-ask-models 
     expect(readPrefs(path).llm?.ask.efforts).toEqual({ llmapi: null });
     updatePrefs(path, { llm: { ask: { efforts: { llmapi: 'none' } } } });
     const onDisk = JSON.parse(readFileSync(path, 'utf-8'));
-    expect(onDisk.version).toBe(22);
+    expect(onDisk.version).toBe(23);
     expect(onDisk.llm.ask.efforts).toEqual({ llmapi: 'none' });
     expect(onDisk.llm.ask.models.llmapi).toBe('gpt-6-luna');
   });
@@ -810,9 +824,9 @@ describe('memory parked (PREFS_VERSION 14, park-hindsight-memory)', () => {
     const prefs = readPrefs(path);
     expect(prefs.llm?.ask.systemPrompt).toBe(DEFAULT_ASK_SYSTEM_PROMPT);
     expect(prefs).not.toHaveProperty('memory');
-    updatePrefs(path, { permissions: { contacts: 'granted' } });
+    updatePrefs(path, { permissions: { full_disk_access: 'granted' } });
     const onDisk = JSON.parse(readFileSync(path, 'utf-8'));
-    expect(onDisk.version).toBe(22);
+    expect(onDisk.version).toBe(23);
     expect(onDisk).not.toHaveProperty('memory');
   });
 
@@ -829,9 +843,9 @@ describe('first-run setup (PREFS_VERSION 18, self-contained-mac-install D6)', ()
   it('reads a v17 file with no setup recorded, and the next save writes the current version keeping it null', () => {
     writeFileSync(path, v17, 'utf-8');
     expect(readPrefs(path).setup).toBeNull();
-    updatePrefs(path, { permissions: { contacts: 'granted' } });
+    updatePrefs(path, { permissions: { full_disk_access: 'granted' } });
     const onDisk = JSON.parse(readFileSync(path, 'utf-8'));
-    expect(onDisk.version).toBe(22);
+    expect(onDisk.version).toBe(23);
     expect(onDisk.setup).toBeNull();
   });
 
@@ -942,9 +956,9 @@ describe('People group suggestions (PREFS_VERSION 19, refresh-people-and-suggest
       consentedRoute: null,
       generation: 0,
     });
-    updatePrefs(path, { permissions: { contacts: 'granted' } });
+    updatePrefs(path, { permissions: { full_disk_access: 'granted' } });
     const onDisk = JSON.parse(readFileSync(path, 'utf-8'));
-    expect(onDisk.version).toBe(22);
+    expect(onDisk.version).toBe(23);
     expect(onDisk.people.groupSuggestions.enabled).toBe(false);
     // The Ask prompt is untouched.
     expect(readPrefs(path).llm?.ask.systemPrompt).toBe('Ask in Portuguese.');
@@ -1037,10 +1051,10 @@ describe('recent emoji (PREFS_VERSION 20, add-emoji-reactions-and-picker D7)', (
   it('keeps a custom entry with its account through a write and a read', () => {
     addRecentEmoji(path, { custom: 'shipit', accountId: ACCOUNT_A });
     const onDisk = JSON.parse(readFileSync(path, 'utf-8'));
-    expect(onDisk.version).toBe(22);
+    expect(onDisk.version).toBe(23);
     expect(onDisk.recentEmoji).toEqual([{ custom: 'shipit', accountId: ACCOUNT_A }]);
     expect(readPrefs(path).recentEmoji).toEqual([{ custom: 'shipit', accountId: ACCOUNT_A }]);
-    updatePrefs(path, { permissions: { contacts: 'granted' } });
+    updatePrefs(path, { permissions: { full_disk_access: 'granted' } });
     expect(readPrefs(path).recentEmoji).toEqual([{ custom: 'shipit', accountId: ACCOUNT_A }]);
   });
 
@@ -1093,10 +1107,10 @@ describe('priority matching switch (PREFS_VERSION 21, add-inbox-priorities D2)',
   it('keeps a saved off through a write, a read and unrelated patches', () => {
     updatePrefs(path, { llm: { priorityMatching: false } });
     const onDisk = JSON.parse(readFileSync(path, 'utf-8'));
-    expect(onDisk.version).toBe(22);
+    expect(onDisk.version).toBe(23);
     expect(onDisk.llm.priorityMatching).toBe(false);
     updatePrefs(path, { llm: { ask: { backend: 'anthropic' } } });
-    updatePrefs(path, { permissions: { contacts: 'granted' } });
+    updatePrefs(path, { permissions: { full_disk_access: 'granted' } });
     expect(readPrefs(path).llm?.priorityMatching).toBe(false);
     updatePrefs(path, { llm: { priorityMatching: true } });
     expect(readPrefs(path).llm?.priorityMatching).toBe(true);
@@ -1159,7 +1173,7 @@ describe('one AI provider (PREFS_VERSION 22, unify-ai-provider D2)', () => {
     updatePrefs(path, { llm: { decisionModels: { llmapi: 'gemini-decision-1', openai: 'gpt-6-luna' } } });
     updatePrefs(path, { llm: { decisionModels: { openrouter: '~typesafe/jev-latest' } } });
     const onDisk = JSON.parse(readFileSync(path, 'utf-8'));
-    expect(onDisk.version).toBe(22);
+    expect(onDisk.version).toBe(23);
     expect(readPrefs(path).llm?.decisionModels).toEqual({
       llmapi: 'gemini-decision-1',
       openrouter: '~typesafe/jev-latest',
@@ -1175,5 +1189,86 @@ describe('one AI provider (PREFS_VERSION 22, unify-ai-provider D2)', () => {
     const llm = readPrefs(path).llm!;
     expect(llm.ask.backend).toBe('openai');
     expect(llm.decisionModels.openrouter).toBe('google/gemini-decision-1');
+  });
+});
+
+describe('independent priority matching routes (PREFS_VERSION 23)', () => {
+  it('defaults to two separate OpenRouter stages without matching consent', () => {
+    const llm = readPrefs(path).llm!;
+    expect(llm.priorityReranker).toEqual({ provider: 'openrouter', model: 'mongodb/rerank-2.5-lite' });
+    expect(llm.priorityClassifier).toEqual({ provider: 'openrouter', kind: 'decision', model: '~typesafe/jev-latest' });
+    expect(llm.priorityMatchingConsent).toBe(false);
+  });
+
+  it('upgrades an explicit classifier choice but requires new consent and keeps the switch', () => {
+    writeFileSync(
+      path,
+      JSON.stringify({
+        version: 22,
+        permissions: DEFAULT_PREFERENCES.permissions,
+        llm: {
+          ask: { backend: 'llmapi', models: { llmapi: 'gpt-6-sol' } },
+          decisionModels: { llmapi: 'gemini-decision-1' },
+          priorityMatching: false,
+        },
+      }),
+      'utf-8',
+    );
+    const llm = readPrefs(path).llm!;
+    expect(llm.priorityClassifier).toEqual({ provider: 'llmapi', kind: 'decision', model: 'gemini-decision-1' });
+    expect(llm.priorityMatching).toBe(false);
+    expect(llm.priorityMatchingConsent).toBe(false);
+  });
+
+  it('keeps consent on Ask and same-destination model edits, and needs consent for a new destination', () => {
+    updatePrefs(path, { llm: { priorityMatchingConsent: true } });
+    updatePrefs(path, { llm: { ask: { backend: 'openai' } } });
+    expect(readPrefs(path).llm?.priorityMatchingConsent).toBe(true);
+    updatePrefs(path, {
+      llm: { priorityClassifier: { provider: 'openrouter', kind: 'decision', model: 'google/gemini-decision-1' } },
+    });
+    expect(readPrefs(path).llm?.priorityMatchingConsent).toBe(true);
+    updatePrefs(path, {
+      llm: { priorityClassifier: { provider: 'anthropic', kind: 'chat', model: 'claude-sonnet-5' } },
+    });
+    const llm = readPrefs(path).llm!;
+    expect(llm.priorityClassifier.provider).toBe('anthropic');
+    expect(llm.priorityMatchingConsent).toBe(false);
+    expect(llm.ask.backend).toBe('openai');
+  });
+
+  it('refuses consent when a saved route is unsupported or malformed', () => {
+    writeFileSync(
+      path,
+      JSON.stringify({
+        version: 23,
+        permissions: DEFAULT_PREFERENCES.permissions,
+        llm: {
+          priorityMatchingConsent: true,
+          priorityReranker: { provider: 'llmapi', model: 'a-reranker' },
+          priorityClassifier: { provider: 'anthropic', kind: 'decision', model: 'claude-sonnet-5' },
+        },
+      }),
+      'utf-8',
+    );
+    expect(readPrefs(path).llm?.priorityMatchingConsent).toBe(false);
+  });
+});
+
+describe('Contacts and Calendars permissions removed (PREFS_VERSION 23, add-browser-session-sources task 17.10)', () => {
+  it('upgrades a v22 file: the contacts and calendars keys are dropped, the other permissions stay', () => {
+    writeFileSync(
+      path,
+      JSON.stringify({
+        version: 22,
+        permissions: { contacts: 'granted', calendars: 'denied', full_disk_access: 'granted', automation: 'denied' },
+      }),
+      'utf-8',
+    );
+    expect(readPrefs(path).permissions).toEqual({ full_disk_access: 'granted', automation: 'denied' });
+    updatePrefs(path, { fda_check_pending: false });
+    const onDisk = JSON.parse(readFileSync(path, 'utf-8'));
+    expect(onDisk.version).toBe(23);
+    expect(onDisk.permissions).toEqual({ full_disk_access: 'granted', automation: 'denied' });
   });
 });

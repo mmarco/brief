@@ -5,8 +5,16 @@ import { join } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import migration016 from '../migrations/016_apple_notes_source.sql?raw';
 import { open } from '../index';
-import { ensureSourceAccount, getSourceConnection } from '../source/sourceAccounts';
-import { bindAppleNotesAccount, bindAppleNotesStore } from './appleNotes';
+import {
+  beginSourceOperation,
+  ensureSourceAccount,
+  getSourceConnection,
+  setSourceEnabled,
+} from '../source/sourceAccounts';
+import { ensureProjectionTarget } from '../source/sourceProjection';
+import { SourceIngestion } from '../../index/sourceIngestion';
+import type { SourceEnvelope } from '../../source/contract';
+import { appleNotesRepository, bindAppleNotesAccount, bindAppleNotesStore } from './appleNotes';
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -160,6 +168,75 @@ describe('Apple Notes source migration and binding', () => {
       }
     } finally {
       await Promise.all(workers.map((w) => w.terminate()));
+    }
+  });
+});
+
+describe('Apple Notes folders', () => {
+  // Value: protects=a held folder name stays when a later note names the folder but its name is not known;
+  // fails_when=the upsert writes '' over the held name; why_new=second review pass 2026-12-07;
+  // seam=appleNotesRepository.write
+  it('keeps the held folder name and parent when a note gives no folder name', () => {
+    const { db } = database();
+    try {
+      bindAppleNotesStore(db, { path: '/fixture/NoteStore.sqlite', device: '1', inode: '2' }, true);
+      const epoch = (db.prepare('SELECT epoch FROM apple_notes_stores WHERE active=1').get() as { epoch: string })
+        .epoch;
+      const account = ensureSourceAccount(db, 'apple-notes', `${epoch}:fixture`).id;
+      bindAppleNotesAccount(db, account, epoch, 'fixture');
+      ensureProjectionTarget(db, 'fixture', 'v1');
+      setSourceEnabled(db, account, true);
+      beginSourceOperation(db, account, 'main');
+      const ingest = new SourceIngestion(
+        db,
+        { 'apple-notes': appleNotesRepository },
+        { limits: { records: 100, bytes: 1_000_000 } },
+      );
+      const note = (key: string, folderName: string | null, folderParentKey: string | null) => ({
+        source: 'apple-notes' as const,
+        nativeKey: key,
+        storeEpoch: epoch,
+        accountKey: 'fixture',
+        folderKey: 'folder-1',
+        folderName,
+        folderParentKey,
+        pinned: false,
+        createdAt: 100,
+        modifiedAt: 100,
+        timestamp: 100,
+        context: 'personal' as const,
+        title: key,
+        body: 'Body',
+        bodyFormat: 'text' as const,
+        bodyStatus: 'ok' as const,
+      });
+      const batch = (sequence: number, payload: ReturnType<typeof note>): SourceEnvelope => {
+        const c = getSourceConnection(db, account);
+        return {
+          contractVersion: 1,
+          source: 'apple-notes',
+          accountId: account,
+          streamId: 'main',
+          ingestionOperationId: c.ingestion_operation_id!,
+          generation: c.generation,
+          batchId: `b-${sequence}`,
+          sequence,
+          checkpoint: { cursor: sequence },
+          type: 'batch',
+          terminal: false,
+          mutations: [{ type: 'upsert', payload }],
+        };
+      };
+      const folder = () =>
+        db.prepare('SELECT name,parent_key FROM apple_notes_folders WHERE folder_key=?').get('folder-1');
+      ingest.accept(batch(0, note('note-1', 'Projects', 'parent-1')), 'available');
+      ingest.accept(batch(1, note('note-2', null, null)), 'available');
+      expect(folder()).toEqual({ name: 'Projects', parent_key: 'parent-1' });
+      // A known name still replaces the held one.
+      ingest.accept(batch(2, note('note-3', 'Renamed', null)), 'available');
+      expect(folder()).toEqual({ name: 'Renamed', parent_key: null });
+    } finally {
+      db.close();
     }
   });
 });

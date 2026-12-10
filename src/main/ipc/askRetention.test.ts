@@ -449,7 +449,7 @@ describe('per-question context provenance', () => {
         },
       }),
       // A configured selected backend: a missing key is refused before the context read (REV-24).
-      env: () => ({ ANTHROPIC_API_KEY: 'sk-test' }),
+      env: () => ({ OPENROUTER_API_KEY: 'test-key' }),
       announceChatsChanged: () => {},
       now: () => NOW,
     });

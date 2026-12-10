@@ -134,12 +134,19 @@ export interface InspectionSummary {
   cancelledCount?: number;
   /** Apple Calendar: occurrences a complete walk no longer returned, kept and marked. */
   removedCount?: number;
-  /** Apple Calendar: the EventKit access state, so a refusal never reads as an empty calendar. */
-  access?: 'fullAccess' | 'writeOnly' | 'denied' | 'restricted' | 'notDetermined';
-  /** WhatsApp: WhatsApp revoked Brief's linked device; the account needs Link again. */
-  linkLost?: boolean;
-  /** WhatsApp: older history per chat (reached the window, nothing older on the phone, still pending or unanswered). */
-  history?: { chats: number; reached: number; exhausted: number; pending: number; unanswered: number };
+  /**
+   * WhatsApp: older history per chat (reached the window, nothing older on the phone, still pending, waiting for the
+   * phone). `failed`: the read of the chat's older history failed. `unread`: the chat waits until the user reads it.
+   */
+  history?: {
+    chats: number;
+    reached: number;
+    exhausted: number;
+    pending: number;
+    unanswered: number;
+    failed?: number;
+    unread?: number;
+  };
   /** WhatsApp: media of messages older than the automatic-download period, fetched when the message is opened. */
   onDemandAttachments?: number;
   /** Obsidian: notes excluded by Obsidian's Excluded files, invalid entries skipped, placeholders and failed reads, and the vault's access. */
@@ -148,6 +155,11 @@ export interface InspectionSummary {
   notDownloadedCount?: number;
   failedCount?: number;
   vaultAccess?: 'connected' | 'permission-needed' | 'unavailable' | 'replaced';
+  /**
+   * iMessage: the current failure of the sync status, a code that a page turns into words with the failure catalog
+   * (make-source-imports-resilient 15.4). Absent or null while no failure is current.
+   */
+  failureCode?: string | null;
   /** Gmail: the account's address (its Google account key), whatever its label: compose names the account by it. */
   address?: string;
   /** Outlook Mail: the folders Brief holds (imports), all counted, with the first names by name (at most 20). */
@@ -243,6 +255,7 @@ export interface MailParticipant {
   name: string;
   address: string;
   contact: PartyContact | null;
+  shared?: SharedIdentity | undefined;
 }
 export interface GmailDetail extends DetailBase {
   source: 'gmail';
@@ -302,6 +315,7 @@ export interface MessageParty {
   self: boolean;
   address: string;
   contact: PartyContact | null;
+  shared?: SharedIdentity | undefined;
 }
 export interface MessageReaction {
   emoji: string;
@@ -444,6 +458,7 @@ export interface WhatsappDetailParty {
   name: string | null;
   address: string;
   contact: PartyContact | null;
+  shared?: SharedIdentity | undefined;
 }
 /**
  * One person's WhatsApp reaction to a message (the renderer groups them by emoji). `request` marks the user's own
@@ -559,6 +574,7 @@ export interface SlackDetailParty {
   address: string;
   bot: boolean;
   contact: PartyContact | null;
+  shared?: SharedIdentity | undefined;
 }
 /** One other message of the same reply thread, in order. */
 export interface SlackThreadItem {

@@ -16,10 +16,9 @@ import { homedir, tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { join, resolve } from 'node:path';
 const require = createRequire(import.meta.url);
-const { installWindowsHelper, validateArchiveNames } = require('../scripts/windows/helper-install.cjs') as {
-  installWindowsHelper: (options: {
+const { installWindowsMedia, validateArchiveNames } = require('../scripts/windows/helper-install.cjs') as {
+  installWindowsMedia: (options: {
     root: string;
-    name: string;
     lock: Record<string, unknown>;
     cacheRoot: string;
     downloadFile?: (url: string, file: string) => Promise<void>;
@@ -28,6 +27,10 @@ const { installWindowsHelper, validateArchiveNames } = require('../scripts/windo
 };
 const { nativeHelperFixture } = require('./fixtures/windows-helper-artifact.cjs');
 const native = process.platform === 'win32' && process.arch === 'arm64';
+// The reader-media helper (its own lock and cached archive) exercises the promotion owner: no source helper has a
+// Windows installer since add-browser-session-sources group 17. Its install target is the resource folder.
+const FFMPEG = 'ffmpeg/arm64/ffmpeg.exe';
+const ffmpeg = (installed: { executable: string }): string => join(ffmpeg(installed), FFMPEG);
 
 const directories: string[] = [];
 const temp = () => {
@@ -73,21 +76,21 @@ it.runIf(native)(
       copyFileSync(fixture.archive, file);
     };
     const result = await Promise.all(
-      [a, b].map((root) => installWindowsHelper({ root, name: 'wacli', lock, cacheRoot, downloadFile })),
+      [a, b].map((root) => installWindowsMedia({ root, lock, cacheRoot, downloadFile })),
     );
     for (const installed of result) {
       expect(installed.target).toBe('win32-arm64');
-      expect(existsSync(installed.executable)).toBe(true);
+      expect(existsSync(ffmpeg(installed))).toBe(true);
     }
-    expect(statSync(result[0]!.executable, { bigint: true }).ino).not.toBe(
-      statSync(result[1]!.executable, { bigint: true }).ino,
+    expect(statSync(ffmpeg(result[0]!), { bigint: true }).ino).not.toBe(
+      statSync(ffmpeg(result[1]!), { bigint: true }).ino,
     );
     for (const root of [a, b]) {
-      const manifest = JSON.parse(readFileSync(join(root, 'resources/wacli/.installed.json'), 'utf8'));
+      const manifest = JSON.parse(readFileSync(join(root, 'resources/reader-media/.installed.json'), 'utf8'));
       expect(manifest).toMatchObject({
         target: 'win32-arm64',
         version: lock.version,
-        executableSha256: fixture.artifact.executableSha256,
+        sha256: fixture.artifact.archiveSha256,
       });
     }
   },
@@ -102,32 +105,30 @@ it.runIf(native)(
     const entry = { ...fixture.artifact, url: 'https://fixture.invalid/native.zip' };
     delete entry.cacheRelativeArchivePath;
     const lock = { ...fixture.lock, artifacts: { 'win32-arm64': entry } };
-    const installed = await installWindowsHelper({
+    const installed = await installWindowsMedia({
       root,
-      name: 'wacli',
       lock,
       cacheRoot,
       downloadFile: async (_url, file) => copyFileSync(fixture.archive, file),
     });
     const digest = (file: string) => createHash('sha256').update(readFileSync(file)).digest('hex');
-    const before = digest(installed.executable),
-      manifest = readFileSync(join(root, 'resources/wacli/.installed.json'), 'utf8');
+    const before = digest(ffmpeg(installed)),
+      manifest = readFileSync(join(root, 'resources/reader-media/.installed.json'), 'utf8');
     const changed = {
       ...lock,
       version: lock.version + '-next',
       artifacts: { 'win32-arm64': { ...entry, sha256: 'a'.repeat(64), archiveSha256: 'a'.repeat(64) } },
     };
     await expect(
-      installWindowsHelper({
+      installWindowsMedia({
         root,
-        name: 'wacli',
         lock: changed,
         cacheRoot,
         downloadFile: async (_url, file) => writeFileSync(file, 'corrupt'),
       }),
     ).rejects.toThrow('helper-archive-hash');
-    expect(digest(installed.executable)).toBe(before);
-    expect(readFileSync(join(root, 'resources/wacli/.installed.json'), 'utf8')).toBe(manifest);
+    expect(digest(ffmpeg(installed))).toBe(before);
+    expect(readFileSync(join(root, 'resources/reader-media/.installed.json'), 'utf8')).toBe(manifest);
   },
   30000,
 );
@@ -137,12 +138,12 @@ it.runIf(native)(
     const fixture = nativeHelperFixture(resolve('.')),
       root = temp(),
       cacheRoot = temp();
-    mkdirSync(join(root, 'resources/wacli'), { recursive: true });
-    writeFileSync(join(root, 'resources/wacli/held.txt'), 'held');
-    await expect(installWindowsHelper({ root, name: 'wacli', lock: fixture.lock, cacheRoot })).rejects.toThrow(
+    mkdirSync(join(root, 'resources/reader-media'), { recursive: true });
+    writeFileSync(join(root, 'resources/reader-media/held.txt'), 'held');
+    await expect(installWindowsMedia({ root, lock: fixture.lock, cacheRoot })).rejects.toThrow(
       'helper-private-release-unavailable',
     );
-    expect(readFileSync(join(root, 'resources/wacli/held.txt'), 'utf8')).toBe('held');
+    expect(readFileSync(join(root, 'resources/reader-media/held.txt'), 'utf8')).toBe('held');
   },
 );
 
@@ -157,34 +158,33 @@ it.runIf(native)(
     const lock = { ...fixture.lock, artifacts: { 'win32-arm64': entry } };
     const options = {
       root,
-      name: 'wacli',
       lock,
       cacheRoot,
       downloadFile: async (_url: string, file: string) => copyFileSync(fixture.archive, file),
     };
-    const held = await installWindowsHelper(options);
+    const held = await installWindowsMedia(options);
     const digest = (file: string) => createHash('sha256').update(readFileSync(file)).digest('hex');
-    const before = digest(held.executable),
+    const before = digest(ffmpeg(held)),
       nodeFs = require('node:fs'),
       rename = nodeFs.renameSync;
     let interrupted = false;
     vi.spyOn(nodeFs, 'renameSync').mockImplementation((from: unknown, to: unknown) => {
-      if (!interrupted && String(from).endsWith('payload') && String(to) === join(root, 'resources/wacli')) {
+      if (!interrupted && String(from).endsWith('payload') && String(to) === join(root, 'resources/reader-media')) {
         interrupted = true;
         throw Object.assign(new Error('promotion interrupted'), { code: 'EIO' });
       }
       return rename(from, to);
     });
     await expect(
-      installWindowsHelper({ ...options, lock: { ...lock, version: lock.version + '-next' } }),
+      installWindowsMedia({ ...options, lock: { ...lock, version: lock.version + '-next' } }),
     ).rejects.toThrow('promotion interrupted');
     expect(interrupted).toBe(true);
-    expect(digest(held.executable)).toBe(before);
-    expect(existsSync(join(root, 'resources/.wacli-journal.json'))).toBe(true);
+    expect(digest(ffmpeg(held))).toBe(before);
+    expect(existsSync(join(root, 'resources/.reader-media-journal.json'))).toBe(true);
     vi.restoreAllMocks();
-    expect((await installWindowsHelper(options)).target).toBe('win32-arm64');
-    expect(digest(held.executable)).toBe(before);
-    expect(existsSync(join(root, 'resources/.wacli-journal.json'))).toBe(false);
+    expect((await installWindowsMedia(options)).target).toBe('win32-arm64');
+    expect(digest(ffmpeg(held))).toBe(before);
+    expect(existsSync(join(root, 'resources/.reader-media-journal.json'))).toBe(false);
   },
   30000,
 );
@@ -198,15 +198,14 @@ it.runIf(native)(
     const entry = { ...fixture.artifact, url: 'https://fixture.invalid/native.zip' };
     delete entry.cacheRelativeArchivePath;
     const lock = { ...fixture.lock, artifacts: { 'win32-arm64': entry } };
-    const held = await installWindowsHelper({
+    const held = await installWindowsMedia({
       root,
-      name: 'wacli',
       lock,
       cacheRoot,
       downloadFile: async (_url, file) => copyFileSync(fixture.archive, file),
     });
     const digest = (file: string) => createHash('sha256').update(readFileSync(file)).digest('hex'),
-      before = digest(held.executable);
+      before = digest(ffmpeg(held));
     const marker = join(root, 'interruption-marker');
     const owner = startOwnedProcess({
       file: process.execPath,
@@ -221,14 +220,14 @@ it.runIf(native)(
       const deadline = Date.now() + 15000;
       while (!existsSync(marker) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 25));
       expect(existsSync(marker), output).toBe(true);
-      expect(existsSync(held.executable)).toBe(false);
+      expect(existsSync(ffmpeg(held))).toBe(false);
     } finally {
       await owner.terminate();
     }
-    const restored = await installWindowsHelper({ root, name: 'wacli', lock, cacheRoot });
-    expect(digest(restored.executable)).toBe(before);
-    expect(existsSync(join(root, 'resources/.wacli-journal.json'))).toBe(false);
-    expect(existsSync(join(root, 'resources/.wacli-lock.json'))).toBe(false);
+    const restored = await installWindowsMedia({ root, lock, cacheRoot });
+    expect(digest(ffmpeg(restored))).toBe(before);
+    expect(existsSync(join(root, 'resources/.reader-media-journal.json'))).toBe(false);
+    expect(existsSync(join(root, 'resources/.reader-media-lock.json'))).toBe(false);
   },
   30000,
 );
@@ -258,7 +257,7 @@ it.runIf(native)(
     } finally {
       await Promise.all(jobs.map((owner) => owner.terminate()));
     }
-    const files = roots.map((root) => join(root, 'resources/wacli/wacli.exe'));
+    const files = roots.map((root) => join(root, 'resources/reader-media', FFMPEG));
     expect(statSync(files[0]!, { bigint: true }).ino).not.toBe(statSync(files[1]!, { bigint: true }).ino);
   },
   30000,
@@ -272,25 +271,27 @@ it.runIf(native)(
     const entry = { ...fixture.artifact, url: 'https://fixture.invalid/native.zip' };
     delete entry.cacheRelativeArchivePath;
     const lock = { ...fixture.lock, artifacts: { 'win32-arm64': entry } };
-    const held = await installWindowsHelper({
+    const held = await installWindowsMedia({
       root,
-      name: 'wacli',
       lock,
       cacheRoot,
       downloadFile: async (_url, file) => copyFileSync(fixture.archive, file),
     });
     const digest = (file: string) => createHash('sha256').update(readFileSync(file)).digest('hex'),
-      before = digest(held.executable);
+      before = digest(ffmpeg(held));
     const source = temp(),
       archive = join(temp(), 'wrong-arch.zip');
-    copyFileSync(
-      join(homedir(), '.local/share/brief-dev/tools/msys2/20260927/usr/bin/make.exe'),
-      join(source, 'wacli.exe'),
-    );
-    execFileSync(join(process.env.SystemRoot!, 'System32/tar.exe'), ['-a', '-cf', archive, 'wacli.exe'], {
+    mkdirSync(join(source, 'ffmpeg/arm64'), { recursive: true });
+    for (const tool of ['ffmpeg', 'ffprobe'])
+      copyFileSync(
+        join(homedir(), '.local/share/brief-dev/tools/msys2/20260927/usr/bin/make.exe'),
+        join(source, `ffmpeg/arm64/${tool}.exe`),
+      );
+    execFileSync(join(process.env.SystemRoot!, 'System32/tar.exe'), ['-a', '-cf', archive, 'ffmpeg'], {
       cwd: source,
       windowsHide: true,
     });
+    const x64 = digest(join(source, FFMPEG));
     const replacement = {
       ...lock,
       version: lock.version + '-wrong-arch',
@@ -298,20 +299,23 @@ it.runIf(native)(
         'win32-arm64': {
           ...entry,
           archiveSha256: digest(archive),
-          executableSha256: digest(join(source, 'wacli.exe')),
+          outputs: { ffmpeg: x64, ffprobe: x64 },
+          payloadFiles: [
+            { path: 'ffmpeg/arm64/ffmpeg.exe', sha256: x64 },
+            { path: 'ffmpeg/arm64/ffprobe.exe', sha256: x64 },
+          ],
         },
       },
     };
     await expect(
-      installWindowsHelper({
+      installWindowsMedia({
         root,
-        name: 'wacli',
         lock: replacement,
         cacheRoot,
         downloadFile: async (_url, file) => copyFileSync(archive, file),
       }),
     ).rejects.toThrow(/arm64|architecture/);
-    expect(digest(held.executable)).toBe(before);
+    expect(digest(ffmpeg(held))).toBe(before);
   },
   30000,
 );
@@ -325,7 +329,7 @@ it.runIf(native).each(['directory', 'file'] as const)(
     const entry = { ...fixture.artifact, url: 'https://fixture.invalid/native.zip' };
     delete entry.cacheRelativeArchivePath;
     const lock = { ...fixture.lock, artifacts: { 'win32-arm64': entry } };
-    const collision = join(cacheRoot, 'cache', 'helpers', 'wacli');
+    const collision = join(cacheRoot, 'cache', 'helpers', 'reader-media');
     const hostFs = require('node:fs') as typeof import('node:fs');
     const createDirectory = hostFs.mkdirSync as typeof mkdirSync;
     let raced = false;
@@ -340,9 +344,8 @@ it.runIf(native).each(['directory', 'file'] as const)(
       }
       return createDirectory(...args);
     });
-    const installing = installWindowsHelper({
+    const installing = installWindowsMedia({
       root,
-      name: 'wacli',
       lock,
       cacheRoot,
       downloadFile: async (_url, file) => copyFileSync(fixture.archive, file),
@@ -352,8 +355,8 @@ it.runIf(native).each(['directory', 'file'] as const)(
       expect(readFileSync(collision, 'utf8')).toBe('held file bytes');
     } else {
       const result = await installing;
-      expect(existsSync(result.executable)).toBe(true);
-      expect(JSON.parse(readFileSync(join(root, 'resources/wacli/.installed.json'), 'utf8')).target).toBe(
+      expect(existsSync(ffmpeg(result))).toBe(true);
+      expect(JSON.parse(readFileSync(join(root, 'resources/reader-media/.installed.json'), 'utf8')).target).toBe(
         'win32-arm64',
       );
     }

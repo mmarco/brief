@@ -111,7 +111,7 @@ The Prioritized candidate set SHALL contain current Standard Inbox members plus 
 - **THEN** that exact message qualifies for Prioritized, while a flagged message in Deleted Items or Junk Email, or the user's own flagged message, does not
 
 ### Requirement: Attention results are scoped, bounded and explainable
-Prioritized SHALL show three sections in this order: Needs your attention expanded by default, For your information collapsed by default and Muted by rule collapsed by default, each with an exact qualifying-message count for the selected source/account and All/Unread choice. Each section SHALL have a full-width section header that names the section and its counts and that expands and collapses the section, by pointer and keyboard, with its expanded state exposed to assistive technology. The headers of For your information and Muted by rule SHALL stay visible in the list pane: when the list is longer than the pane and a header's own position is below the visible part, that header SHALL show at the bottom edge of the pane, above the page controls, and SHALL keep its counts and its expand control. Each section SHALL group independently by account-scoped native conversation and page at most 50 conversations per response. For your information and Muted by rule SHALL order their conversations by the Inbox Sort choice (newest first by the latest held representative by default) with stable identity ties. Needs your attention SHALL order its conversations by priority group first, as `inbox-priorities` defines, and by the Inbox Sort choice inside a group, with the same stable ties. Candidate, section and unread filtering SHALL occur before grouping and limits; page totals SHALL count conversations separately from the section's message count. A conversation with messages in more than one section SHALL appear once in each applicable section, with that section's own qualifying count and target set. Context SHALL not change a message's section or reason. An empty section SHALL say that nothing matches the current selection. No obligation, deadline or urgency inference SHALL be claimed: the waiting rule uses only held message direction, held order, effective settings, stored priority matches and Done marks. Existing read/unread controls and readers SHALL remain available. The reader SHALL be able to open a promoted Slack record under Prioritized even when Standard omits it. Brief SHALL NOT show a deciding reason on a row. The reader SHALL distinguish nonqualifying or differently sectioned context from the selected target. Opening a grouped row SHALL anchor the newest message qualifying for that section and filter, including an exact native thread reply.
+Prioritized SHALL show Needs your attention expanded by default. It SHALL show waiting conversations grouped by active priority and Always, with the existing Done disclosures inside each group. Below them, show For your information and Muted by rule, in that order. Start both secondary sections collapsed. Each secondary section SHALL have its own scoped count, paged rows and independent disclosure. Use the same classifications as the rules preview. The list SHALL show exact scoped conversation and qualifying-message counts and expose its disclosure state to keyboard and assistive technology users. Filter candidates by effective attention, source, account, date and unread selection before grouping and paging. Each page SHALL contain at most 50 account-scoped conversations. Use priority group, effective sort and stable identity ties for pagination. For a priority row, the preview and opening target SHALL identify the newest qualifying waiting message that matched that group. For Always, use the newest qualifying waiting message. The reader SHALL distinguish conversation history from this target and support promoted Slack records and exact native thread replies. Keep read controls, row actions and a scoped empty state. Context SHALL NOT change the section. The waiting rule SHALL rely only on held direction and order, effective settings, stored matches and Done marks.
 
 Policy, Contact, favorite, membership, source-fact, priority, priority-match and Done mark changes SHALL refresh affected lists/counts even when totals stay equal. A cursor from another scope, section or policy generation SHALL be refused or replaced coherently. A removed selected record SHALL not reappear; mode changes SHALL explain when a record lies outside the selected mode and retain its Content link.
 
@@ -129,27 +129,27 @@ Policy, Contact, favorite, membership, source-fact, priority, priority-match and
 
 #### Scenario: Mixed rules within one conversation
 - **WHEN** one channel holds two attention messages and three muted candidates
-- **THEN** it appears once in each applicable section, the message counts remain two and three, and each row opens its own newest qualifying target even when the shared latest preview belongs to the other section
+- **THEN** the row counts the two waiting messages and opens a qualifying waiting message, even when the latest message is muted
 
 #### Scenario: Answered and waiting messages in one conversation
 - **WHEN** a chat holds ten featured messages that the user answered, none of which matches an active priority, and one newer message that waits
-- **THEN** it appears in Needs your attention with a count of one and in For your information with a count of ten, and the row in Needs your attention opens the waiting message
+- **THEN** it appears in Needs your attention with a count of one and the other ten messages contribute no rows or counts to this list, and the row in Needs your attention opens the waiting message
 
 #### Scenario: Reading does not clear
 - **WHEN** the user opens and reads a waiting conversation and does not reply or select Done
 - **THEN** its unread count changes and it stays in Needs your attention
 
 #### Scenario: Collapse Needs your attention
-- **WHEN** the user collapses Needs your attention and expands Muted by rule
-- **THEN** the attention rows hide and their heading shows the conversation count, the muted rows show with their pager in their heading, and each disclosure reports its expanded state
+- **WHEN** the user collapses Needs your attention
+- **THEN** the attention rows hide and their heading shows the conversation count, and the disclosure reports its collapsed state
 
 #### Scenario: Oldest first inside sections
 - **WHEN** the user chooses Oldest first in Prioritized
-- **THEN** For your information and Muted by rule list their conversations oldest first by their latest held representative, Needs your attention keeps its group order and lists each group oldest first, and each section pages on its own without duplicates
+- **THEN** Needs your attention keeps its group order and lists each group oldest first across pages without duplicates
 
 #### Scenario: Headers stay in view
 - **WHEN** Needs your attention holds more rows than the list pane shows
-- **THEN** the For your information and Muted by rule headers show at the bottom of the pane with their counts, the rows scroll under them, and each header still expands its section by pointer and keyboard
+- **THEN** the For your information and Muted by rule headers stay reachable at the bottom edge of the scrolling Inbox pane, in that order. Each header releases into its own section when reached. The last row, group controls and keyboard focus remain reachable above or between the headers
 
 #### Scenario: A priority match arrives
 - **WHEN** a stored priority match moves one message from For your information into Needs your attention while Inbox is open
@@ -237,7 +237,7 @@ An Outlook Mail message SHALL qualify for Prioritized through a conversation rul
 ### Requirement: Needs your attention holds messages that wait for the user
 A featured candidate is a Prioritized candidate that no effective Never vetoes. A featured candidate SHALL wait for the user only when it is incoming by the same held source facts that decide candidates, no Done mark of its conversation covers it, and at least one of these 2 paths applies:
 
-- The Always path. At least one of its effective settings is Always: the resolved sender setting, the resolved conversation setting, an exact-message star or an applicable message-type setting. In addition, no held sent message of the user is later than it in the same account-scoped native conversation that the list groups by. A sent message is one that the Sent tab of Drafts & Sent lists. A draft is not a sent message.
+- The Always path. At least one of its effective settings is Always: the resolved sender setting, the resolved conversation setting, or an exact-message star. An Always message-type rule can make a held record eligible for consideration. By itself it SHALL NOT make a message wait. In addition, no held sent message of the user is later than it in the same account-scoped native conversation that the list groups by. A sent message is one that the Sent tab of Drafts & Sent lists. A draft is not a sent message.
 - The priority path. Priority matching is on and the message has a stored match with an active priority (`inbox-priorities`). On this path a later sent message of the user SHALL NOT stop the wait: the message waits until a Done mark covers it, until the match or the priority's active state goes away, or until an effective Never applies.
 
 Needs your attention SHALL contain the featured candidates that wait. A featured candidate that a Done mark covers and that would wait without that mark SHALL be in no section and SHALL count as done in its group (`inbox-priorities`). For your information SHALL contain every other featured candidate. A featured candidate whose effective settings are all Based on priorities and that has no match with an active priority SHALL be in For your information. A message of the user SHALL NOT wait. Brief SHALL use held records and stored priority match answers only: it SHALL NOT infer a reply from read state, from text or from a draft, and it SHALL NOT make a source request or a model request to decide a section during a read. If the direction of a held message is not known, that message SHALL NOT count as a reply. A change to the held records, to a rule, to a priority, to a stored match or to a Done mark SHALL move a message between the sections on the next read. Brief SHALL store match answers as inputs and SHALL NOT store a copy of the section.
@@ -251,8 +251,8 @@ Needs your attention SHALL contain the featured candidates that wait. A featured
 - **THEN** the new message waits, and the conversation appears in Needs your attention with a waiting count of one
 
 #### Scenario: A direct message from a known sender
-- **WHEN** a Contact that inherits Based on priorities writes to the user directly, Direct messages is Always, and the user did not reply
-- **THEN** the message waits, and its reason names the direct message
+- **WHEN** a Contact that inherits Based on priorities writes to the user directly, Direct messages is Always, no conversation setting or star applies, the message has no active priority match, and the user did not reply
+- **THEN** the message appears in For your information. Its explanation distinguishes the direct-message type from the settings that can make it wait
 
 #### Scenario: Based on priorities only
 - **WHEN** a Contact that inherits Based on priorities writes in a group conversation, Group conversations is Based on priorities, no conversation rule or star applies, and the message matches no active priority
@@ -285,6 +285,14 @@ Needs your attention SHALL contain the featured candidates that wait. A featured
 #### Scenario: Matching is off
 - **WHEN** Priority matching is off and stored matches exist
 - **THEN** only the Always path decides, as before this change
+
+#### Scenario: An inherited conversation star
+- **WHEN** an unanswered incoming message has a By priority sender, no active match and an effective Always conversation setting inherited from a Slack channel star
+- **THEN** it can wait in Always, and the conversation rule remains the reason
+
+#### Scenario: An independent active match
+- **WHEN** a direct message qualifies only through its type and later gets a match with an active priority
+- **THEN** it leaves For your information and enters its first matching priority on the next refresh
 
 ### Requirement: The user can mark a conversation done
 Each conversation row in Needs your attention SHALL offer Done for now as a button on the row. Done SHALL record a local mark for that account-scoped native conversation. The mark SHALL cover the messages of the conversation up to the newest message that the row showed when the user selected Done, by held order. Covered messages SHALL NOT wait. A later incoming message SHALL wait by the normal rule, also when it arrived after the row was drawn and before the user selected Done. A message that Brief holds later, but whose held time is not later than the mark, SHALL be covered. Done SHALL NOT change read state, a star, a rule, a priority, a stored match or a Contact, and SHALL NOT make a provider request or a model request. The row SHALL leave Needs your attention, the count of Needs your attention SHALL go down, and the done count of the row's group SHALL go up by 1 (`inbox-priorities`), with no reload by the user. The covered messages that waited SHALL NOT move to For your information. Brief SHALL offer Undo after Done, and Undo SHALL restore the previous mark. The mark SHALL persist across restarts and SHALL stay when the account is disconnected, as a conversation rule does.
@@ -330,7 +338,7 @@ If the write of a mark fails, the row SHALL stay where it was and Brief SHALL sh
 - **THEN** the conversation stays in Needs your attention and Brief reports the failure
 
 ### Requirement: Each Prioritized row has quick actions
-Each eligible row in the three sections SHALL have one always-visible More
+Each eligible row in Needs your attention SHALL have one always-visible More
 control at the end of its first line. Each row in Needs your attention SHALL
 also have an always-visible Done for now button on its first line, before the
 date. The Done button SHALL have an accessible name that identifies the row.
@@ -369,8 +377,8 @@ action removes the row, focus SHALL move to a stable list target.
 - **THEN** that conversation has an explicit Never rule, the sender's setting is unchanged, and the sender's other conversations stay where they were
 
 #### Scenario: A row that does not wait
-- **WHEN** the user looks at a row in For your information or in Muted by rule
-- **THEN** the row shows no Done for now button
+- **WHEN** a candidate is in For your information or Muted by rule
+- **THEN** the candidate contributes no waiting row or Done for now button to Prioritized Inbox
 
 ### Requirement: The user can change the sender's attention in the sender card
 On an Inbox row, the sender's name and the adjacent source mark SHALL be one trigger that opens a sender card. On a row that leads with a person, the trigger SHALL be the leading name. On a channel or group row, the trigger SHALL be the writer's name after the separator. A row that names no sender SHALL have no trigger. The row SHALL show no Why control, no deciding reason and no "wrote last" text.
@@ -384,18 +392,18 @@ Opening and closing:
 - At most 1 card SHALL be open. The card SHALL stay inside the window, and its content SHALL scroll when the window is too small.
 
 Content:
-- The header SHALL show the source mark, the source name and the account, channel or conversation that the row does not already name. On Drafts & Sent it SHALL also name the place of the item. On Starred it SHALL also name where the star is set.
-- For a sender that is exactly 1 resolved Contact with an editable setting, the card SHALL show "Show messages from <Contact name>…", then the attention setting (Always, Based on priorities, Never), then a control named What do these do?. The setting is the same committed personal choice as in Contact details and in Attention rules. A choice here SHALL create an explicit personal override for that Contact on every source. Where the existing setting control offers Reset for an override, Reset SHALL remove the override.
-- What do these do? SHALL be closed by default. It SHALL open, inside the card and below the setting, one entry for each of the three choices with its level mark, its name and what that choice does to this sender's messages, and it SHALL close it again.
+- The identity area SHALL lead with the displayed Contact. When its profile is available, the avatar, name and identity text SHALL form one profile link, without separate View profile text. Hovering or focusing that link SHALL underline only the name and SHALL show visible keyboard focus. When the profile is unavailable, the identity SHALL have no link. The muted source mark, source name and account, channel or conversation SHALL remain outside the link at the bottom right, with wrapped text. On Drafts & Sent the source details SHALL also name the place of the item. On Starred they SHALL also name where the star is set.
+- For exactly 1 resolved Contact with an editable setting, a divider SHALL separate the identity area from an Attention rules area. The heading SHALL say "Attention rules". Reset SHALL sit beside that heading only when this Contact has an explicit override. The area SHALL show Always, By priority and Never in the existing setting control. A choice SHALL create a personal override for that Contact on every source. Reset SHALL restore current inheritance.
+- What do these do? SHALL be closed by default. It SHALL open inside the card below the setting with one entry for each choice, its level mark, its name and its effect. Selecting it again SHALL close it.
 - The card SHALL NOT show a reason sentence, a provenance line or a group label for the setting.
 
-The card SHALL apply to the Contact whose name the trigger shows. If the trigger's name is not the sender that decides the row's section, if several Contacts hold the sender's identity, or if no Contact is resolved, the card SHALL show the header only and SHALL offer no setting. A choice for an unknown Contact SHALL set that Contact's own rule and SHALL NOT approve a suggested name. Brief SHALL NOT infer a Contact or make a provider read for the card.
+The card SHALL apply to the Contact whose name the trigger shows. If the trigger's name is not the sender that decides the row's section, if several Contacts hold the sender's identity, or if no Contact is resolved, the card SHALL show available profile links and source details but SHALL offer no editable attention setting. A choice for an unknown Contact SHALL set that Contact's own rule and SHALL NOT approve a suggested name. Brief SHALL NOT infer a Contact or make a provider read for the card.
 
 After a save, the lists and the counts SHALL refresh. If the row stays in its section, the card SHALL stay open with the committed value. If the row moves to another section, the card SHALL close, list focus SHALL return to a usable target, and Brief SHALL show a notice that names the change and offers Undo. While a save is pending the setting SHALL refuse a second choice. A failed save SHALL leave the previous committed value and show an error in the card. Outside Prioritized the same save SHALL apply and no row moves.
 
 #### Scenario: Hover a mail sender
 - **WHEN** the pointer rests on "Anna Lindqvist" on a Gmail row from the Work account, and Anna is 1 resolved Contact on Always
-- **THEN** the name is underlined, a card opens under the row with the header "Gmail · Work", then "Show messages from Anna Lindqvist…" and the setting with Always selected, the help is closed, the row is not selected, and no message is marked read
+- **THEN** the name is underlined, a card opens under the row with a linked Anna Lindqvist identity row without View profile text, then muted "Gmail · Work" at the identity area's bottom right, a divider, Attention rules and the setting with Always selected, the help is closed, the row is not selected, and no message is marked read
 
 #### Scenario: Keyboard and Escape
 - **WHEN** the user moves focus to the sender trigger, presses Enter, moves to Never with the keyboard and presses Escape before choosing
@@ -403,27 +411,27 @@ After a save, the lists and the counts SHALL refresh. If the row stays in its se
 
 #### Scenario: Writer on a channel row
 - **WHEN** a Slack row reads "#tds-traveling-band | Patrick Scully" and the user opens the card from "Patrick Scully"
-- **THEN** the card header names Slack, the workspace and the channel, the setting applies to Patrick Scully's Contact, and the channel name itself opens no card
+- **THEN** the identity area names Slack, the workspace and the channel, the setting applies to Patrick Scully's Contact, and the channel name itself opens no card
 
 #### Scenario: Never from the card
 - **WHEN** the user selects Never for the sender in the card of a waiting row
 - **THEN** the Contact has a personal Never override, the sender's messages move to Muted by rule on every source, the card closes, a notice names the change with Undo, and the Contact page shows the same choice
 
 #### Scenario: A choice that keeps the row
-- **WHEN** a Favorite on Always wrote to the user directly, Direct messages is Always, and the user selects Based on priorities in the card
-- **THEN** the Contact has a personal override, the row stays in Needs your attention, and the card stays open with Based on priorities selected
+- **WHEN** a Favorite on Always wrote to the user directly, Direct messages is Always, and the user selects By priority in the card
+- **THEN** the Contact has a personal override, the row stays in Needs your attention, and the card stays open with By priority selected
 
 #### Scenario: What do these do?
 - **WHEN** the user selects What do these do? in the card
-- **THEN** the card shows one entry each for Always, Based on priorities and Never, with the level mark of each, below the setting, and selecting it again hides them
+- **THEN** the card shows one entry each for Always, By priority and Never, with the level mark of each, below the setting, and selecting it again hides them
 
 #### Scenario: Shown name differs from the deciding sender
 - **WHEN** a row previews a message from Bea while the message that decides its section is from Carl
-- **THEN** the card opened from "Bea" shows the source header only and offers no setting
+- **THEN** the card opened from "Bea" shows the displayed Contact's identity row as a profile link before the source details, and offers no setting
 
 #### Scenario: A shared sender
 - **WHEN** two Contacts hold the sender's address
-- **THEN** the card shows the source header only and offers no setting
+- **THEN** the card shows a separate linked identity row for each resolved holder above the source details, and offers no setting
 
 #### Scenario: An unknown sender
 - **WHEN** the user selects Always for an unknown Contact in the card
@@ -439,11 +447,40 @@ After a save, the lists and the counts SHALL refresh. If the row stays in its se
 
 #### Scenario: Card from Drafts & Sent
 - **WHEN** the user opens the card on a draft row "To Celtics Game" that is saved in Brief for WhatsApp
-- **THEN** the header names WhatsApp, the WhatsApp account and "Saved in Brief"
+- **THEN** the source details name WhatsApp, the WhatsApp account and "Saved in Brief"
 
 #### Scenario: Reset from the card
-- **WHEN** the sender has a personal override and the user selects Reset in the card's setting
+- **WHEN** the sender has a personal override and the user selects Reset beside Attention rules
 - **THEN** the sender inherits its current default again, and the row is in the section that the inherited setting gives
+
+#### Scenario: Open the displayed person's profile
+- **WHEN** the user opens the sender card for a Contact with an available profile and activates the identity row
+- **THEN** the full avatar, name and identity row opens that Contact's profile, without separate View profile text
+- **AND** opening the card or its profile link neither selects the conversation nor marks it read
+
+#### Scenario: Reset appears only for an override
+- **WHEN** a Contact inherits Always
+- **THEN** the Attention rules heading has no Reset action
+- **AND** after an explicit choice commits, Reset appears beside the heading and restores current inheritance when selected
+
+#### Scenario: Narrow identity area
+- **WHEN** the account or conversation name is long at a compact window width
+- **THEN** the muted source details wrap at the bottom right of the identity area without clipping profile access or attention controls
+
+#### Scenario: Profile link hover and keyboard focus
+- **WHEN** the user hovers the avatar or name, or focuses the available profile link by keyboard
+- **THEN** only the Contact name gains an underline
+- **AND** the link shows visible keyboard focus without placing the source details or attention actions inside it
+
+#### Scenario: Shared holder profiles
+- **WHEN** two Contacts hold the displayed sender identity
+- **THEN** each resolved holder has a separate profile link for that holder's identity row
+- **AND** no holder gets an editable attention control merely because its profile is linked
+
+#### Scenario: Unavailable profile
+- **WHEN** the single displayed Contact's profile is unavailable
+- **THEN** the card shows the available identity facts without a profile link or View profile text
+- **AND** source details, errors and eligible attention controls keep their existing behavior
 
 ### Requirement: The People filter popup opens Attention settings
 The People filter popup in the Inbox Filters row SHALL hold an action named "Attention settings…" with the tune icon. It SHALL be the Inbox entry point to the Attention rules screen. The action SHALL be pinned at the top of the popup above a rule, and SHALL stay visible while the choices scroll and while the user searches. It is an action, not a filter: it SHALL NOT change the People choice or the Filters count. The Inbox toolbar SHALL NOT hold a separate Attention rules button, and the Prioritized intro line SHALL NOT hold a link. People and Settings SHALL keep their own links.
@@ -533,25 +570,27 @@ The attention level between Always and Never SHALL have the display name "By pri
 - **THEN** the entry for By priority names the user's priorities and For your information
 
 ### Requirement: The second section is named For your information
-The Prioritized section between Needs your attention and Muted by rule SHALL have the display name "For your information" on each Brief surface: Inbox, the Attention rules preview, notices and help text. "Caught up" in another requirement of any capability SHALL mean this same section. The stored and API value of the section SHALL NOT change. The rename itself SHALL NOT move a message between sections.
+The classification between Needs your attention and Muted by rule in the Attention rules preview SHALL have the display name "For your information" on each Brief surface: Inbox, the Attention rules preview, notices and help text. "Caught up" in another requirement of any capability SHALL mean this same section. The stored and API value of the section SHALL NOT change. The rename itself SHALL NOT move a message between sections.
 
 #### Scenario: One name on all surfaces
 - **WHEN** the user opens Prioritized Inbox and the Attention rules preview
-- **THEN** both name the second section For your information, and no surface says Caught up
+- **THEN** both surfaces name the section For your information
 
 #### Scenario: Upgrade
 - **WHEN** a profile opens after this change with Priority matching off
-- **THEN** each message that no Done mark covers is in the same section as before, and the second section has the new name
+- **THEN** the preview and Inbox both apply the current waiting rule, including the exclusion of type-only messages from Always
 
 ### Requirement: Prioritized headings show their section pagination
 
-An open Prioritized section SHALL show its current range and available page controls at the end of its heading. The disclosure control and the page controls SHALL be independently operable. A closed section SHALL show its conversation count.
+Needs your attention, For your information and Muted by rule SHALL use the same regular beige background in each theme. Expanded and collapsed headers SHALL keep that background. Hovering a section header or subheading SHALL preserve its text and background colors in both themes. The chevron and accessible disclosure state SHALL indicate whether the section is open. Priority groups and Always SHALL retain their own header fills.
+
+An open secondary section or waiting group SHALL show its current range and available page controls at the end of its heading. The disclosure control and the page controls SHALL be independently operable. A closed section SHALL show its conversation count.
 
 #### Scenario: Page from the section heading
 
-- **WHEN** the user activates Next page in Needs your attention, For your information or Muted by rule
-- **THEN** the requested section changes page and its heading shows the new range
-- **AND** the other sections keep their pages and disclosure state
+- **WHEN** the user activates Next page in a waiting group
+- **THEN** that group changes page and its heading shows the new range
+- **AND** the list keeps its priority group order
 
 #### Scenario: Open a closed section
 

@@ -1,5 +1,11 @@
 import { createHash } from 'node:crypto';
-import type { GmailDraft, GmailDraftFields, GmailDraftRef, GogGmailWriter } from '../../connectors/gmail/gog-writer';
+import {
+  GmailWriteNotStartedError,
+  type GmailDraft,
+  type GmailDraftFields,
+  type GmailDraftRef,
+  type GmailDraftWriter,
+} from '../../connectors/gmail/draft-writer';
 import type {
   ComposeAccountFence,
   EmailComposeProvider,
@@ -17,7 +23,7 @@ type GmailBinding = Extract<ProviderDraftBinding, { provider: 'gmail' }>;
 
 export interface GmailComposeProviderDeps {
   /** Main's account/generation fence constructs the writer for this operation only. */
-  writerFor(owner: ComposeAccountFence, signal: AbortSignal): GogGmailWriter | Promise<GogGmailWriter>;
+  writerFor(owner: ComposeAccountFence, signal: AbortSignal): GmailDraftWriter | Promise<GmailDraftWriter>;
   /** Materializes every held attachment into a verified private copy before replacement. */
   materialize(draft: GmailDraft, binding: GmailBinding): Promise<RenderedEmail>;
   /** Durable private history commit; failure must stop mutation. */
@@ -79,7 +85,7 @@ const code = (error: unknown): string => (error instanceof Error ? error.message
 
 export function createGmailComposeProvider(deps: GmailComposeProviderDeps): EmailComposeProvider {
   const now = deps.now ?? Date.now;
-  const snapshot = async (writer: GogGmailWriter, binding: GmailBinding): Promise<ProviderDraftSnapshot | null> => {
+  const snapshot = async (writer: GmailDraftWriter, binding: GmailBinding): Promise<ProviderDraftSnapshot | null> => {
     const draft = await writer.getDraft(binding.draftId);
     if (draft === 'gone') return null;
     if (draft.draftId !== binding.draftId) throw new Error('gmail-draft-identity-changed');
@@ -97,6 +103,16 @@ export function createGmailComposeProvider(deps: GmailComposeProviderDeps): Emai
       message: await deps.materialize(draft, currentBinding),
     };
   };
+  /**
+   * The binding under the id that the writer holds the draft by, or null when the writer holds no such draft. A
+   * binding of the removed Gmail API path names the draft by its API id, which the browser writer finds again by the
+   * bound message (task 17.13).
+   */
+  const current = async (writer: GmailDraftWriter, binding: GmailBinding): Promise<GmailBinding | null> => {
+    if (!writer.currentDraftId) return binding;
+    const draftId = await writer.currentDraftId(binding.draftId, binding.messageId);
+    return draftId ? { ...binding, draftId } : null;
+  };
   const owned = (binding: ProviderDraftBinding): binding is GmailBinding => binding.provider === 'gmail';
   return {
     capabilities: () => ({
@@ -112,8 +128,9 @@ export function createGmailComposeProvider(deps: GmailComposeProviderDeps): Emai
       if (signal.aborted) return { kind: 'unavailable', code: 'gmail-cancelled' };
       try {
         const writer = await deps.writerFor(binding, signal);
-        const current = await snapshot(writer, binding);
-        return current ? { kind: 'found', snapshot: current } : { kind: 'gone' };
+        const held = await current(writer, binding);
+        const found = held && (await snapshot(writer, held));
+        return found ? { kind: 'found', snapshot: found } : { kind: 'gone' };
       } catch (error) {
         return { kind: 'unavailable', code: code(error) };
       }
@@ -125,7 +142,7 @@ export function createGmailComposeProvider(deps: GmailComposeProviderDeps): Emai
       )
         return { kind: 'unavailable', code: 'gmail-binding-invalid' };
       if (signal.aborted) return { kind: 'unavailable', code: 'gmail-cancelled' };
-      const binding = input.binding as GmailBinding | null;
+      let binding = input.binding as GmailBinding | null;
       let started = false;
       let candidate: GmailBinding | null = binding;
       let forwardOrigin = binding?.forwardOrigin;
@@ -140,8 +157,9 @@ export function createGmailComposeProvider(deps: GmailComposeProviderDeps): Emai
       try {
         const writer = await deps.writerFor(input, signal);
         if (binding) {
-          const before = await snapshot(writer, binding);
-          if (!before) return { kind: 'gone' };
+          binding = await current(writer, binding);
+          const before = binding && (await snapshot(writer, binding));
+          if (!binding || !before) return { kind: 'gone' };
           await deps.recordObserved(before);
           if (!sameRevision(input.expectedRevision, before))
             return { kind: 'conflict', current: before, candidate: null };
@@ -179,6 +197,8 @@ export function createGmailComposeProvider(deps: GmailComposeProviderDeps): Emai
         if (!sameMessage(after.message, input.message)) return { kind: 'conflict', current: after, candidate };
         return { kind: 'saved', snapshot: after };
       } catch (error) {
+        // The browser writer stopped before it changed anything at Gmail (add-browser-session-sources D6).
+        if (error instanceof GmailWriteNotStartedError) return { kind: 'unavailable', code: error.code };
         // The class, code and first frame only, never the provider's text: an unknown save must leave a trace.
         if (started) console.warn('[gmail-compose] draft save outcome unknown:', describeSyncError(error));
         return started
@@ -192,17 +212,19 @@ export function createGmailComposeProvider(deps: GmailComposeProviderDeps): Emai
       let started = false;
       try {
         const writer = await deps.writerFor(input, signal);
-        const before = await snapshot(writer, input.binding);
-        if (!before) return { kind: 'conflict', current: null };
+        const binding = await current(writer, input.binding);
+        const before = binding && (await snapshot(writer, binding));
+        if (!binding || !before) return { kind: 'conflict', current: null };
         await deps.recordObserved(before);
         if (!sameRevision(input.expectedRevision, before)) return { kind: 'conflict', current: before };
         if (signal.aborted) return { kind: 'unavailable', code: 'gmail-cancelled' };
         started = true;
-        await writer.deleteDraft(input.binding.draftId);
-        return (await writer.getDraft(input.binding.draftId)) === 'gone'
+        await writer.deleteDraft(binding.draftId);
+        return (await writer.getDraft(binding.draftId)) === 'gone'
           ? { kind: 'discarded' }
-          : { kind: 'conflict', current: await snapshot(writer, input.binding) };
+          : { kind: 'conflict', current: await snapshot(writer, binding) };
       } catch (error) {
+        if (error instanceof GmailWriteNotStartedError) return { kind: 'unavailable', code: error.code };
         return started
           ? { kind: 'unknown', operationId: input.operationId }
           : { kind: 'unavailable', code: code(error) };
@@ -214,8 +236,9 @@ export function createGmailComposeProvider(deps: GmailComposeProviderDeps): Emai
       let started = false;
       try {
         const writer = await deps.writerFor(input, signal);
-        const before = await snapshot(writer, input.binding);
-        if (!before) return { kind: 'conflict', current: null };
+        const binding = await current(writer, input.binding);
+        const before = binding && (await snapshot(writer, binding));
+        if (!binding || !before) return { kind: 'conflict', current: null };
         await deps.recordObserved(before);
         if (
           !sameRevision(input.expectedRevision, before) ||
@@ -225,9 +248,16 @@ export function createGmailComposeProvider(deps: GmailComposeProviderDeps): Emai
           return { kind: 'conflict', current: before };
         if (signal.aborted) return { kind: 'not-sent', code: 'gmail-cancelled' };
         started = true;
-        const sent = await writer.sendDraft(input.binding.draftId);
+        // The attempt's own recipients go to the send step, which compares them with the form just before Send.
+        const sent = await writer.sendDraft(binding.draftId, {
+          to: [...input.message.to],
+          cc: [...input.message.cc],
+          bcc: [...input.message.bcc],
+        });
         return { kind: 'accepted', evidence: { nativeMessageId: sent.messageId, observedAt: now() } };
       } catch (error) {
+        // A read-back mismatch, a lost session or a changed page stops the send before dispatch (D6).
+        if (error instanceof GmailWriteNotStartedError) return { kind: 'not-sent', code: error.code };
         return started ? { kind: 'unknown' } : { kind: 'not-sent', code: code(error) };
       }
     },

@@ -12,10 +12,12 @@ import { ReaderSourceLinkContext, ReaderSourceLinkOwnerContext } from '../inbox/
 import { DrilldownLink as Link } from '../NavigationLink.js';
 import { contextLabel } from '../content/RowBadges.js';
 import { contactName, type InspectionSource, type PartyContact } from '../../../../shared/web/sourceInspection';
+import type { SharedIdentity } from '../../../../shared/web/contactManagement';
 import { CONTENT_SOURCE_LABELS } from '../content/sourceLabels';
 import { formatRecordDate } from '../../lib/listDate.js';
 import { useReaderPresentation } from './readerPresentation';
 import { Icon } from '../ui/Icon.js';
+import { ContactProfileHover } from '../ContactProfileHover.js';
 
 /** `fetch`: the user chose Download or Recover media on this attachment. */
 export type AttachmentAction = 'retry' | 'cancel' | 'reveal' | 'fetch' | 'save-copy';
@@ -78,6 +80,7 @@ export function DetailHeader({
 export interface PartyValue {
   text: string;
   contact?: PartyContact | null | undefined;
+  shared?: SharedIdentity | null | undefined;
   /** Shown on hover instead of beside the text: the user's own address or handle. */
   hint?: string | null | undefined;
   /** Facts after the person: a response, a role, a room. */
@@ -98,24 +101,41 @@ export function partyText(value: string | PartyValue): string {
 export function PartyName({
   text,
   contact,
+  shared,
   hint,
 }: {
   text: string;
   contact?: PartyContact | null | undefined;
+  shared?: SharedIdentity | null | undefined;
   hint?: string | null | undefined;
 }): JSX.Element {
+  if (shared?.holders.length)
+    return (
+      <ContactProfileHover
+        contacts={shared.holders.map((holder) => ({ id: holder.id, displayName: holder.name }))}
+        identity={text}
+      >
+        {text}
+      </ContactProfileHover>
+    );
   if (!contact) return hint ? <span title={hint}>{text}</span> : <>{text}</>;
   const verifiedName = contactName(contact);
   const name = verifiedName ?? text;
   // An unnamed or unverified Contact still opens, but its recorded text never outweighs a named person.
   return (
-    <Link
-      className={`content-inspector__person${verifiedName ? '' : ' content-inspector__person--unnamed'}`}
-      to={`/contact/${encodeURIComponent(contact.id)}`}
-      title={name === text ? undefined : text}
+    <ContactProfileHover
+      contacts={[{ id: contact.id, displayName: contact.name ?? name }]}
+      identity={text}
+      interactiveChild
     >
-      {name}
-    </Link>
+      <Link
+        className={`content-inspector__person${verifiedName ? '' : ' content-inspector__person--unnamed'}`}
+        to={`/contact/${encodeURIComponent(contact.id)}`}
+        title={name === text ? undefined : text}
+      >
+        {name}
+      </Link>
+    </ContactProfileHover>
   );
 }
 
@@ -124,7 +144,7 @@ export function Party({ value }: { value: string | PartyValue }): JSX.Element {
   const v = partyValue(value);
   return (
     <>
-      <PartyName text={v.text} contact={v.contact} hint={v.hint} />
+      <PartyName text={v.text} contact={v.contact} shared={v.shared} hint={v.hint} />
       {v.note ? ` · ${v.note}` : null}
     </>
   );

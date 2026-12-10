@@ -26,7 +26,6 @@ import {
   type ContactReplyStep,
 } from '../../shared/web/types/contacts';
 import { slackAccount } from '../slack/slackAccounts';
-import { whatsappStoreFor } from '../whatsapp/whatsappAccounts';
 import type { SourceConversationRef } from '../../shared/web/chat';
 import { resolveContactId } from './contactClustering';
 import { HIDDEN_PHASES_SQL } from '../source/sourceAccounts';
@@ -116,13 +115,11 @@ export function contactReplyChannels(
 }
 
 /**
- * What the account needs before it can send, from its one account row: the same facts the account's coverage
- * summary reports (`sessionLost`, `linkLost`), without reading the whole summary on every Contact page.
+ * What the account needs before it can send, from its one account row: the same fact the account's coverage
+ * summary reports (`sessionLost`), without reading the whole summary on every Contact page.
  */
 function stepOf(db: Db, account: Account): ContactReplyStep | null {
   if (account.source === 'slack') return slackAccount(db, account.id)?.session_lost_at ? 'slack-session-lost' : null;
-  if (account.source === 'whatsapp')
-    return whatsappStoreFor(db, account.id)?.link_state === 'logged-out' ? 'whatsapp-link-lost' : null;
   return null;
 }
 

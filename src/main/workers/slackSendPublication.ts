@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Db } from '../../db';
-import { SlackStoreReader, type SlackMessageRow } from '../../connectors/slack/store-reader';
+import type { SlackMessageRow } from '../../connectors/slack/rows';
 import { mapSlackMessage, slackConversationContext } from '../../connectors/slack/source-mapper';
 import { slackAccount } from '../../db/slack/slackAccounts';
 import { slackConversation } from '../../db/slack/slackConversations';
@@ -12,8 +12,6 @@ import {
   retainSlackSendProviderMessage,
   slackSendProviderMessage,
 } from '../../db/slack/slackSendAttempts';
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
 import { SourceIngestion } from '../../index/sourceIngestion';
 import type { SlackSendAttempt, SlackSendReceipt } from '../../shared/web/slackSend';
 import type { SlackSourceSpec } from './backfill-protocol';
@@ -73,69 +71,55 @@ export async function publishSlackSend(
     markSlackSendPublished(db, attempt.id, Date.now());
     return;
   }
-  const reader = existsSync(join(spec.storeDir, 'slacrawl.db')) ? SlackStoreReader.open(spec.storeDir) : null;
-  try {
-    const held = reader?.sendReceipt(attempt.clientMessageId),
-      conversation = slackConversation(db, attempt.accountId, receipt.conversationId);
-    if (!conversation) return;
-    const native = verifiedSlackSendMessage(held?.rawMessage ?? slackSendProviderMessage(db, attempt.id), receipt);
-    if (!native) return;
-    retainSlackSendProviderMessage(db, attempt.id, held?.rawMessage ?? slackSendProviderMessage(db, attempt.id));
-    const userName = (id: string): string | null => {
-      const user = reader?.user(id);
-      return user?.display_name ?? user?.real_name ?? user?.name ?? null;
-    };
-    // The parties an acquired message in this conversation has (its DM's member), from the helper's store as a
-    // check reads them, else, field by field, the catalog Brief holds (after Keep released the store, or a store row
-    // written without them).
-    const stored = reader?.conversation(receipt.conversationId) ?? null;
-    const context = slackConversationContext(
-      { kind: conversation.kind, name: conversation.name, conversationId: receipt.conversationId },
-      {
-        name: stored?.name ?? null,
-        dm_user: stored?.dm_user ?? conversation.dm_user_id,
-        members: stored?.members ?? conversation.member_ids_json,
-      },
-      account.user_id,
-      userName,
-    );
-    const payload = mapSlackMessage(native, {
-      teamId: account.team_id,
-      selfId: account.user_id,
-      conversationId: receipt.conversationId,
-      conversationKind: conversation.kind,
-      conversationName: context.name,
-      members: context.members,
-      userName,
-      isBot: (id) => reader?.user(id)?.is_bot === 1 || reader?.user(id)?.is_app === 1,
-      channelName: (id) => reader?.conversation(id)?.name ?? null,
-      files: [],
-    });
-    if (!payload) return;
-    signal.throwIfAborted();
-    const stream = `slack-send:${attempt.id}`,
-      operation = beginSourceOperation(db, attempt.accountId, stream);
-    const ingest = new SourceIngestion(db, { slack: slackRepository }, { limits: { records: 1, bytes: 1 << 20 } });
-    ingest.accept(
-      {
-        contractVersion: 1,
-        source: 'slack',
-        accountId: attempt.accountId,
-        streamId: stream,
-        ingestionOperationId: operation.ingestion_operation_id!,
-        generation: spec.sourceAccount.generation,
-        batchId: randomUUID(),
-        sequence: 0,
-        checkpoint: null,
-        type: 'batch',
-        terminal: true,
-        mutations: [{ type: 'upsert', payload }],
-      },
-      'available',
-      new Map([[key, null]]),
-    );
-    markSlackSendPublished(db, attempt.id, Date.now());
-  } finally {
-    reader?.close();
-  }
+  const conversation = slackConversation(db, attempt.accountId, receipt.conversationId);
+  if (!conversation) return;
+  const raw = slackSendProviderMessage(db, attempt.id);
+  const native = verifiedSlackSendMessage(raw, receipt);
+  if (!native) return;
+  retainSlackSendProviderMessage(db, attempt.id, raw);
+  // Names come from the next check's import; the parties an acquired message in this conversation has (its DM's
+  // member) come from the catalog Brief holds.
+  const userName = (): string | null => null;
+  const context = slackConversationContext(
+    { kind: conversation.kind, name: conversation.name, conversationId: receipt.conversationId },
+    { name: null, dm_user: conversation.dm_user_id, members: conversation.member_ids_json },
+    account.user_id,
+    userName,
+  );
+  const payload = mapSlackMessage(native, {
+    teamId: account.team_id,
+    selfId: account.user_id,
+    conversationId: receipt.conversationId,
+    conversationKind: conversation.kind,
+    conversationName: context.name,
+    members: context.members,
+    userName,
+    isBot: () => false,
+    channelName: () => null,
+    files: [],
+  });
+  if (!payload) return;
+  signal.throwIfAborted();
+  const stream = `slack-send:${attempt.id}`,
+    operation = beginSourceOperation(db, attempt.accountId, stream);
+  const ingest = new SourceIngestion(db, { slack: slackRepository }, { limits: { records: 1, bytes: 1 << 20 } });
+  ingest.accept(
+    {
+      contractVersion: 1,
+      source: 'slack',
+      accountId: attempt.accountId,
+      streamId: stream,
+      ingestionOperationId: operation.ingestion_operation_id!,
+      generation: spec.sourceAccount.generation,
+      batchId: randomUUID(),
+      sequence: 0,
+      checkpoint: null,
+      type: 'batch',
+      terminal: true,
+      mutations: [{ type: 'upsert', payload }],
+    },
+    'available',
+    new Map([[key, null]]),
+  );
+  markSlackSendPublished(db, attempt.id, Date.now());
 }

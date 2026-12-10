@@ -19,8 +19,12 @@ import {
 } from './slackFileStore';
 import { SOURCE_FILE_STAGING_PREFIX } from '../../shared/node/sourceFileName';
 import { slackHarness, slackMessage, party, catalogEntry, type SlackHarness } from '../../db/testing/slack';
-import type { SlackPace } from '../../connectors/slack/slacrawl-client';
+import type { SlackPace } from '../../connectors/slack/workspace-source';
 import { getSourceConnection } from '../../db/source/sourceAccounts';
+import { pendingSlackFile, slackFileEngine } from '../../db/slack/slackFiles';
+import { drainFiles, fileBatch } from '../sources/drainFiles';
+import type { SourceContext } from '../sources/context';
+import { RunSlots } from '../sources/runSlots';
 
 const PACE: SlackPace = { history: 50, files: 20, search: 20, meta: 20 };
 const MINUTE = 60_000;
@@ -100,6 +104,154 @@ const aborted = (signal: AbortSignal | undefined): Promise<never> =>
     if (signal?.aborted) reject(signal.reason as Error);
     else signal?.addEventListener('abort', () => reject(signal.reason as Error), { once: true });
   });
+
+// Value: protects=1 file that Slack never gives does not hold the other downloads, and an outage or a page that does
+// not answer still stops the pass (make-source-imports-resilient 16.2, D9); fails_when=the pass stops at the first
+// failed file, or runs on through an outage; why_new=task 16.2; seam=none
+describe('Slack file failures (make-source-imports-resilient 16.2)', () => {
+  /** 40 older small files and 1 newest file, F100, each in its own message. */
+  function queue(): void {
+    const base = Math.floor(clock / 1000) - 10_000;
+    t.send(
+      Array.from({ length: 41 }, (_, i) =>
+        slackMessage({
+          conversation: 'C1',
+          ts: `${base + i}.000100`,
+          from: party('U1ANA', 'Ana'),
+          attachments: [
+            {
+              key: `F${60 + i}`,
+              name: `note-${i}.txt`,
+              title: `Note ${i}`,
+              mimeType: 'text/plain',
+              size: 5,
+              mode: 'hosted',
+              downloadable: true,
+              externalUrl: null,
+            },
+          ],
+        }),
+      ),
+    );
+    // The big file of the setup is not part of these passes.
+    t.db
+      .prepare(
+        "UPDATE slack_attachment_downloads SET state='on-demand' WHERE attachment_id IN (SELECT id FROM slack_attachments WHERE attachment_key='F1')",
+      )
+      .run();
+  }
+  const states = (): Record<string, number> =>
+    Object.fromEntries(
+      (
+        t.db
+          .prepare(
+            "SELECT d.state||coalesce(':'||d.error_code,'') s,count(*) n FROM slack_attachment_downloads d JOIN slack_attachments a ON a.id=d.attachment_id WHERE a.attachment_key<>'F1' GROUP BY 1",
+          )
+          .all() as Array<{ s: string; n: number }>
+      ).map((r) => [r.s, r.n]),
+    );
+  const written = async (out: string) => {
+    await mkdir(join(out, '..'), { recursive: true });
+    await writeFile(out, 'bytes');
+    return { size: 5, sha256: 'x' };
+  };
+  const failed = (code: string) => Object.assign(new Error(code), { code });
+
+  it('downloads the 40 older files when the newest file fails for ever', async () => {
+    queue();
+    const tried: string[] = [];
+    await download(async (id, out) => {
+      tried.push(id);
+      if (id === 'F100') throw failed('slack-file-read-failed');
+      return written(out);
+    });
+    expect(tried[0]).toBe('F100');
+    expect(states()).toEqual({ downloaded: 40, 'failed:slack-file-read-failed': 1 });
+  });
+
+  it('stops the pass as Slack offline after 5 failed files in a row', async () => {
+    queue();
+    await expect(download(async () => Promise.reject(failed('slack-file-read-failed')))).rejects.toMatchObject({
+      code: 'slack-offline',
+    });
+    expect(states()).toEqual({ pending: 36, 'failed:slack-file-read-failed': 5 });
+  });
+
+  it('stops the pass when the page does not answer its session check', async () => {
+    queue();
+    await expect(download(async () => Promise.reject(failed('slack-offline')))).rejects.toMatchObject({
+      code: 'slack-offline',
+    });
+    expect(states()).toEqual({ pending: 40, 'failed:slack-offline': 1 });
+  });
+
+  /** 1 drain of 1-file passes, as the workspace's file drain runs them. */
+  const drainOnePass = (
+    filesFetch: (fileId: string, out: string) => Promise<{ size: number; sha256: string }>,
+  ): Promise<void> => {
+    const onePass = (): Promise<void> =>
+      downloadSlackFiles(
+        t.db,
+        join(dir, 'files'),
+        { filesFetch },
+        t.account,
+        getSourceConnection(t.db, t.account).generation,
+        new AbortController().signal,
+        PACE,
+        { now: () => clock, progress, maxJobs: 1 },
+      );
+    const next = (): string | undefined => pendingSlackFile(t.db, t.account, clock)?.id;
+    return drainFiles(drainContext(), {
+      key: 'slack:files',
+      label: 'test-slack',
+      tolerateFailures: true,
+      remaining: () => next() ?? '',
+      batch: () => fileBatch({ next, tryOf: (id) => slackFileEngine.tryOf(t.db, id) }, onePass),
+    });
+  };
+  const drainContext = (): SourceContext => ({
+    db: t.db,
+    runs: new RunSlots(),
+    connectorStatus: new Map(),
+    setStatus: (id, status) => ({ id, status }),
+    backfill: () => Promise.reject(new Error('unused')),
+    scheduledAborts: new Map(),
+    scheduledSettlements: new Map(),
+    stopScheduled: async () => undefined,
+  });
+
+  it('1 drain of 1-file passes downloads the 40 older files when the newest fails for ever', async () => {
+    queue();
+    const tried: string[] = [];
+    await drainOnePass(async (id, out) => {
+      tried.push(id);
+      if (id === 'F100') throw failed('slack-file-read-failed');
+      return written(out);
+    });
+    expect(tried.filter((id) => id === 'F100')).toHaveLength(1);
+    expect(states()).toEqual({ downloaded: 40, 'failed:slack-file-read-failed': 1 });
+  });
+
+  it('1 drain of 1-file passes stops as Slack offline after 5 failed files in a row', async () => {
+    queue();
+    await expect(drainOnePass(async () => Promise.reject(failed('slack-file-read-failed')))).rejects.toMatchObject({
+      code: 'slack-offline',
+    });
+    expect(states()).toEqual({ pending: 36, 'failed:slack-file-read-failed': 5 });
+  });
+
+  it('1 drain of 1-file passes stops at once when the page does not answer its session check', async () => {
+    queue();
+    let tried = 0;
+    await expect(
+      drainOnePass(async () => {
+        tried++;
+        throw failed('slack-offline');
+      }),
+    ).rejects.toMatchObject({ code: 'slack-offline' });
+    expect(tried).toBe(1);
+  });
+});
 
 describe('Slack download progress', () => {
   it('discards automatic bytes when the helper returns a file at the 25 MB cutoff', async () => {

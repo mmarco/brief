@@ -1,25 +1,33 @@
 /**
- * Outlook Mail end to end (add-microsoft-outlook-mail 12.1) over the Outlook dev fixture (BRIEF_OUTLOOK_MAIL_FIXTURE=1):
- * the fake Microsoft sign-in (src/main/microsoft/testing/fixtureAuth.ts) and the one Graph corpus
- * (src/connectors/outlook-mail/test-fixtures.ts). Covers: Add Microsoft account twice from Settings (personal with a
- * 12-month window, then work), Inbox (the source and Account menus, Unread, Starred, Drafts, Sent, Email only and
- * Messaging only), the conversation reader and Mark all read, Content's attachments (Reveal and a cloud link), Search
- * under Mail, Cancel of a running import, a relaunch that resumes only enabled accounts without any sign-in, and
- * Disconnect with delete (work) then keep (personal).
+ * Outlook Mail end to end (add-microsoft-outlook-mail 12.1) on the browser path with fixture pages
+ * (add-browser-session-sources task 17.3): BRIEF_OUTLOOK_MAIL_FIXTURE=1 starts the test Chromium, the fixture sign-in
+ * page and the fixture Outlook web app (src/connectors/outlook-mail/browser/__fixtures__/owaWeb.ts). Covers: Add
+ * Microsoft account twice from Settings (personal with a 12-month window, then work), Inbox (the source and Account
+ * menus, Unread, Starred, Drafts, Sent, Email only and Messaging only), the conversation reader and Mark all read,
+ * Content's attachments (Reveal and a cloud link), Search under Mail, Cancel of a running import, a relaunch that
+ * resumes only enabled accounts without any sign-in, and Disconnect with delete (work) then keep (personal).
  *
- * The first test reads the fixture's Graph call ledger, so its walks run in main (BRIEF_BACKFILL_IN_PROCESS=1) and
- * share main's fixture; it reads that ledger (whole, and per mailbox), the fake sign-in's interactive count, and holds
- * Graph replies through the dev-only hook `globalThis.__briefOutlookFixture` (src/main/devFixtures.ts). The second
- * test runs acquisition through the backfill utilityProcess, its production topology, and asserts through the UI and
- * main's sign-in count only (the worker's ledger is its own). Each test owns a temporary profile on the stock Electron.
+ * The specs play the user in the visible sign-in window and read the fixture Outlook web app through the dev-only
+ * hook `globalThis.__briefBrowserFixture` (src/main/devFixtures.ts): its service calls per account, its count of
+ * calls that changed state, its count of sign-in pages, and a hold of its service calls. The first test runs its walks
+ * in main (BRIEF_BACKFILL_IN_PROCESS=1). The second test runs acquisition through the backfill utilityProcess, its
+ * production topology. Each test owns a temporary profile on the stock Electron.
  */
 import { test, expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test';
 import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
+import { OUTLOOK_READ_ACTIONS } from '../src/connectors/outlook-mail/browser/client';
 import { captureFinder, finderPaths } from './helpers/attachmentNames';
 import { closeEmailFixture, drawHistoryMessage } from './helpers/emailComposeFixture';
+import {
+  OUTLOOK_PERSONAL,
+  OUTLOOK_WORK,
+  outlookKey,
+  restoreMicrosoftSessions,
+  signInMicrosoft,
+} from './helpers/outlookBrowserFixture';
 import {
   chooseInboxSource,
   openInboxSources,
@@ -33,22 +41,32 @@ import {
 } from './helpers/inbox';
 import { chooseFromMore, openSettings } from './helpers/settings';
 
-const PERSONAL = 'fixture-user@outlook.com';
-const WORK = 'fixture-work@contoso.example';
-const PKEY = `9188040d-6c67-4c5b-b112-36a304b66dad:${PERSONAL}`;
-const WKEY = `11111111-1111-1111-1111-111111111111:${WORK}`;
+const PERSONAL = OUTLOOK_PERSONAL.email;
+const WORK = OUTLOOK_WORK.email;
+const PKEY = outlookKey(OUTLOOK_PERSONAL);
+const WKEY = outlookKey(OUTLOOK_WORK);
 
-/** The dev-only hook src/main/devFixtures.ts sets in main while the Outlook fixture is on (OutlookFixtureHook). */
+/** The dev-only hook src/main/devFixtures.ts sets in main while a browser fixture runs. */
 type Hooked = typeof globalThis & {
-  __briefOutlookFixture: {
-    calls(): string[];
-    callsFor(address: string): string[];
-    interactiveSignIns(): number;
-    hold(): void;
-    release(): void;
+  __briefBrowserFixture: {
+    signInPagesServed(provider: string): number;
+    outlook: {
+      actionsOf(email: string): string[];
+      stateChanges(): number;
+      hold(): void;
+      release(): void;
+    };
   };
 };
-type HookCall = Exclude<keyof Hooked['__briefOutlookFixture'], 'callsFor'>;
+/** The service calls of the account with `email` at the fixture Outlook web app. */
+const actionsOf = (app: ElectronApplication, email: string): Promise<string[]> =>
+  app.evaluate((_, e) => (globalThis as Hooked).__briefBrowserFixture.outlook.actionsOf(e), email);
+/** How many calls changed state at the fixture Outlook web app. */
+const stateChanges = (app: ElectronApplication): Promise<number> =>
+  app.evaluate(() => (globalThis as Hooked).__briefBrowserFixture.outlook.stateChanges());
+/** How many Microsoft sign-in pages the fixture served in this launch. */
+const signInPages = (app: ElectronApplication): Promise<number> =>
+  app.evaluate(() => (globalThis as Hooked).__briefBrowserFixture.signInPagesServed('microsoft'));
 async function choose(page: Page, label: RegExp) {
   await chooseInboxSource(page, label);
 }
@@ -70,7 +88,6 @@ test('Outlook Mail: add two accounts, Inbox, reader, Mark all read, Content, Sea
         ...process.env,
         BRIEF_OUTLOOK_MAIL_FIXTURE: '1',
         BRIEF_BACKFILL_IN_PROCESS: '1',
-        BRIEF_NOTESTORE_PATH: join(dir, 'absent'),
       },
     });
     app.process().stdout?.on('data', (b: Buffer) => logs.push(b.toString()));
@@ -106,16 +123,19 @@ test('Outlook Mail: add two accounts, Inbox, reader, Mark all read, Content, Sea
         ?.accounts?.map((a) => [a.key, a.state])
         .sort(),
     );
-  /** One call on main's Outlook fixture hook. */
-  const hook = <K extends HookCall>(name: K) =>
-    app!.evaluate(
-      (_, k) => (globalThis as Hooked).__briefOutlookFixture[k]() as ReturnType<Hooked['__briefOutlookFixture'][K]>,
-      name,
-    );
-  const calls = () => hook('calls');
-  /** The ledger calls made with one mailbox's token (the hook keys them by a hash of the address). */
-  const callsFor = (address: string) =>
-    app!.evaluate((_, a) => (globalThis as Hooked).__briefOutlookFixture.callsFor(a), address);
+  /** Holds or releases the fixture Outlook web app's service calls. */
+  const hold = (on: boolean) =>
+    app!.evaluate((_, h) => {
+      const outlook = (globalThis as Hooked).__briefBrowserFixture.outlook;
+      if (h) outlook.hold();
+      else outlook.release();
+    }, on);
+  /** Every service call of both accounts was a read, and nothing changed at Outlook. */
+  const readOnly = async () => {
+    for (const action of [...(await actionsOf(app!, PERSONAL)), ...(await actionsOf(app!, WORK))])
+      expect(OUTLOOK_READ_ACTIONS).toContain(action);
+    expect(await stateChanges(app!)).toBe(0);
+  };
   const counts = (page: Page) => stableInboxRead(() => page.evaluate(() => window.brief.inboxFilterCounts()));
   const outlookUnread = async (page: Page): Promise<Record<string, number>> =>
     Object.fromEntries(
@@ -123,21 +143,31 @@ test('Outlook Mail: add two accounts, Inbox, reader, Mark all read, Content, Sea
     );
   const block = (page: Page, key: string) => page.getByTestId(`microsoft-account-${key}`);
   const row = (page: Page, key: string) => page.getByTestId(`account-outlook-mail-${key}`);
+  /**
+   * The account is connected and its Outlook Mail row holds `held` (clarify-source-connection-settings D4, D5): the
+   * account's status line says "Connected.", and the app row says only what Brief holds.
+   */
+  const connectedHolding = async (page: Page, key: string, held: string | RegExp, timeout = 5_000) => {
+    await expect(page.getByTestId(`account-outlook-mail-${key}-status`)).toHaveText(held, { timeout });
+    await expect(page.getByTestId(`microsoft-account-${key}-status`)).toContainText(/^Connected\./);
+  };
 
   try {
     let page = await launch();
 
     // ── Add: the personal account with a 12-month window, then the work account ──
     await openSettings(page, 'microsoft');
-    await page.getByTestId('outlook-backfill-days').selectOption('365');
-    await expect(page.getByTestId('outlook-backfill-days')).toHaveValue('365');
+    await page.getByTestId('outlook-backfill-days-365').click();
+    await expect(page.getByTestId('outlook-backfill-days-365')).toHaveAttribute('aria-pressed', 'true');
     await page.getByTestId('add-microsoft').click();
-    await expect(row(page, PKEY)).toContainText('Connected · 6 messages', { timeout: 60_000 });
+    await signInMicrosoft(app!, dir, OUTLOOK_PERSONAL);
+    await connectedHolding(page, PKEY, '6 messages', 60_000);
     await page.getByTestId('add-microsoft').click();
-    await expect(row(page, WKEY)).toContainText(/Connected · 1 messages?/, { timeout: 60_000 });
+    await signInMicrosoft(app!, dir, OUTLOOK_WORK);
+    await connectedHolding(page, WKEY, /^1 messages?$/, 60_000);
     await expect(block(page, PKEY)).toContainText('Personal');
     await expect(block(page, WKEY)).toContainText('Work · contoso.example');
-    await expect(row(page, PKEY)).toContainText('Connected · 6 messages');
+    await connectedHolding(page, PKEY, '6 messages');
     const personal = accountOf(PKEY),
       work = accountOf(WKEY);
     await settledInboxFixtures(page, ['outlook-mail']);
@@ -149,7 +179,7 @@ test('Outlook Mail: add two accounts, Inbox, reader, Mark all read, Content, Sea
 
     const in1 = record('fx-p-in-1'),
       sent1 = record('fx-p-sent-1'),
-      win1 = record('fx-w-in-1');
+      win1 = record('fx-w1-in-1');
 
     // ── Inbox: the source choice and its Account menu, the views, Email only and Messaging only ──
     await go(page, '/inbox/unread?mode=standard');
@@ -208,12 +238,8 @@ test('Outlook Mail: add two accounts, Inbox, reader, Mark all read, Content, Sea
     await closeSenderCard(page);
     const readBefore = n('SELECT count(*) n FROM record_read_state');
     await draft.click();
-    // A held provider draft needs explicit write consent before its shared editor opens.
+    // One sign-in gives reads and writes: the held provider draft opens in the shared editor with no consent.
     await page.getByRole('button', { name: 'Edit draft', exact: true }).click();
-    const grant = page.getByRole('dialog', { name: 'Enable sending' });
-    await expect(grant).toBeVisible();
-    await grant.getByRole('button', { name: 'Enable sending' }).click();
-    await expect(grant).toHaveCount(0);
     const editor = page.getByRole('region', { name: 'Edit draft', exact: true });
     await expect(editor).toBeVisible();
     await expect(editor.getByLabel('Subject', { exact: true })).toHaveValue('Agenda for the review');
@@ -258,7 +284,7 @@ test('Outlook Mail: add two accounts, Inbox, reader, Mark all read, Content, Sea
       .toEqual([in1]);
     expect(await outlookUnread(page)).toEqual({ [personal]: 0, [work]: 1 });
 
-    // Mark all read under Outlook Mail empties Unread, and Brief never wrote to Graph.
+    // Mark all read under Outlook Mail empties Unread, and Brief never wrote to Outlook.
     await page.getByTestId('inbox-mark-all-read').getByRole('button', { name: 'Mark all read', exact: true }).click();
     await expect(page.getByTestId('inbox-mark-all-read').getByRole('status')).toHaveText(
       /^Marked [\d,]+ read in Brief\.$/,
@@ -267,9 +293,8 @@ test('Outlook Mail: add two accounts, Inbox, reader, Mark all read, Content, Sea
     await expect.poll(() => outlookUnread(page)).toEqual({ [personal]: 0, [work]: 0 });
     expect(all<{ read: number }>('SELECT read FROM record_read_state WHERE record_id=?', win1)).toEqual([{ read: 1 }]);
     await expect(unreadRows).toHaveCount(0);
-    const ledger = await calls();
-    expect(ledger.length).toBeGreaterThan(0);
-    expect(ledger.filter((call) => !call.startsWith('GET '))).toEqual([]);
+    expect((await actionsOf(app!, PERSONAL)).length).toBeGreaterThan(0);
+    await readOnly();
 
     // ── Content: Reveal deck.pdf shows the file in the account's folder; the cloud link has no download ──
     await captureFinder(app!);
@@ -329,10 +354,10 @@ test('Outlook Mail: add two accounts, Inbox, reader, Mark all read, Content, Sea
     // (Search's keyword-only note has its own Settings link; leave the page so the sidebar's is the one.)
     await go(page, '/');
     await openSettings(page, 'microsoft');
-    await hook('hold');
+    await hold(true);
     await chooseFromMore(page, `more-outlook-mail-${PKEY}`, `reimport-outlook-mail-${PKEY}`);
     await page.getByTestId(`cancel-outlook-mail-${PKEY}`).click();
-    await hook('release');
+    await hold(false);
     await expect(row(page, PKEY)).toContainText('Paused', { timeout: 30_000 });
     await expect
       .poll(() => states(page))
@@ -352,11 +377,12 @@ test('Outlook Mail: add two accounts, Inbox, reader, Mark all read, Content, Sea
     await expect(page.locator('.mail-attachment-chips li').filter({ hasText: 'deck.pdf' })).toBeVisible();
     await expect(page.getByTestId('outlook-retained')).toHaveCount(0);
 
-    // ── Relaunch: only the enabled (work) account resumes, with no sign-in window or consent prompt ──
+    // ── Relaunch: only the enabled (work) account resumes, with no sign-in window ──
     const workBefore = lastSuccess(work)!,
       personalBefore = lastSuccess(personal);
     await app!.close();
     page = await launch();
+    await restoreMicrosoftSessions(app!, [OUTLOOK_PERSONAL, OUTLOOK_WORK]);
     await expect.poll(() => lastSuccess(work), { timeout: 60_000 }).toBeGreaterThan(workBefore);
     await expect
       .poll(() => states(page), { timeout: 30_000 })
@@ -366,21 +392,19 @@ test('Outlook Mail: add two accounts, Inbox, reader, Mark all read, Content, Sea
           [WKEY, 'connected'],
         ].sort(),
       );
-    expect(await hook('interactiveSignIns')).toBe(0);
-    const resumed = await calls();
-    expect(resumed.length).toBeGreaterThan(0);
-    expect(resumed.filter((call) => !call.startsWith('GET '))).toEqual([]);
-    expect((await callsFor(WORK)).length).toBeGreaterThan(0);
+    expect(await signInPages(app!)).toBe(0);
+    expect((await actionsOf(app!, WORK)).length).toBeGreaterThan(0);
+    await readOnly();
 
     // ── Disconnect: the work account with delete removes only its mail ──
     await openSettings(page, 'microsoft');
-    // As late as possible before the paused account is turned back on: since the relaunch no Graph call carried its
-    // token and its import never ran, so a late wrongful run is caught too, not only one that came first.
-    expect(await callsFor(PERSONAL)).toEqual([]);
+    // As late as possible before the paused account is turned back on: since the relaunch no service call was made for
+    // it and its import never ran, so a late wrongful run is caught too, not only one that came first.
+    expect(await actionsOf(app!, PERSONAL)).toEqual([]);
     expect(lastSuccess(personal)).toBe(personalBefore);
     await page.getByTestId(`connect-outlook-mail-${PKEY}`).click();
-    await expect(row(page, PKEY)).toContainText('Connected · 6 messages', { timeout: 60_000 });
-    expect(await hook('interactiveSignIns')).toBe(0);
+    await connectedHolding(page, PKEY, '6 messages', 60_000);
+    expect(await signInPages(app!)).toBe(0);
     await page.getByTestId(`disconnect-microsoft-${WKEY}`).click();
     const dialog = page.getByTestId('disconnect-dialog-outlook-mail');
     await expect(dialog).toContainText(WORK);
@@ -398,7 +422,9 @@ test('Outlook Mail: add two accounts, Inbox, reader, Mark all read, Content, Sea
     await expect(dialog).toContainText(PERSONAL);
     await expect(dialog.getByTestId('delete-imported-data')).not.toBeChecked();
     await dialog.getByTestId('confirm-disconnect').click();
-    await expect(row(page, PKEY)).toContainText('Disconnected; imported data kept', { timeout: 30_000 });
+    await expect(page.getByTestId(`microsoft-account-${PKEY}-status`)).toContainText('Disconnected', {
+      timeout: 30_000,
+    });
     expect(live(personal)).toBe(6);
     await expect
       .poll(() =>
@@ -461,7 +487,7 @@ test('Outlook Mail through the backfill worker: add, read in Inbox, relaunch wit
     app = await electron.launch({
       args: ['.', `--user-data-dir=${dir}`],
       timeout: 30_000,
-      env: { ...process.env, BRIEF_OUTLOOK_MAIL_FIXTURE: '1', BRIEF_NOTESTORE_PATH: join(dir, 'absent') },
+      env: { ...process.env, BRIEF_OUTLOOK_MAIL_FIXTURE: '1' },
     });
     app.process().stdout?.on('data', (b: Buffer) => logs.push(b.toString()));
     app.process().stderr?.on('data', (b: Buffer) => logs.push(b.toString()));
@@ -490,21 +516,22 @@ test('Outlook Mail through the backfill worker: add, read in Inbox, relaunch wit
       const s = (await window.brief.inspectionSummaries()).find((x) => x.source === 'outlook-mail');
       return s ? [s.count, s.enabled] : null;
     });
-  const signIns = () => app!.evaluate(() => (globalThis as Hooked).__briefOutlookFixture.interactiveSignIns());
-  const row = (page: Page) => page.getByTestId(`account-outlook-mail-${PKEY}`);
+  /** The account is connected and its Outlook Mail row holds 6 messages (clarify-source-connection-settings D4, D5). */
+  const connectedSix = async (page: Page, timeout: number) => {
+    await expect(page.getByTestId(`account-outlook-mail-${PKEY}-status`)).toHaveText('6 messages', { timeout });
+    await expect(page.getByTestId(`microsoft-account-${PKEY}-status`)).toContainText(/^Connected\./);
+  };
   try {
     let page = await launch();
 
-    // ── Add the personal account; its import runs in the worker ──
+    // ── Add the personal account; its import runs in the worker, which attaches to Brief's one Chrome ──
     await openSettings(page, 'microsoft');
     await page.getByTestId('add-microsoft').click();
-    await expect(row(page)).toContainText('Connected · 6 messages', { timeout: 60_000 });
-    expect(await signIns()).toBe(1);
+    await signInMicrosoft(app!, dir, OUTLOOK_PERSONAL);
+    await connectedSix(page, 60_000);
+    expect(await signInPages(app!)).toBeGreaterThan(0);
     expect(await summary(page)).toEqual([6, true]);
-    // The walk did not run in main: main's own fixture saw only the sign-in's profile read.
-    const mainCalls = await app!.evaluate(() => (globalThis as Hooked).__briefOutlookFixture.calls());
-    expect(mainCalls.length).toBeGreaterThan(0);
-    expect(mainCalls.filter((call) => call !== 'GET /v1.0/me')).toEqual([]);
+    for (const action of await actionsOf(app!, PERSONAL)) expect(OUTLOOK_READ_ACTIONS).toContain(action);
 
     // ── Inbox: one Outlook row opens with its body ──
     await go(page, '/inbox?mode=standard');
@@ -518,10 +545,11 @@ test('Outlook Mail through the backfill worker: add, read in Inbox, relaunch wit
     const before = lastSuccess()!;
     await app!.close();
     page = await launch();
+    await restoreMicrosoftSessions(app!, [OUTLOOK_PERSONAL]);
     await expect.poll(() => lastSuccess(), { timeout: 60_000 }).toBeGreaterThan(before);
-    expect(await signIns()).toBe(0);
+    expect(await signInPages(app!)).toBe(0);
     await openSettings(page, 'microsoft');
-    await expect(row(page)).toContainText('Connected · 6 messages', { timeout: 30_000 });
+    await connectedSix(page, 30_000);
     expect(await summary(page)).toEqual([6, true]);
   } catch (error) {
     // Diagnostics only: a failure here never replaces the test's own error.

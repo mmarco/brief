@@ -348,3 +348,43 @@ A link to a deleted created Contact, from history, a saved chat or Back, SHALL s
 #### Scenario: Delete refused for an imported Contact
 - **WHEN** any request asks to delete a Contact Brief built from records
 - **THEN** Brief refuses it, and the Contact and its details are unchanged
+
+### Requirement: Preview a referenced Contact and open the profile
+
+Brief SHALL offer a compact profile card on a selected Contact mention in Search or Ask, a grounded tagged Contact in an Assistant answer, and resolved senders and recipients shown by Brief. Hover or keyboard interaction SHALL expose profile navigation through the available Contact's identity row, including avatar, name and identity text. The card SHALL show no separate View profile text. Hover or keyboard focus on the row SHALL underline only the name and show visible focus. The card SHALL use stored identity details and omit conversation activity. A shared identifier SHALL offer each resolved holder separately from existing holder references, without new profile reads. A single Contact with unavailable profile detail SHALL have no link. Opening the card SHALL preserve the current record and composer.
+
+#### Scenario: View the Contact selected in Search
+
+- **WHEN** the user points to the selected mention or accesses it with the keyboard
+- **THEN** the avatar, name and identity row links to the selected Contact ID without View profile text
+
+#### Scenario: Read a tagged name in an answer
+
+- **WHEN** a tagged name in an answer identifies the selected Contact for that question
+- **THEN** the name offers that Contact's profile and preserves the answer's citations
+- **AND** ungrounded text offers no profile link
+
+#### Scenario: Preview a participant
+
+- **WHEN** a message sender or recipient resolves to one Contact
+- **THEN** the card shows the Contact's name, available identifying details and a linked identity row
+
+#### Scenario: Shared address
+
+- **WHEN** several Contacts hold the participant's address
+- **THEN** each holder has its own profile link, and choosing one does not attribute the message to that holder or read another profile first
+
+#### Scenario: Unavailable Contact
+
+- **WHEN** the Contact for a saved mention can no longer be read
+- **THEN** the preview indicates that the Contact is unavailable and shows no profile link or View profile text
+
+#### Scenario: Hover and focus the identity row
+- **WHEN** the user hovers the avatar or name, or focuses the profile link with the keyboard
+- **THEN** only the Contact name is underlined
+- **AND** the full row remains the link target with visible keyboard focus
+
+#### Scenario: Other actions remain separate
+- **WHEN** a Contact hover card appears beside a message or composer with another action
+- **THEN** the profile link contains only that Contact's identity row
+- **AND** activation of the other action does not open the Contact profile

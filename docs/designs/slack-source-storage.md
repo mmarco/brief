@@ -1,5 +1,7 @@
 # Slack source storage
 
+Status (2026-12-07): the helper path this page describes is removed (tasks 17.5 and 17.6 of `add-browser-session-sources`). Slack now runs only on the [browser-session path](browser-session-sources.md). The storage, walk, refusal and Inbox decisions still hold; the sign-in, credential, store and helper parts are history.
+
 Slack is Brief's twelfth source (openspec change `add-slack-source`). Each
 Slack workspace the user signs in to is one source account. It is read through
 a Brief-owned store of Brief's own fork of

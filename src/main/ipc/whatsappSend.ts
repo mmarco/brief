@@ -11,11 +11,7 @@ import {
   whatsappOperationLocation,
   whatsappPreparedAuthorization,
 } from '../../db/whatsapp/whatsappSendActionLookup';
-import {
-  whatsappFilePreviewSnapshot,
-  whatsappGroupSnapshot,
-  whatsappSendSnapshot,
-} from '../../db/whatsapp/whatsappSendSnapshot';
+import { whatsappFilePreviewSnapshot, whatsappSendSnapshot } from '../../db/whatsapp/whatsappSendSnapshot';
 import {
   authorizeWhatsappRemaining,
   cancelWhatsappRemaining,
@@ -28,7 +24,6 @@ import {
   createWhatsappHeldDraft,
   createWhatsappPendingDraft,
   saveWhatsappPendingDraft,
-  validateWhatsappGroupDraftProofs,
 } from '../../db/whatsapp/whatsappPreparedDraft';
 import { writeWithoutHolding } from '../../db/writeRetry';
 import type {
@@ -37,7 +32,6 @@ import type {
   WhatsappSendAction,
   WhatsappSendResult,
 } from '../../shared/web/whatsappSend';
-import { validateWhatsappCreateGroupSnapshot } from '../../shared/web/whatsappSend';
 import { whatsappSendPreview } from '../../shared/web/whatsappCompose';
 import { validateWhatsappSend, verifyWhatsappRecipients } from '../whatsappSendValidation';
 import type { BackfillClient } from '../workers/backfill-client';
@@ -149,7 +143,7 @@ export function createWhatsappSendIpc(deps: WhatsappSendIpcDeps) {
 
   const accountFor = (action: WhatsappSendAction): { accountId: string; batchId: string; revision: number } => {
     const db = need();
-    if (action.action === 'preview' || action.action === 'accept' || action.action === 'create-group') {
+    if (action.action === 'preview' || action.action === 'accept') {
       const draft = getChatDraft(db, action.draftId);
       if (!draft || draft.source !== 'whatsapp') throw new Error('whatsapp-send-draft-changed');
       return { accountId: draft.accountId, batchId: '', revision: draft.revision };
@@ -198,12 +192,11 @@ export function createWhatsappSendIpc(deps: WhatsappSendIpcDeps) {
           })),
       };
     }
-    if (action.action === 'accept' || action.action === 'create-group') {
-      const kind = action.action === 'accept' ? 'send' : 'create-group';
-      const priorId = whatsappAcceptedBatchId(db, context.accountId, action.draftId, action.revision, kind);
+    if (action.action === 'accept') {
+      const priorId = whatsappAcceptedBatchId(db, context.accountId, action.draftId, action.revision, 'send');
       if (priorId) return { state: 'accepted', batch: getWhatsappBatch(db, context.accountId, priorId)! };
-      const inspected = action.action === 'accept' ? await inspectFiles(action.draftId, context) : [];
-      if (action.action === 'accept' && inspected.length) {
+      const inspected = await inspectFiles(action.draftId, context);
+      if (inspected.length) {
         const preview = action.previewId && previews.get(action.previewId);
         if (
           !preview ||
@@ -216,34 +209,27 @@ export function createWhatsappSendIpc(deps: WhatsappSendIpcDeps) {
           throw new Error('whatsapp-send-preview-stale');
       }
       if (!same(context, binding(context.accountId))) throw new Error('whatsapp-send-stale');
-      const snapshot =
-        action.action === 'create-group'
-          ? whatsappGroupSnapshot(db, action.draftId, action.revision, context)
-          : whatsappSendSnapshot(db, action.draftId, action.revision, context, inspected);
-      if ('kind' in snapshot) validateWhatsappCreateGroupSnapshot(snapshot);
-      else
-        await validateWhatsappSend(db, snapshot, {
-          ...context,
-          draftRevision: snapshot.revision,
-          region: deps.region(),
-          helper: {
-            verifyRecipients: (request, options) =>
-              deps.backfill().whatsappRecipientCheck(request, context, options.signal),
-          },
-          current: () => {
-            const live = binding(context.accountId);
-            return { ...live, draftRevision: getChatDraft(need(), snapshot.draftId)?.revision ?? -1 };
-          },
-          now,
-        });
+      const snapshot = whatsappSendSnapshot(db, action.draftId, action.revision, context, inspected);
+      await validateWhatsappSend(db, snapshot, {
+        ...context,
+        draftRevision: snapshot.revision,
+        region: deps.region(),
+        helper: {
+          verifyRecipients: (request, options) =>
+            deps.backfill().whatsappRecipientCheck(request, context, options.signal),
+        },
+        current: () => {
+          const live = binding(context.accountId);
+          return { ...live, draftRevision: getChatDraft(need(), snapshot.draftId)?.revision ?? -1 };
+        },
+        now,
+      });
       if (!same(context, binding(context.accountId))) throw new Error('whatsapp-send-stale');
       const batch = await writeWithoutHolding(db, () => {
         if (!same(context, binding(context.accountId))) throw new Error('whatsapp-send-stale');
-        if (action.action === 'create-group')
-          validateWhatsappGroupDraftProofs(db, action.draftId, action.revision, context);
         return acceptWhatsappSend(db, snapshot, now());
       });
-      if (action.action === 'accept' && action.previewId) previews.delete(action.previewId);
+      if (action.previewId) previews.delete(action.previewId);
       changed(context.accountId, batch.id);
       return execute(batch, context);
     }
@@ -342,12 +328,11 @@ export function createWhatsappSendIpc(deps: WhatsappSendIpcDeps) {
       const db = need();
       const context = binding(input.accountId);
       if (input.mode === 'selected') {
-        if (input.groupName === null && input.recipients.length !== 1)
-          throw new Error('whatsapp-direct-recipient-required');
-        if (input.groupName !== null && input.recipients.length < 2) throw new Error('whatsapp-group-members-required');
+        // Brief does not create WhatsApp groups (add-browser-session-sources D18): a held draft has 1 recipient.
+        if (input.recipients.length !== 1) throw new Error('whatsapp-direct-recipient-required');
         return writeWithoutHolding(db, () => {
           if (!same(context, binding(input.accountId))) throw new Error('whatsapp-recipient-stale');
-          return createWhatsappHeldDraft(db, input.recipients, input.groupName, context, now());
+          return createWhatsappHeldDraft(db, input.recipients, null, context, now());
         });
       }
       const proofs = await verifyWhatsappRecipients(
@@ -412,8 +397,8 @@ export function createWhatsappSendIpc(deps: WhatsappSendIpcDeps) {
         return work;
       }
       const key =
-        action.action === 'accept' || action.action === 'create-group'
-          ? `${action.action}:${action.draftId}:${action.revision}${action.action === 'accept' ? `:${action.previewId ?? ''}` : ''}`
+        action.action === 'accept'
+          ? `${action.action}:${action.draftId}:${action.revision}:${action.previewId ?? ''}`
           : 'requestId' in action
             ? `${action.action}:${action.requestId}`
             : `${action.action}:${action.operationId}`;

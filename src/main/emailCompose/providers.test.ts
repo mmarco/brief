@@ -3,10 +3,11 @@ import type { Db } from '../../db';
 import type { PrivateEmailDraft } from '../../db/email-compose/types';
 import type { HeldEmailTarget } from '../../db/email-compose/targets';
 import type { RenderedEmail } from '../../shared/node/emailComposeProvider';
-import type { GmailDraft, GogGmailWriter } from '../../connectors/gmail/gog-writer';
-import type { OutlookDraftWriter } from '../../connectors/outlook-mail/graph-writer';
+import type { GmailDraft, GmailDraftWriter } from '../../connectors/gmail/draft-writer';
+import type { OutlookDraftWriter } from '../../connectors/outlook-mail/types';
 import { createEmailComposeProviders, proveProviderThread } from './providers';
 import type { EmailMarkupService } from './markup';
+import type { ComposeFileOwner } from './files';
 import { importEmailHtml } from '../../shared/node/markdown';
 import { renderEmailMarkdown } from '../../shared/node/emailMarkup';
 import * as revisions from '../../db/email-compose/revisions';
@@ -26,13 +27,17 @@ const draft = (provider: PrivateEmailDraft['provider']): PrivateEmailDraft => ({
   createdAt: 1,
   updatedAt: 1,
 });
-const deps = (outlookHtml = '<p>Actual Outlook</p>') => {
+const deps = (
+  outlookHtml = '<p>Actual Outlook</p>',
+  gmail: Partial<GmailDraft> = {},
+  authorize: (owner: ComposeFileOwner) => void = () => {},
+) => {
   const recordObserved = vi.fn(async () => {});
   const ports = createEmailComposeProviders({
     db: () => ({}) as Db,
     files: () => ({ stageComposeFiles: async () => [], resolveComposeFiles: async () => [] }),
     stagingRoot: '/tmp/brief-provider-factory-test',
-    authorize: () => {},
+    authorize,
     markup: {
       import: async (html: string) => importEmailHtml(html),
       render: async (_id: string, _revision: number, markdown: string) => renderEmailMarkdown(markdown),
@@ -56,8 +61,9 @@ const deps = (outlookHtml = '<p>Actual Outlook</p>') => {
             inReplyTo: ' <parent@example.test> ',
             references: ['<parent@example.test>'],
             messageIdHeader: null,
+            ...gmail,
           }) as GmailDraft,
-      }) as unknown as GogGmailWriter,
+      }) as unknown as GmailDraftWriter,
     gmailDownload: async () => {
       throw new Error('unexpected download');
     },
@@ -81,18 +87,6 @@ const deps = (outlookHtml = '<p>Actual Outlook</p>') => {
       throw new Error('unexpected download');
     },
     recordObserved,
-    apple: {
-      indexPath: '/nonexistent/Envelope Index',
-      resolveAccount: async () => null,
-      resolveParent: async () => null,
-      journal: async () => {},
-      readSentEvidence: async () => null,
-      automation: {
-        runMailCommand: async () => {
-          throw new Error('unexpected native call');
-        },
-      },
-    },
   });
   return { ports, recordObserved };
 };
@@ -257,7 +251,7 @@ describe('concrete email compose provider factory', () => {
       ),
     ).toBeNull();
   });
-  it('uses native command journal proof for a forward without inventing RFC reply headers', () => {
+  it('never proves an iCloud Mail forward, and never from RFC reply headers', () => {
     const privateDraft = { ...draft('apple-mail'), kind: 'forward' as const, parentRecordId: 'record-parent' };
     const parent = {
       recordId: 'record-parent',
@@ -274,18 +268,14 @@ describe('concrete email compose provider factory', () => {
       inReplyTo: '<parent@example.test>',
       references: [],
     };
+    expect(proveProviderThread(privateDraft, expected, parent, { provider: 'apple-mail', headers: [] })).toBeNull();
     expect(
       proveProviderThread(privateDraft, expected, parent, {
         provider: 'apple-mail',
-        headers: [],
-        nativeForwardCommand: true,
-      }),
-    ).toEqual(expected);
-    expect(
-      proveProviderThread(privateDraft, expected, parent, {
-        provider: 'apple-mail',
-        headers: [],
-        nativeForwardCommand: false,
+        headers: [
+          { name: 'In-Reply-To', value: '<parent@example.test>' },
+          { name: 'References', value: '<parent@example.test>' },
+        ],
       }),
     ).toBeNull();
   });
@@ -308,7 +298,6 @@ describe('concrete email compose provider factory', () => {
     };
     const evidence = {
       provider: 'apple-mail' as const,
-      nativeForwardCommand: false,
       headers: [
         { name: 'In-Reply-To', value: '<parent@example.test>' },
         { name: 'References', value: '<root@example.test> <parent@example.test>' },
@@ -372,6 +361,60 @@ describe('concrete email compose provider factory', () => {
     });
   });
 
+  it('reads its own Gmail draft back as an observation while the user types a newer revision', async () => {
+    // A save through Gmail's page takes seconds; the draft held revision 2 when the save began and holds 3 now.
+    const fences: unknown[] = [];
+    const privateDraft = draft('gmail');
+    const { ports: fenced } = deps(undefined, {}, (owner) => {
+      fences.push(owner);
+      if (!owner.observation || owner.revision > 3) throw new Error('email-compose-stale-draft');
+    });
+    const provider = await fenced.providerFor(privateDraft, privateDraft, new AbortController().signal);
+    const result = await provider.readDraft(
+      { provider: 'gmail', accountId: 'account', generation: 3, draftId: 'g-draft', messageId: 'g-message' },
+      new AbortController().signal,
+    );
+    expect(result.kind).toBe('found');
+    expect(fences).toContainEqual({
+      accountId: 'account',
+      generation: 3,
+      draftId: 'logical',
+      revision: 2,
+      observation: true,
+    });
+  });
+
+  it("proves Brief's text form from the exact HTML of a Gmail draft", async () => {
+    // Gmail's compose form keeps the HTML that Brief pasted and makes the text form itself, without the "> " marks of
+    // a quotation. As for Outlook, the exact rendered HTML proves the readable text of the draft.
+    const privateDraft = draft('gmail');
+    privateDraft.fields.markdown = 'Thanks for the digest.\n\n> Weekly digest';
+    const rendered = renderEmailMarkdown(privateDraft.fields.markdown);
+    if (rendered.kind !== 'ok') throw Error('fixture render failed');
+    expect(rendered.text).toContain('> Weekly digest');
+    const binding = {
+      provider: 'gmail' as const,
+      accountId: 'account',
+      generation: 3,
+      draftId: 'g-draft',
+      messageId: 'x',
+    };
+    for (const changed of [false, true]) {
+      const html = rendered.html + (changed ? '<p>External change</p>' : '');
+      const { ports } = deps(undefined, { bodyHtml: html, bodyText: 'Thanks for the digest.\n\nWeekly digest' });
+      const provider = await ports.providerFor(privateDraft, privateDraft, new AbortController().signal);
+      const result = await provider.readDraft(binding, new AbortController().signal);
+      if (result.kind !== 'found') throw Error(result.kind);
+      if (changed) {
+        expect(result.snapshot.message.text).toContain('External change');
+        expect(result.snapshot.message.semanticFingerprint).not.toBe(rendered.semanticFingerprint);
+      } else {
+        expect(result.snapshot.message.text).toBe(rendered.text);
+        expect(result.snapshot.message.semanticFingerprint).toBe(rendered.semanticFingerprint);
+      }
+    }
+  });
+
   it('carries a read-back draft In-Reply-To as observation only, never as threading', async () => {
     const { ports } = deps();
     const privateDraft = draft('gmail');
@@ -399,4 +442,60 @@ describe('concrete email compose provider factory', () => {
       ports.providerFor({ ...privateDraft, accountId: 'other' }, privateDraft, new AbortController().signal),
     ).rejects.toThrow('email-compose-draft-fence');
   });
+});
+
+// add-browser-session-sources task 5.3 (D15): a forward's original attachment comes through the account's Gmail
+// page. Test Chromium and the fixture Gmail web app; no Google.
+describe('Gmail forward attachment download through the page', () => {
+  it('writes the original attachment bytes from the raw message in the account page', async () => {
+    const { mkdtempSync, readFileSync, rmSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const { startFixturePageServer } = await import('../../shared/node/browser-session/testing/fixturePageServer');
+    const { startTestChromium } = await import('../../shared/node/browser-session/testing/chromium');
+    const { attachBrowser } = await import('../../shared/node/browser-session/attach');
+    const web = await import('../../connectors/gmail/browser/__fixtures__/gmailWeb');
+    const { gmailBrowserDownload } = await import('../sources/google/browserGmail');
+    const email = 'fixture-user@gmail.com';
+    const fixture = web.createGmailWebFixture({ email });
+    const server = await startFixturePageServer(join(tmpdir(), 'brief-no-static-pages'), { route: fixture.route });
+    const profileDir = mkdtempSync(join(tmpdir(), 'brief-gmail-forward-'));
+    const chromium = await startTestChromium({ profileDir });
+    const browser = await attachBrowser(chromium.endpoint);
+    const leases: string[] = [];
+    try {
+      const destination = join(profileDir, 'report.pdf');
+      await gmailBrowserDownload(
+        {
+          signIn: async () => ({ kind: 'closed' }),
+          spec: async () => {
+            throw new Error('not used');
+          },
+          withAccountPage: async (accountKey, run) => {
+            leases.push(accountKey);
+            const { page } = await browser.newPage();
+            try {
+              return await run(page, server.origins('google'));
+            } finally {
+              await page.close();
+            }
+          },
+          state: () => 'connected',
+        },
+        email,
+        '18c0000000000002',
+        'bp-1',
+        destination,
+        new AbortController().signal,
+      );
+      expect(readFileSync(destination).equals(web.FIXTURE_PDF_BYTES)).toBe(true);
+      expect(leases).toEqual([email]);
+      expect(fixture.stateChanges()).toBe(0);
+    } finally {
+      await browser.close();
+      await chromium.stop();
+      await server.close();
+      rmSync(profileDir, { recursive: true, force: true });
+    }
+  }, 60_000);
 });

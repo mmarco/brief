@@ -16,6 +16,7 @@ import { classifyParticipants } from '../../index/classify-context';
 import { calendarNotesFormat } from '../../shared/node/calendarNotes';
 import { allDayKey } from '../../shared/web/allDayDate';
 import { invalidResponse } from './errors';
+import { entryDigest } from '../shared/itemGuard';
 
 export type GoogleCalendarPayload = SourcePayloads['google-calendar'];
 
@@ -191,7 +192,49 @@ export function validateSeries(value: unknown, seriesId: string): { recurrence: 
   };
 }
 
-/** RFC 3339 to epoch ms; an unparseable value fails the page. */
+/** The id of an event element of any form, or null. */
+export function eventElementId(value: unknown): string | null {
+  if (value === null || typeof value !== 'object') return null;
+  const id = (value as { id?: unknown }).id;
+  return typeof id === 'string' && id.length > 0 ? id : null;
+}
+
+/**
+ * The UTC day (`YYYY-MM-DD`) on which an event element of any form starts, or null: the day that the retry of the
+ * event reads (make-source-imports-resilient D6). An all-day date is its own day. Else the start time, else the
+ * original start time of an occurrence.
+ */
+export function eventStartDay(value: unknown): string | null {
+  if (value === null || typeof value !== 'object') return null;
+  for (const key of ['start', 'originalStartTime']) {
+    const t = (value as Record<string, unknown>)[key];
+    if (t === null || typeof t !== 'object') continue;
+    const { date, dateTime } = t as { date?: unknown; dateTime?: unknown };
+    if (typeof date === 'string' && DATE.test(date)) return date;
+    if (typeof dateTime === 'string') {
+      const ms = Date.parse(dateTime);
+      if (Number.isFinite(ms)) return new Date(ms).toISOString().slice(0, 10);
+    }
+  }
+  return null;
+}
+
+/** The fields of an event element that change at each edit of the same event. */
+const CHANGING_EVENT_FIELDS: ReadonlySet<string> = new Set(['etag', 'updated', 'sequence']);
+
+/**
+ * A digest of the stable fields of an event element of any form (review S5): the element without its etag, its change
+ * time and its sequence. An event with no id, or with no start day, gets its set-aside key from it, so each read of the
+ * same event gives the same key, wherever its page and its place are.
+ */
+export function eventDigest(value: unknown): string {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return entryDigest(value);
+  return entryDigest(
+    Object.fromEntries(Object.entries(value).filter(([key, v]) => v !== undefined && !CHANGING_EVENT_FIELDS.has(key))),
+  );
+}
+
+/** RFC 3339 to epoch ms. An unparseable value is refused: the connector sets that 1 event or series aside. */
 export function rfc3339(value: string | undefined): number | null {
   if (value === undefined) return null;
   const ms = Date.parse(value);
@@ -199,7 +242,7 @@ export function rfc3339(value: string | undefined): number | null {
   return ms;
 }
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
-/** The all-day date key of a reported date; an impossible date (2026-02-30) fails the page. */
+/** The all-day date key of a reported date. An impossible date (2026-02-30) is refused, and the event is set aside. */
 function dateKey(date: string): number {
   try {
     return allDayKey(date);

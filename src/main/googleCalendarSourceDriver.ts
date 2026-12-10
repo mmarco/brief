@@ -8,6 +8,7 @@ import { ownAppleMailAddresses, ownWorkAddresses } from '../db/contacts/ownAddre
 import type { Db } from '../db';
 import { getSourceConnection } from '../db/source/sourceAccounts';
 import { sourceCheckpoint } from '../db/source/sourceSync';
+import { dueSetAside, setAsideKeys, setAsidePorts, setAsideReasons } from '../db/source/sourceSetAside';
 import {
   googleCalendarRepository,
   markGoogleCalendar,
@@ -16,9 +17,12 @@ import {
 } from '../db/google/googleCalendar';
 import { budgetAndBarriers, runExclusive, runSourceStream } from '../index/sourceStream';
 import { GoogleCalendarSourceConnector, GOOGLE_CALENDAR_STREAM } from '../connectors/google-calendar/source-connector';
+import type { GoogleCalendarSourceClient } from '../connectors/google-calendar/source-client';
 import type { SourceEnvelope } from '../source/contract';
-import type { GoogleCalendarClient } from '../connectors/google-calendar/api-client';
 import type { RunBackfillResult } from './workers/backfill-protocol.js';
+
+/** The reads of the driver: the browser client (add-browser-session-sources D14). */
+export type { GoogleCalendarSourceClient };
 import type { GoogleCalendarSourceAccount } from '../db/google/googleCalendarAccounts';
 
 export interface GoogleCalendarDriverOptions {
@@ -31,11 +35,9 @@ export interface GoogleCalendarDriverOptions {
   beforeAccept?: (envelope: SourceEnvelope) => Promise<void>;
   afterAccept?: (envelope: SourceEnvelope, committed: boolean) => Promise<void>;
 }
-type Client = Pick<GoogleCalendarClient, 'primaryCalendar' | 'listCalendars' | 'listEvents' | 'getSeries'>;
-
 export function runGoogleCalendarSource(
   db: Db,
-  client: Client,
+  client: GoogleCalendarSourceClient,
   account: GoogleCalendarSourceAccount,
   opts: GoogleCalendarDriverOptions,
 ): Promise<RunBackfillResult> {
@@ -44,6 +46,9 @@ export function runGoogleCalendarSource(
     // The user's own addresses, once per run: a later change reaches the next run.
     const ownAddresses = ownWorkAddresses(db),
       personalAddresses = ownAppleMailAddresses(db);
+    // The items that earlier runs set aside (make-source-imports-resilient D6), on the run's clock.
+    const now = opts.now ?? Date.now;
+    const setAside = setAsidePorts(db, account.id, now);
     const walk = await runSourceStream({
       db,
       account,
@@ -74,8 +79,15 @@ export function runGoogleCalendarSource(
             recordCalendars: (listed, now) => recordListedCalendars(db, account.id, account.generation, listed, now),
             markCalendar: (calendarId, state, code) =>
               markGoogleCalendar(db, account.id, account.generation, calendarId, state, code),
+            dueSetAside: setAside.dueSetAside,
+            // A due calendar is only looked at: its pass in the walk writes its entry (review S6).
+            dueSetAsideKeys: (kind, limit) =>
+              new Set(dueSetAside(db, account.id, now(), limit, [kind]).map((item) => item.key)),
+            setAsideKeys: (kind) => setAsideKeys(db, account.id, kind),
+            setAsideReasons: (kind) => setAsideReasons(db, account.id, kind),
           },
         }),
+      ...(opts.now ? { now: opts.now } : {}),
       // Only a page that publishes occurrences consumes the budget. Every run
       // re-saves its calendar listing first and re-checks each synced calendar
       // from the first one, all with empty pages; counting those, a small budget

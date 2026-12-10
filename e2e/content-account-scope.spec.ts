@@ -7,6 +7,7 @@ import { createTestProfile, assertStoppedTestProfile } from './helpers/profileOw
 import { seedRetainedAppleFixtures } from './helpers/retainedAppleFixtures';
 import { launchServices } from './helpers/launchServices';
 import { openContent, openSettings } from './helpers/settings';
+import { connectGoogleFixture } from './helpers/googleBrowserFixture';
 
 type OfflineAccount = {
   brand: 'google' | 'microsoft' | 'whatsapp' | 'slack' | 'obsidian';
@@ -44,29 +45,40 @@ function seedOfflineAccounts(profileDir: string): void {
 }
 
 test('Settings opens exact Google Content and the general entry stays unscoped', async () => {
+  test.setTimeout(180_000);
   const dir = mkdtempSync(join(tmpdir(), 'brief-content-scope-'));
   let app: ElectronApplication | undefined;
   try {
     app = await electron.launch({
       args: ['.', `--user-data-dir=${dir}`],
-      env: { ...process.env, BRIEF_GMAIL_FIXTURE: '1', BRIEF_NOTESTORE_PATH: join(dir, 'absent') },
+      env: { ...process.env, BRIEF_GMAIL_FIXTURE: '1' },
     });
     const page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief);
-    await page.evaluate(() => window.brief.connectConnector('gmail'));
+    // Connect opens the Google sign-in window of the browser session; the fixture user signs in there. The one
+    // sign-in connects the 4 Google sources (D13), so the account's Content holds the items of its 3 Content sources
+    // (Google Contacts are cards under Contacts, not Content).
+    await connectGoogleFixture(app, page, dir);
+    const googleSummaries = () =>
+      page.evaluate(async () =>
+        (await window.brief.inspectionSummaries())
+          .filter((row) => ['gmail', 'google-calendar', 'google-drive'].includes(row.source))
+          .map((row) => ({ source: row.source, count: row.count, phase: row.phase })),
+      );
     await expect
-      .poll(() =>
-        page.evaluate(
-          async () => (await window.brief.inspectionSummaries()).find((row) => row.source === 'gmail')?.count,
-        ),
-      )
-      .toBe(6);
+      .poll(async () => (await googleSummaries()).map((row) => `${row.source}:${row.phase}`).sort(), {
+        timeout: 120_000,
+      })
+      .toEqual(['gmail:complete', 'google-calendar:complete', 'google-drive:complete']);
+    const summaries = await googleSummaries();
+    expect(summaries.find((row) => row.source === 'gmail')?.count).toBe(4);
+    const total = summaries.reduce((n, row) => n + row.count, 0);
 
     await openSettings(page, 'google');
     await page.getByRole('link', { name: 'View imported data' }).click();
     await expect(page).toHaveURL(/scopeBrand=google&scopeAccount=/);
     await expect(page.getByRole('group', { name: 'Google accounts' })).toContainText('fixture-user@gmail.com');
-    await expect(page.getByTestId('content-list').locator('li')).toHaveCount(6);
+    await expect(page.getByTestId('content-list').locator('li')).toHaveCount(total);
     const scopedUrl = page.url();
     await page.getByTestId('content-list').getByRole('link').first().click();
     await expect(page).toHaveURL(/#\/content\/[^?]+\?scopeBrand=google&scopeAccount=/);
@@ -82,7 +94,8 @@ test('Settings opens exact Google Content and the general entry stays unscoped',
     await expect(page).toHaveURL(/#\/settings\/google\?account=/);
     await openContent(page);
     await expect(page).toHaveURL(/#\/content$/);
-    await expect(page.getByText('6 stored items')).toBeVisible();
+    // The general entry is unscoped: it opens on its first source, Gmail, with every Gmail item.
+    await expect(page.getByText('4 stored items')).toBeVisible();
 
     await page.evaluate(() => {
       window.location.hash = '/content?scopeBrand=google&scopeAccount=partial';
@@ -147,7 +160,7 @@ test('offline account scopes keep exact members across six brands and hide an ou
       },
     ] as const;
 
-    app = await launchServices(owner.profileDir, { BRIEF_NOTESTORE_PATH: join(owner.profileDir, 'absent') });
+    app = await launchServices(owner.profileDir);
     const page = await app.firstWindow();
     await page.waitForFunction(() => Boolean(window.brief));
     for (const account of cases) {

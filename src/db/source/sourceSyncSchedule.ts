@@ -5,8 +5,9 @@ export type SyncBlockedReason = 'permission-required' | 'reconnect-required' | '
 export type SyncOutcome =
   | { state: 'completed'; checkedAt: number; nextEligibleAt: number; reconciliationDueAt?: number }
   | { state: 'yielded'; nextEligibleAt: number; reconciliationDueAt?: number }
-  | { state: 'failed'; nextEligibleAt: number; errorCode: string; failureCount: number }
-  | { state: 'blocked'; reason: SyncBlockedReason; errorCode: string }
+  /** `failedAt`: when the failure was recorded; the status read hides it once a later page commits (D10). */
+  | { state: 'failed'; nextEligibleAt: number; errorCode: string; failureCount: number; failedAt?: number }
+  | { state: 'blocked'; reason: SyncBlockedReason; errorCode: string; failedAt?: number }
   /** Nothing was checked (a source's own pause): only the next eligible time moves. */
   | { state: 'deferred'; nextEligibleAt: number };
 
@@ -18,6 +19,7 @@ export interface SourceSyncHealth {
   next_eligible_at: number;
   failure_count: number;
   error_code: string | null;
+  failed_at: number | null;
   blocked_reason: SyncBlockedReason | null;
   reconciliation_due_at: number | null;
 }
@@ -44,7 +46,7 @@ export function initializeSourceSyncSchedule(db: Db): void {
       WHERE enabled=1 AND phase='idle'
       ON CONFLICT(account_id) DO UPDATE SET
         generation=excluded.generation, next_eligible_at=0,
-        failure_count=0, error_code=NULL, blocked_reason=NULL,
+        failure_count=0, error_code=NULL, failed_at=NULL, blocked_reason=NULL,
         last_attempt_at=NULL, last_success_at=NULL, reconciliation_due_at=NULL
       WHERE source_sync_schedule.generation<>excluded.generation`,
     ).run();
@@ -74,32 +76,45 @@ export function recordSourceSyncAttempt(db: Db, accountId: string, generation: n
   );
 }
 
-/** Only a validated terminal completion advances last_success_at. */
+/**
+ * Only a validated terminal completion advances last_success_at. A failed or blocked outcome writes its error code and
+ * its failure time. Completion clears both. A yield clears them only after a newer page commits (D10).
+ */
 export function recordSourceSyncOutcome(db: Db, accountId: string, generation: number, outcome: SyncOutcome): boolean {
-  if (outcome.state === 'deferred')
+  if (outcome.state === 'deferred' || outcome.state === 'yielded') {
+    // A yield can mean cancellation before the first page. Keep its prior failure until a newer page commits.
     return (
       stmt(
         db,
-        `UPDATE source_sync_schedule SET next_eligible_at=?
-      WHERE account_id=? AND generation=? AND EXISTS (
-        SELECT 1 FROM source_connections c WHERE c.account_id=?
-        AND c.enabled=1 AND c.phase='idle' AND c.generation=?)`,
-      ).run(outcome.nextEligibleAt, accountId, generation, accountId, generation).changes === 1
+        `UPDATE source_sync_schedule AS s SET next_eligible_at=?,
+          reconciliation_due_at=COALESCE(?,s.reconciliation_due_at),
+          (error_code,failed_at,blocked_reason)=(
+            SELECT s.error_code,s.failed_at,s.blocked_reason
+            WHERE ?='deferred' OR (s.failed_at IS NOT NULL AND
+              (c.last_committed_at IS NULL OR c.last_committed_at<=s.failed_at)))
+        FROM source_connections c WHERE s.account_id=? AND s.generation=?
+          AND c.account_id=s.account_id AND c.generation=s.generation AND c.enabled=1 AND c.phase='idle'`,
+      ).run(
+        outcome.nextEligibleAt,
+        outcome.state === 'yielded' ? (outcome.reconciliationDueAt ?? null) : null,
+        outcome.state,
+        accountId,
+        generation,
+      ).changes === 1
     );
+  }
   const values =
     outcome.state === 'completed'
-      ? [outcome.checkedAt, outcome.nextEligibleAt, 0, null, null, outcome.reconciliationDueAt ?? null]
-      : outcome.state === 'yielded'
-        ? [null, outcome.nextEligibleAt, null, null, null, outcome.reconciliationDueAt ?? null]
-        : outcome.state === 'failed'
-          ? [null, outcome.nextEligibleAt, outcome.failureCount, outcome.errorCode, null, null]
-          : [null, 0, null, outcome.errorCode, outcome.reason, null];
+      ? [outcome.checkedAt, outcome.nextEligibleAt, 0, null, null, null, outcome.reconciliationDueAt ?? null]
+      : outcome.state === 'failed'
+        ? [null, outcome.nextEligibleAt, outcome.failureCount, outcome.errorCode, outcome.failedAt ?? null, null, null]
+        : [null, 0, null, outcome.errorCode, outcome.failedAt ?? null, outcome.reason, null];
   return (
     stmt(
       db,
       `UPDATE source_sync_schedule SET
       last_success_at=COALESCE(?,last_success_at), next_eligible_at=?,
-      failure_count=COALESCE(?,failure_count), error_code=?, blocked_reason=?,
+      failure_count=COALESCE(?,failure_count), error_code=?, failed_at=?, blocked_reason=?,
       reconciliation_due_at=COALESCE(?,reconciliation_due_at)
     WHERE account_id=? AND generation=? AND EXISTS (
       SELECT 1 FROM source_connections c WHERE c.account_id=?

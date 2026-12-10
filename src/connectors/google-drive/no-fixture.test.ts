@@ -1,9 +1,7 @@
-/** Drive has no product or e2e fixture; only the opt-in isolated real-account spec exercises consent. */
+/** Drive has no product or e2e fixture switch; its tests use injected fakes and fixture pages (D10). */
 import { describe, it, expect } from 'vitest';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { fixtureTokens } from '../gmail/test-fixtures';
-import { hasGoogleScope } from '../gmail/auth';
 
 const ROOT = join(__dirname, '..', '..', '..');
 function files(dir: string): string[] {
@@ -21,9 +19,5 @@ describe('no Google Drive fixture', () => {
         .filter((f) => readFileSync(f, 'utf8').includes('BRIEF_GOOGLE_DRIVE_FIXTURE'))
         .map((f) => relative(ROOT, f)),
     ).toEqual([]);
-  });
-  it('never grants Drive through the Gmail fixture sign-in', () => {
-    expect(hasGoogleScope(fixtureTokens(), 'gmail')).toBe(true);
-    expect(hasGoogleScope(fixtureTokens(), 'drive')).toBe(false);
   });
 });

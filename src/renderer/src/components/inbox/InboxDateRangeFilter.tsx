@@ -14,7 +14,9 @@ import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover';
 export function InboxDateRangeFilter({
   range,
   onChoose,
+  defaultRange = DEFAULT_INBOX_DATE_RANGE,
 }: {
+  defaultRange?: '14-days' | '30-days';
   range: InboxDateRange;
   onChoose(range: InboxDateRange): void;
 }): JSX.Element {
@@ -58,7 +60,7 @@ export function InboxDateRangeFilter({
         <Button
           variant="ghost"
           size="compact"
-          className={`brief-inbox__source-trigger brief-inbox__filter${range !== DEFAULT_INBOX_DATE_RANGE ? ' brief-inbox__filter--active' : ''}`}
+          className={`brief-inbox__source-trigger brief-inbox__filter${range !== defaultRange ? ' brief-inbox__filter--active' : ''}`}
           aria-label={`Date range: ${label}`}
           data-testid="inbox-date-range"
         >
@@ -69,7 +71,7 @@ export function InboxDateRangeFilter({
       </PopoverTrigger>
       <PopoverContent aria-label="Inbox date range" className="inbox-date-range">
         <div className="inbox-date-range__heading">View messages from</div>
-        {INBOX_DATE_PRESETS.map(([preset, text]) => (
+        {INBOX_DATE_PRESETS.filter(([id]) => id !== '14-days' || defaultRange === '14-days').map(([preset, text]) => (
           <Button
             key={preset}
             variant="ghost"

@@ -41,15 +41,14 @@ npm ci
 `postinstall` does the rest:
 - fetches the Electron binary into `node_modules/electron/dist` (Electron 42+
   no longer does this itself)
-- rebuilds the native modules (the Apple Contacts and Calendar bindings,
-  `node-mac-permissions`) against Electron's headers
-- installs the pinned `imsg`, `gog`, `wacli` and `slacrawl` helpers into `resources/`. In
+- rebuilds the native modules for Electron (`scripts/rebuild-native.cjs`,
+  `electron-builder install-app-deps`)
+- installs the pinned helpers (`imsg`, `reader-media`, `ollama` and
+  `llama-prism`) into `resources/`. In
   a linked worktree it clones the main checkout's copy when that has the same
   version and sha256 and whose code is signed by the helper's upstream team
   (instant, offline, no extra disk on APFS), and downloads only otherwise.
-  `slacrawl` (Brief's Slack fork) has no upstream team, so every worktree
-  downloads its own copy from the public release over HTTPS
-  (`BRIEF_SKIP_SLACRAWL_INSTALL=1` skips it). `npm test` (`pretest`), `npm run dev` and `npm run test:e2e`
+  `npm test` (`pretest`), `npm run dev` and `npm run test:e2e`
   run the same installer, so a worktree whose `node_modules` was copied in
   rather than installed still gets its helpers the first time it runs one.
 - installs locked reader-media resources (FFmpeg/ffprobe, complete PDF.js and
@@ -107,15 +106,15 @@ python3 -m pip install --break-system-packages --upgrade setuptools
 ## Cleanup
 
 There is nothing to clean up. Everything a worktree creates (`node_modules`,
-`out/`, `resources/imsg`, `resources/gog`, `resources/wacli`,
-`resources/slacrawl`, `resources/reader-media`, the native `build/` directories)
+`out/`, `resources/imsg`, `resources/reader-media`, the other helper
+folders in `resources/`, the native `build/` directories)
 lives inside it and goes away with it. There are no services or containers.
 
 Never delete these; every checkout shares them:
 
 | Path | What it is | Cost of deleting it |
 |---|---|---|
-| `~/Library/Application Support/Brief-Dev/` | The dev bundle, `Brief-Dev.app` | Every Full Disk Access, Contacts and Calendar grant is lost |
+| `~/Library/Application Support/Brief-Dev/` | The dev bundle, `Brief-Dev.app` | Every Full Disk Access and Apple events grant is lost |
 | `~/Library/Application Support/Brief/` | The user's normal profile: source imports, account/checkpoint state, private source files, derived indexes and legacy assets | Imported state and an expensive rebuild; never use for worktree migration or cleanup tests |
 
 ## How the shared bundle keeps permission grants
@@ -129,20 +128,20 @@ bundle when all of these hold:
 - the bundle ID is `dev.briefapp.local`
 - the bundle's `CFBundleVersion` matches `node_modules/electron`
 - every key in `REQUIRED_PLIST_KEYS` is in `Info.plist`
-- `imsg` and `gog` are already embedded
+- `imsg` is already embedded
 
 Anything else re-signs the bundle and silently orphans every grant:
 
 1. **A different Electron version** in the worktree's `node_modules` forces a
    full rebuild. Switching back to a branch on the old version rebuilds again.
 2. **A new key in `REQUIRED_PLIST_KEYS`** forces a full rebuild.
-3. **A missing helper:** if the worktree has `resources/imsg` or
-   `resources/gog` but the bundle lacks it, the script embeds it and runs
-   `codesign --force`, which also changes the cdhash.
+3. **A missing helper:** if the worktree has `resources/imsg` but the bundle
+   lacks it, the script embeds it and runs `codesign --force`, which also
+   changes the cdhash.
 4. **Deleting the bundle directory.**
 
-Before any of these happens, tell the user that they will have to Connect each
-Apple connector again and re-add Full Disk Access. Recovery steps are in
+Before any of these happens, tell the user that they will have to re-add Full
+Disk Access for iMessage. Recovery steps are in
 [BUILD.md](BUILD.md), "A rebuilt bundle loses its grants".
 
 The bundle is also always launched through `/usr/bin/open`
@@ -203,12 +202,12 @@ checkout that ran `npm run dev`:
 
 ### What does NOT come from the worktree
 
-- **`imsg` and `gog` run from the bundle** (`Contents/Resources/`), because the
-  dev bundle counts as packaged (`app.isPackaged` is true). The fast path does
-  not re-embed a helper that is already there, so a worktree that bumps
-  `imsg.lock.json` or `gog.lock.json` still runs the old binary. Point
-  `BRIEF_IMSG_BINARY` / `BRIEF_GOG_BINARY` at `<worktree>/resources/…` to test
-  the new one without touching the bundle. A build honours these overrides
+- **`imsg` runs from the bundle** (`Contents/Resources/`), because the dev
+  bundle counts as packaged (`app.isPackaged` is true). The fast path does not
+  re-embed a helper that is already there, so a worktree that bumps
+  `imsg.lock.json` still runs the old binary. Point `BRIEF_IMSG_BINARY` at
+  `<worktree>/resources/imsg/…` to test the new one without touching the
+  bundle. A build honours this override
   only when it has development switches: `npm run dev` and the Electron
   specs' build do, a package and a plain `npm run build` do not.
 - **The profile is shared.** Every checkout reads and writes

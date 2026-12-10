@@ -128,7 +128,7 @@ export function PeopleSettingsSection(): JSX.Element {
         setInstructionsProblem(
           /instructions-required/.test(message)
             ? 'Enter grouping instructions, or Reset to default.'
-            : `The instructions could not be saved (${message}). Your draft is kept; try Save again.`,
+            : 'The instructions could not be saved. Your draft is kept; try Save again.',
         );
       else if (/route-changed/.test(message)) {
         // The AI provider or model changed since this page was drawn: show the new disclosure first.
@@ -139,7 +139,7 @@ export function PeopleSettingsSection(): JSX.Element {
             (next) => next && setView(next),
             () => undefined,
           );
-      } else setProblem(`The setting could not be saved (${message}).`);
+      } else setProblem('The setting could not be saved. Try again.');
     } finally {
       setSaving(false);
     }

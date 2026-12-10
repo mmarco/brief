@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
+import Database from 'better-sqlite3';
 import { open, type Db } from '../index';
 import { activateSlack } from './slackAccounts';
 import { seedRecord } from '../rag/testing';
@@ -170,6 +171,56 @@ it('accepts one draft revision across two database connections and permits only 
   } finally {
     second.close();
   }
+});
+
+it('claims and settles a send while another connection commits, holding the write lock from the start', () => {
+  // The Slack e2e send failed now and then as `rejected:slack-send-interrupted`: the worker's claim read the attempt,
+  // an import on another connection committed, and SQLite refused the deferred transaction's write at once
+  // (SQLITE_BUSY; busy_timeout cannot wait for it).
+  tempDir = mkdtempSync(join(tmpdir(), 'brief-slack-send-lock-'));
+  db.close();
+  db = open(join(tempDir, 'profile.db'));
+  const f = fixture();
+  const attempt = acceptSlackSend(db, f.request, 3);
+  const other = new Database(join(tempDir, 'profile.db'));
+  other.pragma('busy_timeout = 0');
+  other.exec('CREATE TABLE lock_probe(n INTEGER)');
+  const prepare = db.prepare.bind(db);
+  let interleaved = 0;
+  (db as unknown as { prepare: typeof prepare }).prepare = ((sql: string) => {
+    const statement = prepare(sql);
+    if (sql !== 'SELECT * FROM slack_send_attempts WHERE id=?') return statement;
+    const get = statement.get.bind(statement);
+    return Object.assign(Object.create(statement), {
+      get: (...args: unknown[]) => {
+        const row = get(...args);
+        try {
+          other.prepare('INSERT INTO lock_probe(n) VALUES(1)').run();
+          interleaved++;
+        } catch (error) {
+          // Waits for the lock: the fixed behaviour.
+          expect((error as { code?: string }).code).toBe('SQLITE_BUSY');
+        }
+        return row;
+      },
+    });
+  }) as typeof prepare;
+  try {
+    expect(claimSlackSend(db, attempt.id, f.request.requestId, 4).payload).toBe('Hello');
+    const receipt = {
+      teamId: 'T0FIXTURE',
+      selfId: 'U0ME',
+      conversationId: 'D1',
+      threadTs: null,
+      ts: '123.000001',
+      clientMessageId: attempt.clientMessageId,
+    };
+    expect(settleSlackSend(db, attempt.id, { state: 'acknowledged', receipt }, 5).state).toBe('acknowledged');
+  } finally {
+    delete (db as unknown as { prepare?: unknown }).prepare;
+    other.close();
+  }
+  expect(interleaved).toBe(0);
 });
 
 it('keeps a definite retry on its original client identity and allows only one risk-acknowledged successor', () => {

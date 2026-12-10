@@ -1,4 +1,5 @@
 export const INBOX_DATE_PRESETS = [
+  ['14-days', 'Last 14 days'],
   ['30-days', 'Last 30 days'],
   ['3-months', 'Last 3 months'],
   ['12-months', 'Last 12 months'],
@@ -39,8 +40,8 @@ export function inboxDateBounds(range: InboxDateRange, now = Date.now()): InboxD
     from.setFullYear(from.getFullYear() - 1, 0, 1);
   } else if (range === 'year-to-date') {
     from.setMonth(0, 1);
-  } else if (range === '30-days') {
-    from.setDate(from.getDate() - 29);
+  } else if (range === '14-days' || range === '30-days') {
+    from.setDate(from.getDate() - (range === '14-days' ? 13 : 29));
   } else {
     const months = typeof range === 'object' ? range.months : range === '3-months' ? 3 : 12;
     const day = from.getDate();

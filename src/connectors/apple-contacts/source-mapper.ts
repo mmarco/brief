@@ -1,6 +1,6 @@
 /** Map one Contacts.framework card into the versioned SQLite source contract. */
 import type { SourcePayloads, AppleContactsCardFields } from '../../source/contract.js';
-import type { RawContact } from './native/index.js';
+import type { RawContact } from './rawContact.js';
 import { storedPhone } from '../../shared/node/phone.js';
 
 export function mapAppleContactsCard(card: RawContact, phoneRegion: string): SourcePayloads['apple-contacts'] {

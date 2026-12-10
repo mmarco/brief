@@ -948,15 +948,13 @@ describe('email threads', () => {
 
   // ---- Final review fixes ----
 
-  // Value: protects=text typed in a box whose session never opened (a declined grant) survives a target change and
-  // comes back with its target (final review item 1); fails_when=the text is gone on return, or returning asks for the
-  // grant again; why_new=final review item 1; seam=composeOpen refusing compose-not-allowed
-  it('keeps text typed before a declined grant when the target changes and comes back', async () => {
+  // Value: protects=text typed in a box whose session never opened (a failed open) survives a target change and
+  // comes back with its target (final review item 1); fails_when=the text is gone on return, or returning opens a
+  // session before an edit; why_new=final review item 1; seam=composeOpen refusing compose-unavailable
+  it('keeps text typed before a failed open when the target changes and comes back', async () => {
     await mountMail();
-    mailApi.composeOpen.mockRejectedValueOnce(new Error('compose-not-allowed'));
+    mailApi.composeOpen.mockRejectedValueOnce(new Error('compose-unavailable'));
     await typeMail('Thanks!');
-    const cancel = [...document.body.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Cancel');
-    await act(async () => cancel!.click());
     expect(mailBody()!.value).toBe('Thanks!');
     await act(async () => {
       handleRef.current!.setMailTarget('m1', 'reply');
@@ -1020,16 +1018,11 @@ describe('email threads', () => {
 
   // Value: protects="a draft survives choosing another row and returns with its conversation" for box text no session
   // took (final review 2, item 1): the reader remounts on another Inbox row; fails_when=the text is gone when the
-  // thread opens again, or reopening asks for the grant; why_new=final review 2 item 1; seam=reader remount
-  it.each([
-    ['a declined grant', 'compose-not-allowed'],
-    ['a failed open', 'compose-unavailable'],
-  ])('keeps box text after %s when another row is chosen and the thread opens again', async (_case, code) => {
+  // thread opens again, or reopening opens a session before an edit; why_new=final review 2 item 1; seam=reader remount
+  it('keeps box text after a failed open when another row is chosen and the thread opens again', async () => {
     await mountMail();
-    mailApi.composeOpen.mockRejectedValueOnce(new Error(code));
+    mailApi.composeOpen.mockRejectedValueOnce(new Error('compose-unavailable'));
     await typeMail('Thanks!');
-    const cancel = [...document.body.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Cancel');
-    if (cancel) await act(async () => cancel.click());
     expect(mailBody()!.value).toBe('Thanks!');
     // Another Inbox row: the reader and its box remount.
     act(() => root.unmount());
@@ -1039,7 +1032,6 @@ describe('email threads', () => {
     expect(targetLabel()).toBe('Reply to Ana Ruiz · Oct 28');
     expect(mailBody()!.value).toBe('Thanks!');
     expect(mailApi.composeOpen).toHaveBeenCalledTimes(1);
-    expect(document.body.textContent).not.toContain('Enable sending');
     await typeMail('Thanks!!');
     await act(async () => vi.advanceTimersByTimeAsync(2_500));
     expect(mailApi.composeSave.mock.calls.at(-1)?.[2].markdown).toBe('Thanks!!');
@@ -1210,25 +1202,6 @@ describe('email threads', () => {
     expect(mailOpenCalls().at(-1)).toEqual({ kind: 'reply', recordId: 'm3' });
     await act(async () => vi.advanceTimersByTimeAsync(2_500));
     expect(mailApi.composeSave.mock.calls.at(-1)?.[2].markdown).toBe('Hi Ana');
-  });
-
-  // Value: the same rule when the open waits on the grant dialog: the box shows the refusal and keeps the text, as
-  // there is no open answer to carry it (final review 3).
-  it('a draft-parent preview after an edit that waits on the grant shows the refusal', async () => {
-    inspectMail.mockImplementation(async (recordId: string) => ({ id: recordId, source: 'gmail', labels: ['INBOX'] }));
-    let refusePreview!: (error: Error) => void;
-    mailApi.composeReplyPreview.mockImplementationOnce(
-      () => new Promise((_resolve, reject) => (refusePreview = reject)),
-    );
-    mailApi.composeOpen.mockRejectedValueOnce(new Error('compose-not-allowed'));
-    await mountMail();
-    await typeMail('Hi Ana');
-    expect(document.body.textContent).toContain('Enable sending');
-    await act(async () => refusePreview(new Error('Error invoking remote method: email-compose-draft-parent')));
-    expect(targetLabel()).toBe('Reply to Me · Yesterday');
-    expect(host.querySelector('.reader-reply [role="alert"]')).not.toBeNull();
-    expect(mailBody()!.value).toBe('Hi Ana');
-    expect(recipientInput('to')?.readOnly).toBe(false);
   });
 
   // Value: protects=no early edit can drop computed recipients (D4); fails_when=To accepts edits or shows recipients

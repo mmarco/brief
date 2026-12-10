@@ -8,7 +8,8 @@ import { beginSourceOperation, setSourceEnabled } from '../source/sourceAccounts
 import { readSourceRecords, type SourceRecord } from '../source/sourceRecords';
 import { SourceIngestion } from '../../index/sourceIngestion';
 import { slackRepository } from '../slack/slack';
-import { activateSlack } from '../slack/slackAccounts';
+import { activateSlack, slackAccountKey, type ActivateSlack, type SlackSourceAccount } from '../slack/slackAccounts';
+import { activateAccount } from '../source/sourceRepositoryHelpers';
 import {
   markSlackImported,
   markSlackWalkProgress,
@@ -107,6 +108,38 @@ export function slackMessage(s: MessageSpec): SlackPayload {
   };
 }
 
+/**
+ * activateSlack on a profile at any version. A profile before migration 106 still has the Slack helper store binding
+ * (`store_id`, `store_epoch`), so the account row is written with those columns, as the earlier activateSlack did.
+ */
+export function activateSlackAt(db: Db, o: ActivateSlack): SlackSourceAccount & { storeEpoch: string } {
+  const legacy = db.prepare("SELECT 1 FROM pragma_table_info('slack_accounts') WHERE name='store_epoch'").get();
+  if (!legacy) return activateSlack(db, o);
+  return db
+    .transaction(() => {
+      const key = slackAccountKey(o.teamId, o.userId);
+      const { account, connection } = activateAccount(db, 'slack', key, o.teamName, 'slack-cleanup-pending');
+      const storeEpoch = `epoch-${account.id}`;
+      db.prepare(
+        `INSERT INTO slack_accounts(account_id,store_id,store_epoch,team_id,enterprise_id,user_id,team_name,team_url,window_days,created_at)
+        VALUES(?,?,?,?,?,?,?,?,?,?)`,
+      ).run(
+        account.id,
+        `store-${account.id}`,
+        storeEpoch,
+        o.teamId,
+        o.enterpriseId,
+        o.userId,
+        o.teamName,
+        o.teamUrl,
+        o.windowDays,
+        o.now,
+      );
+      return { id: account.id, key, generation: connection.generation, storeEpoch };
+    })
+    .immediate();
+}
+
 export interface SlackHarness {
   db: Db;
   account: string;
@@ -118,7 +151,7 @@ export function slackHarness(
   db: Db = open(':memory:'),
   identity: { team: string; self: string } = { team: TEAM, self: SELF },
 ): SlackHarness {
-  const a = activateSlack(db, {
+  const a = activateSlackAt(db, {
     teamId: identity.team,
     userId: identity.self,
     teamName: 'Fixture Co',

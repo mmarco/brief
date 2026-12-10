@@ -6,6 +6,12 @@ import {
 } from './whatsappSend';
 
 describe('WhatsApp send contract', () => {
+  it('refuses the create-group action: Brief does not create WhatsApp groups (D18)', () => {
+    expect(() =>
+      validateWhatsappSendAction({ action: 'create-group', draftId: 'd', revision: 1, requestId: 'r' }),
+    ).toThrow('invalid-whatsapp-send-action');
+  });
+
   it('keeps group creation separate from first-message fields and rejects malformed group names', () => {
     const group = {
       kind: 'create-group',

@@ -35,8 +35,8 @@ buckets count conversations, with separate qualifying-message totals.
 **Priorities** is the home page: the user's own priorities in 4 quadrants, each with
 an optional Today mark (see [Priorities](priorities.md)). A priority is **active** when
 it is in Urgent and important, in Important and not urgent, or has a Today mark.
-**Priority matching** is the background job that asks a decision model whether a
-message serves a priority; a stored answer of 0.5 or more is a **match**. The
+**Priority matching** is the background job that ranks eligible incoming messages for active priorities,
+then classifies the two shortlist waves. A stored answer of 0.5 or more is a **match**. The
 Today calendar page is removed; calendar events stay in Content, Search and Ask.
 **Files** remains a separate, deferred visual
 presentation; saved Ask sources are the exact evidence a tool sent (owned by the record's source version), not

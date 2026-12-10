@@ -1,0 +1,15 @@
+<!doctype html><title>Slack</title>
+<!-- The Slack client keeps its teams in local storage. Brief reads the ids and the name, never the token. -->
+<script>
+  localStorage.setItem(
+    'localConfig_v2',
+    JSON.stringify({
+      lastActiveTeamId: 'T0001',
+      teams: {
+        T0001: { id: 'T0001', user_id: 'U0001', name: 'Acme', url: 'https://acme.slack.com/', token: 'xoxc-fixture' },
+        T0002: { id: 'T0002', user_id: 'U0002', name: 'Other', url: 'https://other.slack.com/', token: 'xoxc-other' },
+      },
+    }),
+  );
+</script>
+<div class="p-client">Slack</div>

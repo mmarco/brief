@@ -10,7 +10,7 @@ import {
   WHATSAPP_MEDIA_OVER_LIMIT,
   type WhatsappAttachmentRow,
 } from './whatsapp';
-import { createFileJobs } from '../source/sourceFileJobs';
+import { createFileJobs, fileRetrySql } from '../source/sourceFileJobs';
 import { getSourceConnection } from '../source/sourceAccounts';
 import { requireSource } from '../../source/contract';
 import { MESSAGE_ATTACHMENT_AUTO_LIMIT } from '../../shared/web/messageAttachmentSize';
@@ -62,18 +62,20 @@ export const {
 
 /**
  * The next download: explicit requests first, then eligible small files by
- * newest message. Message age does not change automatic eligibility.
+ * newest message. Message age does not change automatic eligibility. A file that failed for a reason of its own goes
+ * behind them, and comes again after the wait of D6 (make-source-imports-resilient D9).
  */
-export function pendingWhatsappFile(db: Db, account: string, _now: number = Date.now()): WhatsappFileJob | undefined {
+export function pendingWhatsappFile(db: Db, account: string, now: number = Date.now()): WhatsappFileJob | undefined {
+  const retry = fileRetrySql('d');
   const row = stmt(
     db,
     `SELECT d.attachment_id id FROM whatsapp_attachment_downloads d
     JOIN whatsapp_attachments a ON a.id=d.attachment_id JOIN whatsapp_messages m ON m.record_id=a.record_id
-    WHERE d.account_id=? AND d.state='pending' AND m.deleted_at IS NULL
+    WHERE d.account_id=? AND (d.state='pending' OR ${retry.due}) AND m.deleted_at IS NULL
       AND (d.requested_at IS NOT NULL OR (a.declared_size>=0 AND a.declared_size<?))
     ${hasRetainedVersionStore(db) ? `AND NOT ${acquisitionRetiredSql('whatsapp_attachments', 'd.attachment_id')}` : ''}
-    ORDER BY d.requested_at IS NULL, d.requested_at DESC, m.timestamp DESC, d.attachment_id LIMIT 1`,
-  ).get(account, MESSAGE_ATTACHMENT_AUTO_LIMIT) as { id: string } | undefined;
+    ORDER BY ${retry.nextTry}, d.requested_at IS NULL, d.requested_at DESC, m.timestamp DESC, d.attachment_id LIMIT 1`,
+  ).get(account, now, MESSAGE_ATTACHMENT_AUTO_LIMIT) as { id: string } | undefined;
   return row ? whatsappFileJob(db, row.id) : undefined;
 }
 
@@ -188,18 +190,23 @@ export function whatsappRetryRefused(db: Db, id: string): boolean {
   );
 }
 
-/** Failures that say nothing about the file (offline, link lost): queued again on the next pass. */
+/** Failures that say nothing about the file (offline, not linked): queued again on the next pass. */
 export const WHATSAPP_TRANSIENT_DOWNLOAD_CODES = [
   'whatsapp-unreachable',
-  'whatsapp-link-lost',
   'whatsapp-not-linked',
   'whatsapp-helper-missing',
   'whatsapp-store-locked',
 ] as const;
+/**
+ * Failures that say nothing about the file and do not stop the other downloads: the chat shows an unread count, so
+ * the browser path does not open it now (add-browser-session-sources D5a). Queued again on the next pass.
+ */
+export const WHATSAPP_DEFERRED_DOWNLOAD_CODES = ['whatsapp-chat-unread'] as const;
 export function requeueTransientWhatsappFiles(db: Db, account: string): void {
+  const codes = [...WHATSAPP_TRANSIENT_DOWNLOAD_CODES, ...WHATSAPP_DEFERRED_DOWNLOAD_CODES];
   stmt(
     db,
     `UPDATE whatsapp_attachment_downloads SET state='pending',phase='queued',error_code=NULL,updated_at=?
-    WHERE account_id=? AND state='failed' AND error_code IN (${WHATSAPP_TRANSIENT_DOWNLOAD_CODES.map(() => '?').join(',')})`,
-  ).run(Date.now(), account, ...WHATSAPP_TRANSIENT_DOWNLOAD_CODES);
+    WHERE account_id=? AND state='failed' AND error_code IN (${codes.map(() => '?').join(',')})`,
+  ).run(Date.now(), account, ...codes);
 }

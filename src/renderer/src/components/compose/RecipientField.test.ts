@@ -311,6 +311,16 @@ it('defaults to the local suggestion read', async () => {
   expect(options()).toHaveLength(1);
 });
 
+it.each([
+  ['acquired reply', 'ana@northwind.example', false],
+  ['restored draft', 'Ana Ruiz <ana@northwind.example>', true],
+] as const)('resolves a %s recipient chip by its exact address', async (_case, value, readOnly) => {
+  const resolveContact = vi.fn(async () => ana);
+  await mount(value, { readOnly, resolveContact });
+  expect(resolveContact).toHaveBeenCalledWith('ana@northwind.example');
+  expect(host.querySelector('[data-contact-profile-trigger="k1"]')).not.toBeNull();
+});
+
 it('arrow keys and Enter choose a suggestion', async () => {
   suggest.mockResolvedValue([ana, ben]);
   await mount();
@@ -330,6 +340,7 @@ it('arrow keys and Enter choose a suggestion', async () => {
   expect(changes).toHaveBeenLastCalledWith('Ana Ruiz <ana@northwind.example>');
   expect(picks).toHaveBeenLastCalledWith('ana@northwind.example', 'Ana Ruiz');
   expect(chips()).toEqual(['Ana Ruiz']);
+  expect(host.querySelector('[data-contact-profile-trigger="k1"]')?.textContent).toBe('Ana Ruiz');
   expect(input().value).toBe('');
   expect(listbox()).toBeNull();
   // Pointer choice: a suggestion without a name adds the bare address and no name.

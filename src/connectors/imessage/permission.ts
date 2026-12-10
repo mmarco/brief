@@ -1,11 +1,10 @@
 /**
  * iMessage / Full Disk Access permission state.
  *
- * iMessage shares the macOS TCC `Full Disk Access` category with Apple
- * Notes and Apple Mail. The `Preferences.permissions.full_disk_access`
- * key is the single source of truth — granting FDA for Notes also
- * grants it for iMessage, so a user who already onboarded Notes (Inc 6)
- * skips the FdaRequestModal entirely when connecting iMessage.
+ * iMessage is the only source that needs the macOS TCC `Full Disk Access`
+ * category. The `Preferences.permissions.full_disk_access` key is the
+ * single source of truth, so a user who already granted FDA skips the
+ * FdaRequestModal when connecting iMessage.
  *
  * The probe distinguishes three states:
  *

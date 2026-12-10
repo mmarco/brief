@@ -3,6 +3,7 @@ import { seedRetainedAppleFixtures } from './helpers/retainedAppleFixtures';
 /** Actual shipped decoder/control paths using existing acquisition fixtures only. */
 import { test, expect, _electron as electron, type ElectronApplication } from '@playwright/test';
 import { cpSync, readdirSync, readFileSync } from 'node:fs';
+import Database from 'better-sqlite3';
 import { join, resolve } from 'node:path';
 import {
   mediaSources,
@@ -13,6 +14,18 @@ import {
 } from './helpers/mediaFixtures';
 import { openSettings } from './helpers/settings';
 import { readerBody, settledInboxFixtures } from './helpers/inbox';
+import { connectGoogleFixture } from './helpers/googleBrowserFixture';
+import { connectAppleFixture, holdAppleCalendarBack } from './helpers/appleBrowserFixture';
+import { pairWhatsappFixture } from './helpers/whatsappSending';
+/** The first Apple Mail file the import listed, if any. */
+const appleMailAttachment = (profile: string): string | undefined => {
+  const db = new Database(join(profile, 'brief.db'), { readonly: true, fileMustExist: true });
+  try {
+    return (db.prepare('SELECT id FROM apple_mail_attachments LIMIT 1').get() as { id: string } | undefined)?.id;
+  } finally {
+    db.close();
+  }
+};
 const cacheFiles = (profile: string, digest?: string): number => {
   const walk = (path: string): number => {
     try {
@@ -57,9 +70,6 @@ test('format previews use library controls, selected pages, local PDF windows an
         BRIEF_WHATSAPP_FIXTURE: '1',
         IMSG_STUB_ATTACHMENTS_ROOT: originals,
         IMSG_STUB_NOW: String(Date.now()),
-        WACLI_STUB_NOW: String(Date.now()),
-        WACLI_STUB_QR_MS: '100',
-        BRIEF_NOTESTORE_PATH: join(profile, 'absent'),
       },
     });
     const page = await app.firstWindow();
@@ -74,12 +84,21 @@ test('format previews use library controls, selected pages, local PDF windows an
     page.on('pageerror', (error) => errors.push(error.message));
     const records: Record<string, FixtureMediaRecord> = {};
     for (const source of mediaSources) {
+      // Each browser-session source signs in through its visible fixture window; Messages keeps its stub.
+      const running = app;
       if (source === 'whatsapp') {
         await openSettings(page, 'whatsapp');
-        await page.getByTestId('add-whatsapp-account').click();
-        await expect(page.getByTestId('whatsapp-linked')).toBeVisible({ timeout: 30_000 });
-        await page.getByTestId('whatsapp-pair-close').click();
-      } else if (process.platform !== 'win32' || source === 'gmail')
+        await pairWhatsappFixture(running, profile, () => page.getByTestId('add-whatsapp-account').click());
+      } else if (source === 'gmail') await connectGoogleFixture(running, page, profile);
+      else if (source === 'apple-mail' && process.platform !== 'win32') {
+        const result = await connectAppleFixture(running, page, profile);
+        expect(result.status, result.error).toBe('connected');
+        await holdAppleCalendarBack(page, profile);
+        // The fixture iCloud's file (fixture.txt) waits on demand: the iCloud page gives no size for it. The user
+        // starts its download, as the reader's Download does.
+        await expect.poll(() => appleMailAttachment(profile), { timeout: 60_000 }).toBeTruthy();
+        await page.evaluate((id) => window.brief.attachmentAction(id, 'fetch'), appleMailAttachment(profile)!);
+      } else if (process.platform !== 'win32')
         expect((await page.evaluate((s) => window.brief.connectConnector(s), source)).status).toBe('connected');
       await expect
         .poll(

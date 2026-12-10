@@ -31,7 +31,7 @@ const party = (p: WhatsappDetailParty): PartyRow => [
   p.role === 'sender' ? 'From' : 'To',
   p.self
     ? { text: 'Me', hint: p.address || null }
-    : { text: p.name ? `${p.name} · ${p.address}` : p.address, contact: p.contact },
+    : { text: p.name ? `${p.name} · ${p.address}` : p.address, contact: p.contact, shared: p.shared },
 ];
 
 const UNAVAILABLE: Record<string, string> = {
@@ -45,7 +45,6 @@ const FAILED: Record<string, string> = {
   'whatsapp-phone-no-response': 'Your phone did not answer. Check that it is online, then retry.',
   'whatsapp-store-locked': 'Brief was busy syncing WhatsApp. This file downloads with the next check.',
   'whatsapp-unreachable': 'WhatsApp could not be reached. This file downloads with the next check.',
-  'whatsapp-link-lost': 'WhatsApp removed Brief as a linked device. Link it again in Settings to download this file.',
 };
 /** The user can download these files or ask the linked phone to recover expired media. */
 const fetchable = (a: WhatsappAttachmentItem): boolean =>

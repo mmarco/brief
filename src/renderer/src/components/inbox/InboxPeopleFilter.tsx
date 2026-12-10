@@ -68,7 +68,6 @@ export function InboxPeopleFilter({
         title={unavailableReason}
         unavailableReason={unavailableReason}
       >
-        <Icon name="person" size={16} />
         <span className="brief-inbox__source-text">People</span>
         <Icon name="expand_more" size={16} />
       </Button>
@@ -83,7 +82,6 @@ export function InboxPeopleFilter({
           aria-label={active ? `People: ${label}` : 'People'}
           data-testid="inbox-people"
         >
-          <Icon name="person" size={16} />
           <span className="brief-inbox__source-text">{label}</span>
           <Icon name="expand_more" size={16} />
         </Button>

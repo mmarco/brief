@@ -1,5 +1,7 @@
 # WhatsApp source storage
 
+Status (2026-12-07): the helper path this page describes is removed (tasks 17.7 and 17.8 of `add-browser-session-sources`). WhatsApp now runs only on the [browser-session path](browser-session-sources.md) ([source page](../sources/whatsapp.md)). The account, unread, deletion and media decisions still hold; the pairing, store, helper and group creation parts are history.
+
 WhatsApp is Brief's ninth source (openspec change `add-whatsapp-source`). Each
 WhatsApp number the user links is one source account. It is read through a
 Brief-owned [wacli](https://github.com/openclaw/wacli) store that is paired as
@@ -76,7 +78,7 @@ backfill worker (src/main/whatsappSourceDriver.ts), one account at a time
 - **Not imported:** status broadcasts, Channels, broadcast lists, calls, polls and locations.
 - **Reactions** are folded onto their target message; a sender's latest reaction wins, and an empty emoji removes it.
 - **Body:** a media message's body is its caption, never wacli's synthetic `[Audio]`. A row with no payload is kept with body state `failed`.
-- **Parties:** a `@s.whatsapp.net` party is an E.164 phone from `src/shared/node/phone.ts`, so it consolidates with iMessage and card phones. An unresolved `@lid` is a `lid:` handle. The name WhatsApp shows the user is kept as an observed record name.
+- **Parties:** a `@s.whatsapp.net` party is an E.164 phone from `src/shared/node/phone.ts`, so it consolidates with iMessage and card phones. WhatsApp Web names most people by a linked id (`@lid`). The browser reader reads the phone number of each linked id from the page's own contact table once for each check (`readLidPhones`), and the mapper then stores that phone; the party keeps the linked id as its JID, because the page names the chat and the member by it. A linked id with no number in that table is a `lid:` handle. The name WhatsApp shows the user is kept as an observed record name.
 - **Recent media downloads on its own; older media on demand** (user decision 2026-09-26). Only media of messages from the last 3 months downloads by itself, newest message first. Older media, including older history the phone delivers later, is kept as metadata in the `on-demand` state. Opening its message in any detail view (Content, Inbox, a Search result) sends the `fetch` attachment action, which queues it ahead of every other download (`requested_at`); Retry does the same. The queue itself refuses older unrequested media, so the driver's marking after each import (`deferOlderWhatsappFiles`, with the driver's injected clock) is for display, not a race guard.
 - **Media downloads start with the first import and run beside older history and checks**, on their own coordinator lane (`whatsapp-files`); checks and history use the `whatsapp` lane, so no WhatsApp wait holds up the local Apple sources.
 - **Older history:** `history backfill` runs per chat, 2 requests each, at most 2 chats per scheduled dispatch and 20 per Connect. Each chat is recorded in `whatsapp_chat_coverage` as `reached`, `exhausted`, `pending` or `unanswered`, with 15 min, 1 h, 6 h and 24 h backoff. Content and Settings report the counts.

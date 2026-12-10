@@ -11,7 +11,7 @@ import {
   type InboxConversationScope,
 } from '../../../shared/web/inboxConversations';
 import type { InspectionItem } from '../../../shared/web/sourceInspection';
-import { setBriefForTests } from '../lib/brief.js';
+import { brief, setBriefForTests } from '../lib/brief.js';
 import { inboxWarmCountKey, inboxWarmKey, warmPages } from '../lib/warmPages';
 import { READ_STATE_CHANGED } from '../lib/useInboxFilterCounts';
 import type { SourceDataChange } from '../../../shared/web/sourceDataChange';
@@ -133,7 +133,7 @@ it('uses the initial page for conversation and message counts without a second g
 });
 it('a collapsed bucket reads counts without loading its page', async () => {
   await mount('gmail', false);
-  expect(read.mock.calls).toEqual([[{ source: 'gmail', limit: 1 }]]);
+  expect(read.mock.calls).toEqual([[{ source: 'gmail', countsOnly: true, limit: 1 }]]);
   expect(state.total).toBe(75);
   expect(state.groups).toEqual([]);
 });
@@ -148,7 +148,7 @@ it('reloads an enabled page once and takes its new counts, while a collapsed buc
   await mount('gmail', false);
   read.mockClear();
   await act(async () => state.reload());
-  expect(read.mock.calls).toEqual([[{ source: 'gmail', limit: 1 }]]);
+  expect(read.mock.calls).toEqual([[{ source: 'gmail', countsOnly: true, limit: 1 }]]);
 });
 it('retains later pages for equal-total generation changes and restarts from the top', async () => {
   await mount();
@@ -469,6 +469,228 @@ const listed = (rows: InboxConversationRow[], generation: string, count: number,
   generation,
   conversationCount: count,
   messageCount: count,
+});
+it('publishes a waiting page before its summary and drops an old generation completion', async () => {
+  const scope: InboxConversationScope = {
+    mode: 'prioritized',
+    bucket: 'attention',
+    priorityWindow: { groupId: 'p1' },
+  };
+  let finish: (value: Array<{ id: string; summary: string; version: string }>) => void = () => {};
+  const summarize = vi.fn(
+    () =>
+      new Promise<Array<{ id: string; summary: string; version: string }>>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  setBriefForTests({ ...brief(), listInboxConversations: read, summarizeInboxPriorityRows: summarize });
+  const waiting = (key: string) => ({
+    ...row(key),
+    priorityGroup: { id: 'p1', text: 'Plan', today: false } as const,
+  });
+  read.mockResolvedValue(listed([waiting('first')], 'one', 1));
+  await mountScope(scope);
+  expect(state.rows.map((value) => value.id)).toEqual(['first']);
+  expect(state.summaries.size).toBe(0);
+  expect(summarize).toHaveBeenCalledWith(expect.objectContaining({ priorityWindow: { groupId: 'p1' } }), 'one', 'p1');
+  read.mockResolvedValue(listed([waiting('second')], 'two', 1));
+  await act(async () => state.pages.refresh());
+  await act(async () => finish([{ id: 'first-t', summary: 'Old result', version: 'v1' }]));
+  expect(state.summaries.size).toBe(0);
+});
+it('keeps a validated line through a quiet refresh and drops it after invalidation', async () => {
+  const scope: InboxConversationScope = {
+    mode: 'prioritized',
+    bucket: 'attention',
+    priorityWindow: { groupId: 'p1' },
+  };
+  const waiting = { ...row('first'), priorityGroup: { id: 'p1', text: 'Plan', today: false } as const };
+  const value = { id: 'first-t', summary: 'Move the meeting.', version: 'v1' };
+  const originalRead = vi.fn(async () => 'Can we move the meeting?');
+  const summarize = vi
+    .fn()
+    .mockResolvedValueOnce([value])
+    .mockImplementation(() => new Promise(() => {}));
+  setBriefForTests({
+    ...brief(),
+    listInboxConversations: read,
+    summarizeInboxPriorityRows: summarize,
+    getInboxPriorityRowOriginal: originalRead,
+  });
+  read.mockResolvedValue(listed([waiting], 'one', 1));
+  await mountScope(scope);
+  expect(state.summaries.get(value.id)?.summary).toBe(value.summary);
+  expect(originalRead).not.toHaveBeenCalled();
+  expect(await state.summaries.get(value.id)?.loadOriginal()).toBe('Can we move the meeting?');
+  expect(originalRead).toHaveBeenCalledWith(expect.anything(), 'one', 'p1', value.id, value.version);
+  await act(async () => state.pages.refresh());
+  expect(state.summaries.get(value.id)?.summary).toBe(value.summary);
+  read.mockResolvedValue(listed([waiting], 'two', 1));
+  await act(async () => state.pages.refresh());
+  expect(state.summaries.size).toBe(0);
+  act(() => root.unmount());
+  root = createRoot(host);
+  await mountScope(scope);
+  expect(state.summaries.size).toBe(0);
+});
+it('discards cached wording from a page captured before its representative was purged', async () => {
+  const deleted = { ...row('deleted'), summaryVersion: 'v1', priorityGroup: { id: 'always' } as const };
+  const oldPage = {
+    ...listed([deleted], 'before', 1),
+    cachedSummaries: [{ id: deleted.targetId, version: 'v1', summary: 'Deleted wording' }],
+  };
+  let resolve!: (page: InboxConversationPage) => void;
+  read
+    .mockImplementationOnce(
+      () =>
+        new Promise<InboxConversationPage>((done) => {
+          resolve = done;
+        }),
+    )
+    .mockResolvedValue(listed([], 'after', 0));
+  await mountScope({ mode: 'prioritized', bucket: 'attention' });
+  await act(async () => purge({ recordIds: [deleted.targetId], accountIds: [] }));
+  await act(async () => resolve(oldPage));
+  expect(state.summaries.has(deleted.targetId)).toBe(false);
+  expect(state.groups).toHaveLength(0);
+});
+it('shows a persisted summary on the first accepted page before a missing row receives a reply', async () => {
+  const make = (key: string) => ({ ...row(key), summaryVersion: 'v1', priorityGroup: { id: 'always' } as const });
+  const cached = { id: 'first-t', version: 'v1', summary: 'Review schedule.', compact: 'Review.' };
+  const original = vi.fn(async () => 'Original message');
+  const summarize = vi.fn(() => new Promise<never>(() => {}));
+  setBriefForTests({
+    ...brief(),
+    listInboxConversations: read,
+    summarizeInboxPriorityRows: summarize,
+    getInboxPriorityRowOriginal: original,
+  });
+  read.mockResolvedValue({ ...listed([make('first'), make('second')], 'gen', 2), cachedSummaries: [cached] });
+  await mountScope({ mode: 'prioritized', bucket: 'attention' });
+  expect(state.summaries.get(cached.id)).toMatchObject(cached);
+  expect(summarize).toHaveBeenCalledWith(expect.anything(), 'gen', 'always', [cached.id]);
+  await state.summaries.get(cached.id)?.loadOriginal();
+  expect(original).toHaveBeenCalledWith(expect.anything(), 'gen', 'always', cached.id, 'v1');
+});
+
+it('shows the first batch while the next waits, retains an unchanged version on sync, and uses the new original fence', async () => {
+  const scope: InboxConversationScope = { mode: 'prioritized', bucket: 'attention' };
+  const make = (key: string, version = 'v1') => ({
+    ...row(key),
+    summaryVersion: version,
+    priorityGroup: { id: 'always' } as const,
+  });
+  const first = { id: 'first-t', version: 'v1', summary: 'First summary.' };
+  const second = { id: 'second-t', version: 'v1', summary: 'Second summary.' };
+  let finish!: (rows: (typeof first)[]) => void;
+  const summarize = vi
+    .fn()
+    .mockResolvedValueOnce([first])
+    .mockImplementation(
+      () =>
+        new Promise<(typeof first)[]>((resolve) => {
+          finish = resolve;
+        }),
+    );
+  const original = vi.fn(async () => 'Original');
+  setBriefForTests({
+    ...brief(),
+    listInboxConversations: read,
+    summarizeInboxPriorityRows: summarize,
+    getInboxPriorityRowOriginal: original,
+  });
+  read.mockResolvedValue(listed([make('first'), make('second')], 'one', 2));
+  await mountScope(scope);
+  expect(state.summaries.get(first.id)?.summary).toBe(first.summary);
+  expect(summarize).toHaveBeenLastCalledWith(expect.anything(), 'one', 'always', [first.id]);
+  const finishPreviousPage = finish;
+  read.mockResolvedValue(listed([make('first'), make('second')], 'two', 2));
+  await act(async () => state.pages.refresh());
+  expect(state.summaries.get(first.id)?.summary).toBe(first.summary);
+  await state.summaries.get(first.id)?.loadOriginal();
+  expect(original).toHaveBeenLastCalledWith(expect.anything(), 'two', 'always', first.id, 'v1');
+  await act(async () => finishPreviousPage([second]));
+  expect(state.summaries.get(second.id)?.summary).toBe(second.summary);
+  read.mockResolvedValue(listed([make('second', 'v2')], 'three', 1));
+  await act(async () => state.pages.refresh());
+  expect(state.summaries.size).toBe(0);
+});
+it('continues to the next batch when an older page delivered the first one during the request', async () => {
+  const items = ['first', 'second'].map((key) => ({
+    ...row(key),
+    summaryVersion: 'v1',
+    priorityGroup: { id: 'always' } as const,
+  }));
+  const first = { id: 'first-t', summary: 'Review', version: 'v1' };
+  const second = { id: 'second-t', summary: 'Reply', version: 'v1' };
+  let finishOld!: (rows: (typeof first)[]) => void;
+  let finishNew!: (rows: (typeof first)[]) => void;
+  const summarize = vi
+    .fn()
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishOld = resolve;
+        }),
+    )
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishNew = resolve;
+        }),
+    )
+    .mockResolvedValueOnce([second]);
+  setBriefForTests({ ...brief(), listInboxConversations: read, summarizeInboxPriorityRows: summarize });
+  read.mockResolvedValue(listed(items, 'one', 2));
+  await mountScope({ mode: 'prioritized', bucket: 'attention' });
+  read.mockResolvedValue(listed(items, 'two', 2));
+  await act(async () => state.pages.refresh());
+  await act(async () => finishOld([first]));
+  await act(async () => finishNew([first]));
+  expect([...state.summaries.keys()]).toEqual([first.id, second.id]);
+});
+it('clears an open summary and reloads its page when the selected text model changes', async () => {
+  const scope: InboxConversationScope = {
+    mode: 'prioritized',
+    bucket: 'attention',
+    priorityWindow: { groupId: 'p1' },
+  };
+  const waiting = { ...row('first'), priorityGroup: { id: 'p1', text: 'Plan', today: false } as const };
+  let announce: (change: { sequence: number; kind: 'priority-summary-route'; accountIds: string[] }) => void = () => {};
+  const summarize = vi
+    .fn()
+    .mockResolvedValueOnce([{ id: 'first-t', summary: 'Old model line', version: 'v1' }])
+    .mockImplementation(() => new Promise(() => {}));
+  setBriefForTests({
+    ...brief(),
+    listInboxConversations: read,
+    summarizeInboxPriorityRows: summarize,
+    onInboxLocalChanged: (callback: typeof announce) => {
+      announce = callback;
+      return () => {};
+    },
+  });
+  read.mockResolvedValue(listed([waiting], 'one', 1));
+  await mountScope(scope);
+  expect(state.summaries.get('first-t')?.summary).toBe('Old model line');
+  await act(async () => announce({ sequence: 1, kind: 'priority-summary-route', accountIds: [] }));
+  expect(state.summaries.size).toBe(0);
+  expect(read.mock.calls.filter(([request]) => request.limit === INBOX_PAGE_SIZE)).toHaveLength(2);
+  expect(summarize).toHaveBeenCalledTimes(2);
+});
+it.each<InboxConversationScope>([
+  { mode: 'standard' },
+  { mode: 'prioritized', bucket: 'caught-up' },
+  { mode: 'prioritized', bucket: 'muted' },
+])('does not request summaries outside waiting rows in %o', async (scope) => {
+  const summarize = vi.fn(async () => []);
+  setBriefForTests({ ...brief(), listInboxConversations: read, summarizeInboxPriorityRows: summarize });
+  read.mockResolvedValue(
+    listed([{ ...row('one'), priorityGroup: { id: 'p1', text: 'Plan', today: false } }], 'one', 1),
+  );
+  await mountScope(scope);
+  expect(summarize).not.toHaveBeenCalled();
+  expect(state.summaries.size).toBe(0);
 });
 const keys = (): string[] => state.groups.map((group) => group.key);
 const readChanged = async (): Promise<void> => {

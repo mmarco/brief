@@ -23,7 +23,7 @@ test('changed lockfiles, missing packages and foreign runtime evidence cannot in
   assert.equal(installedFacts({ ...context, head: 'new' }, saved, evidence).runtime, false);
 });
 test('unavailable resources remain separate from verified native dependencies', () => {
-  const facts = installedFacts(context, saved, { ...evidence, resourceProblems: ['wacli missing'] });
+  const facts = installedFacts(context, saved, { ...evidence, resourceProblems: ['gog missing'] });
   assert.equal(facts.dependencies, true);
   assert.equal(facts.runtime, true);
   assert.equal(facts.resources, false);

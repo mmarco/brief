@@ -2,12 +2,16 @@
 
 Storybook is Brief’s official catalog of shipped UI. Use it to find a shared control, inspect a feature such as an Inbox row or mail composer, or see how the parts work together on a full screen.
 
+Open **Components → Contacts → Contact profile hover** to compare a selected mention with a shared address. Check that the avatar, name and identity form one link, only the name underlines on hover or focus, each shared holder has its own link, and an unavailable profile has none. These states also serve Inbox, Search, Ask, Assistant answers and message participants. Use the **ContactUpcomingEvents** story to expand the meeting from its initial summary.
+
 ## Find the component Brief uses
 
 1. From a [prepared checkout](../platform-setup), run `npm run storybook` at the repository root. Open the local address it prints.
 2. Open **Components → Inbox → Inbox Row → Unread Mail**. Select the row, then switch the appearance between light and dark.
 3. Open the **Renderer source** panel. For this example, the owner is `src/renderer/src/components/inbox/InboxRow.tsx`. Import that component in Brief. The story beside it supplies the example data.
-4. Open **Screens → Inbox → Inbox** to see the row in its list. For a message draft, open **Components → Compose → Mail Composer → New Message** and edit the subject. Storybook uses fictional records and a browser bridge, so this draft stays in the preview.
+4. Open **Screens → Inbox → Inbox** to see the row in its list. For a message draft, open **Components → Compose → Mail Composer → New Message** and edit the subject. Storybook uses fictional records and a browser bridge, so this draft stays in the preview. The Unread Filters and Filters Cleared stories show both toolbar states. In the Inbox owner parts, hover a priority heading or tab to its Done action to see how it replaces the unread count.
+
+Find the Inbox sender card examples in **Components → Inbox**. Compare an inherited choice, an explicit override, a shared sender and a matched priority. Check that the profile leads, source details wrap, Reset appears only for an override and the help starts closed.
 
 ## Change a component
 

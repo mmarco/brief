@@ -262,7 +262,6 @@ describe("a Microsoft account's addresses (add-microsoft-outlook-mail)", () => {
           tenantId,
           type: 'work',
           tenantDomain: 'contoso.example',
-          homeAccountId: 'home',
         },
         ['Alias@Contoso.example'],
         1,
@@ -357,7 +356,7 @@ describe('a Microsoft account added later (add-microsoft-outlook-mail)', () => {
       const key = microsoftAccountKey(tenantId, 'me@contoso.com');
       upsertMicrosoftAccount(
         db,
-        { key, address: 'me@contoso.com', tenantId, type: 'work', tenantDomain: 'contoso.com', homeAccountId: 'home' },
+        { key, address: 'me@contoso.com', tenantId, type: 'work', tenantDomain: 'contoso.com' },
         [],
         1,
       );

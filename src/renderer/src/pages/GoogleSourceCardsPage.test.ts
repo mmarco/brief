@@ -46,6 +46,35 @@ it('shows account-attributed retained-card and removal coverage with current Sea
   expect(list).toHaveBeenCalledWith('a', null, 50);
 });
 
+// Review S12: the last import error reads in the catalog's plain words, never as its code.
+it('says the last import error in plain words, with no code', async () => {
+  setBriefForTests({
+    googleCardAccounts: async () => [
+      {
+        accountId: 'a',
+        accountLabel: 'a@example.com',
+        count: 1,
+        enabled: true,
+        importStatus: 'abandoned',
+        lastSuccessAt: null,
+        removalCoverage: 'verified',
+        lastError: 'google-contacts-unavailable',
+      },
+    ],
+    listGoogleSourceCards: vi.fn(async () => ({ items: [], nextCursor: null })),
+    getGoogleSourceCard: async () => null,
+  });
+  container = document.createElement('div');
+  document.body.append(container);
+  root = createRoot(container);
+  await act(async () => {
+    root!.render(React.createElement(MemoryRouter, null, React.createElement(GoogleSourceCardsPage)));
+  });
+  await act(async () => {});
+  expect(container.textContent).toContain('Importing Google Contacts stopped: Brief could not reach this source.');
+  expect(container.textContent).not.toContain('google-contacts-unavailable');
+});
+
 it('keeps Google custom values, multiple labeled emails and provenance without inventing a Contact', async () => {
   vi.useFakeTimers();
   const association = vi.fn(async () => null);

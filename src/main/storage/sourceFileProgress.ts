@@ -22,7 +22,7 @@ const everyInterval = (poll: () => void, ms: number): (() => void) => {
  * (`idleMs`), the source run it belongs to (src/shared/node/runActivity.ts)
  * counts as moving on every poll, so this rule, not the backfill progress
  * deadline, decides when a transfer is stuck: a helper that writes its file
- * only when complete (wacli's media download, bounded by its own 30-minute
+ * only when complete (WhatsApp's page download, bounded by its own 30-minute
  * timeout) is never ended early by the 10-minute run deadline.
  */
 export function watchSourceFileProgress(

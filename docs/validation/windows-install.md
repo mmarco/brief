@@ -1,5 +1,7 @@
 # Platform-aware installation — task 10
 
+> **Task 17.10 of `add-browser-session-sources` (2026-12) removed the 2 local Apple bindings, `node-mac-permissions`, `scripts/native-bindings.cjs` and `tests/nativeBindings.test.ts`.** The Mac binding lines below record the state of 2026-10-19. `scripts/rebuild-native.cjs` now runs `electron-builder install-app-deps` and, on Windows arm64, builds Brief's own Windows native pieces.
+
 Status on 2026-10-19: implementation and Windows install evidence are available;
 the user explicitly deferred genuine Mac clean-install validation on 2026-10-19
 and authorized committing task 10 and proceeding with task 9. Mac validation

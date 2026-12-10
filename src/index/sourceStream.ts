@@ -76,6 +76,8 @@ export interface SourceStreamOptions {
   signal: AbortSignal;
   /** When this check started, before any provider read (D6); repositories fence provider star observations on it. */
   checkStartedAt?: number;
+  /** The clock of the commit times (set-aside items, `last_committed_at`). Default `Date.now`; a test gives its own. */
+  now?: () => number;
   maxCommittedPages?: number;
   /** Whether a committed page consumes the budget; by default every one does. `index` counts accepted envelopes from 1. */
   consumesBudget?(envelope: SourceEnvelope, index: number): boolean;
@@ -106,6 +108,7 @@ export async function runSourceStream(o: SourceStreamOptions): Promise<SourceStr
   const ingest = new SourceIngestion(o.db, o.repositories, {
     limits: o.limits,
     ...(o.checkStartedAt === undefined ? {} : { checkStartedAt: o.checkStartedAt }),
+    ...(o.now === undefined ? {} : { now: o.now }),
   });
   ingest.recover(o.account.id);
   let connection = getSourceConnection(o.db, o.account.id);

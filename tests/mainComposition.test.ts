@@ -198,6 +198,8 @@ describe('the main entry', () => {
     expect(runtime).toMatch(/priorities: priorityMatching,\s*announceInbox/);
 
     const compose = readFileSync(join(ROOT, 'src/main/ipc/compose.ts'), 'utf8');
-    expect(compose).toContain('onPrioritySettingsChanged: () => void deps.priorities.settingsChanged()');
+    expect(compose).toMatch(
+      /onPrioritySettingsChanged: \(\) => \{\s*void deps\.priorities\.settingsChanged\(\);\s*deps\.announceInbox\('priority-summary-route'\)/,
+    );
   });
 });

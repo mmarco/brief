@@ -21,7 +21,7 @@
  *  12. Multi-term query "q3 launch" matches (AND semantics).
  *  13. Snippet HTML contains a `<mark>` element.
  *  14. The Content group reports one of the three content statuses.
- *  15. A sender email finds its source message (Gmail fixture).
+ *  15. A sender name finds its source message (Gmail fixture on the browser session).
  *  16. A derived keyword rebuild preserves imported source hits.
  *  17. Console error budget: zero across all visited routes.
  *
@@ -43,6 +43,10 @@ import { mkdtempSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openContent } from './helpers/settings';
+import { connectGoogleFixture } from './helpers/googleBrowserFixture';
+
+/** The sender name of the fixture mailbox's unread message: "Ana Silva <ana@example.com>". */
+const SENDER = 'silva';
 
 let app: ElectronApplication;
 let window: Page;
@@ -264,35 +268,36 @@ test('14. the Content group reports one of the three content statuses', async ()
 });
 
 test('15. a sender name finds its source message (basic-rag-search: a pasted address is searched as text words)', async () => {
-  await window.evaluate(() =>
-    (window as unknown as { brief: { connectConnector(id: string): Promise<unknown> } }).brief.connectConnector(
-      'gmail',
-    ),
-  );
+  test.setTimeout(120_000);
+  // Connect opens the Google sign-in window of the browser session; the fixture user signs in there.
+  await connectGoogleFixture(app, window, userDataDir);
 
   await expect
     .poll(
       () =>
         window.evaluate(
-          async () =>
-            (await window.brief.sourceSearch({ query: 'anna', mode: 'lexical', k: 50 })).hits.filter(
+          async (q) =>
+            (await window.brief.sourceSearch({ query: q, mode: 'lexical', k: 50 })).hits.filter(
               (hit) => hit.source === 'gmail',
             ).length,
+          SENDER,
         ),
-      { timeout: 30_000 },
+      { timeout: 60_000 },
     )
     .toBeGreaterThan(0);
-  await typeOnContacts('anna');
-  await dropdownFor('anna');
+  await typeOnContacts(SENDER);
+  await dropdownFor(SENDER);
   await expect(window.locator('.search-bar__dropdown .search-row[data-source="gmail"]').first()).toBeVisible();
 });
 
 test('16. a derived keyword rebuild preserves imported source hits', async () => {
   const read = () =>
-    window.evaluate(async () =>
-      (await window.brief.sourceSearch({ query: 'anna', mode: 'lexical', k: 50 })).hits
-        .filter((hit) => hit.source === 'gmail')
-        .map((hit) => hit.recordId),
+    window.evaluate(
+      async (q) =>
+        (await window.brief.sourceSearch({ query: q, mode: 'lexical', k: 50 })).hits
+          .filter((hit) => hit.source === 'gmail')
+          .map((hit) => hit.recordId),
+      SENDER,
     );
   const before = await read();
   expect(before.length).toBeGreaterThan(0);

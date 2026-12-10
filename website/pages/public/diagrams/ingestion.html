@@ -31,7 +31,7 @@ text { fill: var(--ink); font-family: Geist, system-ui, sans-serif; }
 <main aria-label="Diagram" tabindex="0">
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 368" role="img" aria-labelledby="ingestion-title ingestion-desc">
   <title id="ingestion-title">The commit boundary</title>
-  <desc id="ingestion-desc">A read-only connector emits a batch, ingestion commits its records, checkpoint, receipt and projection work together, and workers derive Contacts and Search afterward.</desc>
+  <desc id="ingestion-desc">A read-only connector reads through a helper, an API or a browser page and emits a batch, ingestion commits its records, checkpoint, receipt and projection work together, and workers derive Contacts and Search afterward.</desc>
   <defs>
     <marker id="tip" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L8 4L0 8Z" fill="var(--muted)"/></marker>
   </defs>
@@ -42,7 +42,7 @@ text { fill: var(--ink); font-family: Geist, system-ui, sans-serif; }
 <path d="M404 232V266" class="edge" marker-end="url(#tip)"/>
 <rect x="32" y="80" width="140" height="60" rx="6" class="card"/>
 <text x="48" y="105" class="label" text-anchor="start">Connector</text>
-<text x="48" y="126" class="sub" text-anchor="start">Read the source</text>
+<text x="48" y="126" class="sub" text-anchor="start">Helper, API or page</text>
 <rect x="200" y="80" width="328" height="60" rx="6" class="card"/>
 <text x="216" y="105" class="label" text-anchor="start">Validate the envelope</text>
 <text x="216" y="126" class="sub" text-anchor="start">Check account, generation and batch receipt</text>

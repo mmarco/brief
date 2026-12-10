@@ -7,7 +7,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { open, type Db } from '../db';
 import { beginSourceOperation, getSourceConnection } from '../db/source/sourceAccounts';
-import { activateAppleCalendarAccount, enabledAppleCalendarAccounts } from '../db/apple/appleCalendarAccounts';
+import { activateIcloudCalendarAccount, appleCalendarAccounts } from '../db/apple/appleCalendarAccounts';
 import { appleCalendarRepository } from '../db/apple/appleCalendar';
 import { removeSourceRecords, retainedSourceData } from '../db/source/sourceRetention';
 import { SourceIngestion } from '../index/sourceIngestion';
@@ -74,24 +74,28 @@ const events = (db: Db, accountId: string): number =>
 function setup(): {
   db: Db;
   icloud: { id: string; key: string; generation: number };
-  exchange: { id: string; key: string; generation: number };
+  other: { id: string; key: string; generation: number };
 } {
   const db = open(':memory:');
-  const icloud = activateAppleCalendarAccount(db, 'ICLOUD-1', 'iCloud');
-  const exchange = activateAppleCalendarAccount(db, 'EXCHANGE-1', 'Work');
+  const icloud = activateIcloudCalendarAccount(db, 'ada@icloud.example');
+  const other = activateIcloudCalendarAccount(db, 'bo@icloud.example');
   ingest(db, icloud.id, icloud.key, ['ext-1', 'ext-2']);
-  ingest(db, exchange.id, exchange.key, ['ext-3']);
-  return { db, icloud, exchange };
+  ingest(db, other.id, other.key, ['ext-3']);
+  return { db, icloud, other };
 }
 
 describe('Apple Calendar Disconnect', () => {
   it("keeps one account's data and leaves the other importing", async () => {
-    const { db, icloud, exchange } = setup();
+    const { db, icloud, other } = setup();
     try {
       const result = await disconnectSource(db, 'apple-calendar', 'keep', ports(db), icloud.id);
       expect(result).toEqual({ cleanup: 'complete' });
       expect(getSourceConnection(db, icloud.id).enabled).toBe(0);
-      expect(enabledAppleCalendarAccounts(db).map((a) => a.id)).toEqual([exchange.id]);
+      expect(
+        appleCalendarAccounts(db)
+          .filter((a) => getSourceConnection(db, a.id).enabled)
+          .map((a) => a.id),
+      ).toEqual([other.id]);
       // Keep retains every record.
       expect(events(db, icloud.id)).toBe(2);
       expect(retainedSourceData(db, 'apple-calendar')).toBe(true);
@@ -101,14 +105,14 @@ describe('Apple Calendar Disconnect', () => {
   });
 
   it("deletes only the named account's occurrences", async () => {
-    const { db, icloud, exchange } = setup();
+    const { db, icloud, other } = setup();
     const p = ports(db);
     try {
       const result = await disconnectSource(db, 'apple-calendar', 'delete', p, icloud.id);
       expect(result.cleanup).toBe('complete');
       expect(p.quiesced).toEqual([icloud.id]);
       expect(events(db, icloud.id)).toBe(0);
-      expect(events(db, exchange.id)).toBe(1);
+      expect(events(db, other.id)).toBe(1);
       expect(getSourceConnection(db, icloud.id).phase).toBe('idle');
       // Its checkpoints and calendar list are gone; the other account's stay.
       expect(
@@ -134,14 +138,18 @@ describe('Apple Calendar Disconnect', () => {
   });
 
   it('deletes retained data later, for one account alone, without reconnecting', async () => {
-    const { db, icloud, exchange } = setup();
+    const { db, icloud, other } = setup();
     try {
       await disconnectSource(db, 'apple-calendar', 'keep', ports(db), icloud.id);
       await deleteRetainedSourceData(db, 'apple-calendar', ports(db), icloud.id);
       // Every disconnected account's data goes; the enabled one keeps importing.
       expect(events(db, icloud.id)).toBe(0);
-      expect(events(db, exchange.id)).toBe(1);
-      expect(enabledAppleCalendarAccounts(db).map((a) => a.id)).toEqual([exchange.id]);
+      expect(events(db, other.id)).toBe(1);
+      expect(
+        appleCalendarAccounts(db)
+          .filter((a) => getSourceConnection(db, a.id).enabled)
+          .map((a) => a.id),
+      ).toEqual([other.id]);
     } finally {
       db.close();
     }

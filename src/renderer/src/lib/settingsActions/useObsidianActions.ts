@@ -1,4 +1,5 @@
 import { useCallback, useState } from 'react';
+import { ipcErrorText } from '../ipcErrorText.js';
 import type { SettingsState } from './shared.js';
 
 export function useObsidianActions(state: SettingsState) {
@@ -14,7 +15,7 @@ export function useObsidianActions(state: SettingsState) {
         setObsidianNotice(result && result.error ? result.error : null);
         await state.refresh();
       } catch (err) {
-        state.setError((err as Error).message);
+        state.setError(ipcErrorText(err));
       } finally {
         state.setConnectingId(null);
         state.setBusy(false);

@@ -10,6 +10,7 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import type { InspectionSummary } from '../../../shared/web/sourceInspection';
 import type {
   InboxConversationPage,
+  InboxConversationRequest,
   InboxConversationRow,
   InboxSourceChoice,
   InboxTargetRequest,
@@ -106,7 +107,6 @@ let root: Root;
 let saved: InboxSourceChoice;
 let summaries: InspectionSummary[];
 let sendable: ComposeAccount[];
-let refuse: boolean;
 let opens: ComposeTarget[];
 let closes: string[];
 let heldSession: ComposeSession | null;
@@ -161,7 +161,6 @@ const settle = async (): Promise<void> => {
 };
 const where = (): string | null | undefined => host.querySelector('[data-testid="where"]')?.textContent;
 const composer = (): HTMLElement | null => host.querySelector('.mail-composer--pane');
-const dialog = (): HTMLElement | null => document.body.querySelector('[role="dialog"]');
 const button = (name: string): HTMLButtonElement =>
   [...document.body.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === name)!;
 
@@ -179,7 +178,6 @@ beforeEach(() => {
     { accountId: 'G1', address: 'one@example.com', provider: 'gmail' },
     { accountId: 'G2', address: 'two@example.com', provider: 'gmail' },
   ];
-  refuse = false;
   opens = [];
   closes = [];
   heldSession = null;
@@ -212,13 +210,23 @@ beforeEach(() => {
     listSourceSyncStatus: async () => [],
     // The Filters row's People popup reads the Favorites total once the row opens.
     listPeopleFavoritesPage: async () => ({ items: [], total: 0, nextCursor: null, incompleteSources: [] }),
-    listInboxConversations: async (): Promise<InboxConversationPage> => ({
-      rows: [group('one')],
-      nextCursor: null,
-      generation: 'v1',
-      conversationCount: 1,
-      messageCount: 1,
-    }),
+    listInboxConversations: async (request: InboxConversationRequest): Promise<InboxConversationPage> => {
+      const priorityGroup = { id: 'compose-fixture', text: 'Compose fixture', today: false };
+      const attention = request.mode === 'prioritized' && request.bucket === 'attention';
+      const rows = attention
+        ? [{ ...group('one'), priorityGroup }]
+        : request.mode === 'prioritized'
+          ? []
+          : [group('one')];
+      return {
+        rows,
+        nextCursor: null,
+        generation: 'v1',
+        conversationCount: rows.length,
+        messageCount: rows.length,
+        ...(attention ? { priorityGroups: [{ group: priorityGroup, rank: 0, unreadCount: 0, count: 1 }] } : {}),
+      };
+    },
     resolveInboxConversationTarget: async () => null,
     inboxStarred: async () => ({
       rows: [],
@@ -233,7 +241,6 @@ beforeEach(() => {
     composeAccounts: async () => sendable,
     composeOpen: async (target: ComposeTarget): Promise<ComposeSession> => {
       opens.push(target);
-      if (refuse) throw new Error("Error invoking remote method 'brief:composeOpen': Error: compose-not-allowed");
       const accountId = target.kind === 'new' ? target.accountId : 'G2';
       const composeId = `c${opens.length}`;
       const revision = 1;
@@ -281,7 +288,6 @@ beforeEach(() => {
     composeFlush: async () => heldSession,
     onComposeStatus: () => () => {},
     onComposeQuit: () => () => {},
-    enableMailSending: async () => ({ allowed: false }),
   });
 });
 afterEach(() => {
@@ -335,28 +341,6 @@ test('New message respects the saved provider without an account regardless of a
   expect(opens).toEqual([{ kind: 'new', accountId: 'G1' }]);
 });
 
-// Value: protects=R56, a New message on an account not allowed to send asks for the grant naming that account
-// instead of a dead-end reason; fails_when=the pane passes no account, or picks another; why_new=6.4 acceptance (R56)
-test('with no account allowed to send, New message opens on the chosen account and asks for its grant', async () => {
-  saved = { kind: 'source', source: 'gmail', accountId: 'G2' };
-  sendable = [];
-  refuse = true;
-  // A custom label: the dialog names the account by its address (R57c).
-  summaries = [
-    summary('gmail', 'G1', 'one@example.com'),
-    { ...summary('gmail', 'G2', 'Work mail'), address: 'two@example.com' },
-  ];
-  await mount('/inbox/compose');
-  expect(opens).toEqual([{ kind: 'new', accountId: 'G2' }]);
-  expect(dialog()?.textContent).toContain('Sending from Brief needs permission for two@example.com.');
-  // Cancel: no composer opened, nothing written, and the pane returns to the list.
-  await act(async () => button('Cancel').click());
-  await settle();
-  expect(composer()).toBeNull();
-  // The list's address names its mode: Prioritized, the default on All (polish-inbox-and-brief-navigation).
-  expect(where()).toBe('/inbox?source=gmail&account=G2&mode=prioritized');
-});
-
 async function chooseSource(label: string): Promise<void> {
   const trigger = host.querySelector<HTMLButtonElement>('[data-testid="inbox-sources"]')!;
   await act(async () => trigger.click());
@@ -392,24 +376,6 @@ test('/inbox/compose?draft=<recordId> opens Edit draft on that record', async ()
   expect(opens).toEqual([{ kind: 'draft', recordId: 'r1' }]);
   expect(composer()?.getAttribute('aria-label')).toBe('Edit draft');
   expect(host.querySelector<HTMLInputElement>('input[name="subject"]')?.value).toBe('Plans');
-});
-
-// Value: protects=R56 for Edit draft: a refused open names the draft's own account in the grant dialog;
-// fails_when=the pane opens the draft without its account; why_new=6.4 acceptance (R56)
-test('Edit draft on an account not allowed to send asks for the grant naming the draft account', async () => {
-  sendable = [];
-  refuse = true;
-  // A custom label: the dialog names the account by its address (R57c).
-  inspect.mockImplementation(async (recordId: string) => ({
-    id: recordId,
-    source: 'gmail',
-    accountId: 'G2',
-    accountLabel: 'Work mail',
-    accountAddress: 'two@example.com',
-  }));
-  await mount('/inbox/compose?draft=r1');
-  expect(opens).toEqual([{ kind: 'draft', recordId: 'r1' }]);
-  expect(dialog()?.textContent).toContain('Sending from Brief needs permission for two@example.com.');
 });
 
 // Value: protects=R63, Edit draft on a draft Gmail no longer has says so and opens nothing (no composer fields, no

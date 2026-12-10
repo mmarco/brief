@@ -3,6 +3,7 @@ import type { Db } from '../index';
 import { stmt } from '../statements';
 import { whatsappHistorySummary } from '../whatsapp/whatsappAccounts';
 import { slackReclaimable } from '../slack/slackFiles';
+import { sourceSetAsideCounts } from './sourceSetAsideReads';
 import type { AccountStatusFacts, SourceStatusFacts, WhatsappHistory } from '../../shared/web/sourceStatusMetadata';
 export interface StatusAccount {
   id: string;
@@ -31,11 +32,13 @@ export function accountStatusFacts(db: Db, account: StatusAccount): AccountStatu
           account.source === 'slack'
           ? (stmt(db, 'SELECT count(*) n FROM slack_messages WHERE account_id=?').get(account.id) as { n: number }).n
           : liveRecords;
+  const setAside = sourceSetAsideCounts(db, account.id, account.source);
   return {
     liveRecords,
     records,
     generation: account.generation,
     ...(account.source === 'slack' ? { slackReclaim: slackReclaimable(db, account.id, Date.now()) } : {}),
+    ...(Object.keys(setAside).length ? { setAside } : {}),
   };
 }
 export async function readSourceStatusFacts(db: Db, yieldRead: () => Promise<void>): Promise<SourceStatusFacts> {

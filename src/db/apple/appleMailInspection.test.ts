@@ -1,19 +1,25 @@
 import { it, expect } from 'vitest';
-import { rmSync } from 'node:fs';
-import { appleMailDriverFixture } from '../../main/testing/appleMailDriverFixture';
-import { runAppleMailSource } from '../../main/appleMailSourceDriver';
-import { appleMailAccounts } from './appleMailAccounts';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { open } from '../index';
+import { seedLocalAppleMail } from '../../main/testing/appleMailSeed';
 import { beginSourceOperation, ensureSourceAccount } from '../source/sourceAccounts';
 import { SourceIngestion } from '../../index/sourceIngestion';
 import { appleMailRepository } from './appleMail';
 import { fixturePayload } from '../../index/testing/sourceFixture';
 import { listInspectedContent, inspectContent, inspectionSummaries } from '../source/sourceInspection';
 import type { SourcePayloads } from '../../source/contract';
+
+/** A profile with the earlier local Apple Mail data: 1 account and 1 message. */
+function profile() {
+  const root = mkdtempSync(join(tmpdir(), 'brief-mail-inspection-'));
+  return { root, db: open(join(root, 'brief.db')) };
+}
 it('inspects source-only summaries, safe details, every body/context state and stable nullable pagination', async () => {
-  const { root, db, options } = await appleMailDriverFixture();
+  const { root, db } = profile();
   try {
-    await runAppleMailSource(db, options);
-    const a = appleMailAccounts(db)[0]!;
+    const { account: a } = await seedLocalAppleMail(db);
     const op = beginSourceOperation(db, a.id, 'inspection');
     const ingest = new SourceIngestion(
       db,
@@ -93,10 +99,9 @@ it('inspects source-only summaries, safe details, every body/context state and s
   }
 });
 it('lists an account until its deletion is pending, and then returns an empty page', async () => {
-  const { root, db, options } = await appleMailDriverFixture();
+  const { root, db } = profile();
   try {
-    await runAppleMailSource(db, options);
-    const a = appleMailAccounts(db)[0]!;
+    const { account: a } = await seedLocalAppleMail(db);
     const request = { source: 'apple-mail' as const, accountId: a.id, limit: 10 };
     expect(listInspectedContent(db, request).rows.length).toBeGreaterThan(0);
     db.prepare("UPDATE source_connections SET phase='deleting' WHERE account_id=?").run(a.id);

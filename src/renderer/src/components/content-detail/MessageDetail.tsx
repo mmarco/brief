@@ -15,13 +15,16 @@ import {
 } from '../../../../shared/web/sourceInspection';
 import { bodyDialect } from '../../../../shared/web/sourceBody/index.js';
 import { ContentBody } from '../content/ContentBody.js';
+import { failureWhat } from '../../../../shared/web/sourceFailureCopy.js';
+
+const capitalFirst = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 import { DetailHeader, ImportDetails, PartyName, type OnAttachment, type PartyRow } from './DetailParts';
 import { ReceiverParties } from './ReceiverParties';
 import { MessageReactions } from './MessageReactions';
 
 const party = (p: MessageParty): PartyRow => [
   p.role === 'sender' ? 'From' : 'To',
-  p.self ? { text: 'Me', hint: p.address || null } : { text: p.address, contact: p.contact },
+  p.self ? { text: 'Me', hint: p.address || null } : { text: p.address, contact: p.contact, shared: p.shared },
 ];
 
 /** Copies of Messages originals; `unavailable` means Messages no longer keeps the original on this Mac. */
@@ -62,7 +65,8 @@ export function MessageAttachments({
               a.state === 'unavailable' ? (
                 <p>Not on this Mac: Messages deleted this attachment or keeps it only in iCloud.</p>
               ) : a.error ? (
-                <p>{a.error}</p>
+                // The copy's failure in the catalog's words, never its code (review S12).
+                <p>{capitalFirst(failureWhat(a.error))}.</p>
               ) : null
             }
             actions={[

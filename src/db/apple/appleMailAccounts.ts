@@ -1,19 +1,18 @@
+import { activateAccount } from '../source/sourceRepositoryHelpers';
 import { randomUUID } from 'node:crypto';
 import type { Db } from '../index';
-export function markAppleMailCutoverError(db: Db, accountId: string, code: string): void {
-  db.prepare("UPDATE apple_mail_cutover_state SET phase='error',cleanup_error=? WHERE account_id=?").run(
-    code,
-    accountId,
-  );
+/**
+ * Logs the code of a failed run in `cleanup_error`, a log field that no page shows (make-source-imports-resilient
+ * 11.5, D10). The phase stays as it was, importing or complete, because `accountImporting` reads it; the row's
+ * failure comes from the sync status.
+ */
+export function recordAppleMailRunFailure(db: Db, accountId: string, code: string): void {
+  db.prepare('UPDATE apple_mail_cutover_state SET cleanup_error=? WHERE account_id=?').run(code, accountId);
 }
 export function completeAppleMailCutover(db: Db, accountId: string, at: number): void {
   db.prepare(
     "UPDATE apple_mail_cutover_state SET phase='complete',last_success_at=?,cleanup_error=NULL WHERE account_id=?",
   ).run(at, accountId);
-}
-export function appleMailAccountAuthority(db: Db, accountId: string): { authority: string } | undefined {
-  return stmt(db, 'SELECT authority FROM apple_mail_accounts WHERE account_id=?').get(accountId) as
-    { authority: string } | undefined;
 }
 import { stmt } from '../statements';
 import {
@@ -23,7 +22,12 @@ import {
   type SourceAccount,
 } from '../source/sourceAccounts';
 import { requireSource } from '../../source/contract';
-import type { MailStoreBinding } from '../../connectors/apple-mail/source-reader';
+/** The Envelope Index file an earlier local Mail store was read from: its real path and file identity. */
+export interface MailStoreBinding {
+  path: string;
+  device: string;
+  inode: string;
+}
 export interface AppleMailAccount extends SourceAccount {
   epoch: string;
   authority: string;
@@ -50,8 +54,18 @@ export function advanceMailControl(db: Db): number {
   stmt(db, 'UPDATE apple_mail_control SET generation=generation+1 WHERE singleton=1').run();
   return mailControlGeneration(db);
 }
-function selectedMailAccounts(db: Db, accountId?: string): AppleMailAccount[] {
-  const accounts = appleMailAccounts(db);
+/**
+ * Every Apple Mail source account, for a Disconnect: the accounts of a local mail store and the iCloud Mail account
+ * (add-browser-session-sources task 10.2), which has no local store and so no `apple_mail_accounts` row.
+ */
+export function appleMailSourceAccounts(db: Db): SourceAccount[] {
+  return stmt(
+    db,
+    "SELECT * FROM source_accounts WHERE source='apple-mail' ORDER BY account_key",
+  ).all() as SourceAccount[];
+}
+function selectedMailAccounts(db: Db, accountId?: string): SourceAccount[] {
+  const accounts = appleMailSourceAccounts(db);
   const targets = accountId === undefined ? accounts : accounts.filter((a) => a.id === accountId);
   requireSource(accountId === undefined || targets.length === 1, 'unknown-mail-account');
   return targets;
@@ -157,5 +171,46 @@ export function recordAppleMailOwnAddresses(db: Db, epoch: string, addresses: Re
         addresses.get(row.authority) ?? null,
         row.account_id,
       );
+  }).immediate();
+}
+
+/**
+ * Enable the iCloud Mail account of an Apple Account (add-browser-session-sources task 10.2): its key is the Apple
+ * Account's address, as the browser account's, so the 4 Apple sources share 1 key (D12). `lower` is the window's
+ * lower bound of its import.
+ */
+export function activateIcloudMailAccount(
+  db: Db,
+  address: string,
+  lower: number,
+): { id: string; key: string; generation: number } {
+  const { account, connection } = activateAccount(db, 'apple-mail', address, address, 'mail-cleanup-pending');
+  stmt(
+    db,
+    `INSERT INTO apple_mail_cutover_state(account_id,phase,lower_bound) VALUES(?,'importing',?)
+    ON CONFLICT(account_id) DO UPDATE SET phase='importing',lower_bound=excluded.lower_bound,cleanup_error=NULL`,
+  ).run(account.id, lower);
+  return { id: account.id, key: account.account_key, generation: connection.generation };
+}
+
+/** The mail store key of iCloud Mail accounts: they read no local store, and the row is never the active store. */
+export const ICLOUD_MAIL_STORE_EPOCH = 'icloud';
+
+/**
+ * Records the iCloud Mail account's From address (the mail preference `sendMailFromAddress`) as its own address, as the
+ * Accounts database gave the earlier local Mail account's own address (migration 050). Compose offers it as From, and Contacts
+ * knows it as the user's own address. The row names the iCloud store key, which is never the active local store.
+ */
+export function recordIcloudMailFrom(db: Db, accountId: string, address: string, from: string): void {
+  db.transaction(() => {
+    stmt(
+      db,
+      "INSERT OR IGNORE INTO apple_mail_stores(epoch,path,device,inode,active) VALUES(?,'icloud','icloud','icloud',0)",
+    ).run(ICLOUD_MAIL_STORE_EPOCH);
+    stmt(
+      db,
+      `INSERT INTO apple_mail_accounts(account_id,epoch,authority,own_address) VALUES(?,?,?,?)
+      ON CONFLICT(account_id) DO UPDATE SET own_address=excluded.own_address`,
+    ).run(accountId, ICLOUD_MAIL_STORE_EPOCH, address, from.toLowerCase());
   }).immediate();
 }

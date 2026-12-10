@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { requireSourceOperation, requireSourceRequest, nativeAppleBoot } from './capabilities';
+import { requireSourceOperation, nativeAppleBoot } from './capabilities';
 import { SOURCE_DESCRIPTOR_KINDS, type SourceKind } from '../../shared/web/sourceDescriptors';
 import { bootConnectorPlan } from '../bootConnectors';
 import { buildSourceModules, PLANNED_BOOT_ORDER } from '../sources/registry';
@@ -12,15 +12,7 @@ import { REQUESTS } from '../../shared/web/ipc/contract';
 
 const APPLE = ['apple-mail', 'apple-notes', 'apple-calendar', 'apple-contacts', 'imessage'] as const;
 const OPERATIONS = ['connect', 'reimport', 'native-open', 'permission', 'send'] as const;
-const facts = {
-  contactsBinding: true,
-  contactsEnabled: true,
-  permissions: { contacts: 'granted' as const, calendars: 'granted' as const },
-  calendarEnabled: true,
-  mailConnected: true,
-  mailConfigExists: true,
-  imessageEnabled: true,
-};
+const facts = { imessageEnabled: true };
 
 describe('main source platform boundary', () => {
   for (const source of APPLE)
@@ -41,7 +33,7 @@ describe('main source platform boundary', () => {
     const probe = vi.fn(() => 'fda-granted');
     expect(nativeAppleBoot('win32', probe)).toBeUndefined();
     expect(probe).not.toHaveBeenCalled();
-    expect(bootConnectorPlan(native, 'darwin')).toContain('apple-contacts');
+    expect(bootConnectorPlan(native, 'darwin')).toEqual(['imessage']);
     expect(nativeAppleBoot('darwin', probe)).toBe('fda-granted');
   });
 });
@@ -94,6 +86,7 @@ function sourceOps(): SourceOperations {
     statuses: async () => [],
     syncStatus: async () => [],
     whatsappHistory: async () => ({}),
+    setAside: () => [],
     cancel: (id) => ({ id, status: 'not-connected' }),
     disconnect: async (id) => ({ id, status: 'not-connected' }),
     deleteRetained: async (id) => ({ id, status: 'not-connected' }),
@@ -117,7 +110,7 @@ it.each([
   ['probeFda', []],
   ['requestFdaRestart', []],
   ['startFdaWatcher', []],
-  ['openExternal', ['x-apple.systempreferences:com.apple.preference.security?Privacy_Contacts']],
+  ['openExternal', ['x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles']],
   ['imessageStartDraft', [{ accountId: 'held', address: 'person@example.test', service: 'imessage' }]],
   ['imessageSendAction', [{ action: 'check', accountId: 'held', batchId: 'batch', partId: 'part' }]],
   ['openImessageInMessages', [{ kind: 'reply', recordId: 'held' }]],
@@ -150,12 +143,4 @@ it('checks sender and tuple validation before platform policy', () => {
     'win32',
   );
   expect(() => map.get(REQUESTS.connectConnector.channel)!({} as never, 'imessage')).toThrow(/not Brief's window/);
-});
-
-describe('the Slack browser sign-in request', () => {
-  it('is macOS-only: Windows refuses it with the fixed code', () => {
-    const args = [{ signInId: 'browser-attempt-1' }] as const;
-    expect(() => requireSourceRequest('win32', 'slackSignInWithBrowser', args)).toThrow('source-platform-unsupported');
-    expect(() => requireSourceRequest('darwin', 'slackSignInWithBrowser', args)).not.toThrow();
-  });
 });

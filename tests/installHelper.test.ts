@@ -233,16 +233,9 @@ describe('install-helper public GitHub releases', () => {
     }
   });
 
-  it.each(['wacli', 'slacrawl'])('pins both %s downloads to its Brief release repository', (name) => {
-    const lock = JSON.parse(readFileSync(join(__dirname, '..', name + '.lock.json'), 'utf-8'));
-    expect(lock.sha256).toMatch(/^[0-9a-f]{64}$/);
-    expect(lock.githubRelease.tag).toBe(lock.version);
-    for (const pin of [lock, lock.artifacts['win32-arm64']]) {
-      const { repo, tag, asset } = pin.githubRelease;
-      expect(repo).toBe('mmarco/brief-' + name);
-      expect(githubReleaseUrl(pin.githubRelease)).toBe(pin.url);
-      expect(pin.url).toBe(`https://github.com/${repo}/releases/download/${tag}/${asset}`);
-    }
-    expect(lock.teamId).toBeUndefined();
+  it('resolves a locked asset to its public HTTPS release URL', () => {
+    expect(githubReleaseUrl({ repo: 'owner/helper', tag: 'v1', asset: 'helper.zip' })).toBe(
+      'https://github.com/owner/helper/releases/download/v1/helper.zip',
+    );
   });
 });

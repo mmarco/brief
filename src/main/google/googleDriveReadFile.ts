@@ -18,7 +18,8 @@ import { getSourceLifecycle } from '../../db/source/sourceLifecycle';
 import { googleDriveRepository } from '../../db/google/googleDriveRepository';
 import { SourceIngestion } from '../../index/sourceIngestion';
 import { mapDriveFile } from '../../connectors/google-drive/source-mapper';
-import { GoogleDriveError, type DriveFile, type GoogleDriveClient } from '../../connectors/google-drive/api-client';
+import { GoogleDriveError, type DriveFile } from '../../connectors/google-drive/source-client';
+import type { GoogleDriveLiveClient } from './googleDriveLiveClient';
 import type { SourceEnvelope, SourcePayloads } from '../../source/contract';
 
 /** How much of a file's text a read stores; more is cut and marked partial. */
@@ -32,7 +33,7 @@ export interface DriveReadResult {
   recordId: string;
 }
 
-type Reader = Pick<GoogleDriveClient, 'getFile' | 'exportText' | 'downloadText'>;
+type Reader = Pick<GoogleDriveLiveClient, 'getFile' | 'exportText' | 'downloadText'>;
 
 /** How a file type is read: Google Workspace types export (Sheets: the first tab), text types download. */
 function readPlan(

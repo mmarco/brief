@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { open, type Db } from '../index';
-import { activateWhatsapp, createPairingStore } from './whatsappAccounts';
+import { activateWhatsapp, whatsappStoreFor } from './whatsappAccounts';
 import { acceptWhatsappSend, claimWhatsappOperation, settleWhatsappOperation } from './whatsappSendAttempts';
 import { getWhatsappBatch, getWhatsappOperation, listWhatsappBatches } from './whatsappSendReads';
 import { getWhatsappOperationExecution } from './whatsappSendExecution';
@@ -22,15 +22,14 @@ const peer = '14155552671@s.whatsapp.net';
 
 beforeEach(() => {
   db = open(':memory:');
-  const store = createPairingStore(db, 1);
-  storeBinding = store.store_epoch;
   const account = activateWhatsapp(db, {
     e164: '+14155552699',
-    storeId: store.store_id,
+    rebind: true,
     ownJid: own,
     lowerBound: 0,
     now: 1,
   });
+  storeBinding = whatsappStoreFor(db, account.id)!.epoch;
   accountId = account.id;
   generation = account.generation;
   db.prepare(
@@ -461,7 +460,6 @@ it('routes explicit worker cancellation to the immutable batch without helper di
       accountGeneration: generation,
       storeBinding,
       storeDir: '/unused',
-      binaryPath: '/unused',
       draftFileRoot: '/unused',
     },
     {

@@ -77,7 +77,7 @@ describe('iMessage private send journal', () => {
   // that fails", D7); fails_when=acceptance alone clears the chat or writes a Done mark, or the observed Sent record
   // does not; seam=settleImessagePart + listInboxSource.
   it('leaves the chat in Needs your attention while accepted, and the observed Sent record moves it', () => {
-    setDefaultLevels(db, { unknown: 'usual' }, 0);
+    setDefaultLevels(db, { unknown: 'forward' }, 0);
     const message = (key: string, direction: 'incoming' | 'outgoing', timestamp: number) =>
       seedRecord(db, 'imessage', key, {
         accountKey: 'fixture:messages',

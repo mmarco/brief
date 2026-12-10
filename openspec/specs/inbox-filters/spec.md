@@ -103,10 +103,7 @@ Opening one of these redirects SHALL keep the record or group it names, and
 SHALL keep the source or account it names.
 
 The list pane SHALL start with a title band. The view title SHALL use the Title role.
-All SHALL have no routine
-scope or count line below its title. Unread's membership explanation and counts,
-Drafts and Sent tabs and counts, and specific notices SHALL remain available
-below the subnav.
+All SHALL omit the routine scope and count line, including when Unread is on. The list SHALL reserve no space for the omitted line. Drafts and Sent tabs and counts, specific notices and the eligible Standard Mark all read action SHALL remain available.
 
 The subnav SHALL center Sources. Prioritized / Standard SHALL sit on the left
 on All while Starred is off. Filters and the available Sort control SHALL sit as a group
@@ -152,12 +149,15 @@ SHALL keep one sort order (newest first) and omit the mode and Sort controls.
 - **THEN** the first list band shows Inbox, and Send via in the sidebar-opened composer offers the eligible Gmail account
 - **AND** All shows no routine scope and item-count subheading
 
+#### Scenario: Compact Unread list head
+
+- **WHEN** the user enables Unread in Prioritized or Standard
+- **THEN** the routine membership explanation, aggregate counts and their layout space disappear
+- **AND** current matching progress or a relevant list notice remains visible when applicable
+
 ### Requirement: Unread offers Mark all read for the current source choice
-While the Unread filter is on, the list SHALL offer Mark all read while no
-Starred, People or Attachments filter is active. It SHALL apply only to the unread qualifying messages shown under the
-current source choice at invocation. While a Starred, People or Attachments
-filter is active, the list SHALL NOT offer Mark all read, because the list
-shows something other than the unread messages of the source choice.
+
+Standard Unread SHALL offer Mark all read at its default date range when Starred, People and Attachments filters are clear. Prioritized SHALL omit this source-wide action.
 
 Mark all read SHALL save only Brief's local read choices. It SHALL NOT change a
 provider read point, a read receipt or Slack's last-read data.
@@ -479,12 +479,12 @@ When an All or Unread list address specifies no mode, Inbox SHALL select Priorit
 
 ### Requirement: Prioritized shows the attention sections without introductory copy
 
-The Prioritized center pane SHALL omit the sentence “A message waits in Needs your attention until you reply or mark it done.” The existing section headings, counts, empty states and errors SHALL remain available.
+The Prioritized center pane SHALL omit the sentence “A message waits in Needs your attention until you reply or mark it done.” Prioritized SHALL show the waiting groups, the two secondary sections, their counts, empty and error states, and current matching progress as defined in inbox-priorities.
 
 #### Scenario: Open Prioritized
 
 - **WHEN** the user opens Prioritized
-- **THEN** the attention sections appear without the introductory sentence
+- **THEN** the waiting list appears without the introductory sentence
 
 ### Requirement: The Filters row holds the Inbox filters
 The Filters button SHALL open and close a Filters row directly under the
@@ -492,10 +492,9 @@ subnav. The row SHALL hold, in this order, the filters available in the view:
 1. The Unread filter, on All only.
 2. The Starred filter, on All only.
 3. The People filter, on All only, once it is available.
-4. The Attachments filter, on All only, once it is available.
+4. The Attachments filter, labelled “Attached”, on All only, once it is available.
 5. The date range, on All, Unread, and Starred.
-6. A Clear filters action at the end of the row, shown while at least 1 filter
-   is active.
+6. A small × icon button at the end of the row, shown while at least 1 filter is active. When the date picker is present, the button SHALL sit immediately to its right. At the 444 CSS pixel list width, all filters and the clear button SHALL fit on one line. At narrower widths, the picker and clear button SHALL stay together. The button SHALL have a visible keyboard focus indicator and the tooltip and accessible name "Clear filters".
 
 Unread and Starred SHALL be toggle buttons with a pressed state. Starred SHALL
 show the filled star glyph before its label.
@@ -535,7 +534,7 @@ The source and account choices SHALL be in Sources in the subnav.
 
 A filter is active when it narrows the list: a source choice other than All
 sources, Unread turned on, Starred turned on, a People choice (one Contact or
-Favorites), or the Attachments filter turned on. Each SHALL count once. The Attention settings action in the
+Favorites), the Attachments filter turned on, or a date range other than the applicable default. Each SHALL count once. The Attention settings action in the
 People popup is not a filter and SHALL NOT count. An active
 filter's trigger SHALL name its value and use Outline, Hover Wash and Ink at rest.
 Hover and keyboard focus SHALL use the design system's Press Blue treatment. The Filters button SHALL be an icon button. It SHALL show the number of active
@@ -551,7 +550,7 @@ Opening an address that has Unread or Starred on SHALL NOT open a closed row;
 the Filters badge SHALL show the count.
 
 "Clear filters" SHALL set the source choice to All sources and SHALL clear the
-Unread, Starred, People and Attachments filters. It SHALL NOT change the view,
+Unread, Starred, People and Attachments filters. It SHALL reset the date range to the resulting mode default and keep the filters row open. It SHALL NOT change the view,
 Prioritized / Standard or the Sort choice.
 
 #### Scenario: Source menu in the Filters row
@@ -595,18 +594,33 @@ Prioritized / Standard or the Sort choice.
 - **WHEN** the user opens Filters in All
 - **THEN** the date range follows Attachments and appears before Clear filters if the action is available
 
+#### Scenario: One filter line at the reference width
+
+- **WHEN** Unread is on at the 444 CSS pixel list width with Last 14 days selected
+- **THEN** Unread, Starred, People, Attached, Last 14 days and the clear icon fit on one line without clipping, with available space distributed between controls and the clear icon at the far right
+
+#### Scenario: Clear with the keyboard
+
+- **WHEN** Unread is the only active filter and the user activates the clear icon with the keyboard
+- **THEN** the full list returns, the icon disappears, and focus returns to the date picker
+
 ### Requirement: Inbox keeps the date range for the app session
 
-The Filters row in Inbox All, Unread, and Starred SHALL show the selected date range. It SHALL start at Last 30 days after a full app relaunch and retain the selection when the user leaves Inbox and returns. Clear filters SHALL restore Last 30 days.
+The Filters row in Inbox All, Unread, and Starred SHALL show the selected date range. Prioritized All and Unread SHALL start at Last 14 days. Standard and Starred SHALL start at Last 30 days. Brief SHALL keep the Prioritized selection separately from the Standard and Starred selection for the app session. Clear filters SHALL restore the applicable default.
 
 #### Scenario: Return during the app session
 
 - **WHEN** the user selects Last 3 months and returns to Inbox from another page
 - **THEN** Inbox keeps Last 3 months until the user changes it, clears the filters, or fully relaunches Brief
 
+#### Scenario: Switch modes
+
+- **WHEN** a user selects Last 30 days in Prioritized and opens Standard, then returns from Priorities
+- **THEN** each mode retains its own selection until reset or relaunch
+
 ### Requirement: Inbox offers preset and custom date ranges
 
-The dropdown SHALL offer Last 30 days, Last 3 months, Last 12 months, Last year, Year to date, and Custom in this order. Use the device's local calendar. Include today in Last 30 days. Last year SHALL cover the previous calendar year. Year to date SHALL start on January 1 of the current year. Custom SHALL accept a positive whole number of months inside the dropdown.
+Prioritized SHALL also offer Last 14 days as the first preset. It SHALL include today and the preceding 13 local calendar dates, from local midnight on the oldest date up to but excluding local midnight tomorrow. The existing presets SHALL follow in this order: Last 30 days, Last 3 months, Last 12 months, Last year, Year to date, and Custom. Use the device's local calendar. Include today in Last 30 days. Last year SHALL cover the previous calendar year. Year to date SHALL start on January 1 of the current year. Custom SHALL accept a positive whole number of months inside the dropdown.
 
 #### Scenario: Invalid custom range
 
@@ -615,13 +629,13 @@ The dropdown SHALL offer Last 30 days, Last 3 months, Last 12 months, Last year,
 
 ### Requirement: Inbox groups and counts records in the selected date range
 
-The date range SHALL combine with applicable filters, including People → Favorites and Starred. Apply the range before grouping, paging, or counting the list, sections, and pages. A range other than Last 30 days SHALL count as one active filter. Explicit reader links, conversation history, and the separate priority Done lists and counts retain their existing scopes.
+The date range SHALL combine with applicable filters, including People → Favorites and Starred. Apply the range before grouping, paging, or counting the list, sections, and pages. A range other than the applicable mode default SHALL count as one active filter. Explicit reader links, conversation history, and the separate priority Done lists and counts retain their existing scopes.
 
 #### Scenario: Change the range with Favorites selected
 
 - **WHEN** the user applies a valid custom month count with People → Favorites selected
 - **THEN** Inbox keeps Favorites selected and starts each list at its first page
-- **AND** Needs your attention, For your information, and Muted by rule show their new totals, including collapsed sections
+- **AND** Prioritized shows counts for the qualifying waiting conversations and messages
 
 ### Requirement: Inbox rows offer read actions on hover
 On All, Unread and Starred, each eligible conversation row SHALL offer a read
@@ -661,10 +675,10 @@ save SHALL restore the previous state and SHALL show an alert with Retry.
 
 ### Requirement: All and Unread lists can be sorted
 All and Unread SHALL offer a Sort menu with these options:
-- Newest: the default; newest first.
+- Newest: newest first. This is the default in Standard, within each Prioritized group, and on the Unread filter.
 - Oldest: oldest first.
 - Unread: on All only. Conversations that hold an unread qualifying
-  message come first, each part newest first.
+  message come first, each part newest first. Brief SHALL preserve explicit sort choices across views.
 
 The Sort button SHALL be an icon button with no visible label. It SHALL have the accessible name and the tooltip "Sort: <option>", which name the current option. The menu SHALL mark the current option with a check. The stored choice values SHALL NOT change. Brief SHALL remember the Sort
 choice in the profile, across views, navigation and relaunch. When Unread
@@ -677,7 +691,7 @@ conversation. A read choice made while paging can move a conversation between
 the parts of the Unread order, and a later page can then show it again in its new
 place. A change of Sort SHALL return the list to page 1
 and SHALL keep the selected item open in the reader. In Prioritized, the order
-SHALL apply inside each section. Threads, Starred, Drafts and Sent SHALL not
+SHALL apply inside each priority group and Always. Threads, Starred, Drafts and Sent SHALL not
 offer Sort.
 
 #### Scenario: Oldest first across pages
@@ -695,6 +709,11 @@ offer Sort.
 #### Scenario: Sort icon names the order
 - **WHEN** All is open with Oldest saved and the user moves the pointer to the Sort icon
 - **THEN** the button shows no text, its accessible name and tooltip are "Sort: Oldest", and its menu marks Oldest
+
+#### Scenario: Default on a fresh visit
+
+- **WHEN** one priority has a newer read conversation and two older unread conversations and there is no saved sort choice
+- **THEN** the two unread conversations appear before the read conversation, with the newer unread conversation first
 
 ### Requirement: The People filter narrows the list to one Contact or to Favorites
 On All and Unread, the People filter SHALL let the user make 1 People choice: 1 Contact, or Favorites. The two SHALL be mutually exclusive. The list SHALL then hold only conversations in which the chosen Contact, or at least 1 current Favorite, takes part, under the current source choice. A conversation qualifies when at least 1 of its held messages has a party that Brief associates with such a Contact, by the same association rule that the Contact's own records use. Favorites SHALL use Brief's existing Favorites membership. A conversation that several Favorites share SHALL be listed once. The filter SHALL select whole conversations: a listed row, its counts, its unread state, its target and its reader SHALL be the same as without the filter.

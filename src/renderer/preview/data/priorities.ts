@@ -51,4 +51,6 @@ export const priorityHandlers: PreviewHandlers = {
   clearPriorityTodayMarks: () => ({ ok: true }),
   answerPriorityDayPrompt: () => ({ ok: true }),
   getPriorityMatchingStatus: () => ({ state: 'idle' }),
+  summarizeInboxPriorityRows: () => [],
+  getInboxPriorityRowOriginal: () => null,
 };

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { gzipSync } from 'node:zlib';
-import { decodeNoteBody, decodeNoteRow, sanitizeNoteText } from './notedata.js';
+import { decodeNoteBody, sanitizeNoteText } from './notedata.js';
 import {
   buildNoteData,
   buildNoteProtobuf,
@@ -8,7 +8,7 @@ import {
   fixed64Field,
   lengthDelimited,
   varintField,
-} from './source-fixtures.js';
+} from './browser/__fixtures__/noteBody.js';
 
 /**
  * U+FFFC OBJECT REPLACEMENT CHARACTER. Spelled with fromCharCode rather than
@@ -67,7 +67,7 @@ describe('decodeNoteBody: the happy path', () => {
 });
 
 describe('decodeNoteBody: empty and missing bodies', () => {
-  it('reports not-downloaded for a NULL ZDATA column', () => {
+  it('reports not-downloaded for a missing body', () => {
     expect(decodeNoteBody(null)).toEqual({ text: '', status: 'not-downloaded' });
     expect(decodeNoteBody(undefined)).toEqual({ text: '', status: 'not-downloaded' });
   });
@@ -200,44 +200,9 @@ describe('sanitizeNoteText', () => {
   });
 });
 
-describe('decodeNoteRow', () => {
-  it('reports encrypted when a crypto IV is present, without touching the data', () => {
-    // Synthetic: the probed store had 0 password-protected notes, so this path
-    // cannot be verified against real data. The IV column being non-null is
-    // the documented marker, and the blob alongside it is ciphertext, not
-    // gzip — so `failed` would be the wrong (and alarming) report.
-    const result = decodeNoteRow({
-      data: Buffer.from('not gzip, this is ciphertext'),
-      cryptoIv: Buffer.from([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]),
-    });
-    expect(result).toEqual({ text: '', status: 'encrypted' });
-  });
-
-  it('reports encrypted even when the data column is NULL', () => {
-    const result = decodeNoteRow({ data: null, cryptoIv: Buffer.from([0xab]) });
-    expect(result.status).toBe('encrypted');
-  });
-
-  it('ignores a zero-length IV (not a protected note)', () => {
-    const result = decodeNoteRow({
-      data: buildNoteData('unprotected'),
-      cryptoIv: Buffer.alloc(0),
-    });
-    expect(result).toEqual({ text: 'unprotected', status: 'ok' });
-  });
-
-  it('delegates to decodeNoteBody when there is no IV', () => {
-    expect(decodeNoteRow({ data: null, cryptoIv: null }).status).toBe('not-downloaded');
-    expect(decodeNoteRow({ data: buildNoteData('hello'), cryptoIv: null })).toEqual({
-      text: 'hello',
-      status: 'ok',
-    });
-  });
-});
-
 /**
  * The inflate ceiling. `MAX_INFLATED_BYTES` (32 MB) exists so a corrupt or
- * hostile ZDATA blob cannot OOM the backfill worker — the largest real note
+ * hostile body blob cannot OOM the backfill worker — the largest real note
  * measured 133,959 chars, so the cap only ever fires on garbage. Untested
  * until now, which meant a regression (dropping `maxOutputLength`) would have
  * been invisible.

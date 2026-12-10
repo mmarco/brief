@@ -26,6 +26,8 @@ export interface AskLab {
   /** Bounded main-process diagnostics from this launch only; no prior launch's fallback can qualify it. */
   launchLog: readonly string[];
   launch: (env?: Record<string, string>) => Promise<Page>;
+  /** The running app of the last launch (a spec drives the browser fixtures in main through it). */
+  app: () => ElectronApplication;
   close: () => Promise<void>;
   cleanup: () => Promise<void>;
   /** Connect the vault copy and wait until its records are held. */
@@ -66,7 +68,6 @@ export async function createAskLab(opts: { phrase?: string } = {}): Promise<AskL
           ANTHROPIC_API_KEY: '',
           LLMAPI_API_KEY: '',
           BRIEF_OBSIDIAN_FIXTURE: vault,
-          BRIEF_NOTESTORE_PATH: join(dir, 'absent'),
           BRIEF_LLM_LLAMACPP_URL: model.url,
           ...env,
         },
@@ -80,6 +81,10 @@ export async function createAskLab(opts: { phrase?: string } = {}): Promise<AskL
       lab.page = await app.firstWindow();
       await lab.page.waitForFunction(() => !!window.brief);
       return lab.page;
+    },
+    app: (): ElectronApplication => {
+      if (!app) throw new Error('Ask lab app is not running');
+      return app;
     },
     close: async (): Promise<void> => {
       await app?.close();

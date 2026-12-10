@@ -1,7 +1,7 @@
 /**
- * The body states each dev fixture really produces for UAT R01 (complete-uat-ws07 D4, task 1.1). Apple Notes'
- * `states` store is decoded state by state in src/connectors/apple-notes/source-fixtures.test.ts; here the Gmail media
- * corpus goes through the real walk and download. Not applicable, with the reason:
+ * The body states each dev fixture really produces for UAT R01 (complete-uat-ws07 D4, task 1.1). Here the Gmail media
+ * corpus, served by the in-memory Gmail source, goes through the real walk and download. Not applicable, with the
+ * reason:
  * - `failed`: a real decode failure cannot be produced benignly (notedata.test.ts, emlx.test.ts cover it);
  * - Apple Mail `partial`: its dev fixture has no `.partial.emlx` message (emlx.test.ts covers it);
  * - iMessage, WhatsApp, Slack: chat messages have no deferred, partial or encrypted bodies.
@@ -13,8 +13,12 @@ import { tmpdir } from 'node:os';
 import { open } from '../db/index';
 import { activateGmail } from '../db/gmail/gmailAccounts';
 import { pendingGmailFile } from '../db/gmail/gmailFiles';
-import { GogGmailClient } from '../connectors/gmail/gog-client';
-import { createGmailFixture, fixtureTokens, FIXTURE_SELF_EMAIL } from '../connectors/gmail/test-fixtures';
+import {
+  createGmailFixture,
+  defaultFixtureMessages,
+  FIXTURE_SELF_EMAIL,
+  mediaFixtureMessages,
+} from '../connectors/gmail/test-fixtures';
 import { runGmailSource } from './gmailSourceDriver';
 import { downloadGmailFiles } from './storage/gmailFileStore';
 
@@ -25,14 +29,7 @@ it('the Gmail media corpus yields ok, source-empty and a lasting not-downloaded 
   const dir = mkdtempSync(join(tmpdir(), 'brief-body-states-'));
   const db = open(join(dir, 'db'));
   try {
-    const fx = createGmailFixture({ corpus: 'media' });
-    const client = new GogGmailClient({
-      binaryPath: '/unused',
-      gogHome: dir,
-      credentials: { clientId: 'c', clientSecret: 's' },
-      tokens: fixtureTokens(),
-      spawnFn: fx.spawnFn,
-    });
+    const client = createGmailFixture({ messages: [...defaultFixtureMessages(), ...mediaFixtureMessages()] }).client();
     const account = activateGmail(db, FIXTURE_SELF_EMAIL, 0);
     await runGmailSource(db, client, account, { workDomains: [], signal: new AbortController().signal });
     for (let pass = 0; pass < 60 && pendingGmailFile(db, account.id); pass++)

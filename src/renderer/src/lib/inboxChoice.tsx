@@ -45,7 +45,16 @@ interface InboxChoiceState {
   setFiltersRowShown(shown: boolean): void;
   /** How All and Unread order their conversations (D4). */
   sort: InboxSort;
+  /** Changes when the saved sort changes, including a change back to an earlier order. */
+  sortRevision: number;
   setSort(sort: InboxSort): void;
+  prioritized: {
+    dateRange: InboxDateRange;
+    setDateRange(range: InboxDateRange): void;
+    dateBounds: InboxDateBounds;
+    dateRangeVisit: number;
+    sort: InboxSort;
+  };
   dateRange: InboxDateRange;
   setDateRange(range: InboxDateRange): void;
   dateBounds: InboxDateBounds;
@@ -66,25 +75,24 @@ const plain = (state: InboxNavigationState): Saved => ({
   filtersShown: state.filtersShown,
   filtersRowShown: state.filtersRowShown,
   sort: state.sort,
+  ...(state.explicitSort ? { explicitSort: true } : {}),
 });
 const same = (a: Saved, b: Saved): boolean =>
   a.filtersShown === b.filtersShown &&
   a.filtersRowShown === b.filtersRowShown &&
   a.sort === b.sort &&
+  a.explicitSort === b.explicitSort &&
   inboxChoiceKey(a.choice) === inboxChoiceKey(b.choice);
 
 const Context = createContext<InboxChoiceState | null>(null);
 /** The provider's latest state, updated synchronously with every local change (for the URL hook). */
 const CurrentContext = createContext<MutableRefObject<Saved> | null>(null);
 
-export function InboxChoiceProvider({ children }: { children: ReactNode }): JSX.Element {
-  const [state, setState] = useState<Saved>(DEFAULT),
-    [loaded, setLoaded] = useState(false),
-    [error, setError] = useState<string | null>(null);
+function useSessionDateRange(initial: InboxDateRange, dateNow: number) {
   const [{ range: dateRange, visit: dateRangeVisit }, setDateSelection] = useState<{
     range: InboxDateRange;
     visit: number;
-  }>({ range: DEFAULT_INBOX_DATE_RANGE, visit: 0 });
+  }>({ range: initial, visit: 0 });
   const setDateRange = useCallback((range: InboxDateRange) => {
     setDateSelection((current) => {
       const sameMonths =
@@ -92,8 +100,21 @@ export function InboxChoiceProvider({ children }: { children: ReactNode }): JSX.
       return current.range === range || sameMonths ? current : { range, visit: current.visit + 1 };
     });
   }, []);
-  const [dateNow, setDateNow] = useState(Date.now);
   const dateBounds = useMemo(() => inboxDateBounds(dateRange, dateNow), [dateRange, dateNow]);
+  return useMemo(
+    () => ({ dateRange, setDateRange, dateBounds, dateRangeVisit }),
+    [dateRange, setDateRange, dateBounds, dateRangeVisit],
+  );
+}
+
+export function InboxChoiceProvider({ children }: { children: ReactNode }): JSX.Element {
+  const [state, setState] = useState<Saved>(DEFAULT),
+    [sortRevision, setSortRevision] = useState(0),
+    [loaded, setLoaded] = useState(false),
+    [error, setError] = useState<string | null>(null);
+  const [dateNow, setDateNow] = useState(Date.now);
+  const standardDates = useSessionDateRange(DEFAULT_INBOX_DATE_RANGE, dateNow);
+  const priorityDates = useSessionDateRange('14-days', dateNow);
   useEffect(() => {
     let timer: number;
     const update = (): void => {
@@ -126,6 +147,7 @@ export function InboxChoiceProvider({ children }: { children: ReactNode }): JSX.
     sequence = useRef(0),
     live = useRef(true);
   const apply = useCallback((next: Saved) => {
+    if (next.sort !== current.current.sort) setSortRevision((revision) => revision + 1);
     current.current = next;
     setState(next);
   }, []);
@@ -227,7 +249,7 @@ export function InboxChoiceProvider({ children }: { children: ReactNode }): JSX.
   }, [read]);
   const setChoice = useCallback((choice: InboxSourceChoice) => change({ choice }), [change]);
   const setFiltersRowShown = useCallback((filtersRowShown: boolean) => change({ filtersRowShown }), [change]);
-  const setSort = useCallback((sort: InboxSort) => change({ sort }), [change]);
+  const setSort = useCallback((sort: InboxSort) => change({ sort, explicitSort: true }), [change]);
   const value = useMemo<InboxChoiceState>(
     () => ({
       choice: state.choice,
@@ -235,15 +257,14 @@ export function InboxChoiceProvider({ children }: { children: ReactNode }): JSX.
       filtersRowShown: state.filtersRowShown,
       setFiltersRowShown,
       sort: state.sort,
+      sortRevision,
       setSort,
-      dateRange,
-      setDateRange,
-      dateBounds,
-      dateRangeVisit,
+      ...standardDates,
+      prioritized: { ...priorityDates, sort: state.sort },
       error,
       loaded,
     }),
-    [state, error, loaded, setChoice, setFiltersRowShown, setSort, dateRange, setDateRange, dateBounds, dateRangeVisit],
+    [state, sortRevision, error, loaded, setChoice, setFiltersRowShown, setSort, standardDates, priorityDates],
   );
   return (
     <CurrentContext.Provider value={current}>

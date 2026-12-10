@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { validateWhatsappSend, verifyWhatsappRecipients } from './whatsappSendValidation';
 import { open } from '../db';
-import { activateWhatsapp, createPairingStore } from '../db/whatsapp/whatsappAccounts';
+import { activateWhatsapp, whatsappStoreFor } from '../db/whatsapp/whatsappAccounts';
 import { findVerifiedWhatsappDirect } from './whatsappSendValidation';
 
 const accountJid = '15555550000@s.whatsapp.net';
@@ -184,14 +184,14 @@ it('requires a saved draft and preparation before validating a frozen send', asy
 it('reuses only one exact-account direct chat supported by verified PN/LID aliases', () => {
   const db = open(':memory:');
   try {
-    const store = createPairingStore(db, 1);
     const account = activateWhatsapp(db, {
       e164: '+15555550000',
-      storeId: store.store_id,
+      rebind: true,
       ownJid: accountJid,
       lowerBound: 0,
       now: 1,
     });
+    const store = whatsappStoreFor(db, account.id)!;
     const lid = '441122@lid';
     db.prepare("INSERT INTO whatsapp_chats(account_id,chat_jid,kind,name) VALUES(?,?,'direct','Held')").run(
       account.id,
@@ -201,7 +201,7 @@ it('reuses only one exact-account direct chat supported by verified PN/LID alias
       proofKind: 'new-number' as const,
       accountId: account.id,
       accountGeneration: account.generation,
-      storeBinding: store.store_epoch,
+      storeBinding: store.epoch,
       selectedIdentity: `+${phone}`,
       normalizedPhone: `+${phone}`,
       verifiedJid: `${phone}@s.whatsapp.net`,

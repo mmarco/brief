@@ -39,7 +39,7 @@ export interface SourceDescriptor {
   /** What Settings counts while the source imports ("1,204 messages so far"). */
   recordNoun: RecordNoun;
   cadenceMs: number;
-  /** macOS permission name in the Inbox status card, where applicable. */
+  /** macOS permission name in the Inbox status card, where applicable. Only Messages needs one. */
   permission: string | null;
 }
 
@@ -89,7 +89,7 @@ export const SOURCE_DESCRIPTORS = {
     window: true,
     recordNoun: 'messages',
     cadenceMs: 5 * 60_000,
-    permission: 'Full Disk Access',
+    permission: null,
   },
   imessage: {
     displayName: 'Messages',
@@ -135,7 +135,7 @@ export const SOURCE_DESCRIPTORS = {
     window: false,
     recordNoun: 'notes',
     cadenceMs: 60_000,
-    permission: 'Full Disk Access',
+    permission: null,
   },
   'apple-calendar': {
     displayName: 'Apple Calendar',
@@ -158,7 +158,7 @@ export const SOURCE_DESCRIPTORS = {
     window: true,
     recordNoun: 'events',
     cadenceMs: 5 * 60_000,
-    permission: 'Calendars',
+    permission: null,
   },
   'apple-contacts': {
     displayName: 'Apple Contacts',
@@ -181,7 +181,7 @@ export const SOURCE_DESCRIPTORS = {
     window: false,
     recordNoun: 'contacts',
     cadenceMs: 15 * 60_000,
-    permission: 'Contacts',
+    permission: null,
   },
   'google-calendar': {
     displayName: 'Google Calendar',

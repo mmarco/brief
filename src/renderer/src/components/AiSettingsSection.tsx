@@ -1,14 +1,12 @@
 /**
- * Settings › Search and Assistant › AI provider (unify-ai-provider D9): one provider for Ask and Inbox priority
- * matching, top to bottom:
+ * Settings › Search and Assistant › AI provider: Ask and Inbox priority matching have independent routes.
  *
  *   Provider  Claude, LLM API, OpenRouter, OpenAI or Bonsai, with one disclosure line, then that provider's key: its
  *             status, and Save key, Replace and Remove (self-contained-mac-install D3). Bonsai has no key.
  *   Ask       the Ask model (LLM API, OpenRouter and OpenAI from main's lists), LLM API's reasoning effort, Bonsai's
  *             local model (self-contained-mac-install D5) and the instructions (D75).
- *   Inbox priority matching  the switch, the decision model (only the provider's decision models) and the background
- *             disclosure. Anthropic and Bonsai serve no decision models: the switch is disabled with a note, and its
- *             saved value stays. Matching counts only the provider's key saved in Settings (unify-ai-provider D5).
+ *   Inbox priority matching  the reranker, classifier, saved keys and two-stage background disclosure. A new
+ *             classifier destination remains a draft until the person applies it with consent.
  *
  * `section="setup"` (first-run Setup) shows only the provider and its key. A new provider kind adds one id to
  * src/shared/web/askBackends.ts and shows up here.
@@ -18,11 +16,14 @@
  */
 
 import { brief } from '../lib/brief.js';
+import { ipcErrorText } from '../lib/ipcErrorText.js';
 import { Button } from './ui/button.js';
 import { FormField } from './ui/form-field.js';
 import { refreshAskReadiness, useAskReadiness, useLocalAskStatus } from '../lib/useAskReadiness.js';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
+  ANTHROPIC_PRIORITY_MODELS,
+  PRIORITY_RERANK_MODELS,
   DEFAULT_LLMAPI_EFFORT,
   DEFAULT_LLMAPI_MODEL,
   DEFAULT_LOCAL_MODEL,
@@ -31,6 +32,8 @@ import {
   type AskFeatureSettings,
   type LlmSettings,
   type LlmSettingsPatch,
+  type PriorityClassifierRoute,
+  type PriorityRerankerRoute,
 } from '../../../shared/web/types.js';
 import { DEFAULT_ASK_SYSTEM_PROMPT } from '../../../shared/web/askPrompt.js';
 import {
@@ -49,19 +52,11 @@ import {
   type LlmapiModelList,
   type LocalAskStatus,
 } from '../../../shared/web/askBackends.js';
-import {
-  DEFAULT_DECISION_MODELS,
-  decisionProviderOf,
-  providerHasDecisions,
-  type DecisionProviderId,
-} from '../../../shared/web/decisionProviders.js';
+import { DECISION_PROVIDER_IDS, type DecisionProviderId } from '../../../shared/web/decisionProviders.js';
 import { BONSAI_MODEL, formatGigabytes, type LocalAskModelStatus } from '../../../shared/web/localAskModels.js';
-import {
-  AI_PROVIDER_NAME,
-  priorityKeyRefusedText,
-  priorityUnavailableNote,
-} from './priorities/priorityMatchingText.js';
+import { priorityKeyRefusedText } from './priorities/priorityMatchingText.js';
 import { usePriorityMatchingStatus } from './priorities/usePriorityMatchingStatus.js';
+import type { PriorityContextSettings, PriorityContextSettingsPatch } from '../../../shared/web/types/priorities.js';
 import '../styles/settings.css';
 
 /** The placeholder in the model box: empty means that backend's own default. */
@@ -81,11 +76,9 @@ const RECIPIENT: Record<KeyedAskBackendId, string> = {
   openai: 'OpenAI',
 };
 
-/** A provider without decision models serves Ask alone; the matching section says why matching is off there. */
+/** Ask's selection no longer changes either matching destination. */
 const cloudHint = (backend: KeyedAskBackendId): string =>
-  providerHasDecisions(backend)
-    ? `Ask and Inbox priority matching both use this provider. Records they read, personal ones included, are sent to ${RECIPIENT[backend]}. Each question carries your account names, record counts and today's date.`
-    : `Ask uses this provider. Records it reads, personal ones included, are sent to ${RECIPIENT[backend]}. Each question carries your account names, record counts and today's date.`;
+  `Ask uses this provider. Records it reads, personal ones included, are sent to ${RECIPIENT[backend]}. Each question carries your account names, record counts and today's date.`;
 
 /** The provider's one disclosure line, under the provider select. */
 export const BACKEND_HINT: Record<AskBackendId, string> = {
@@ -108,9 +101,9 @@ export const KEY_STATUS_LABEL: Record<AskKeyStatus, string> = {
 /** What a provider without a usable key means. Anthropic serves no matching. */
 export const KEY_NEEDED_TEXT: Record<KeyedAskBackendId, string> = {
   anthropic: "Ask can't run until a key is saved.",
-  llmapi: "Ask and matching can't run until a key is saved.",
-  openrouter: "Ask and matching can't run until a key is saved.",
-  openai: "Ask and matching can't run until a key is saved.",
+  llmapi: "Ask can't run until a key is saved.",
+  openrouter: "Ask can't run until a key is saved.",
+  openai: "Ask can't run until a key is saved.",
 };
 
 /** The key field's label per cloud backend. */
@@ -130,111 +123,6 @@ export const KEY_SAVE_FAILED = "The key couldn't be saved.";
 
 /** The switch's visible label. */
 export const PRIORITY_MATCHING_SWITCH_TEXT = 'Match Inbox messages to my priorities';
-
-/** What matching sends, and to whom, in the background (inbox-priorities spec). */
-export function priorityMatchingDisclosure(provider: DecisionProviderId): string {
-  return `Sends each Inbox message's title, text and participants, and your priorities, to ${RECIPIENT[provider]} in the background.`;
-}
-
-/** Why the switch can't turn on: matching counts only a key saved in Settings (src/main/priorities/priorityEnabled.ts). */
-export function priorityMatchingNeedsKey(provider: DecisionProviderId, status: Exclude<AskKeyStatus, 'saved'>): string {
-  const needs = `Needs an ${KEY_FIELD_LABEL[provider]} saved in Settings`;
-  return status === 'environment' ? `${needs}; the key from Brief's environment isn't used.` : `${needs}.`;
-}
-
-interface PriorityMatchingSwitchProps {
-  /** The AI provider. One without decision models (Anthropic, Bonsai) shows the switch disabled with the note. */
-  provider: AskBackendId;
-  /** The stored preference, `llm.priorityMatching`. */
-  on: boolean;
-  /** The provider's key status; null while unknown. */
-  keyStatus: AskKeyStatus | null;
-  disabled: boolean;
-  /** True when it says that the provider refused its key (main's `key-refused`); false or absent, it does not. */
-  keyRefused?: boolean;
-  onChange: (on: boolean) => void;
-}
-
-/**
- * The Priority matching switch. Only the provider's key saved in Settings lets it turn on; otherwise it shows off,
- * can't be used and says why, and the stored preference stays as it was. On a provider without decision models it is
- * disabled with the note. While `keyRefused`, it also says that the provider refused the key, as the Priorities page
- * does. Pure.
- */
-export function PriorityMatchingSwitch({
-  provider,
-  on,
-  keyStatus,
-  disabled,
-  keyRefused = false,
-  onChange,
-}: PriorityMatchingSwitchProps): JSX.Element {
-  const decisions = decisionProviderOf(provider);
-  const ready = decisions !== null && keyStatus === 'saved';
-  const needsKey = decisions !== null && keyStatus !== null && keyStatus !== 'saved' ? keyStatus : null;
-  const refused = decisions !== null && keyRefused;
-  const describedBy = [
-    decisions === null ? 'ai-priority-matching-unavailable' : null,
-    needsKey !== null ? 'ai-priority-matching-needs-key' : null,
-    refused ? 'ai-priority-matching-key-refused' : null,
-  ].filter((id) => id !== null);
-  return (
-    <div
-      className="settings-page__ai-switch"
-      data-testid="ai-priority-matching"
-      data-state={decisions === null ? 'unavailable' : needsKey !== null ? 'needs-key' : ready && on ? 'on' : 'off'}
-    >
-      <label className="settings-page__switch">
-        <input
-          type="checkbox"
-          role="switch"
-          aria-label={
-            decisions === null
-              ? undefined
-              : `${PRIORITY_MATCHING_SWITCH_TEXT}. ${priorityMatchingDisclosure(decisions)}`
-          }
-          checked={ready && on}
-          disabled={disabled || !ready}
-          aria-describedby={describedBy.length > 0 ? describedBy.join(' ') : undefined}
-          data-testid="ai-priority-matching-switch"
-          // Never a save without a saved key, even from a synthetic click on the disabled control.
-          onChange={(e) => {
-            if (ready) onChange(e.target.checked);
-          }}
-        />
-        {PRIORITY_MATCHING_SWITCH_TEXT}
-      </label>
-      {decisions === null ? (
-        <p
-          id="ai-priority-matching-unavailable"
-          className="settings-page__notice"
-          data-testid="ai-priority-matching-unavailable"
-        >
-          {priorityUnavailableNote(provider)}
-        </p>
-      ) : null}
-      {decisions !== null && needsKey !== null ? (
-        <p
-          id="ai-priority-matching-needs-key"
-          className="settings-page__hint"
-          data-testid="ai-priority-matching-needs-key"
-        >
-          {priorityMatchingNeedsKey(decisions, needsKey)}
-        </p>
-      ) : null}
-      {refused ? (
-        <p
-          id="ai-priority-matching-key-refused"
-          className="settings-page__error"
-          role="alert"
-          data-testid="ai-priority-matching-key-refused"
-        >
-          {priorityKeyRefusedText(provider)}
-        </p>
-      ) : null}
-    </div>
-  );
-}
 
 /**
  * A refused save's text. Electron wraps a handler's error as "Error invoking remote method '…': <Name>: <code>", so the
@@ -259,6 +147,7 @@ interface AskKeyFieldProps {
   onRemove?: ((backend: KeyedAskBackendId) => void) | undefined;
   /** Prefix of the field's ids and test ids; `ai-ask-key` by default. */
   idPrefix?: string;
+  neededText?: string;
 }
 
 /**
@@ -275,6 +164,7 @@ export function AskKeyField({
   onSave,
   onRemove,
   idPrefix = 'ai-ask-key',
+  neededText = KEY_NEEDED_TEXT[backend],
 }: AskKeyFieldProps): JSX.Element {
   const input = useRef<HTMLInputElement>(null);
   const [typed, setTyped] = useState(false);
@@ -324,7 +214,7 @@ export function AskKeyField({
             {needed ? (
               <>
                 {'. '}
-                <span data-testid={`${idPrefix}-needed`}>{KEY_NEEDED_TEXT[backend]}</span>
+                <span data-testid={`${idPrefix}-needed`}>{neededText}</span>
               </>
             ) : null}
           </p>
@@ -408,6 +298,7 @@ export function AskKeyField({
 
 /** The key field's state and actions, owned by the section. */
 export interface AskKeyControls {
+  errorFor?: (backend: KeyedAskBackendId) => string | null;
   busy: boolean;
   error: string | null;
   onSave: (backend: KeyedAskBackendId, key: string) => void;
@@ -933,132 +824,94 @@ export function AskPromptField({ value, disabled, onChange, onReset, onSave }: P
   );
 }
 
-const DECISION_LIST_UNAVAILABLE: Record<DecisionProviderId, string> = {
-  llmapi: "llmapi.ai's decision model list is unavailable right now.",
-  openrouter: "OpenRouter's decision model list is unavailable right now.",
-  openai: "OpenAI's decision model list is unavailable right now.",
-};
-
-interface DecisionModelSelectProps {
-  provider: DecisionProviderId;
-  /** The saved decision model; null = the provider's default. */
-  value: string | null;
-  /** null while main reads the list. */
-  list: AskModelList | null;
-  /** The provider's key status: OpenAI's list needs a usable key. */
-  keyStatus: AskKeyStatus | null;
-  disabled: boolean;
-  onModel: (modelId: string | null) => void;
-}
-
-/**
- * The decision model matching asks (inbox-priorities "The decision model comes from the AI provider"): the provider's
- * default first, then only the models main lists as decision models. A saved choice stays when the list lacks it. Pure.
- */
-export function DecisionModelSelect({
-  provider,
-  value,
-  list,
-  keyStatus,
-  disabled,
-  onModel,
-}: DecisionModelSelectProps): JSX.Element {
-  const fallback = DEFAULT_DECISION_MODELS[provider];
-  const models = (list?.status === 'ok' ? list.models : [])
-    .filter((m) => m.id !== fallback)
-    .sort((a, b) => a.name.localeCompare(b.name));
-  const saved = value !== null && value !== fallback ? value : null;
-  const listed = saved === null || models.some((m) => m.id === saved);
-  const status = list?.status ?? 'loading';
-  const listLine =
-    status === 'loading'
-      ? 'Loading decision models…'
-      : status === 'unavailable'
-        ? provider === 'openai' && !keyUsable(keyStatus)
-          ? "OpenAI's decision model list is unavailable until a key is saved."
-          : DECISION_LIST_UNAVAILABLE[provider]
-        : list?.status === 'ok' && list.models.length === 0
-          ? provider === 'openai'
-            ? 'This OpenAI account has no decision model.'
-            : `${AI_PROVIDER_NAME[provider]} lists no decision model.`
-          : null;
-  return (
-    <>
-      <FormField
-        controlId="ai-decision-model"
-        label="Decision model"
-        className="settings-page__backfill-window"
-        describedBy={['ai-decision-model-help', listLine === null ? null : 'ai-decision-model-list']
-          .filter((id) => id !== null)
-          .join(' ')}
-      >
-        {(field) => (
-          <select
-            {...field}
-            value={saved ?? ''}
-            disabled={disabled}
-            data-testid="ai-decision-model"
-            onChange={(e) => onModel(e.target.value === '' ? null : e.target.value)}
-          >
-            <option value="">{`${fallback} (default)`}</option>
-            {saved !== null && !listed && (
-              <option value={saved}>{`${saved}${status === 'ok' ? ' (not listed)' : ''}`}</option>
-            )}
-            {models.map((m) => (
-              <option key={m.id} value={m.id}>
-                {optionText(m)}
-              </option>
-            ))}
-          </select>
-        )}
-      </FormField>
-      {listLine !== null && (
-        <p
-          id="ai-decision-model-list"
-          className="settings-page__hint"
-          data-testid="ai-decision-model-list"
-          data-status={status}
-        >
-          {listLine}
-        </p>
-      )}
-      <p id="ai-decision-model-help" className="settings-page__hint" data-testid="ai-decision-model-help">
-        {`Only ${AI_PROVIDER_NAME[provider]} models that answer decisions are listed.`}
-      </p>
-    </>
-  );
-}
-
 /** The matching section's id: `?tab=inbox-priority-matching` and `section=matching` scroll it into view. */
 export const PRIORITY_MATCHING_SECTION_ID = 'ai-priority-matching-section';
 
 interface PriorityMatchingSectionProps {
-  provider: AskBackendId;
   on: boolean;
-  keyStatus: AskKeyStatus | null;
-  keyRefused: boolean;
-  /** The saved decision model of each provider. */
-  decisionModels: LlmSettings['decisionModels'];
-  /** The provider's decision models, null while main reads them. */
-  decisionList: AskModelList | null;
+  reranker: PriorityRerankerRoute;
+  classifier: PriorityClassifierRoute;
+  consent: boolean;
+  askBackend: AskBackendId;
+  readiness: AskBackendReadiness | null;
+  keyControls: AskKeyControls;
+  keyRefusedProvider: AskBackendId | null;
+  classifierList: AskModelList | null;
   disabled: boolean;
   onChange: (on: boolean) => void;
-  onDecisionModel: (provider: DecisionProviderId, modelId: string | null) => void;
+  onReranker: (route: PriorityRerankerRoute) => void;
+  onClassifier: (route: PriorityClassifierRoute, consent?: boolean) => void;
+  onConsent: (consent: boolean) => void;
+  contextSettings: PriorityContextSettings | null;
+  onContextChange: (patch: PriorityContextSettingsPatch) => void;
 }
 
-/** Inbox priority matching: the switch, the decision model and the background disclosure, or the note. Pure. */
+const CLASSIFIER_DEFAULTS = {
+  decision: { llmapi: 'jev-latest', openrouter: '~typesafe/jev-latest', openai: 'gpt-6-luna' },
+  chat: { anthropic: 'claude-sonnet-5', openrouter: 'z-ai/glm-5.3' },
+} as const;
+
+/** Inbox matching has its own two routes, key controls and disclosure. */
 export function PriorityMatchingSection({
-  provider,
   on,
-  keyStatus,
-  keyRefused,
-  decisionModels,
-  decisionList,
+  reranker,
+  classifier,
+  consent,
+  askBackend,
+  readiness,
+  keyControls,
+  keyRefusedProvider,
+  classifierList,
   disabled,
   onChange,
-  onDecisionModel,
+  onReranker,
+  onClassifier,
+  onConsent,
+  contextSettings,
+  onContextChange,
 }: PriorityMatchingSectionProps): JSX.Element {
-  const decisions = decisionProviderOf(provider);
+  const [pendingClassifier, setPendingClassifier] = useState<PriorityClassifierRoute | null>(null);
+  const shownClassifier = pendingClassifier ?? classifier;
+  const draftDecisionList = useModelList(
+    pendingClassifier?.kind === 'decision' ? listKey(pendingClassifier.provider, readiness, 0) : null,
+    readDecisionModels,
+  );
+  const draftChatList = useModelList(
+    pendingClassifier?.kind === 'chat' && pendingClassifier.provider === 'openrouter' ? 'openrouter' : null,
+    readStructuredModels,
+  );
+  const shownList =
+    pendingClassifier === null
+      ? classifierList
+      : pendingClassifier.kind === 'decision'
+        ? draftDecisionList
+        : draftChatList;
+  const selectClassifier = (route: PriorityClassifierRoute): void => {
+    if (route.provider !== classifier.provider) setPendingClassifier(route);
+    else {
+      setPendingClassifier(null);
+      onClassifier(route);
+    }
+  };
+  const rerankerKey = readiness?.keyStatus[reranker.provider] ?? null;
+  const classifierKey = readiness?.keyStatus[classifier.provider] ?? null;
+  const ready = rerankerKey === 'saved' && classifierKey === 'saved' && consent;
+  const contextEnabled = on && ready && !disabled && contextSettings !== null;
+  const classifierProviders =
+    shownClassifier.kind === 'decision' ? DECISION_PROVIDER_IDS : (['openrouter', 'anthropic'] as const);
+  const listedModels =
+    shownClassifier.kind === 'chat' && shownClassifier.provider === 'anthropic'
+      ? ANTHROPIC_PRIORITY_MODELS
+      : shownList?.status === 'ok'
+        ? shownList.models
+        : [];
+  const modelListed = listedModels.some((model) => model.id === shownClassifier.model);
+  const matchingProviders = [...new Set([reranker.provider, shownClassifier.provider])].filter((p) => p !== askBackend);
+  const summaryDisclosure =
+    askBackend === 'llmapi' || askBackend === 'openrouter' || askBackend === 'openai'
+      ? `In Prioritized Inbox, Brief also sends longer message text in batches to ${RECIPIENT[askBackend]} through your Assistant model to summarize each row.`
+      : 'Row summaries are available when the Assistant provider is LLM API, OpenRouter or OpenAI.';
+  const matchingDisclosure = `The reranker sends each eligible message's title, text, participants, and up to 2 allowed earlier excerpts with your priority text to ${RECIPIENT[reranker.provider]}. The classifier sends shortlisted targets, their allowed earlier context and your priorities to ${RECIPIENT[shownClassifier.provider]}. OpenRouter forwards requests to the providers of the selected models. Both stages run in the background; personal and work messages use the same rule. ${summaryDisclosure}`;
   return (
     <section
       id={PRIORITY_MATCHING_SECTION_ID}
@@ -1067,29 +920,212 @@ export function PriorityMatchingSection({
       aria-labelledby="ai-priority-heading"
     >
       <h3 id="ai-priority-heading">Inbox priority matching</h3>
-      <PriorityMatchingSwitch
-        provider={provider}
-        on={on}
-        keyStatus={keyStatus}
-        disabled={disabled}
-        keyRefused={keyRefused}
-        onChange={onChange}
-      />
-      {decisions !== null && (
-        <>
-          <DecisionModelSelect
-            provider={decisions}
-            value={decisionModels[decisions]}
-            list={decisionList}
-            keyStatus={keyStatus}
+      <label className="settings-page__switch">
+        <input
+          type="checkbox"
+          role="switch"
+          checked={on}
+          disabled={disabled}
+          aria-describedby="ai-priority-matching-disclosure"
+          data-testid="ai-priority-matching-switch"
+          onChange={(e) => onChange(e.target.checked)}
+        />
+        {PRIORITY_MATCHING_SWITCH_TEXT}
+      </label>
+      <FormField controlId="ai-reranker-provider" label="Reranker provider" className="settings-page__backfill-window">
+        {(field) => (
+          <select
+            {...field}
+            value={reranker.provider}
             disabled={disabled}
-            onModel={(modelId) => onDecisionModel(decisions, modelId)}
-          />
-          <p className="settings-page__hint" data-testid="ai-priority-matching-disclosure">
-            {priorityMatchingDisclosure(decisions)}
-          </p>
-        </>
+            onChange={noop}
+            data-testid="ai-reranker-provider"
+          >
+            <option value="openrouter">OpenRouter</option>
+          </select>
+        )}
+      </FormField>
+      <FormField controlId="ai-reranker-model" label="Reranker model" className="settings-page__backfill-window">
+        {(field) => (
+          <select
+            {...field}
+            value={reranker.model}
+            disabled={disabled}
+            data-testid="ai-reranker-model"
+            onChange={(e) => onReranker({ provider: 'openrouter', model: e.target.value })}
+          >
+            {Object.entries(PRIORITY_RERANK_MODELS).map(([id, name]) => (
+              <option key={id} value={id}>
+                {name}
+              </option>
+            ))}
+          </select>
+        )}
+      </FormField>
+      <FormField controlId="ai-classifier-kind" label="Classifier type" className="settings-page__backfill-window">
+        {(field) => (
+          <select
+            {...field}
+            value={shownClassifier.kind}
+            disabled={disabled}
+            data-testid="ai-classifier-kind"
+            onChange={(e) =>
+              selectClassifier(
+                e.target.value === 'chat'
+                  ? { provider: 'openrouter', kind: 'chat', model: CLASSIFIER_DEFAULTS.chat.openrouter }
+                  : { provider: 'openrouter', kind: 'decision', model: CLASSIFIER_DEFAULTS.decision.openrouter },
+              )
+            }
+          >
+            <option value="decision">Decision</option>
+            <option value="chat">Structured chat</option>
+          </select>
+        )}
+      </FormField>
+      <FormField
+        controlId="ai-classifier-provider"
+        label="Classifier provider"
+        className="settings-page__backfill-window"
+      >
+        {(field) => (
+          <select
+            {...field}
+            value={shownClassifier.provider}
+            disabled={disabled}
+            data-testid="ai-classifier-provider"
+            onChange={(e) => {
+              const provider = e.target.value;
+              if (
+                shownClassifier.kind === 'decision' &&
+                (provider === 'llmapi' || provider === 'openrouter' || provider === 'openai')
+              )
+                selectClassifier({ kind: 'decision', provider, model: CLASSIFIER_DEFAULTS.decision[provider] });
+              if (shownClassifier.kind === 'chat' && (provider === 'openrouter' || provider === 'anthropic'))
+                selectClassifier({ kind: 'chat', provider, model: CLASSIFIER_DEFAULTS.chat[provider] });
+            }}
+          >
+            {classifierProviders.map((provider) => (
+              <option key={provider} value={provider}>
+                {ASK_BACKEND_LABELS[provider]}
+              </option>
+            ))}
+          </select>
+        )}
+      </FormField>
+      <FormField controlId="ai-classifier-model" label="Classifier model" className="settings-page__backfill-window">
+        {(field) => (
+          <select
+            {...field}
+            value={shownClassifier.model}
+            disabled={disabled}
+            data-testid="ai-classifier-model"
+            onChange={(e) => selectClassifier({ ...shownClassifier, model: e.target.value } as PriorityClassifierRoute)}
+          >
+            {!modelListed && (
+              <option value={shownClassifier.model}>
+                {shownClassifier.model}
+                {shownList?.status === 'ok' ? ' (not listed)' : ''}
+              </option>
+            )}
+            {listedModels.map((model) => (
+              <option key={model.id} value={model.id}>
+                {optionText(model)}
+              </option>
+            ))}
+          </select>
+        )}
+      </FormField>
+      {pendingClassifier !== null && (
+        <div className="settings-page__hint" data-testid="ai-classifier-pending">
+          <p>The new classifier destination is ready to apply. The saved route stays in use until you approve it.</p>
+          <Button
+            type="button"
+            disabled={disabled}
+            data-testid="ai-classifier-apply"
+            onClick={() => {
+              onClassifier(pendingClassifier, true);
+              setPendingClassifier(null);
+            }}
+          >
+            Apply destination and allow matching
+          </Button>
+          <Button type="button" variant="secondary" disabled={disabled} onClick={() => setPendingClassifier(null)}>
+            Cancel
+          </Button>
+        </div>
       )}
+      {matchingProviders.map((provider) => (
+        <AskKeyField
+          key={provider}
+          idPrefix={`ai-matching-${provider}-key`}
+          neededText="Priority matching needs this key saved in Settings."
+          backend={provider}
+          status={readiness?.keyStatus[provider] ?? 'missing'}
+          disabled={disabled || keyControls.busy}
+          error={keyControls.errorFor?.(provider) ?? null}
+          onSave={keyControls.onSave}
+          onRemove={keyControls.onRemove}
+        />
+      ))}
+      {(rerankerKey !== 'saved' || classifierKey !== 'saved') && (
+        <p className="settings-page__hint" data-testid="ai-priority-needs-key">
+          Save keys for both selected providers in Settings before matching can run. Environment keys do not start
+          background matching.
+        </p>
+      )}
+      {keyRefusedProvider !== null && (
+        <p className="settings-page__error" role="alert" data-testid="ai-priority-matching-key-refused">
+          {priorityKeyRefusedText(keyRefusedProvider)}
+        </p>
+      )}
+      <p
+        id="ai-priority-matching-disclosure"
+        className="settings-page__hint"
+        data-testid="ai-priority-matching-disclosure"
+      >
+        {matchingDisclosure}
+      </p>
+      <label className="settings-page__switch">
+        <input
+          type="checkbox"
+          checked={consent}
+          disabled={disabled || pendingClassifier !== null}
+          aria-describedby="ai-priority-matching-disclosure"
+          data-testid="ai-priority-consent"
+          onChange={(event) => onConsent(event.target.checked)}
+        />
+        Allow these two background matching stages
+      </label>
+      {!ready && on && (
+        <p className="settings-page__hint" data-testid="ai-priority-paused">
+          Matching waits for your acceptance and saved keys.
+        </p>
+      )}
+      <label className="settings-page__switch">
+        <input
+          type="checkbox"
+          role="switch"
+          checked={contextSettings?.historyEnabled ?? false}
+          disabled={!contextEnabled}
+          data-testid="ai-priority-history-switch"
+          onChange={(event) => onContextChange({ historyEnabled: event.target.checked })}
+        />
+        Use earlier Slack messages for priority matching
+      </label>
+      <label className="settings-page__switch">
+        <input
+          type="checkbox"
+          role="switch"
+          checked={contextSettings?.includeSentReplies ?? false}
+          disabled={!contextEnabled || !contextSettings?.historyEnabled}
+          data-testid="ai-priority-sent-switch"
+          onChange={(event) => onContextChange({ includeSentReplies: event.target.checked })}
+        />
+        Include my sent replies
+      </label>
+      <p className="settings-page__hint" data-testid="ai-priority-history-disclosure">
+        {`When enabled, Brief can send up to 20 earlier Slack messages from the same thread or unthreaded one-to-one DM to both matching stages with each incoming target and your priorities. The history covers the 168 hours before the target. Include my sent replies adds your outgoing turns. Brief scores only the target.`}
+      </p>
     </section>
   );
 }
@@ -1137,6 +1173,7 @@ const readAskModels = (id: string): Promise<AskModelList | LlmapiModelList> =>
       ? brief().getOpenRouterModels()
       : brief().getOpenAiModels();
 const readDecisionModels = (id: string): Promise<AskModelList> => brief().getDecisionModels(id as DecisionProviderId);
+const readStructuredModels = (_id: string): Promise<AskModelList> => brief().getOpenRouterStructuredModels();
 
 /**
  * A list key: OpenAI's lists are read again when its key status changes, once that status is known, and after each
@@ -1156,6 +1193,7 @@ export function AiSettingsSection({
   focus?: 'matching' | undefined;
 }): JSX.Element {
   const [settings, setSettings] = useState<LlmSettings | null>(null);
+  const [contextSettings, setContextSettings] = useState<PriorityContextSettings | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const readiness = useAskReadiness();
@@ -1170,11 +1208,15 @@ export function AiSettingsSection({
   const full = section === 'ai-provider';
   const gateway =
     full && (provider === 'llmapi' || provider === 'openrouter' || provider === 'openai') ? provider : null;
-  const decisions = full && provider !== undefined ? decisionProviderOf(provider) : null;
+  const classifier = settings?.priorityClassifier;
+  const classifierDecision = full && classifier?.kind === 'decision' ? classifier.provider : null;
+  const classifierChat =
+    full && classifier?.kind === 'chat' && classifier.provider === 'openrouter' ? 'openrouter' : null;
 
   // Read only the selected provider's lists.
   const askList = useModelList(listKey(gateway, readiness, keyRevision), readAskModels);
-  const decisionList = useModelList(listKey(decisions, readiness, keyRevision), readDecisionModels);
+  const decisionList = useModelList(listKey(classifierDecision, readiness, keyRevision), readDecisionModels);
+  const chatList = useModelList(listKey(classifierChat, readiness, keyRevision), readStructuredModels);
 
   // The local model's status: read only while Bonsai is selected, and again after each action.
   const localModel = useLocalAskStatus(local);
@@ -1199,12 +1241,30 @@ export function AiSettingsSection({
         if (live) setSettings(s);
       })
       .catch((e: unknown) => {
-        if (live) setError(e instanceof Error ? e.message : String(e));
+        if (live) setError(ipcErrorText(e));
       });
     return () => {
       live = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (!full) return;
+    let live = true;
+    void brief()
+      .getPriorityContextSettings()
+      .then(
+        (saved) => {
+          if (live) setContextSettings(saved);
+        },
+        (cause: unknown) => {
+          if (live) setError(ipcErrorText(cause));
+        },
+      );
+    return () => {
+      live = false;
+    };
+  }, [full]);
 
   // An old Inbox priority matching link: bring the section into view once it exists.
   const loaded = settings !== null;
@@ -1221,7 +1281,17 @@ export function AiSettingsSection({
     void brief()
       .setLlmSettings(patch)
       .then(setSettings)
-      .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
+      .catch((e: unknown) => setError(ipcErrorText(e)))
+      .finally(() => setBusy(false));
+  }, []);
+
+  const saveContext = useCallback((patch: PriorityContextSettingsPatch) => {
+    setBusy(true);
+    setError(null);
+    void brief()
+      .setPriorityContextSettings(patch)
+      .then(setContextSettings)
+      .catch((cause: unknown) => setError(ipcErrorText(cause)))
       .finally(() => setBusy(false));
   }, []);
 
@@ -1252,7 +1322,6 @@ export function AiSettingsSection({
     onSave: (b, key) => keyAction(b, () => brief().saveAskKey({ backend: b, key })),
     onRemove: (b) => keyAction(b, () => brief().removeAskKey({ backend: b })),
   };
-  const providerKeyStatus = backend === 'llamacpp' ? null : (readiness?.keyStatus[backend] ?? null);
 
   return (
     <section className="settings-page__section" data-testid="ai-settings" aria-label="AI provider">
@@ -1287,15 +1356,29 @@ export function AiSettingsSection({
         // The key field's own error and the refusal are about the same key: while the field shows its error, the
         // refusal waits, so one message is on screen.
         <PriorityMatchingSection
-          provider={backend}
           on={settings.priorityMatching}
-          keyStatus={providerKeyStatus}
-          keyRefused={matchingStatus?.state === 'key-refused' && keyError?.backend !== backend}
-          decisionModels={settings.decisionModels}
-          decisionList={decisionList}
+          reranker={settings.priorityReranker}
+          classifier={settings.priorityClassifier}
+          consent={settings.priorityMatchingConsent}
+          askBackend={backend}
+          readiness={readiness}
+          keyControls={{
+            ...keyControls,
+            errorFor: (provider) => (provider === keyError?.backend ? keyError.text : null),
+          }}
+          keyRefusedProvider={
+            matchingStatus?.state === 'key-refused' && keyError === null ? matchingStatus.provider : null
+          }
+          classifierList={settings.priorityClassifier.kind === 'decision' ? decisionList : chatList}
           disabled={busy}
           onChange={(on) => save({ priorityMatching: on })}
-          onDecisionModel={(p, modelId) => save({ decisionModels: { [p]: modelId } })}
+          onReranker={(priorityReranker) => save({ priorityReranker })}
+          onClassifier={(priorityClassifier, consent) =>
+            save({ priorityClassifier, ...(consent === undefined ? {} : { priorityMatchingConsent: consent }) })
+          }
+          onConsent={(priorityMatchingConsent) => save({ priorityMatchingConsent })}
+          contextSettings={contextSettings}
+          onContextChange={saveContext}
         />
       )}
 

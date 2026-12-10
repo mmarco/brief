@@ -144,8 +144,7 @@ function Conversation({
   const sourceNotice = metadata && (
     <ChatSourceNotice source={ref.source} summary={metadata.coverage} conversation={metadata} />
   );
-  const attention =
-    !!metadata && (!metadata.enabled || metadata.unavailable || !!metadata.refusal || !!metadata.coverage?.linkLost);
+  const attention = !!metadata && (!metadata.enabled || metadata.unavailable || !!metadata.refusal);
   const heading = (
     <header className="chat-page-header chat-conversation-header">
       {ref.source === 'slack' && metadata?.kind === 'group' && (

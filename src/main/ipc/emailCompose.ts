@@ -9,7 +9,6 @@ import type {
   ComposeReplyTarget,
   ComposeSession,
   ComposeTarget,
-  EnableSendingResult,
 } from '../../shared/web/emailCompose.js';
 import type { ComposeQuitAnswer } from '../composeQuit.js';
 import type { DomainHandlers } from './registry.js';
@@ -39,7 +38,6 @@ export interface EmailComposeIpcDeps {
   pickAttachments(id: string, expectedRevision: number): Promise<ComposeAttachmentPick>;
   removeAttachment(id: string, expectedRevision: number, attachmentId: string): Promise<ComposeSession>;
   accounts(): Promise<ComposeAccount[]>;
-  enableMailSending(accountId: string): Promise<EnableSendingResult>;
   quitAnswer(answer: ComposeQuitAnswer): void;
 }
 
@@ -49,7 +47,6 @@ const ERROR_CODES = new Set([
   'attachments-invalid',
   'attachments-too-large',
   'body-required',
-  'compose-not-allowed',
   'compose-unavailable',
   'conflict',
   'draft-gone',
@@ -117,7 +114,6 @@ export function createEmailComposeIpc(deps: EmailComposeIpcDeps) {
     composeRemoveAttachment: (_e, id, revision, attachmentId) =>
       guarded('remove attachment', () => deps.removeAttachment(id, revision, attachmentId)),
     composeAccounts: () => guarded('accounts', () => deps.accounts()),
-    enableMailSending: (_e, accountId) => guarded('enable sending', () => deps.enableMailSending(accountId)),
     composeQuitAnswer: (_e, answer) => guarded('quit answer', () => deps.quitAnswer(answer)),
   } satisfies DomainHandlers;
 }

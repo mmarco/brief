@@ -33,7 +33,7 @@ function harness() {
     ...h,
     record,
     accountRef: { id: h.account, key: 'unused', generation: getSourceConnection(db, h.account).generation },
-    epoch: a.store_epoch,
+    epoch: a.epoch,
     scope: { sources: ['slack'] as const, accountIds: [h.account] },
   };
 }
@@ -46,7 +46,7 @@ it('stamps upgrade/fresh migration without revising source inputs and enforces c
   );
   expect(applyMigrations(old, MIGRATIONS)).toEqual([
     65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93,
-    94, 95, 96, 97, 98, 99, 100, 101,
+    94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109,
   ]);
   expect(old.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
   old.close();
@@ -114,7 +114,7 @@ it('uses live held replies when a previously imported parent still has zero prov
   const record = h.record(`message:C1:${root}`),
     replyRecord = h.record(`message:C1:${reply}`);
   const accountRef = { id: h.account, key: 'unused', generation: getSourceConnection(db, h.account).generation },
-    epoch = slackAccount(db, h.account)!.store_epoch;
+    epoch = slackAccount(db, h.account)!.epoch;
   publishSlackChatMentions(
     db,
     accountRef,

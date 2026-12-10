@@ -61,10 +61,10 @@ describe('brand account groups', () => {
     expect(google.blocks[0]?.summary.kind).toBe('on');
   });
 
-  it('names a real missing grant on its account while ignoring synthetic absent apps', () => {
+  it('names an app that needs sign-in on its account while ignoring synthetic absent apps', () => {
     const google = brandViews([
       row('gmail', [account('mail-a', 'first@example.com')]),
-      row('google-calendar', [{ ...account('calendar-a', 'first@example.com'), state: 'scope-missing' }]),
+      row('google-calendar', [{ ...account('calendar-a', 'first@example.com'), state: 'sign-in-needed' }]),
     ]).find((entry) => entry.id === 'google')!;
     expect(google.blocks[0]?.summary).toMatchObject({ kind: 'need' });
     expect(google.blocks[0]?.summary.text).toMatch(/Calendar/);
@@ -74,12 +74,11 @@ describe('brand account groups', () => {
     expect(gmailOnly.blocks[0]?.summary.kind).toBe('on');
   });
 
-  it('keeps an ungranted Microsoft sign-in visible with its approval state', () => {
+  it('keeps a signed-in Microsoft account with no Outlook import visible', () => {
     const microsoft = brandViews([
-      row('outlook-mail', [{ ...account('', 'tenant:person@example.com', 'Person'), state: 'admin-approval-needed' }]),
+      row('outlook-mail', [{ ...account('', 'tenant:person@example.com', 'Person'), state: 'available' }]),
     ]).find((entry) => entry.id === 'microsoft')!;
-    expect(microsoft.blocks[0]?.summary).toMatchObject({ kind: 'need' });
-    expect(microsoft.blocks[0]?.summary.text).toMatch(/approval/i);
+    expect(microsoft.blocks).toHaveLength(1);
     expect(microsoft.blocks[0]?.members).toEqual([]);
   });
 
@@ -97,12 +96,12 @@ describe('brand account groups', () => {
       'apple-mail': 'Connected · 3 messages',
       'apple-notes': 'Connected · 3 notes',
       'apple-calendar': 'Connected · 3 events',
-      'apple-contacts': 'Connected · 3 contacts',
+      'apple-contacts': 'Connected · 3 cards',
       imessage: 'Connected · 3 messages',
     });
   });
 
-  it('keeps an Apple account fault off the This Mac device summary', () => {
+  it('keeps an Apple account fault off the Apps device summary', () => {
     const apple = brandViews([
       row('apple-calendar', [{ ...account('calendar-id', 'calendar-key'), state: 'unavailable' }]),
       { id: 'imessage', status: 'connected', accounts: [] },

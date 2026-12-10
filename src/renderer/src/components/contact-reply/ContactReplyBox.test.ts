@@ -190,7 +190,6 @@ const api = {
   composeFlush: vi.fn(async () => session()),
   composeClose: vi.fn(async () => ({ kind: 'closed', localSavedRevision: 1, providerSavedRevision: 1 })),
   composeAbandon: vi.fn(async () => undefined),
-  enableMailSending: vi.fn(async () => ({ allowed: false })),
 };
 
 beforeEach(() => {
@@ -635,18 +634,14 @@ it('leaving the page inside the save delay saves the draft first', async () => {
   expect(router.state.location.pathname).toBe('/settings/general');
 });
 
-it('a kept mail draft whose grant is gone waits behind the opener', async () => {
+it('a kept mail draft waits behind the opener', async () => {
   channels = [{ ...gmail, draftRef: 'c1' }];
   await mount();
-  // A page view never prompts: the draft is kept and the user opens it.
-  expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+  // A page view never opens the draft: it is kept and the user opens it.
+  expect(api.composeOpen).not.toHaveBeenCalled();
   expect(api.setContactReplyChannel).not.toHaveBeenCalled();
-  api.composeOpen.mockRejectedValueOnce(new Error('compose-not-allowed'));
   await click(button('Continue your draft to Jonas…'));
   expect(api.composeOpen).toHaveBeenLastCalledWith({ kind: 'resume', composeId: 'c1' });
-  expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain(
-    'Sending from Brief needs permission for me@gmail.com.',
-  );
 });
 
 it('a resumed mail draft gone at the provider drops the draftRef', async () => {
@@ -663,21 +658,6 @@ it('a resumed mail draft gone at the provider drops the draftRef', async () => {
   });
 });
 
-it('mail without grant shows Allow sending', async () => {
-  channels = [gmail];
-  api.composeOpen.mockRejectedValueOnce(new Error('compose-not-allowed'));
-  await mount();
-  await click(button('Write to Jonas…'));
-  // The existing email-compose grant dialog, for this account; no draft is written until it succeeds.
-  const dialog = document.body.querySelector('[role="dialog"]')!;
-  expect(dialog.textContent).toContain('Sending from Brief needs permission for me@gmail.com.');
-  expect(api.composeSave).not.toHaveBeenCalled();
-  await click(button('Cancel'));
-  expect(document.body.querySelector('[role="dialog"]')).toBeNull();
-  expect(api.composeOpen).toHaveBeenCalledTimes(1);
-  expect(button('Write to Jonas…')).toBeDefined();
-});
-
 it('slack session lost shows Reconnect in Settings', async () => {
   channels = [{ ...slackDm, step: 'slack-session-lost' }];
   await mount();
@@ -690,30 +670,19 @@ it('slack session lost shows Reconnect in Settings', async () => {
   expect(api.inspectionSummaries).not.toHaveBeenCalled();
 });
 
-it('whatsapp unlinked shows Link in Settings', async () => {
-  channels = [{ ...whatsappPhone, step: 'whatsapp-link-lost' }];
-  await mount();
-  const link = [...host.querySelectorAll('a')].find((a) => a.textContent === 'Link in Settings');
-  expect(link?.getAttribute('href')).toBe('/settings/whatsapp');
-  expect(button('Write to Jonas…')).toBeUndefined();
-  expect(button('Send')).toBeUndefined();
-  expect(api.whatsappStartDraft).not.toHaveBeenCalled();
-  expect(api.inspectionSummaries).not.toHaveBeenCalled();
-});
-
 it('a connector change re-reads the channels in the background and shows the new step', async () => {
-  channels = [whatsappPhone];
+  channels = [slackDm];
   await mount();
-  expect(button('Write to Jonas…')).toBeDefined();
+  expect([...host.querySelectorAll('a')].some((a) => a.textContent === 'Reconnect in Settings')).toBe(false);
   expect(api.contactReplyChannels).toHaveBeenCalledTimes(1);
-  channels = [{ ...whatsappPhone, step: 'whatsapp-link-lost' }];
+  channels = [{ ...slackDm, step: 'slack-session-lost' }];
   await act(async () => {
     statusListener?.();
     await vi.runOnlyPendingTimersAsync();
   });
   expect(backgroundChannels).toHaveBeenCalledTimes(1);
   expect(api.contactReplyChannels).toHaveBeenCalledTimes(1);
-  expect([...host.querySelectorAll('a')].some((a) => a.textContent === 'Link in Settings')).toBe(true);
+  expect([...host.querySelectorAll('a')].some((a) => a.textContent === 'Reconnect in Settings')).toBe(true);
   expect(api.inspectionSummaries).not.toHaveBeenCalled();
 });
 

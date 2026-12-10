@@ -1,0 +1,24 @@
+<!doctype html><title>Outlook</title>
+<!-- 2 accounts in the sign-in cache (MSAL); the active-account filter names the page's own. -->
+<div id="app">Mail</div>
+<script>
+  localStorage.clear();
+  const entry = (local, tenant, username) => ({
+    homeAccountId: local + '.' + tenant,
+    environment: 'login.windows.net',
+    realm: tenant,
+    localAccountId: local,
+    username,
+    name: 'User',
+  });
+  const a = entry('11111111-2222-3333-4444-555555555555', '72f988bf-86f1-41af-91ab-2d7cd011db47', 'ada@contoso.com');
+  const b = entry('99999999-8888-7777-6666-555555555555', '0f0f0f0f-1111-2222-3333-444444444444', 'grace@fabrikam.com');
+  const keyOf = (e) => 'msal.3|' + e.homeAccountId + '|login.windows.net|' + e.realm;
+  localStorage.setItem('msal.3.account.keys', JSON.stringify([keyOf(a), keyOf(b)]));
+  localStorage.setItem(keyOf(a), JSON.stringify(a));
+  localStorage.setItem(keyOf(b), JSON.stringify(b));
+  localStorage.setItem(
+    'msal.00000000-0000-0000-0000-00000000c11e.active-account-filters',
+    JSON.stringify({ homeAccountId: b.homeAccountId, localAccountId: b.localAccountId, tenantId: b.realm }),
+  );
+</script>

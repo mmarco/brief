@@ -2514,9 +2514,10 @@ it('Show email opens the rail email pane; close returns to Ask with its unsent q
   await settle();
   const question = host.querySelector<HTMLTextAreaElement>('[data-testid="contact-ask-question"]')!;
   const event = host.querySelector<HTMLButtonElement>('[data-testid="contact-rail-ask"] [aria-expanded]')!;
-  expect(event.getAttribute('aria-expanded')).toBe('true');
+  expect(event.getAttribute('aria-expanded')).toBe('false');
+  expect(event.textContent).toContain('Project check-in');
   await act(async () => question.focus());
-  expect(event.getAttribute('aria-expanded')).toBe('true');
+  expect(event.getAttribute('aria-expanded')).toBe('false');
   question.value = 'What did KeyBank send?';
   await act(async () => question.dispatchEvent(new Event('input', { bubbles: true })));
   expect(event.getAttribute('aria-expanded')).toBe('false');

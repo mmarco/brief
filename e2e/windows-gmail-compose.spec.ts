@@ -1,6 +1,12 @@
+/**
+ * Windows Gmail compose acceptance. Gmail goes through the browser session and the fixture Gmail web app
+ * (add-browser-session-sources task 17.1): the user signs in to Google in the visible window, and
+ * `BRIEF_GMAIL_FIXTURE_STATE` keeps the fixture Gmail in the profile's state file, where the spec reads its drafts and
+ * its Sent messages. A new start has no signed-in fixture session: the user reconnects before the send.
+ */
 import { readonlySqlText } from './helpers/readonlySql';
 import { expect, test, type Page } from '@playwright/test';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { launchServices } from './helpers/launchServices';
 import { createTestProfile } from './helpers/profileOwnership';
@@ -9,18 +15,11 @@ import {
   closeEmailFixture,
   composeRegion,
   fillComposeBody,
+  gmailFixtureState,
+  gmailFixtureStateEnv,
   navigateMail,
 } from './helpers/emailComposeFixture';
-
-type FixtureState = {
-  mailboxes: Record<
-    string,
-    {
-      drafts: Array<{ draftId: string; body: string }>;
-      messages: Array<{ id: string }>;
-    }
-  >;
-};
+import { connectGoogleFixture, reconnectGoogleFixture } from './helpers/googleBrowserFixture';
 test('Windows Gmail fixture: formatted attachment draft, Undo, restart and one explicit send', async () => {
   test.skip(process.platform !== 'win32', 'Native Windows acceptance');
   test.setTimeout(180000);
@@ -29,24 +28,19 @@ test('Windows Gmail fixture: formatted attachment draft, Undo, restart and one e
   const launch = () =>
     launchServices(profile.profileDir, {
       BRIEF_GMAIL_FIXTURE: '1',
-      BRIEF_NOTESTORE_PATH: join(profile.root, 'absent'),
+      ...gmailFixtureStateEnv(profile.profileDir),
     });
-  const state = (): FixtureState | undefined => {
-    try {
-      return JSON.parse(readFileSync(join(profile.profileDir, 'gog-home/gmail-fixture-drafts.json'), 'utf8'));
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
-      throw error;
-    }
-  };
-  const drafts = () => Object.values(state()?.mailboxes ?? {}).flatMap((box) => box.drafts);
-  const sentCount = () => Object.values(state()?.mailboxes ?? {}).reduce((n, box) => n + box.messages.length, 0);
+  const boxes = () => Object.values(gmailFixtureState(profile.profileDir).mailboxes);
+  const drafts = () =>
+    boxes().flatMap((box) => box.drafts.map((draft) => ({ draftId: draft.draftId, body: draft.text })));
+  const sentCount = () =>
+    boxes().reduce((n, box) => n + box.messages.filter((m) => m.labelIds.includes('SENT')).length, 0);
   const note = 'Windows native formatted note';
   try {
     app = await launch();
     page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief);
-    await page.evaluate(() => window.brief.connectConnector('gmail'));
+    await connectGoogleFixture(app, page, profile.profileDir);
     await expect
       .poll(
         () =>
@@ -96,6 +90,7 @@ test('Windows Gmail fixture: formatted attachment draft, Undo, restart and one e
     app = await launch();
     page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief);
+    await reconnectGoogleFixture(app, page, profile.profileDir);
     await navigateMail(page, '/inbox/drafts');
     const row = page.getByTestId('inbox-outbox-list').getByTestId('inbox-row').filter({ hasText: note });
     await expect(row).toHaveCount(1, { timeout: 30000 });

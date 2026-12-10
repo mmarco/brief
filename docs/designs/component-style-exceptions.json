@@ -46,5 +46,11 @@
     "selector": ".brief-theme .knowledge-filters .brief-ui-button",
     "pattern": "toolbar-size",
     "reason": "Backlog (#289, add-knowledge): makes the Knowledge filter buttons 28px high, with Label type. Use a shared size."
+  },
+  {
+    "path": "src/renderer/src/components/chat/message-actions.css",
+    "selector": ".brief-theme :is(.contact-conversation__stack, .chat-message--contact-actions) .chat-message-actions > .brief-ui-icon-button",
+    "pattern": "toolbar-size",
+    "reason": "The Contact message toolbar keeps 24px icon slots on fine pointers and 44px targets on coarse pointers."
   }
 ]

@@ -4,6 +4,13 @@ import { ACCOUNTS } from './cast.js';
 
 export const shellHandlers: PreviewHandlers = {
   getBootBanner: () => null,
+  // The browser session (add-browser-session-sources): no upgrade notice and no account that needs sign-in.
+  browserUpgradeNotice: () => null,
+  browserRepairCandidates: () => ({ count: 0, candidates: [] }),
+  // No signed-in account waits for the user's choice (D3).
+  browserSignedInChoices: () => [],
+  // No sign-in runs: each connect block shows its first state (clarify-source-connection-settings D1).
+  browserSignInProgress: () => [],
   inboxNavigation: () => ({ choice: { kind: 'all' }, filtersShown: false, filtersRowShown: true, sort: 'newest' }),
   accountMode: () => ({ mode: 'all', kinds: [] }),
   chatNavigation: () => ({ mode: 'brief', sources: [], accountIds: [], hiddenAccountIds: [] }),

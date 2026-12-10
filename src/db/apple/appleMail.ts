@@ -1,54 +1,6 @@
 /** AppleMail's authoritative storage. Every mutation participates in the caller's transaction. */
 import { randomUUID } from 'node:crypto';
 import type { Db } from '../index';
-export interface RetainedAppleMailMessage {
-  id: string;
-  nativeKey: string;
-  sourceMessageId: string | null;
-  mailboxKey: string;
-  hasUncopiedPart: number;
-}
-export function retainedAppleMailMessages(db: Db, accountId: string, after: string): RetainedAppleMailMessage[] {
-  return db
-    .prepare(
-      `SELECT r.id,r.native_key nativeKey,m.source_message_id sourceMessageId,m.mailbox_key mailboxKey,
-                        EXISTS(SELECT 1 FROM apple_mail_attachments a JOIN apple_mail_attachment_downloads d ON d.attachment_id=a.id
-                            WHERE a.record_id=r.id AND d.state!='downloaded') hasUncopiedPart
-                        FROM source_records r JOIN apple_mail_messages m ON m.record_id=r.id WHERE r.account_id=? AND r.state='live' AND r.id>? ORDER BY r.id LIMIT 100`,
-    )
-    .all(accountId, after) as RetainedAppleMailMessage[];
-}
-export interface CurrentAppleMailMessage {
-  id: string;
-  sourceMessageId: string | null;
-  storeKey: string;
-  mailboxKey: string;
-  hasUncopiedPart: number;
-}
-export function currentAppleMailMessage(db: Db, accountId: string, nativeKey: string): CurrentAppleMailMessage | null {
-  return (
-    (stmt(
-      db,
-      `SELECT r.id,m.source_message_id sourceMessageId,m.store_key storeKey,m.mailbox_key mailboxKey,
-                        EXISTS(SELECT 1 FROM apple_mail_attachments a JOIN apple_mail_attachment_downloads d ON d.attachment_id=a.id
-                            WHERE a.record_id=r.id AND d.state!='downloaded') hasUncopiedPart
-                        FROM source_records r JOIN apple_mail_messages m ON m.record_id=r.id
-                        WHERE r.account_id=? AND r.native_key=? AND r.state='live'`,
-    ).get(accountId, nativeKey) as CurrentAppleMailMessage | undefined) ?? null
-  );
-}
-export function uncopiedAppleMailParts(db: Db, recordId: string): Set<string> {
-  return new Set(
-    (
-      stmt(
-        db,
-        `SELECT a.part_key partKey FROM apple_mail_attachments a
-                        JOIN apple_mail_attachment_downloads d ON d.attachment_id=a.id
-                        WHERE a.record_id=? AND d.state!='downloaded'`,
-      ).all(recordId) as Array<{ partKey: string }>
-    ).map((row) => row.partKey),
-  );
-}
 import { stmt } from '../statements';
 import {
   enumerateScopeByTable,

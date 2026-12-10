@@ -1,11 +1,9 @@
 import type { SourceContext } from '../context.js';
 import { createSlackSending } from './sending.js';
 import { createSlackReacting } from './reacting.js';
-import { slackAccount, slackAccounts } from '../../../db/slack/slackAccounts';
-import type { HelperEraseTarget } from '../../../db/source/sourceRecordPurge.js';
+import { slackAccounts } from '../../../db/slack/slackAccounts';
 import { getSourceConnection } from '../../../db/source/sourceAccounts';
 import type { SourceModule } from '../module.js';
-import { slackFailure } from './status.js';
 import {
   createSlackRuntime,
   SIGN_IN_SLOT,
@@ -31,8 +29,6 @@ export function createSlackSource(ctx: SourceContext, deps: SlackSourceDeps) {
   const recoveryCutoff = r.now();
   const recoveryChecks = new Map<string, number>();
   let stopping = false;
-  /** Delete from Brief's in-flight helper erases per workspace (erase-helper-cached-records). */
-  const erasing = new Map<string, Set<{ controller: AbortController; running: Promise<void> }>>();
   const sending = createSlackSending({
     db: r.db,
     now: r.now,
@@ -49,10 +45,6 @@ export function createSlackSource(ctx: SourceContext, deps: SlackSourceDeps) {
   const reacting = createSlackReacting({
     db: r.db,
     now: r.now,
-    storeDir: (accountId) => {
-      const row = slackAccount(r.db(), accountId);
-      return row ? r.storeDir(row.store_id) : null;
-    },
     execute: async (work, accountId, signal) => {
       if (!deps.reactWork) throw new Error('slack-react-unavailable');
       const spec = await r.spec(r.account(accountId), 'check');
@@ -60,6 +52,8 @@ export function createSlackSource(ctx: SourceContext, deps: SlackSourceDeps) {
     },
     announce: (recordId) => deps.reactionWriters?.announce(recordId),
     published: (accountId) => deps.announceSent?.(accountId),
+    // The workspace's page state decides (add-browser-session-sources task 8.6).
+    browserState: (accountId) => r.browserState(r.account(accountId).key),
   });
   const unregisterReactions =
     deps.reactionWriters && deps.reactWork ? deps.reactionWriters.register(reacting.writer) : () => undefined;
@@ -102,7 +96,6 @@ export function createSlackSource(ctx: SourceContext, deps: SlackSourceDeps) {
     },
     stop: async () => {
       stopping = true;
-      await quiesceErases(undefined);
       await sending.quiesce();
       unregisterReactions();
       await reacting.stop();
@@ -112,7 +105,6 @@ export function createSlackSource(ctx: SourceContext, deps: SlackSourceDeps) {
     retention: {
       ...disconnect.retention,
       quiesce: async (accountId) => {
-        await quiesceErases(accountId);
         await sending.quiesce(accountId);
         await reacting.stop(accountId);
         await disconnect.retention.quiesce?.(accountId);
@@ -124,7 +116,6 @@ export function createSlackSource(ctx: SourceContext, deps: SlackSourceDeps) {
     /** The reaction writer's recovery and quiesce (tests wait on it). */
     reactions: { quiesce: reacting.quiesce },
     module,
-    signInLink: connection.signInLink,
     picker: picker.picker,
     refreshPicker: picker.refreshPicker,
     setSelection: picker.setSelection,
@@ -132,50 +123,7 @@ export function createSlackSource(ctx: SourceContext, deps: SlackSourceDeps) {
     freeFiles: files.freeFiles,
     retryDownloads: files.retryDownloads,
     accountRows,
-    failure: slackFailure,
-    helperErase,
   };
-  /**
-   * Delete from Brief: erase one purged message from the workspace's own slacrawl store, offline (no session)
-   * (erase-helper-cached-records). Throws when it cannot run now; the purge stays pending and runs it again later.
-   */
-  async function helperErase(target: Extract<HelperEraseTarget, { source: 'slack' }>): Promise<void> {
-    const row = slackAccount(r.db(), target.accountId);
-    // A disconnecting workspace erases nothing more: its release removes the whole store and settles the purge.
-    if (!row || !deps.eraseMessage || stopping || !getSourceConnection(r.db(), target.accountId).enabled)
-      throw new Error('slack-erase-unavailable');
-    const env = r.fixtureEnv();
-    const controller = new AbortController();
-    const running = deps
-      .eraseMessage(
-        {
-          target,
-          context: {
-            accountId: target.accountId,
-            storeDir: r.storeDir(row.store_id),
-            binaryPath: r.binaryPath(),
-            ...(env ? { fixtureEnv: env } : {}),
-          },
-        },
-        controller.signal,
-      )
-      .then(() => undefined);
-    const held = erasing.get(target.accountId) ?? new Set();
-    const entry = { controller, running };
-    held.add(entry);
-    erasing.set(target.accountId, held);
-    try {
-      await running;
-    } finally {
-      held.delete(entry);
-    }
-  }
-  /** Disconnect's quiesce: end the workspace's in-flight erases and wait for them, so release never races one. */
-  async function quiesceErases(accountId: string | undefined): Promise<void> {
-    const entries = [...erasing.entries()].filter(([id]) => accountId === undefined || id === accountId);
-    for (const [, held] of entries) for (const e of held) e.controller.abort();
-    for (const [, held] of entries) for (const e of held) await e.running.catch(() => {});
-  }
   async function recoverSending(): Promise<void> {
     if (!deps.sendAttempts || stopping) return;
     for (const account of slackAccounts(r.db())) {

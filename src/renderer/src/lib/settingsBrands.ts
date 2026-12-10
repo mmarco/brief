@@ -5,9 +5,10 @@
  *
  * - Google: one block per Google account (`accounts[].key`, the address),
  *   with an app row each for Gmail, Calendar, Contacts and Drive.
- * - Apple: a "This Mac" row per app (Apple apps connect for the whole Mac),
- *   then one block per Apple Calendar account (`accounts[]`) and per Apple
- *   Mail or Notes account (`retainedAccounts[]`). Accounts from different
+ * - Apple: an "Apps" row per app (Mail, Notes, Calendar and Contacts share
+ *   1 Apple Account; Messages reads this Mac), then one block per Apple
+ *   Calendar account (`accounts[]`) and per Apple Mail or Notes account
+ *   (`retainedAccounts[]`). Accounts from different
  *   apps are never merged: Brief stores no identifier they share, and a
  *   similar name is not one (the same rule as Contacts).
  * - WhatsApp, Obsidian and Slack: one block per number, vault or workspace, one app each.
@@ -24,16 +25,40 @@ import type { SourceSyncSnapshot } from '../../../shared/web/sourceSyncStatus.js
 import type { ImportProgressView, ListNoun, SlowReason } from '../../../shared/web/importProgress.js';
 import { assertNever } from '../../../shared/web/assertNever.js';
 import type { StatusMarkKind } from '../components/StatusMark.js';
-import { GOOGLE_ACCOUNT_STATE, GOOGLE_COUNT_NOUN, type GoogleAccountState } from './googleAccountStates.js';
+import { GOOGLE_ACCOUNT_STATE, GOOGLE_COUNT_NOUN } from './googleAccountStates.js';
 import { MICROSOFT_ACCOUNT_STATE } from './microsoftAccountStates.js';
 import { WHATSAPP_ACCOUNT_STATE } from '../components/whatsapp/WhatsappAccountRows.js';
 import { OBSIDIAN_VAULT_STATE } from '../components/obsidian/ObsidianSettings.js';
 import { SLACK_ACCOUNT_STATE } from '../components/slack/SlackAccountRows.js';
 import { connectorCopy } from './connectorCopy.js';
+import {
+  BROWSER_ACCOUNT_STATE_LABELS,
+  BROWSER_APPLE_SOURCES,
+  BROWSER_CHECK_AGAIN_LABEL,
+  isBrowserSource,
+} from '../../../shared/web/browserSession.js';
+import { relativeTime } from './relativeTime.js';
+import { rowFailure } from '../../../shared/web/sourceFailureCodes.js';
+import { failureReason, setAsideFragment } from '../../../shared/web/sourceFailureCopy.js';
+import { isConfirmedLegacySourceAccount } from '../../../shared/web/legacySourceAccount.js';
+import type { SetAsideKind } from '../../../shared/web/setAsideKinds.js';
 
 export type Account = NonNullable<ConnectorState['accounts']>[number];
 export type RetainedAccount = NonNullable<ConnectorState['retainedAccounts']>[number];
 export type PendingOperation = NonNullable<ConnectorState['pendingRetention']>[number];
+
+/** The app names used inside Settings, where 3 source rows use the canvas labels. */
+function settingsAppName(source: SourceKind): string {
+  if (source === 'apple-mail') return 'iCloud Mail';
+  if (source === 'whatsapp') return 'Chats';
+  if (source === 'slack') return 'Conversations';
+  return appName(source);
+}
+
+/** Settings calls imported contact records cards; the source payload keeps its own noun. */
+function settingsNoun(source: SourceKind, noun: string): string {
+  return (source === 'google-contacts' || source === 'apple-contacts') && noun === 'contacts' ? 'cards' : noun;
+}
 
 export const BRIEF_SECTIONS = [
   { id: 'general', label: 'Preferences' },
@@ -62,21 +87,25 @@ export function settingsSection(param: string | undefined, platform: PlatformId 
 /** The states an Apple Calendar account can be in (the others are Google's, WhatsApp's or Obsidian's). */
 type CalendarAccountState = Exclude<
   Account['state'],
-  'scope-missing' | 'reconnect-needed' | 'paused' | 'link-lost' | 'unavailable' | 'replaced' | 'admin-approval-needed'
+  'reconnect-needed' | 'paused' | 'unavailable' | 'replaced' | BrowserNeedState
 >;
+
+/** The browser-session states that need the user (add-browser-session-sources D7). They read the same on every source. */
+type BrowserNeedState = keyof typeof BROWSER_ACCOUNT_STATE_LABELS;
+const isBrowserNeedState = (state: Account['state']): state is BrowserNeedState =>
+  state in BROWSER_ACCOUNT_STATE_LABELS;
 /** What each Apple Calendar account says about itself. */
 export const CALENDAR_ACCOUNT_STATE: Record<CalendarAccountState, string> = {
   connected: 'Importing',
   importing: 'Importing now…',
   interrupted: 'Import unfinished; Brief continues on next launch',
-  available: 'On this Mac, not imported',
+  available: 'Not imported',
   'disconnected-retained': 'Disconnected; imported events kept',
   'cleanup-pending': 'Deleting imported events…',
   'permission-denied': 'Calendar access needed',
-  'account-missing': 'Not on this Mac right now; imported events kept',
 };
 
-/** One source of one account (or, for an Apple app, of this Mac). */
+/** One source of one account (or, for an Apple app, of the app as a whole). */
 export interface AppEntry {
   source: SourceKind;
   /** What the source is called inside its brand ("Mail", "Calendar"). */
@@ -89,7 +118,7 @@ export interface AppEntry {
   synthetic?: boolean;
   /** An Apple Mail or Notes account (`state.retainedAccounts`). */
   retained: RetainedAccount | null;
-  /** Apple's "This Mac" rows: the app's pending operations that no account block holds. */
+  /** Apple's "Apps" rows: the app's pending operations that no account block holds. */
   pending?: PendingEntry[];
 }
 
@@ -115,7 +144,7 @@ export interface BrandView {
   label: string;
   /** The brand's source status rows, in the brand's app order. */
   statuses: ConnectorState[];
-  /** Apple only: one row per app, for the whole Mac. */
+  /** Apple only: one row per app, for the app as a whole. */
   mac: AppEntry[];
   blocks: AccountBlock[];
   /** Pending operations no block holds. */
@@ -125,8 +154,108 @@ export interface BrandView {
   deviceSummary?: { kind: StatusMarkKind; text: string };
 }
 
-/** The mark and words one app row shows. */
-export function appStatus(entry: AppEntry): { kind: StatusMarkKind; text: string } {
+/** Keep uncertain accounts visible. A retired local source account needs its original key as positive evidence. */
+function visibleStatus(status: ConnectorState): ConnectorState {
+  if (!status.id.startsWith('apple-') || status.cleanup === 'pending' || status.pendingRetention?.length) return status;
+  const keep = new Set<string>();
+  for (const account of status.accounts ?? []) {
+    if (account.count !== 0 || account.state !== 'disconnected-retained') keep.add(account.key);
+  }
+  for (const account of status.retainedAccounts ?? []) {
+    if (account.key && (account.count !== 0 || account.enabled || account.cleanup === 'pending')) keep.add(account.key);
+  }
+  const visible = (key: string) => keep.has(key) || !isConfirmedLegacySourceAccount(status.id, key);
+  return {
+    ...status,
+    ...(status.accounts ? { accounts: status.accounts.filter((account) => visible(account.key)) } : {}),
+    ...(status.retainedAccounts
+      ? {
+          retainedAccounts: status.retainedAccounts.filter((account) => !account.key || visible(account.key)),
+        }
+      : {}),
+  };
+}
+
+/** Hide raw identifiers when the source gives no useful account name. */
+function accountTitle(source: SourceKind, label: string, key: string): string {
+  const trimmed = label.trim();
+  const technical =
+    !trimmed ||
+    /^[0-9a-f]{8}-[0-9a-f-]{27,}$/i.test(trimmed) ||
+    trimmed.startsWith('[') ||
+    (trimmed === key && !trimmed.includes('@') && !/^\+?[\d\s()-]{7,}$/.test(trimmed));
+  if (!technical) return trimmed;
+  switch (source) {
+    case 'apple-mail':
+      return 'Mail account on this Mac';
+    case 'apple-notes':
+      return 'Notes account on this Mac';
+    case 'apple-calendar':
+      return 'Calendar account on this Mac';
+    case 'apple-contacts':
+      return 'Contacts account on this Mac';
+    case 'imessage':
+      return 'Messages on this Mac';
+    case 'gmail':
+    case 'google-calendar':
+    case 'google-contacts':
+    case 'google-drive':
+      return 'Google account';
+    case 'outlook-mail':
+      return 'Outlook account';
+    case 'whatsapp':
+      return 'WhatsApp number';
+    case 'obsidian':
+      return 'Obsidian vault';
+    case 'slack':
+      return 'Slack workspace';
+    default:
+      return assertNever(source);
+  }
+}
+
+/** The count and the highest actionable state while a source's accounts are collapsed. */
+export function accountGroupSummary(
+  brand: Pick<BrandView, 'id' | 'blocks'>,
+  syncStatuses: readonly SourceSyncSnapshot[] = [],
+): string {
+  const [one, many] = accountNouns(brand.id);
+  const total = plural(brand.blocks.length, one, many);
+  const states = brand.blocks.flatMap((block) => {
+    const ownSync = syncStatuses.filter((row) =>
+      block.members.some((member) => member.source === row.source && member.accountId === row.accountId),
+    );
+    const connection = ownSync.length ? accountConnection({ apps: block.apps, sync: ownSync }) : null;
+    return [
+      ...block.apps.filter((app) => !app.synthetic).map((app) => appStatus(app)),
+      ...(connection?.state === 'sign-in-needed' ? [{ kind: 'need' as const, text: 'Sign-in needed' }] : []),
+      ...(connection?.state === 'needs-update' ? [{ kind: 'err' as const, text: 'Brief needs an update' }] : []),
+    ];
+  });
+  const urgent = states.find((status) => status.kind === 'err') ?? states.find((status) => status.kind === 'need');
+  return urgent ? `${total} · ${urgent.text.replace(/ · .*/, '')}` : total;
+}
+
+/**
+ * The failure code of a sync row that stops its import (make-source-imports-resilient D10): the shared rule `rowFailure`.
+ * The status read gives only a current failure, and a run that failed with an item code is stuck too (review M6).
+ */
+function currentFailure(row: SourceSyncSnapshot | null | undefined): string | null {
+  return rowFailure(row?.errorCode);
+}
+
+/** The words of a stopped import, with the failure's plain reason when it has one. */
+function stoppedText(code: string | null): string {
+  const reason = code === null ? null : failureReason(code);
+  return reason ? `Import stopped: ${reason}` : 'Import stopped';
+}
+
+/**
+ * The mark and words one app row shows. With the app's sync row, an unfinished import with no current `account` or
+ * `source` failure reads as connected (D10). The set-aside parts are not said here: the app row says them in its own
+ * sentence (`appRowText`, clarify-source-connection-settings D7).
+ */
+export function appStatus(entry: AppEntry, row?: SourceSyncSnapshot | null): { kind: StatusMarkKind; text: string } {
   if (entry.retained) {
     const r = entry.retained;
     if (r.cleanup === 'pending') return { kind: 'busy', text: 'Deleting imported data…' };
@@ -135,11 +264,18 @@ export function appStatus(entry: AppEntry): { kind: StatusMarkKind; text: string
     if (r.enabled && entry.state.status === 'error') return { kind: 'err', text: entry.state.error ?? 'Unavailable' };
     return {
       kind: r.enabled ? 'on' : 'off',
-      text: `${r.enabled ? 'Connected' : 'Disconnected; imported data kept'} · ${count(r.count, 'imported')}`,
+      text: `${r.enabled ? 'Connected' : 'Disconnected; imported data kept'} · ${count(r.count, settingsNoun(entry.source, SOURCE_DESCRIPTORS[entry.source].recordNoun))}`,
     };
   }
   if (entry.account) {
-    const a = entry.account;
+    const a =
+      entry.account.state === 'interrupted' && row && currentFailure(row) === null
+        ? { ...entry.account, state: 'connected' as const }
+        : entry.account;
+    if (isBrowserNeedState(a.state)) {
+      const words = BROWSER_ACCOUNT_STATE_LABELS[a.state];
+      return { kind: accountKind(a.state), text: a.count > 0 ? `${words} · ${count(a.count, 'imported')}` : words };
+    }
     let words: string;
     let noun: string;
     switch (entry.source) {
@@ -147,7 +283,7 @@ export function appStatus(entry: AppEntry): { kind: StatusMarkKind; text: string
       case 'google-calendar':
       case 'google-contacts':
       case 'google-drive':
-        words = GOOGLE_ACCOUNT_STATE[a.state as GoogleAccountState] ?? a.state;
+        words = GOOGLE_ACCOUNT_STATE[a.state] ?? a.state;
         noun = GOOGLE_COUNT_NOUN[entry.source];
         break;
       case 'outlook-mail':
@@ -184,7 +320,7 @@ export function appStatus(entry: AppEntry): { kind: StatusMarkKind; text: string
       case 'apple-contacts':
         words =
           a.state === 'connected' ? 'Connected' : (CALENDAR_ACCOUNT_STATE[a.state as CalendarAccountState] ?? a.state);
-        noun = 'contacts';
+        noun = 'cards';
         break;
       case 'imessage':
         words =
@@ -194,7 +330,10 @@ export function appStatus(entry: AppEntry): { kind: StatusMarkKind; text: string
       default:
         return assertNever(entry.source);
     }
-    return { kind: accountKind(a.state), text: a.count > 0 ? `${words} · ${count(a.count, noun)}` : words };
+    return {
+      kind: accountKind(a.state),
+      text: a.count > 0 ? `${words} · ${count(a.count, settingsNoun(entry.source, noun))}` : words,
+    };
   }
   const s = entry.state;
   if (s.cleanup === 'pending') return { kind: 'busy', text: 'Deleting imported data…' };
@@ -258,18 +397,23 @@ function heldCount(entry: AppEntry, p: ImportProgressView): number {
   return Math.max(p.read.count, entry.account?.count ?? entry.retained?.count ?? 0);
 }
 
-/** A failed import whose durable state needs the user (D2): it stopped, with what it committed kept. */
+/**
+ * A failed import whose durable state needs the user (D2): it stopped, with what it committed kept. Only an `account`
+ * or `source` failure that is still current counts (make-source-imports-resilient D10); set-aside parts do not.
+ */
 function stoppedForUser(entry: AppEntry, row: SourceSyncSnapshot): boolean {
   const state = entry.account?.state;
   return (
     state === 'reconnect-needed' ||
     state === 'permission-denied' ||
-    state === 'scope-missing' ||
     row.status === 'reconnect-required' ||
     row.status === 'permission-required' ||
-    row.errorCode !== null
+    currentFailure(row) !== null
   );
 }
+
+/** An account whose own state says nothing of a failure: its sync row's current failure tells. */
+const STATES_WITHOUT_FAILURE: ReadonlyArray<Account['state']> = ['connected', 'importing', 'interrupted'];
 
 /**
  * The status line an app row shows while it imports, waits or has just caught up, or null for the row's usual line.
@@ -280,21 +424,40 @@ export function importStatus(
   row: SourceSyncSnapshot | null,
 ): { kind: StatusMarkKind; text: string } | null {
   if (!row) return null;
+  if (entry.account && ['sign-in-needed', 'sign-in-again', 'reconnect-needed'].includes(entry.account.state))
+    return null;
   if (row.waitingBehind) return { kind: 'off', text: `Waiting · starts after ${appName(row.waitingBehind)}` };
   const p = row.progress;
   if (p) {
-    const held = count(heldCount(entry, p), p.read.noun);
-    if (p.failed && stoppedForUser(entry, row)) return { kind: 'err', text: `Import stopped · ${held} kept` };
+    const held = count(heldCount(entry, p), settingsNoun(entry.source, p.read.noun));
+    if (p.failed && stoppedForUser(entry, row))
+      return { kind: 'err', text: `${stoppedText(currentFailure(row))} · ${held} kept` };
     if (p.readingDone) return { kind: 'busy', text: `Preparing search · ${held}` };
     if (p.step === 'listing')
-      return { kind: 'busy', text: `Importing · listing ${p.listed?.noun ?? LISTING[entry.source] ?? p.read.noun}` };
-    return { kind: 'busy', text: `Importing · ${held} so far` };
+      return {
+        kind: 'busy',
+        text: `Importing · listing ${settingsNoun(entry.source, p.listed?.noun ?? LISTING[entry.source] ?? p.read.noun)}`,
+      };
+    // How far back the import has reached so far: the oldest held date inside the window, for a source that has one.
+    const back =
+      row.oldestInWindow !== undefined && SOURCE_DESCRIPTORS[entry.source].window
+        ? ` · back to ${day(row.oldestInWindow)}`
+        : '';
+    return { kind: 'busy', text: `Importing · ${held} so far${back}` };
   }
+  // A current failure of the account or the source stops the import (D10), also with no import entry (a restart).
+  const failure = currentFailure(row);
+  // A Mac store's row (iMessage) has no account state: an enabled store that is not waiting for a permission tells.
+  const quiet = entry.account
+    ? STATES_WITHOUT_FAILURE.includes(entry.account.state)
+    : !!entry.retained?.enabled && entry.retained.cleanup !== 'pending' && entry.state.status === 'connected';
+  if (failure !== null && quiet) return { kind: 'err', text: stoppedText(failure) };
   // Caught up: the line folds to the oldest date held inside the import window, for a source that has one.
-  const base = appStatus(entry);
+  const base = appStatus(entry, row);
   if (base.kind === 'on' && row.oldestInWindow !== undefined && SOURCE_DESCRIPTORS[entry.source].window)
     return { kind: 'on', text: `${base.text} · back to ${day(row.oldestInWindow)}` };
-  return null;
+  // An unfinished import with no current failure reads as connected; appStatus without the row cannot tell.
+  return entry.account?.state === 'interrupted' ? base : null;
 }
 
 /** How long nothing new has been committed, in words. */
@@ -305,9 +468,11 @@ function quietFor(ms: number): string {
 
 /** The import entry under an app row, or null when no import lives (a routine check, or a restart before it reports). */
 export function importEntryView(entry: AppEntry, row: SourceSyncSnapshot, now: number): ImportEntryView | null {
+  if (entry.account && ['sign-in-needed', 'sign-in-again', 'reconnect-needed'].includes(entry.account.state))
+    return null;
   const p = row.progress;
   if (!p) return null;
-  const noun = p.read.noun;
+  const noun = settingsNoun(entry.source, p.read.noun);
   const held = heldCount(entry, p);
   const brand = SOURCE_DESCRIPTORS[entry.source].brand;
   const steps: ImportStepView[] = [
@@ -316,12 +481,12 @@ export function importEntryView(entry: AppEntry, row: SourceSyncSnapshot, now: n
       state: 'done',
     },
   ];
-  const listNoun = p.listed?.noun ?? LISTING[entry.source];
+  const listNoun = p.listed?.noun ? settingsNoun(entry.source, p.listed.noun) : LISTING[entry.source];
   if (listNoun)
     steps.push({
       label: `Listing ${listNoun}`,
       state: p.step === 'listing' ? (p.failed ? 'failed' : 'now') : 'done',
-      ...(p.listed ? { detail: count(p.listed.total, p.listed.noun) } : {}),
+      ...(p.listed ? { detail: count(p.listed.total, settingsNoun(entry.source, p.listed.noun)) } : {}),
     });
   steps.push({
     label: `Reading ${noun}`,
@@ -370,51 +535,256 @@ export function importEntryView(entry: AppEntry, row: SourceSyncSnapshot, now: n
   return { steps, reach, facts };
 }
 
-/** The Gmail entries that report sending (R21): a connected, importing or interrupted account. */
-const SENDING_STATES: ReadonlySet<Account['state']> = new Set<Account['state']>([
-  'connected',
-  'importing',
-  'interrupted',
-]);
-const SENDING_TEXT = { allowed: 'Sending allowed', 'not-enabled': 'Sending not enabled' } as const;
+// ─── Account block (clarify-source-connection-settings D4, D5) ───────────────
+// The connection status line and the app rows are 2 separate lines: the status line says only whether the account is
+// connected, and each app row says only its import state and what Brief holds.
+
+/** The labelled actions of an account block (D3). */
+export const ACCOUNT_BLOCK_ACTION_LABELS = { content: 'View imported data', disconnect: 'Disconnect…' } as const;
 
 /**
- * Whether a Gmail entry's account may send (add-gmail-compose, specs/google-accounts): only a connected-family Gmail
- * entry whose row reports it; null shows nothing. It never changes the entry's state or its other actions.
+ * The accessible names of the account block's actions: the visible words and the account's name, so a screen reader
+ * tells the actions of 2 accounts apart.
  */
-export function gmailSending(
-  entry: AppEntry,
-): { state: 'allowed' | 'not-enabled'; text: (typeof SENDING_TEXT)[keyof typeof SENDING_TEXT] } | null {
-  const a = entry.account;
-  if (entry.source !== 'gmail' || !a?.gmailSending || !SENDING_STATES.has(a.state)) return null;
-  return { state: a.gmailSending, text: SENDING_TEXT[a.gmailSending] };
+export const ACCOUNT_BLOCK_ACTION_NAMES = {
+  content: (account: string): string => `View imported data of ${account}`,
+  disconnect: (account: string): string => `Disconnect ${account}…`,
+  status: (label: string, account: string): string => `${label} for ${account}`,
+} as const;
+
+/**
+ * The connection states of an account (D4). `signed-in`: the browser session is signed in, and Brief imported nothing
+ * of the account yet. `deleting`: Brief deletes the account's imported data. `paused`: the user paused the import, and
+ * the session is kept. `unavailable`: the account cannot import now (a missing or replaced vault, a missing macOS
+ * permission); its `reason` holds the words that its app row uses.
+ */
+export type AccountConnectionState =
+  'connected' | 'sign-in-needed' | 'needs-update' | 'signed-in' | 'kept' | 'deleting' | 'paused' | 'unavailable';
+/** The 1 action of the connection status line. */
+export type AccountConnectionAction = 'sign-in-again' | 'check-again' | 'connect';
+
+export interface AccountConnection {
+  state: AccountConnectionState;
+  /** The newest completed check of the account's apps, or null before the first check. */
+  checkedAt: number | null;
+  action: AccountConnectionAction | null;
+  /** For `unavailable`: the mark and the words of the app row's state. */
+  reason?: { kind: StatusMarkKind; text: string } | undefined;
 }
 
-const STAR_SYNC_TEXT = { allowed: 'Star sync allowed', 'not-enabled': 'Star sync not allowed' } as const;
+/** What `accountConnection` reads: the apps of 1 account block and the sync rows of those apps. */
+export interface AccountConnectionRow {
+  apps: readonly AppEntry[];
+  sync: readonly SourceSyncSnapshot[];
+}
 
-/**
- * Whether a Gmail entry's account syncs message stars to Gmail (complete-uat-ws03-chat-threads-stars D7): the same
- * connected-family Gmail entries as `gmailSending`; null shows nothing. It never changes the entry's state.
- */
-export function gmailStarSync(
-  entry: AppEntry,
-): { state: 'allowed' | 'not-enabled'; text: (typeof STAR_SYNC_TEXT)[keyof typeof STAR_SYNC_TEXT] } | null {
-  const a = entry.account;
-  if (entry.source !== 'gmail' || !a?.gmailStarSync || !SENDING_STATES.has(a.state)) return null;
-  return { state: a.gmailStarSync, text: STAR_SYNC_TEXT[a.gmailStarSync] };
+type AppConnection = 'sign-in' | 'update' | 'on' | 'deleting' | 'paused' | 'unavailable' | 'off';
+
+/** How 1 app entry counts for the connection of its account. */
+function connectionOf(entry: AppEntry): AppConnection {
+  if (entry.retained) return entry.retained.cleanup === 'pending' ? 'deleting' : entry.retained.enabled ? 'on' : 'off';
+  if (!entry.account) {
+    // A source without account rows (iMessage on this Mac): its connector status.
+    const status = entry.state.status;
+    if (entry.state.cleanup === 'pending') return 'deleting';
+    return status === 'connected' || status === 'permission-denied' || status === 'error' ? 'on' : 'off';
+  }
+  switch (entry.account.state) {
+    case 'sign-in-needed':
+    case 'sign-in-again':
+    case 'reconnect-needed':
+      return 'sign-in';
+    case 'needs-update':
+      return 'update';
+    case 'connected':
+    case 'importing':
+    case 'interrupted':
+      return 'on';
+    case 'paused':
+      return 'paused';
+    case 'permission-denied':
+    case 'unavailable':
+    case 'replaced':
+      return 'unavailable';
+    case 'cleanup-pending':
+      return 'deleting';
+    case 'available':
+    case 'disconnected-retained':
+      return 'off';
+    default:
+      return assertNever(entry.account.state);
+  }
+}
+
+/** The mark and the words of an app row's own state, with no count: the reason of an `unavailable` account. */
+function unavailableReason(entry: AppEntry): { kind: StatusMarkKind; text: string } {
+  return appStatus(entry.account ? { ...entry, account: { ...entry.account, count: 0 } } : entry);
 }
 
 /**
- * Whether an Outlook entry's account syncs message stars to Outlook's flag (complete-uat-ws03-chat-threads-stars D7):
- * the same connected family as Gmail's; null shows nothing. It never changes the entry's state.
+ * The connection of 1 account (D4), from the browser account state and the sync status only. A part that failed stays
+ * on its app row and does not change this. A source that does not use the browser (iMessage, Obsidian) is connected
+ * or kept.
  */
-export function outlookStarSync(
-  entry: AppEntry,
-): { state: 'allowed' | 'not-enabled'; text: (typeof STAR_SYNC_TEXT)[keyof typeof STAR_SYNC_TEXT] } | null {
-  const a = entry.account,
-    starSync = a?.microsoft?.starSync;
-  if (entry.source !== 'outlook-mail' || !a || !starSync || !SENDING_STATES.has(a.state)) return null;
-  return { state: starSync, text: STAR_SYNC_TEXT[starSync] };
+export function accountConnection(row: AccountConnectionRow): AccountConnection {
+  const apps = row.apps.filter((app) => !app.synthetic);
+  const browser = apps.some((app) => isBrowserSource(app.source));
+  const states = apps.map(connectionOf);
+  const checks = [...row.sync.map((s) => s.lastSuccessAt), ...apps.map((app) => app.account?.lastCheck ?? null)].filter(
+    (at): at is number => at !== null,
+  );
+  const checkedAt = checks.length ? Math.max(...checks) : null;
+  // An account with no app on: Brief deletes its data, the user paused it, or it cannot import now.
+  const notOn = (): AccountConnection | null => {
+    if (states.includes('deleting')) return { state: 'deleting', checkedAt, action: null };
+    if (states.includes('paused')) return { state: 'paused', checkedAt, action: browser ? 'connect' : null };
+    const blocked = apps.find((app) => connectionOf(app) === 'unavailable');
+    return blocked ? { state: 'unavailable', checkedAt, action: null, reason: unavailableReason(blocked) } : null;
+  };
+  if (browser) {
+    if (states.includes('sign-in') || row.sync.some((s) => s.status === 'reconnect-required'))
+      return { state: 'sign-in-needed', checkedAt, action: 'sign-in-again' };
+    if (states.includes('update')) return { state: 'needs-update', checkedAt, action: 'check-again' };
+    if (states.includes('on')) return { state: 'connected', checkedAt, action: null };
+    const other = notOn();
+    if (other) return other;
+    // Signed in and never imported: no app holds kept data.
+    if (
+      apps.some((app) => app.account?.state === 'available') &&
+      !apps.some((app) => app.retained || app.account?.state === 'disconnected-retained')
+    )
+      return { state: 'signed-in', checkedAt, action: 'connect' };
+    return { state: 'kept', checkedAt, action: 'connect' };
+  }
+  // iMessage and Obsidian keep their own connect steps, so a kept account offers no action here.
+  if (states.includes('on')) return { state: 'connected', checkedAt, action: null };
+  return notOn() ?? { state: 'kept', checkedAt, action: null };
+}
+
+/** "checked 2 min ago"; `word` starts the phrase ("Checked" at a sentence start). */
+function checkedPhrase(at: number, now: number, word = 'checked'): string {
+  const ago = relativeTime(at, now, 'named');
+  return ago === 'just now' ? `${word} just now` : `${word} ${ago} ago`;
+}
+
+/** The words of the connection status line and of its action. WhatsApp says "linked" where the others say "connected". */
+export function accountConnectionLine(
+  connection: AccountConnection,
+  source: SourceKind,
+  now: number,
+): { kind: StatusMarkKind; text: string; actionLabel: string | null } {
+  const whatsapp = source === 'whatsapp';
+  const actionLabel = (() => {
+    switch (connection.action) {
+      case null:
+        return null;
+      case 'sign-in-again':
+        return whatsapp ? 'Link again' : 'Sign in again';
+      case 'check-again':
+        return BROWSER_CHECK_AGAIN_LABEL;
+      case 'connect':
+        return whatsapp ? 'Link again' : 'Connect';
+      default:
+        return assertNever(connection.action);
+    }
+  })();
+  switch (connection.state) {
+    case 'connected': {
+      const word = whatsapp ? 'Linked' : 'Connected';
+      const checked = connection.checkedAt === null ? '' : ` ${checkedPhrase(connection.checkedAt, now, 'Checked')}.`;
+      return { kind: 'on', text: `${word}.${checked}`, actionLabel };
+    }
+    case 'sign-in-needed':
+      return { kind: 'need', text: `${BROWSER_ACCOUNT_STATE_LABELS['sign-in-needed']}.`, actionLabel };
+    case 'needs-update':
+      return { kind: 'err', text: `Stopped. ${BROWSER_ACCOUNT_STATE_LABELS['needs-update']}.`, actionLabel };
+    case 'signed-in':
+      return { kind: 'off', text: `${whatsapp ? 'Linked' : 'Signed in'}. Nothing imported yet.`, actionLabel };
+    case 'kept':
+      return { kind: 'off', text: 'Disconnected. Imported data kept.', actionLabel };
+    case 'deleting':
+      return { kind: 'busy', text: 'Deleting imported data.', actionLabel };
+    case 'paused':
+      return { kind: 'off', text: 'Paused.', actionLabel };
+    case 'unavailable':
+      return {
+        kind: connection.reason?.kind ?? 'err',
+        text: `${connection.reason?.text ?? 'Not available'}.`,
+        actionLabel,
+      };
+    default:
+      return assertNever(connection.state);
+  }
+}
+
+/** The facts 1 app row of an account block reads (D5). */
+export interface AppRowFacts {
+  source: SourceKind;
+  /** The records Brief holds, or null when the status facts have not given the count yet. */
+  count: number | null;
+  /** The app's sync row: the last check, the reach inside the import window and the running import. */
+  sync: SourceSyncSnapshot | null;
+  /** The parts that the account's runs set aside, by kind (make-source-imports-resilient D10). */
+  setAside?: Partial<Record<SetAsideKind, number>> | undefined;
+  /** A lost sign-in stops acquisition even if the last sync snapshot still has progress. */
+  blocked?: boolean;
+  /** The current account run is importing, even before its next progress snapshot arrives. */
+  running?: boolean;
+}
+
+/**
+ * What 1 app row says it holds (D5): the count in the app's own noun, then the reach where the source has an import
+ * window and the last check. A count that is not known yet reads "Counting…", never 0. While an import runs, the label
+ * is "Importing" and the detail holds the count so far. With set-aside parts the label is 1 sentence (D7): "5,424
+ * messages imported. 2 conversations set aside."
+ */
+export function appRowText(facts: AppRowFacts, now: number): { label: string; detail: string } {
+  const descriptor = SOURCE_DESCRIPTORS[facts.source];
+  const noun = settingsNoun(facts.source, descriptor.recordNoun);
+  const sync = facts.sync;
+  const reach = descriptor.window && sync?.oldestInWindow !== undefined ? `Back to ${day(sync.oldestInWindow)}` : null;
+  const reachMidSentence = reach ? `back${reach.slice(4)}` : null;
+  const p = facts.blocked ? null : sync?.progress;
+  if (p) {
+    const soFar = Math.max(p.read.count, facts.count ?? 0);
+    const batch =
+      p.quietForMs >= 60_000
+        ? `no new ${noun} for ${quietFor(p.quietForMs)}`
+        : p.quietForMs < 1_000
+          ? 'last batch just now'
+          : `last batch ${Math.floor(p.quietForMs / 1_000)} s ago`;
+    const lastCompleted =
+      sync?.lastSuccessAt != null ? checkedPhrase(sync.lastSuccessAt, now, 'last completed check') : null;
+    return {
+      label: 'Importing',
+      detail: [`${count(soFar, noun)} so far`, reachMidSentence, batch, lastCompleted].filter(Boolean).join(' · '),
+    };
+  }
+  if (facts.running && !facts.blocked) {
+    const lastCompleted =
+      sync?.lastSuccessAt != null ? checkedPhrase(sync.lastSuccessAt, now, 'last completed check') : null;
+    return {
+      label: 'Importing',
+      detail: [
+        facts.count === null ? 'Counting…' : `${count(facts.count, noun)} so far`,
+        reachMidSentence,
+        lastCompleted,
+      ]
+        .filter(Boolean)
+        .join(' · '),
+    };
+  }
+  const checked = sync?.lastSuccessAt != null ? checkedPhrase(sync.lastSuccessAt, now) : null;
+  const setAside = facts.setAside ? setAsideFragment(facts.setAside, facts.source) : '';
+  if (setAside)
+    return {
+      label: facts.count === null ? `${setAside}.` : `${count(facts.count, noun)} imported. ${setAside}.`,
+      detail: [reach, checked].filter(Boolean).join(' · '),
+    };
+  return {
+    label: facts.count === null ? 'Counting…' : count(facts.count, noun),
+    detail: [reach, checked].filter(Boolean).join(' · '),
+  };
 }
 
 function accountKind(state: Account['state']): StatusMarkKind {
@@ -426,10 +796,12 @@ function accountKind(state: Account['state']): StatusMarkKind {
     case 'cleanup-pending':
       return 'busy';
     case 'permission-denied':
-    case 'admin-approval-needed':
+    case 'sign-in-needed':
+    case 'sign-in-again':
       return 'need';
+    case 'needs-update':
+      return 'err';
     case 'reconnect-needed':
-    case 'link-lost':
     case 'unavailable':
     case 'replaced':
       return 'err';
@@ -449,16 +821,14 @@ function plural(n: number, one: string, many: string): string {
 /** Why an app needs a macOS permission, named in full (never "FDA"). */
 function permissionNeed(source: SourceKind): string {
   switch (source) {
-    case 'apple-mail':
-    case 'apple-notes':
     case 'imessage':
       return 'Full Disk Access needed';
-    case 'apple-calendar':
-      return 'Calendar access needed';
-    case 'apple-contacts':
-      return 'Contacts access needed';
     case 'obsidian':
       return 'Vault access needed';
+    case 'apple-mail':
+    case 'apple-notes':
+    case 'apple-calendar':
+    case 'apple-contacts':
     case 'gmail':
     case 'google-calendar':
     case 'google-contacts':
@@ -474,7 +844,7 @@ function permissionNeed(source: SourceKind): string {
 
 /**
  * The brand's one-line summary: its most urgent state, in the order failed,
- * needs a macOS permission, reconnect needed, needs admin approval, pending retention, importing,
+ * needs a macOS permission, reconnect needed, pending retention, importing,
  * then the account count; "Not connected" with no account.
  */
 function summarise(
@@ -490,16 +860,13 @@ function summarise(
   );
   if (need && id !== 'google') return { kind: 'need', text: permissionNeed(need.source) };
   const reconnect =
-    entries.find(
-      (e) => e.account && ['reconnect-needed', 'link-lost', 'replaced', 'unavailable'].includes(e.account.state),
-    ) ?? (need && id === 'google' ? need : undefined);
+    entries.find((e) => e.account && ['reconnect-needed', 'replaced', 'unavailable'].includes(e.account.state)) ??
+    (need && id === 'google' ? need : undefined);
   if (reconnect)
     return {
       kind: 'err',
       text: reconnectText(id),
     };
-  const approval = entries.find((e) => e.account?.state === 'admin-approval-needed');
-  if (approval) return { kind: 'need', text: 'Admin approval needed' };
   const pending = statuses.flatMap((s) => s.pendingRetention ?? []);
   if (pending.length)
     return {
@@ -519,9 +886,21 @@ function summarise(
     (e) => e.account?.state === 'importing' || e.account?.state === 'interrupted',
   ).length;
   // The apps an import could be running in: connected, importing or interrupted.
-  const apps = entries.filter((e) => e.account && SENDING_STATES.has(e.account.state)).length;
+  const apps = entries.filter(
+    (e) => e.account && ['connected', 'importing', 'interrupted'].includes(e.account.state),
+  ).length;
   if (id === 'apple') {
-    const on = entries.filter((e) => !e.account && !e.retained && e.state.status === 'connected').length;
+    const on = new Set(
+      entries
+        .filter(
+          (e) =>
+            !e.synthetic &&
+            ((e.account && ['connected', 'importing', 'interrupted'].includes(e.account.state)) ||
+              e.retained?.enabled ||
+              (!e.account && !e.retained && !isBrowserSource(e.source) && e.state.status === 'connected')),
+        )
+        .map((e) => e.source),
+    ).size;
     return on ? { kind: 'on', text: `${plural(on, 'app', 'apps')} connected` } : { kind: 'off', text: 'Not connected' };
   }
   if (!blocks.length) return { kind: 'off', text: 'Not connected' };
@@ -569,25 +948,22 @@ function accountNouns(id: BrandId): readonly [string, string] {
 }
 
 /**
- * A Google or WhatsApp account is a sign-in or a link, so its block's Small
- * line says whether that still holds, worst first. Brief stores no date an
- * account was added, so the line never claims one.
+ * The Small line of an account block: what the account is (for example "Work · contoso.com"), and only what the
+ * connection status line does not say. The status line says whether the account is connected, needs a sign-in, is
+ * paused, is being deleted or is disconnected (clarify-source-connection-settings D4), so this line does not repeat it.
+ * `live`: a note for an account whose session holds (Slack's pause). Brief stores no date an account was added, so the
+ * line never claims one.
  */
-export function signInLine(kind: string, accounts: ReadonlyArray<Pick<Account, 'state'>>, live: string): string {
+export function accountDetailLine(
+  kind: string,
+  accounts: ReadonlyArray<Pick<Account, 'state'>>,
+  live: string | null = null,
+): string {
   const has = (...states: Array<Account['state']>): boolean => accounts.some((a) => states.includes(a.state));
-  const phrase = has('reconnect-needed')
-    ? 'sign-in ended'
-    : has('link-lost')
-      ? 'link ended'
-      : has('connected', 'importing', 'interrupted')
-        ? live
-        : has('paused')
-          ? 'paused'
-          : has('cleanup-pending')
-            ? 'deleting imported data'
-            : has('disconnected-retained')
-              ? 'disconnected, imported data kept'
-              : null;
+  const phrase =
+    !has('reconnect-needed', 'sign-in-needed', 'sign-in-again') && has('connected', 'importing', 'interrupted')
+      ? live
+      : null;
   return phrase ? `${kind} · ${phrase}` : kind;
 }
 
@@ -599,8 +975,6 @@ function blockSummary(block: AccountBlock): BrandView['summary'] {
     .filter((app) => !app.synthetic && Boolean(app.account || app.retained))
     .map((app) => {
       const status = appStatus(app);
-      if (app.account?.state === 'scope-missing')
-        return { kind: 'need' as const, text: `${app.app} access not granted` };
       return status.kind === 'err' || status.kind === 'need'
         ? { ...status, text: `${app.app}: ${status.text}` }
         : status;
@@ -609,7 +983,7 @@ function blockSummary(block: AccountBlock): BrandView['summary'] {
 }
 
 export function brandViews(statuses: readonly ConnectorState[], platform: PlatformId = 'darwin'): BrandView[] {
-  const byId = new Map(statuses.map((s) => [s.id, s]));
+  const byId = new Map(statuses.map((s) => visibleStatus(s)).map((s) => [s.id, s]));
   return SOURCE_BRANDS.filter((brand) =>
     brand.apps.some((app) => platformCapabilities(platform).sources.includes(app.source)),
   ).map((brand) => {
@@ -627,18 +1001,28 @@ export function brandViews(statuses: readonly ConnectorState[], platform: Platfo
           const apps = rows.map((row) => {
             const actual = row.accounts?.find((a) => a.key === key);
             const account = actual ??
-              // A source with no entry for a held account has not been granted for it.
-              { id: '', key, label: key, count: 0, state: 'scope-missing' as const };
-            return { source: row.id, app: appName(row.id), state: row, account, retained: null, synthetic: !actual };
+              // A source with no entry for a held account is not imported for it: Connect turns it on.
+              { id: '', key, label: key, count: 0, state: 'available' as const };
+            return {
+              source: row.id,
+              app: settingsAppName(row.id),
+              state: row,
+              account,
+              retained: null,
+              synthetic: !actual,
+            };
           });
-          const label = apps.find((app) => app.account?.label)?.account?.label ?? key;
+          const label = accountTitle(
+            apps[0]!.source,
+            apps.find((app) => app.account?.label)?.account?.label ?? key,
+            key,
+          );
           blocks.push({
             key: accountGroupKey('google', apps[0]!.source, key, apps[0]!.account!.id),
             title: label,
-            detail: signInLine(
+            detail: accountDetailLine(
               'Google account',
               apps.map((app) => app.account!),
-              'signed in',
             ),
             apps,
             members: apps.flatMap((app) =>
@@ -652,19 +1036,19 @@ export function brandViews(statuses: readonly ConnectorState[], platform: Platfo
       }
       case 'apple': {
         for (const row of rows)
-          mac.push({ source: row.id, app: appName(row.id), state: row, account: null, retained: null });
+          mac.push({ source: row.id, app: settingsAppName(row.id), state: row, account: null, retained: null });
         for (const row of rows) {
           const entries: AppEntry[] = [
             ...(row.accounts ?? []).map((account) => ({
               source: row.id,
-              app: appName(row.id),
+              app: settingsAppName(row.id),
               state: row,
               account,
               retained: null,
             })),
             ...(row.retainedAccounts ?? []).map((retained) => ({
               source: row.id,
-              app: appName(row.id),
+              app: settingsAppName(row.id),
               state: row,
               account: null,
               retained,
@@ -677,7 +1061,7 @@ export function brandViews(statuses: readonly ConnectorState[], platform: Platfo
             if (!block) {
               block = {
                 key,
-                title: identity.label,
+                title: accountTitle(row.id, identity.label, identity.key ?? identity.id),
                 detail: `${entry.app} account`,
                 pending: [],
                 apps: [],
@@ -690,6 +1074,32 @@ export function brandViews(statuses: readonly ConnectorState[], platform: Platfo
             if (identity.id) block.members.push({ source: row.id, accountId: identity.id });
           }
         }
+        // The Apple Account's block lists every iCloud app, as a Google account does: an iCloud app with no account
+        // (its data was deleted) gets a not-imported row, whose Connect turns it on again.
+        const account = blocks.find((block) =>
+          block.apps.some(
+            (app) =>
+              isBrowserSource(app.source) &&
+              app.account &&
+              !['available', 'disconnected-retained', 'cleanup-pending'].includes(app.account.state),
+          ),
+        );
+        const identity = account?.apps.find((app) => app.account)?.account;
+        if (account && identity) {
+          for (const row of rows)
+            if (isBrowserSource(row.id) && !row.accounts?.length && !row.retainedAccounts?.length)
+              account.apps.push({
+                source: row.id,
+                app: settingsAppName(row.id),
+                state: row,
+                account: { id: '', key: identity.key, label: identity.label, count: 0, state: 'available' },
+                retained: null,
+                synthetic: true,
+              });
+          // The iCloud apps come in the order of DESIGN.md: Mail, Contacts, Calendar, Notes.
+          const order: string[] = [...BROWSER_APPLE_SOURCES, ...rows.map((row) => row.id)];
+          account.apps.sort((a, b) => order.indexOf(a.source) - order.indexOf(b.source));
+        }
         break;
       }
       case 'microsoft': {
@@ -697,9 +1107,9 @@ export function brandViews(statuses: readonly ConnectorState[], platform: Platfo
           for (const account of row.accounts ?? []) {
             blocks.push({
               key: accountGroupKey('microsoft', row.id, account.key, account.id),
-              title: account.label,
+              title: accountTitle(row.id, account.label, account.key),
               detail: microsoftDetail(account),
-              apps: [{ source: row.id, app: appName(row.id), state: row, account, retained: null }],
+              apps: [{ source: row.id, app: settingsAppName(row.id), state: row, account, retained: null }],
               members: account.id ? [{ source: row.id, accountId: account.id }] : [],
               summary: { kind: 'off', text: 'Not connected' },
               pending: [],
@@ -714,9 +1124,9 @@ export function brandViews(statuses: readonly ConnectorState[], platform: Platfo
           for (const account of row.accounts ?? []) {
             blocks.push({
               key: accountGroupKey(brand.id, row.id, account.key, account.id),
-              title: account.label,
+              title: accountTitle(row.id, account.label, account.key),
               detail: singleBrandDetail(row.id, account),
-              apps: [{ source: row.id, app: appName(row.id), state: row, account, retained: null }],
+              apps: [{ source: row.id, app: settingsAppName(row.id), state: row, account, retained: null }],
               members: account.id ? [{ source: row.id, accountId: account.id }] : [],
               summary: { kind: 'off', text: 'Not connected' },
               pending: [],
@@ -728,7 +1138,7 @@ export function brandViews(statuses: readonly ConnectorState[], platform: Platfo
         assertNever(brand);
     }
     // Each pending operation has one home: the block holding one of its
-    // accounts, else (Apple) its app's row for this Mac, else the brand page.
+    // accounts, else (Apple) the row of Messages in This Mac, else the brand page.
     const pending: PendingEntry[] = [];
     for (const row of rows)
       for (const op of row.pendingRetention ?? []) {
@@ -737,7 +1147,8 @@ export function brandViews(statuses: readonly ConnectorState[], platform: Platfo
             (app) => app.source === row.id && op.accountIds.includes(app.account?.id || app.retained?.id || '\u0000'),
           ),
         );
-        const macRow = mac.find((entry) => entry.source === row.id);
+        // An iCloud app has no row in This Mac: its operation goes to the brand page.
+        const macRow = mac.find((entry) => entry.source === row.id && !isBrowserSource(row.id));
         if (block) block.pending.push({ source: row.id, op });
         else if (macRow) (macRow.pending ??= []).push({ source: row.id, op });
         else pending.push({ source: row.id, op });
@@ -766,11 +1177,11 @@ export function brandViews(statuses: readonly ConnectorState[], platform: Platfo
   });
 }
 
-/** A Microsoft account's Small line: personal, or work with its organization's domain, and whether its sign-in holds. */
+/** A Microsoft account's Small line: personal, or work with its organization's domain. */
 function microsoftDetail(account: Account): string {
   const m = account.microsoft;
   const kind = m?.accountType === 'personal' ? 'Personal' : m?.tenantDomain ? `Work · ${m.tenantDomain}` : 'Work';
-  return signInLine(kind, [account], 'signed in');
+  return accountDetailLine(kind, [account]);
 }
 
 function singleBrandDetail(source: SourceKind, account: Account): string {
@@ -778,11 +1189,7 @@ function singleBrandDetail(source: SourceKind, account: Account): string {
     case 'obsidian':
       return account.key.replace(/^obsidian:/, '');
     case 'slack':
-      return signInLine(
-        'Slack workspace',
-        [account],
-        account.slack?.pausedUntil ? 'signed in, paused by Slack' : 'signed in',
-      );
+      return accountDetailLine('Slack workspace', [account], account.slack?.pausedUntil ? 'paused by Slack' : null);
     case 'whatsapp':
     case 'gmail':
     case 'outlook-mail':
@@ -794,15 +1201,15 @@ function singleBrandDetail(source: SourceKind, account: Account): string {
     case 'google-calendar':
     case 'google-contacts':
     case 'google-drive':
-      return signInLine('Linked device', [account], 'linked');
+      return accountDetailLine('Linked device', [account]);
     default:
       return assertNever(source);
   }
 }
 
-/** The macOS permissions the Apple page lists, each with its state. */
+/** The macOS permissions the Apple page lists, each with its state. Only iMessage needs one (Full Disk Access). */
 export interface PermissionView {
-  id: 'full_disk_access' | 'contacts' | 'calendars';
+  id: 'full_disk_access';
   label: string;
   uses: string;
   kind: StatusMarkKind;
@@ -823,7 +1230,6 @@ export function applePermissions(
     uses: string,
     pane: string,
     blocked: boolean,
-    writeOnly = false,
   ): PermissionView => {
     const state = prefs?.permissions[id];
     const granted = state === 'granted' && !blocked;
@@ -833,31 +1239,16 @@ export function applePermissions(
       uses,
       url: `${PRIVACY}${pane}`,
       kind: granted ? 'on' : state === 'unprompted' && !blocked ? 'off' : 'need',
-      text: granted
-        ? 'Granted'
-        : writeOnly && state === 'granted'
-          ? 'Needs full calendar access'
-          : state === 'unprompted' && !blocked
-            ? 'Not asked yet'
-            : 'Needed',
+      text: granted ? 'Granted' : state === 'unprompted' && !blocked ? 'Not asked yet' : 'Needed',
     };
   };
   return [
     view(
       'full_disk_access',
       'Full Disk Access',
-      'Mail, Notes and Messages',
+      'Messages',
       'Privacy_AllFiles',
-      ['apple-mail', 'apple-notes', 'imessage'].some((id) => status(id) === 'permission-denied'),
-    ),
-    view('contacts', 'Contacts', 'Contacts', 'Privacy_Contacts', status('apple-contacts') === 'permission-denied'),
-    view(
-      'calendars',
-      'Calendars',
-      'Calendar',
-      'Privacy_Calendars',
-      status('apple-calendar') === 'permission-denied',
-      true,
+      status('imessage') === 'permission-denied',
     ),
   ];
 }

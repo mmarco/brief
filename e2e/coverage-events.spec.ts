@@ -18,6 +18,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { settledInboxFixtures } from './helpers/inbox';
+import { connectGmailDefaultSix } from './helpers/fixtureMailSources';
+import { connectGoogleFixture } from './helpers/googleBrowserFixture';
 
 const WORK = 'fixture-work@example.com';
 interface SummaryRead {
@@ -43,7 +45,7 @@ test('idle Inbox reads coverage on the fallback only, and a committing run re-re
   try {
     app = await electron.launch({
       args: ['.', `--user-data-dir=${dir}`],
-      env: { ...process.env, BRIEF_GMAIL_FIXTURE: '1', BRIEF_NOTESTORE_PATH: join(dir, 'absent') },
+      env: { ...process.env, BRIEF_GMAIL_FIXTURE: '1' },
       timeout: 30_000,
     });
     const page = await app.firstWindow();
@@ -51,7 +53,8 @@ test('idle Inbox reads coverage on the fallback only, and a committing run re-re
     await page.clock.install();
     await page.reload();
     await page.waitForFunction(() => !!window.brief);
-    await page.evaluate(() => window.brief.connectConnector('gmail'));
+    // Gmail signs in to the fixture Gmail web app over the removed gog fixture's default six (browser session).
+    await connectGmailDefaultSix(app, page, dir);
     await settledInboxFixtures(page, ['gmail']);
 
     await go(page, '/inbox?source=gmail&mode=standard');
@@ -128,7 +131,8 @@ test('idle Inbox reads coverage on the fallback only, and a committing run re-re
     // of it, and the new account's coverage shows. (While the account imports, the 5 s poll may show
     // its rows first; the claim under test is the read that answers the event.)
     const connectedAt = Date.now();
-    await page.evaluate(() => window.brief.connectConnector('gmail'));
+    // Add Google account: the fixture user signs in as the second mailbox's address.
+    await connectGoogleFixture(app, page, dir, WORK);
     await expect
       .poll(async () => (await reads(app!)).some((read) => read.gmail.some(([label, n]) => label === WORK && n > 0)), {
         timeout: 60_000,

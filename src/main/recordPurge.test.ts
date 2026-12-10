@@ -10,13 +10,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { open, type Db } from '../db/index';
 import { activateGmail } from '../db/gmail/gmailAccounts';
-import { GogGmailClient } from '../connectors/gmail/gog-client';
-import {
-  createGmailFixture,
-  fixtureTokens,
-  FIXTURE_SELF_EMAIL,
-  type GmailFixtureOptions,
-} from '../connectors/gmail/test-fixtures';
+import { createGmailFixture, FIXTURE_SELF_EMAIL, type GmailFixtureOptions } from '../connectors/gmail/test-fixtures';
 import { runGmailSource } from './gmailSourceDriver';
 import { gmailFileEngine, pendingGmailFile } from '../db/gmail/gmailFiles';
 import { getSourceConnection } from '../db/source/sourceAccounts';
@@ -28,11 +22,8 @@ import {
   previewRecordDeletion,
   recordPurgeStatus,
   runRecordPurgePages,
-  type HelperEraseTarget,
   type RecordPurgeOptions,
 } from '../db/source/sourceRecordPurge';
-import { createRetentionFixture, type RetentionFixture } from '../index/testing/retainedSourceFixture';
-import { forgetWhatsappStore } from '../db/whatsapp/whatsappAccounts';
 import { getSourceLifecycle } from '../db/source/sourceLifecycle';
 import { createContentMedia, type PdfDocument } from './media/contentMedia';
 import { inProcessReader } from './ipc/testing/reader';
@@ -42,7 +33,6 @@ import {
   replayRecordPurges,
   retryRecordPurgeJob,
   runRecordPurge,
-  settleReleasedPurges,
   type RecordPurgePorts,
 } from './recordPurge';
 
@@ -65,14 +55,7 @@ async function setup(download = true, fixture: GmailFixtureOptions = {}): Promis
   const path = join(dir, 'brief.db');
   const db = open(path);
   const root = join(dir, 'files');
-  const fx = createGmailFixture(fixture);
-  const client = new GogGmailClient({
-    binaryPath: '/unused',
-    gogHome: dir,
-    credentials: { clientId: 'c', clientSecret: 's' },
-    tokens: fixtureTokens(),
-    spawnFn: fx.spawnFn,
-  });
+  const client = createGmailFixture(fixture).client();
   const account = activateGmail(db, FIXTURE_SELF_EMAIL, 0);
   await runGmailSource(db, client, account, { workDomains: [], signal: new AbortController().signal });
   if (download)
@@ -609,178 +592,3 @@ function pendingOf2(f: Setup): { id: string; recordId: string } {
   };
   return { id: pending.id, recordId: row.record_id };
 }
-
-// erase-helper-cached-records: a WhatsApp message's helper-store copy is erased while the account stays linked.
-describe('Delete from Brief helper erase', () => {
-  let r: RetentionFixture | undefined;
-  afterEach(() => {
-    r?.close();
-    r = undefined;
-  });
-  const NOW = 1_800_000_000_000;
-  function linked(): { fx: RetentionFixture; jobId: string } {
-    const fx = createRetentionFixture('whatsapp', { now: () => NOW });
-    fx.db
-      .prepare(
-        "INSERT INTO whatsapp_stores(store_id,account_id,store_epoch,own_jid,link_state,created_at) VALUES('store-1',?,'e1','1@s.whatsapp.net','linked',?)",
-      )
-      .run(fx.accountId, NOW);
-    const ref = fx.deliver('m-erase', 'held by the helper store');
-    const job = acceptRecordDeletion(fx.db, previewRecordDeletion(fx.db, ref.recordId)!, NOW);
-    r = fx;
-    return { fx, jobId: job.id };
-  }
-  const helperPorts = (
-    fx: RetentionFixture,
-    helperErase: NonNullable<RecordPurgePorts['helperErase']>,
-    later?: RecordPurgePorts['later'],
-  ): RecordPurgePorts => ({
-    runPages: async (jobId, options) => runRecordPurgePages(fx.db, jobId, options),
-    cleanupFiles: async () => {},
-    helperErase,
-    ...(later ? { later } : {}),
-  });
-
-  it('runs the erase and completes once the helper confirms it', async () => {
-    const { fx, jobId } = linked();
-    const targets: HelperEraseTarget[] = [];
-    const result = await runRecordPurge(
-      fx.db,
-      jobId,
-      helperPorts(fx, async (target) => {
-        targets.push(target);
-      }),
-    );
-    expect(targets).toEqual([
-      expect.objectContaining({ source: 'whatsapp', storeId: 'store-1', messageId: 'm-erase' }),
-    ]);
-    expect(result).toMatchObject({ status: 'complete', errorCode: null });
-  });
-
-  it('stays pending on a failed erase and runs it again later in the same session', async () => {
-    const { fx, jobId } = linked();
-    const scheduled: Array<() => void> = [];
-    let fail = true;
-    const erase = vi.fn(async () => {
-      if (fail) throw new Error('whatsapp-store-busy');
-    });
-    const result = await runRecordPurge(
-      fx.db,
-      jobId,
-      helperPorts(fx, erase, (run) => scheduled.push(run)),
-    );
-    expect(result).toMatchObject({ status: 'pending', errorCode: 'helper-cache-retained' });
-    expect(scheduled).toHaveLength(1);
-    fail = false;
-    scheduled[0]!();
-    await vi.waitFor(() => expect(recordPurgeStatus(fx.db, jobId)).toMatchObject({ status: 'complete' }));
-    expect(erase).toHaveBeenCalledTimes(2);
-  });
-
-  it('a failed erase does not rerun a job its files phase then failed: it waits for Retry', async () => {
-    const { fx, jobId } = linked();
-    const scheduled: Array<() => void> = [];
-    let filesFailed = false;
-    const p: RecordPurgePorts = {
-      ...helperPorts(
-        fx,
-        async () => {
-          throw new Error('whatsapp-store-busy');
-        },
-        (run) => scheduled.push(run),
-      ),
-      runPages: async (id, options) => {
-        if (!filesFailed) return runRecordPurgePages(fx.db, id, options);
-        // The settle step found a failed removal (a file the source's owner could not delete).
-        fx.db
-          .prepare("UPDATE source_record_purges SET status='failed',error_code='file-cleanup-failed' WHERE id=?")
-          .run(id);
-        return recordPurgeStatus(fx.db, id)!;
-      },
-      cleanupFiles: async () => {
-        filesFailed = true;
-      },
-    };
-    expect(await runRecordPurge(fx.db, jobId, p)).toMatchObject({
-      status: 'failed',
-      errorCode: 'file-cleanup-failed',
-    });
-    expect(scheduled).toHaveLength(0);
-  });
-
-  it('does not rerun a job that waits only for the helper store’s release (no erase target)', async () => {
-    const { fx, jobId } = linked();
-    // A key the helper cannot address (helperCleanup 'at-disconnect'): only Disconnect releases it.
-    fx.db
-      .prepare(
-        'UPDATE source_records SET native_key=? WHERE id=(SELECT record_id FROM source_record_purges WHERE id=?)',
-      )
-      .run('not-a-whatsapp-key', jobId);
-    const scheduled: Array<() => void> = [];
-    const erase = vi.fn(async () => {});
-    expect(
-      await runRecordPurge(
-        fx.db,
-        jobId,
-        helperPorts(fx, erase, (run) => scheduled.push(run)),
-      ),
-    ).toMatchObject({ status: 'pending', errorCode: 'helper-cache-retained' });
-    expect(erase).not.toHaveBeenCalled();
-    expect(scheduled).toHaveLength(0);
-  });
-
-  it('keeps today’s behaviour without the port, and boot replay runs the erase', async () => {
-    const { fx, jobId } = linked();
-    const scheduled: Array<() => void> = [];
-    expect(
-      await runRecordPurge(fx.db, jobId, {
-        runPages: async (id) => runRecordPurgePages(fx.db, id),
-        cleanupFiles: async () => {},
-        later: (run) => void scheduled.push(run),
-      }),
-    ).toMatchObject({ status: 'pending', errorCode: 'helper-cache-retained' });
-    // Without the erase port the receipt waits for the store's release: no same-session rerun.
-    expect(scheduled).toHaveLength(0);
-    const replayed = await replayRecordPurges(
-      fx.db,
-      helperPorts(fx, async () => {}),
-    );
-    expect(replayed).toEqual([expect.objectContaining({ jobId, status: 'complete' })]);
-  });
-});
-
-describe('Delete from Brief after a helper store release', () => {
-  it('settles the released account’s waiting purge in the same session', async () => {
-    const fx = createRetentionFixture('whatsapp', { now: () => 1_800_000_000_000 });
-    try {
-      fx.db
-        .prepare(
-          "INSERT INTO whatsapp_stores(store_id,account_id,store_epoch,own_jid,link_state,created_at) VALUES('store-1',?,'e1','1@s.whatsapp.net','linked',?)",
-        )
-        .run(fx.accountId, 1_800_000_000_000);
-      const ref = fx.deliver('m-keep', 'kept until release');
-      const job = acceptRecordDeletion(fx.db, previewRecordDeletion(fx.db, ref.recordId)!, 1_800_000_000_000);
-      const scheduled: Array<() => void> = [];
-      const p: RecordPurgePorts = {
-        runPages: async (jobId, options) => runRecordPurgePages(fx.db, jobId, options),
-        cleanupFiles: async () => {},
-        later: (run) => void scheduled.push(run),
-      };
-      expect(await runRecordPurge(fx.db, job.id, p)).toMatchObject({ errorCode: 'helper-cache-retained' });
-      // It waits for the release, not a timer.
-      expect(scheduled).toHaveLength(0);
-      // Keep released the store (the module's release forgets its row).
-      forgetWhatsappStore(fx.db, 'store-1');
-      // Another account's scope settles nothing of this one.
-      expect(await settleReleasedPurges(fx.db, 'whatsapp', { accountIds: ['other'], allAccounts: false }, p)).toEqual(
-        [],
-      );
-      expect(recordPurgeStatus(fx.db, job.id)).toMatchObject({ status: 'pending' });
-      expect(
-        await settleReleasedPurges(fx.db, 'whatsapp', { accountIds: [fx.accountId], allAccounts: false }, p),
-      ).toEqual([expect.objectContaining({ jobId: job.id, status: 'complete' })]);
-    } finally {
-      fx.close();
-    }
-  });
-});

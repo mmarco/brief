@@ -6,8 +6,8 @@
  * document change, an attachment pick or a formatting control). Text typed meanwhile stays in the editor and saves
  * with the first revision. From and To always show; To and Cc start from the box's reply preview (`seed`, edit-email-
  * recipients D4) and stay read-only until it answers. Cc and Bcc show on demand (D2), and a reply's Subject behind Edit
- * subject (D3). Text no session took (a declined grant, a failed open, a session another composer holds) goes back to
- * the box when the composer unmounts (`onUnsavedText`), and the box hands it to the next mount of that target
+ * subject (D3). Text no session took (a failed open, a session another composer holds) goes back to the box when the
+ * composer unmounts (`onUnsavedText`), and the box hands it to the next mount of that target
  * (`boxText`).
  *
  * Every placement edits To, Cc and Bcc as `RecipientField` chips; Send first commits text still in a recipient input.
@@ -78,7 +78,6 @@ import {
   type ComposerControl,
   type ComposerSource,
 } from './ComposerControls';
-import { ComposeGrantDialog } from './ComposeGrantDialog';
 import { ComposeLeavePrompt } from './ComposeLeavePrompt';
 import { EmailBodyEditor } from './EmailBodyEditor';
 import { RecipientField } from './RecipientField';
@@ -115,8 +114,6 @@ const editingBlocked = (status: ComposeStatus | null): boolean =>
 const reason = (error: unknown): string => {
   const code = errorCode(error);
   switch (code) {
-    case 'compose-not-allowed':
-      return 'Sending needs permission for this account.';
     case 'account-removed':
     case 'email-compose-account-changed':
       return 'This account is no longer connected.';
@@ -292,7 +289,6 @@ export function MailComposer({
   const composingRef = useRef(false);
   const [leaving, setLeaving] = useState(false);
   const [duplicate, setDuplicate] = useState(false);
-  const [grant, setGrant] = useState<{ account: ComposeAccount; byUser: boolean; retryFrom?: boolean } | null>(null);
   const [fromChoice, setFromChoice] = useState<ComposeAccount | null>(null);
   const [loadFailure, setLoadFailure] = useState(false);
   /** Set by a lossy draft's separate copy whose original reply parent is not held once (REV-08). */
@@ -331,8 +327,6 @@ export function MailComposer({
   const opening = useRef<Promise<void> | null>(null);
   /** After main's opening body joins the typed text: the typed blocks the caret goes back after. */
   const caretBlocks = useRef<number | null>(null);
-  const grantRef = useRef(grant);
-  grantRef.current = grant;
   /** A deferred box's To, Cc, Bcc and Subject the user changed before the session: they win over main's values. */
   const changedBefore = useRef(
     new Set(Object.keys(typedIn.current?.changed ?? {}) as ('to' | 'cc' | 'bcc' | 'subject')[]),
@@ -451,11 +445,6 @@ export function MailComposer({
                 ? { ...current.status, state: 'draft-gone' }
                 : { ...current.status, state: 'save-failed', code },
           );
-          if (code === 'compose-not-allowed')
-            setGrant({
-              account: { accountId: current.accountId, address: current.from, provider: current.provider },
-              byUser: sendPending.current,
-            });
         }
         return null;
       });
@@ -492,7 +481,7 @@ export function MailComposer({
     // A box whose first edit is opening its session: that text closes with the session, not without it.
     if (!sessionRef.current && opening.current) await opening.current;
     const current = sessionRef.current;
-    // A box's text that no session took (a declined grant, a failed open) is not saved anywhere yet.
+    // A box's text that no session took (a failed open) is not saved anywhere yet.
     if (!current) return typedText() ? 'unsaved' : 'closed';
     if (statusRef.current?.state === 'unknown') {
       if (statusRef.current.operation !== 'send') return 'unsaved';
@@ -632,7 +621,6 @@ export function MailComposer({
           if (composingRef.current) afterComposition.current = join;
           else join();
           setNotice('');
-          setGrant(null);
           return;
         }
         accept(next, true);
@@ -656,7 +644,6 @@ export function MailComposer({
           setEditorVersion((version) => version + 1);
         }
         setNotice('');
-        setGrant(null);
         focusOnOpen.current = autoFocus;
       } catch (error) {
         if (!mounted.current) {
@@ -665,29 +652,19 @@ export function MailComposer({
           if (deferred && !finished.current) handOver();
           return;
         }
-        if (errorCode(error) === 'compose-not-allowed') {
-          const known =
-            account ?? accounts.find((a) => a.accountId === (nextTarget.kind === 'new' ? nextTarget.accountId : ''));
-          if (known) {
-            // A box asks at its first edit: the user's own action.
-            setGrant({ account: known, byUser: autoFocus || deferred });
-            return;
-          }
-        }
         setNotice(reason(error));
         setLoadFailure(true);
         onOpenFailedRef.current?.(errorCode(error), typedText());
       }
     },
-    [accept, account, accounts, autoFocus, deferred, handle, showCopies, yieldToHolder],
+    [accept, autoFocus, deferred, handle, showCopies, yieldToHolder],
   );
-  // The opening target is stable for this mount. A grant explicitly retries it.
+  // The opening target is stable for this mount.
   const openRef = useRef(open);
   openRef.current = open;
-  /** A deferred box's first edit: opens its session once (a failure or a pending grant waits for Try again). */
+  /** A deferred box's first edit: opens its session once (a failure waits for Try again). */
   const startOpen = useCallback((): Promise<void> => {
-    if (!deferred || sessionRef.current || finished.current || grantRef.current || orphanRef.current)
-      return Promise.resolve();
+    if (!deferred || sessionRef.current || finished.current || orphanRef.current) return Promise.resolve();
     if (!opening.current) {
       const run: Promise<void> = openRef.current(target).finally(() => {
         if (!sessionRef.current && opening.current === run) opening.current = null;
@@ -875,6 +852,20 @@ export function MailComposer({
       if (mounted.current) setBusy(false);
     }
   };
+  /**
+   * Undo is never held back by other work of this composer: main can show the countdown before it answers the Send
+   * request, and a dropped click would let the send go out. Main decides whether the send can still be cancelled.
+   */
+  const undo = async (): Promise<void> => {
+    const current = sessionRef.current;
+    if (!current) return;
+    try {
+      accept(await brief().composeUndo(current.composeId));
+      setNotice('');
+    } catch (error) {
+      if (mounted.current) setNotice(reason(error));
+    }
+  };
   const send = async (): Promise<void> => {
     commitPending();
     if (!sessionRef.current || busy || composing || !isSendable(fieldsRef.current) || blocked(statusRef.current))
@@ -932,12 +923,7 @@ export function MailComposer({
     void runSession(async () => {
       const current = await flush();
       if (!current || blocked(statusRef.current)) throw new Error('compose-unavailable');
-      try {
-        return await brief().composeCloneFrom(current.composeId, current.revision, next.accountId);
-      } catch (error) {
-        if (errorCode(error) === 'compose-not-allowed') setGrant({ account: next, byUser: true, retryFrom: true });
-        throw error;
-      }
+      return brief().composeCloneFrom(current.composeId, current.revision, next.accountId);
     }, true);
   };
   const resolve = (choice: 'load-provider' | 'keep-separate'): void => {
@@ -1017,7 +1003,7 @@ export function MailComposer({
     }
   };
   const onKeyDown = (event: KeyboardEvent<HTMLElement>): void => {
-    if (event.defaultPrevented || event.nativeEvent.isComposing || composing || grant || leaving || fromChoice) return;
+    if (event.defaultPrevented || event.nativeEvent.isComposing || composing || leaving || fromChoice) return;
     if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
       event.preventDefault();
       if (!busy) void send();
@@ -1082,10 +1068,11 @@ export function MailComposer({
     if (!session) return '';
     if (dirty) return 'Unsaved changes on this Mac';
     if (currentStatus?.state === 'saving') return 'Saving to provider…';
-    if (currentStatus?.state === 'save-failed')
+    if (currentStatus?.state === 'save-failed') {
       return localSavedRevision === null || localSavedRevision < session.revision
         ? `Not saved locally or to ${provider}`
         : `Saved locally · Not saved to ${provider}`;
+    }
     if (currentStatus?.state === 'local' || providerSavedRevision === null || providerSavedRevision < session.revision)
       return `Saved locally · Not saved to ${provider}`;
     return `Saved to ${provider}`;
@@ -1196,29 +1183,6 @@ export function MailComposer({
         ) : null}
       </span>
     ) : null;
-  const grantDialog = grant ? (
-    <ComposeGrantDialog
-      accountId={grant.account.accountId}
-      address={grant.account.address}
-      byUser={grant.byUser}
-      onGranted={() => {
-        setGrant(null);
-        grantRef.current = null;
-        if (grant.retryFrom) changeFrom(grant.account);
-        else if (sessionRef.current) void saveLatest();
-        // Through startOpen, so an edit made during the retry opens nothing more.
-        else if (deferred) void startOpen();
-        else void openRef.current(target);
-      }}
-      onClose={() => {
-        setGrant(null);
-        // A box keeps its typed text and composer; its next edit (or Try again) asks again.
-        if (!sessionRef.current && !deferred) finish();
-      }}
-      onReturnFocus={() => bodyRef.current?.focus()}
-    />
-  ) : null;
-  if (grant && !session && !deferred) return grantDialog;
   if (loadFailure && !session && !deferred)
     return (
       <section ref={sectionRef} className={className} aria-label={title}>
@@ -1417,11 +1381,7 @@ export function MailComposer({
         <div className="mail-composer__notice" role="status">
           Sending in five seconds.
           {status.quitting ? ' Brief will quit after this message is sent.' : null}
-          <Button
-            variant="secondary"
-            size="compact"
-            onClick={() => void runSession((current) => brief().composeUndo(current.composeId))}
-          >
+          <Button variant="secondary" size="compact" onClick={() => void undo()}>
             Undo
           </Button>
         </div>
@@ -1577,7 +1537,6 @@ export function MailComposer({
           finish();
         }}
       />
-      {grantDialog}
     </section>
   );
 }

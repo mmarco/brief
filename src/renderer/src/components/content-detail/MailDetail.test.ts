@@ -500,29 +500,6 @@ it('a composer that yields before any session exists keeps the holder its store 
   clearComposeSessionsForTests();
 });
 
-// Value: protects=a reader message of an account without the compose grant names that account in the grant dialog,
-// and a grant opens the reply; fails_when=the dialog cannot name the account before any session, or asks for another
-// one; why_new=add-gmail-compose 6.3 (spec "Account connected before this change"); seam=brief() bridge fake
-it('Gmail: Reply on an account that cannot send asks to enable sending for it, then opens the reply', async () => {
-  const api = {
-    ...composeApi(),
-    enableMailSending: vi.fn(async () => ({ allowed: true })),
-  };
-  api.composeOpen.mockImplementationOnce(async () => {
-    throw new Error('compose-not-allowed');
-  });
-  await mountMail('gmail', api);
-  await act(async () => composeAction('Reply').click());
-  const dialog = document.body.querySelector('[role="dialog"]');
-  expect(dialog?.textContent).toContain('Sending from Brief needs permission for me@example.com.');
-  expect(composers()).toHaveLength(0);
-  const enable = Array.from(dialog!.querySelectorAll('button')).find((b) => b.textContent === 'Enable sending')!;
-  await act(async () => enable.click());
-  expect(api.enableMailSending).toHaveBeenCalledWith('G');
-  expect(api.composeOpen).toHaveBeenCalledTimes(2);
-  expect(composers().map((c) => c.getAttribute('aria-label'))).toEqual(['Reply']);
-});
-
 // Value: protects=closing a reader composer frees the message for its next choice, which opens on that choice's
 // target; fails_when=the closed composer stays mounted, or the next choice reopens the earlier kind;
 // why_new=add-gmail-compose 6.2; seam=brief() bridge fake

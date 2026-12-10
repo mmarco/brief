@@ -13,7 +13,6 @@ import { tmpdir } from 'node:os';
 import { open } from '../../db/index';
 import { activateGoogleCalendar } from '../../db/google/googleCalendarAccounts';
 import { setSourceEnabled } from '../../db/source/sourceAccounts';
-import { GoogleCalendarClient } from '../../connectors/google-calendar/api-client';
 import { runGoogleCalendarSource } from '../googleCalendarSourceDriver';
 import { crashCalendarApi, CRASH_ACCOUNT, CRASH_EVENTS, CRASH_T0 } from '../testing/googleCalendarCrashFixture';
 
@@ -37,13 +36,6 @@ beforeAll(async () => {
 });
 afterAll(() => rmSync(bundleDir, { recursive: true, force: true }));
 
-const client = () =>
-  new GoogleCalendarClient({
-    credentials: { clientId: 'c', clientSecret: 's' },
-    fetchImpl: crashCalendarApi().fetchImpl,
-    now: () => CRASH_T0,
-    tokens: { accessToken: 'a', refreshToken: 'r', expiresAtMs: 9e15, refreshTokenExpiresAtMs: null, scope: '' },
-  });
 const count = (db: ReturnType<typeof open>) =>
   (db.prepare('SELECT count(*) n FROM google_calendar_events').get() as { n: number }).n;
 
@@ -88,7 +80,7 @@ for (const runtime of ['node', 'utility'] as const)
         await closed;
         if (runtime === 'utility') expect(existsSync(join(dir, 'worker-exited')), errors).toBe(true);
         expect(count(db)).toBe(barrier === 'before-commit' ? 0 : 2);
-        await runGoogleCalendarSource(db, client(), account, {
+        await runGoogleCalendarSource(db, crashCalendarApi().client, account, {
           workDomains: [],
           signal: new AbortController().signal,
           now: () => CRASH_T0,

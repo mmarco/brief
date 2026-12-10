@@ -2,20 +2,7 @@
   "schema": 1,
   "target": "win32-arm64",
   "appleResources": [],
-  "helpers": [
-    {
-      "path": "gog/gog.exe",
-      "lock": "gog.lock.json"
-    },
-    {
-      "path": "wacli/wacli.exe",
-      "lock": "wacli.lock.json"
-    },
-    {
-      "path": "slacrawl/slacrawl.exe",
-      "lock": "slacrawl.lock.json"
-    }
-  ],
+  "helpers": [],
   "mediaLock": "reader-media.lock.json",
   "pdfHostLock": "pdfjs-host.lock.json",
   "nativePackages": [

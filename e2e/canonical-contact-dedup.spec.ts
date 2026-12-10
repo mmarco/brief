@@ -1,29 +1,30 @@
 import { test, expect } from '@playwright/test';
-import { launchServices } from './helpers/launchServices';
 import { createTestProfile } from './helpers/profileOwnership';
 import { seedRetainedAppleFixtures } from './helpers/retainedAppleFixtures';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
-import { openSettings } from './helpers/settings';
+import { connectGoogleFixture } from './helpers/googleBrowserFixture';
+import { addGmailMessages, clearFixtureMailbox, defaultSixGmailMessages } from './helpers/gmailFixtureMail';
+import { launchStockElectron } from './helpers/stockElectronLaunch';
 
 /**
  * Consolidated Contacts end to end (canonical-contact-dedup).
  *
- * The Contacts fixture holds two cards, Sam Park and Jo Park, that share one
- * home phone. Since add-contact-management a phone on two cards no longer
- * merges them (reversing the 2026-09-22 rule): both Contacts hold the line.
- * The Gmail fixture suggests a name for a sender no card holds. Together they cover a
- * shared identity, a person with no card, and the user's merge and split.
+ * The earlier local Contacts cards, seeded as retained records (add-browser-session-sources task 17.10), hold two
+ * cards, Sam Park and Jo Park, that share one home phone. Since add-contact-management a phone on two cards no longer
+ * merges them (reversing the 2026-09-22 rule): both Contacts hold the line. The fixture Gmail, with the removed gog
+ * fixture's default six, suggests a name for a sender no card holds. Together they cover a shared identity, a person
+ * with no card, and the user's merge and split.
  */
-const env = { BRIEF_CONTACTS_FIXTURE: '1', BRIEF_GMAIL_FIXTURE: '1', BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1' };
+const env = { BRIEF_GMAIL_FIXTURE: '1', BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1' };
 
 test('keeps cards that share only a phone as two people holding it, keeps card-less senders, and obeys the user', async () => {
   test.setTimeout(240_000);
   const profile = createTestProfile();
   const dir = profile.profileDir;
-  if (process.platform === 'win32') await seedRetainedAppleFixtures(dir, { contacts: true });
-  const launch = (): ReturnType<typeof launchServices> => launchServices(dir, env);
-  let app: Awaited<ReturnType<typeof launchServices>> | undefined;
+  await seedRetainedAppleFixtures(dir, { contacts: true });
+  const launch = (): ReturnType<typeof launchStockElectron> => launchStockElectron(dir, env);
+  let app: Awaited<ReturnType<typeof launchStockElectron>> | undefined;
   const read = <T>(sql: string): T => {
     const db = new Database(join(dir, 'brief.db'), { readonly: true });
     try {
@@ -36,22 +37,19 @@ test('keeps cards that share only a phone as two people holding it, keeps card-l
     app = await launch();
     let page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief);
-    if (process.platform === 'win32') {
-      page.setDefaultTimeout(15000);
-      await expect(page.evaluate(() => window.brief.connectConnector('apple-contacts'))).rejects.toThrow(
-        'source-platform-unsupported',
-      );
-    } else {
-      await openSettings(page, 'apple');
-      await page.getByTestId('connect-apple-contacts').click();
-      await page.getByTestId('explainer-apple-contacts').getByRole('button', { name: 'Continue' }).click();
-    }
+    if (process.platform === 'win32') page.setDefaultTimeout(15000);
     await expect
       .poll(() => page.evaluate(async () => (await window.brief.listAppleSourceCards(null, 100)).items.length))
       .toBe(5);
     // The Gmail fixture's Bob Chen has no card: his message supplies a name
     // suggestion, while his Contact keeps its email as the official title.
-    await page.evaluate(() => window.brief.connectConnector('gmail'));
+    const running = app;
+    await connectGoogleFixture(running, page, dir, undefined, {
+      beforeSignIn: async () => {
+        await clearFixtureMailbox(running);
+        await addGmailMessages(running, defaultSixGmailMessages());
+      },
+    });
     await expect
       .poll(
         () =>

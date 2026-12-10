@@ -18,3 +18,29 @@ export const Current = {
     </CheckStatus>
   ),
 };
+export const RepairSignIns = {
+  loaders: [async () => ({ rows: await sourceHandlers.listSourceSyncStatus!() })],
+  render: (_: unknown, { loaded }: { loaded: { rows: SourceSyncSnapshot[] } }) => (
+    <CheckStatus
+      rows={loaded.rows}
+      accounts={['preview-gmail']}
+      stale={false}
+      choiceLabel="Work email"
+      narrowedLabel={null}
+      onRefresh={() => {}}
+      repair={{
+        candidates: [
+          {
+            account: { provider: 'google', accountKey: 'ada@example.com' },
+            label: 'ada@example.com',
+            state: 'sign-in-needed',
+          },
+        ],
+        progress: null,
+        onStart: () => {},
+      }}
+    >
+      {({ status }) => status('preview-gmail')}
+    </CheckStatus>
+  ),
+};

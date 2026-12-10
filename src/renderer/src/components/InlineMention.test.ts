@@ -22,7 +22,15 @@ let root: Root;
 let changes: Array<[string, DraftContact | null]>;
 let composing = false;
 
-function Harness({ initial, contact }: { initial: string; contact?: DraftContact }): JSX.Element {
+function Harness({
+  initial,
+  contact,
+  chipLabel,
+}: {
+  initial: string;
+  contact?: DraftContact;
+  chipLabel?: string;
+}): JSX.Element {
   const field = useRef<HTMLInputElement>(null);
   const [value, setValue] = useState(initial);
   const [selected, setSelected] = useState<DraftContact | null>(contact ?? null);
@@ -30,6 +38,7 @@ function Harness({ initial, contact }: { initial: string; contact?: DraftContact
     field,
     value,
     contact: selected,
+    chipLabel,
     isComposing: () => composing,
     onChange: (next, picked) => {
       changes.push([next, picked]);
@@ -60,8 +69,12 @@ function Harness({ initial, contact }: { initial: string; contact?: DraftContact
 
 const input = (): HTMLInputElement => container.querySelector('input')!;
 
-function mount(initial: string, contact?: DraftContact): void {
-  act(() => root.render(React.createElement(Harness, { initial, ...(contact ? { contact } : {}) })));
+function mount(initial: string, contact?: DraftContact, chipLabel?: string): void {
+  act(() =>
+    root.render(
+      React.createElement(Harness, { initial, ...(contact ? { contact } : {}), ...(chipLabel ? { chipLabel } : {}) }),
+    ),
+  );
 }
 
 function type(text: string, caret = text.length): void {
@@ -132,6 +145,13 @@ describe('useInlineMention', () => {
     expect(input().value).toBe(withChip);
     expect(input().selectionStart).toBe(19 + TOKEN.length);
     expect(container.querySelector('[data-testid="contact-mention"]')?.textContent).toContain('@Eduardo Milagre');
+    expect(container.querySelector('[data-contact-profile-trigger="c-eduardo"]')).not.toBeNull();
+  });
+
+  it('leaves an unavailable Contact chip without a profile target', () => {
+    mount('what did I talk to  about?', placed, 'Contact unavailable');
+    expect(container.querySelector('[data-testid="contact-mention"] > span')?.textContent).toBe('Contact unavailable');
+    expect(container.querySelector('[data-contact-profile-trigger]')).toBeNull();
   });
 
   it('selects the chip on the first Backspace and removes it on the second', () => {

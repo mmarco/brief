@@ -1,17 +1,29 @@
 import { describe, expect, it } from 'vitest';
 import { fixturePayload } from '../../index/testing/sourceFixture';
 import { whatsappRepository } from './whatsapp';
-import { changeWhatsappFile, deferOlderWhatsappFiles, pendingWhatsappFile, requestWhatsappFile } from './whatsappFiles';
+import {
+  changeWhatsappFile,
+  deferOlderWhatsappFiles,
+  pendingWhatsappFile,
+  requestWhatsappFile,
+  whatsappFileEngine,
+} from './whatsappFiles';
 import { sentWhatsappAttachmentJob } from './whatsappFiles';
 import { inspectionSummaries } from '../source/sourceInspection';
 import { open, type Db } from '../index';
-import { beginSourceOperation, ensureSourceAccount, setSourceEnabled } from '../source/sourceAccounts';
+import {
+  beginSourceOperation,
+  ensureSourceAccount,
+  getSourceConnection,
+  setSourceEnabled,
+} from '../source/sourceAccounts';
 import { SourceIngestion } from '../../index/sourceIngestion';
 import type { SourceEnvelope, SourcePayloads } from '../../source/contract';
 
 type Payload = SourcePayloads['whatsapp'];
 const CHAT = '14155552671@s.whatsapp.net';
 const DAY = 24 * 60 * 60_000;
+const HOUR = 3_600_000;
 const NOW = Date.UTC(2026, 8, 26, 12);
 const photo = {
   key: 'media',
@@ -73,6 +85,12 @@ function setup() {
   };
   return { db, account, message };
 }
+const updatedAt = (db: Db, id: string): number =>
+  (
+    db.prepare('SELECT updated_at FROM whatsapp_attachment_downloads WHERE attachment_id=?').get(id) as {
+      updated_at: number;
+    }
+  ).updated_at;
 const state = (db: Db, id: string): string =>
   (db.prepare('SELECT state FROM whatsapp_attachment_downloads WHERE attachment_id=?').get(id) as { state: string })
     .state;
@@ -243,4 +261,33 @@ describe('WhatsApp media: automatic small files and explicit large files', () =>
       t.db.close();
     }
   });
+});
+
+// Value: protects=1 media file that the page cannot read goes behind the waiting files and is tried again by itself
+// after the wait of D6; fails_when=the failed file stays failed for ever, or comes before a waiting file;
+// why_new=make-source-imports-resilient 16.1 (D9); seam=none
+it('puts a file that failed with an item code behind the waiting files, and gives it its next try after the wait', () => {
+  const t = setup();
+  try {
+    const newest = t.message('newest', DAY),
+      older = t.message('older', 7 * DAY);
+    const generation = getSourceConnection(t.db, t.account).generation;
+    const claim = (id: string, tag: string) =>
+      whatsappFileEngine.claim(t.db, id, generation, `${t.account}/${tag}.tmp`, `${t.account}/${tag}`);
+    expect(pendingWhatsappFile(t.db, t.account, NOW)?.id).toBe(newest);
+    whatsappFileEngine.fail(t.db, claim(newest, 'one'), 'whatsapp-media-read-failed');
+    const failedAt = updatedAt(t.db, newest);
+    expect(state(t.db, newest)).toBe('failed');
+    expect(pendingWhatsappFile(t.db, t.account, failedAt)?.id).toBe(older);
+    expect(pendingWhatsappFile(t.db, t.account, failedAt + HOUR)?.id).toBe(older);
+    changeWhatsappFile(t.db, older, 'cancel');
+    expect(pendingWhatsappFile(t.db, t.account, failedAt + HOUR - 1)).toBeUndefined();
+    expect(pendingWhatsappFile(t.db, t.account, failedAt + HOUR)?.id).toBe(newest);
+    whatsappFileEngine.fail(t.db, claim(newest, 'two'), 'whatsapp-media-read-failed');
+    const again = updatedAt(t.db, newest);
+    expect(pendingWhatsappFile(t.db, t.account, again + 2 * HOUR - 1)).toBeUndefined();
+    expect(pendingWhatsappFile(t.db, t.account, again + 2 * HOUR)?.id).toBe(newest);
+  } finally {
+    t.db.close();
+  }
 });

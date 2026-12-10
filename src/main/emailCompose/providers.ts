@@ -4,13 +4,10 @@ import { listReusableEmailFiles, selectEmailFiles } from '../../db/email-compose
 import { emailComposeTarget, type HeldEmailTarget } from '../../db/email-compose/targets';
 import { heldEmailOperation } from '../../db/email-compose/operations';
 import { readEmailRevision } from '../../db/email-compose/revisions';
-import { nativeJournalForOperation } from '../../db/email-compose/nativeJournal';
 import { acceptedGmailSentMessageId, acquiredGmailSentEvidence } from '../../db/email-compose/sentEvidence';
 import type { PrivateEmailDraft } from '../../db/email-compose/types';
-import type { GmailDraft, GogGmailWriter } from '../../connectors/gmail/gog-writer';
-import type { GraphMessage } from '../../connectors/outlook-mail/graph-client';
-import type { GraphAttachment, OutlookDraftWriter } from '../../connectors/outlook-mail/graph-writer';
-import { extractSavedMailAttachment } from '../../connectors/apple-mail/mail-mime-proof';
+import type { GmailDraft, GmailDraftWriter } from '../../connectors/gmail/draft-writer';
+import type { GraphAttachment, GraphMessage, OutlookDraftWriter } from '../../connectors/outlook-mail/types';
 import type {
   ComposeAccountFence,
   EmailComposeProvider,
@@ -22,8 +19,8 @@ import type { ComposeFileOwner } from './files';
 import { createProviderFileMaterializer, type ProviderFileStorePort } from './providerFiles';
 import { createGmailComposeProvider } from './gmail';
 import { createOutlookComposeProvider } from './outlook';
-import { createAppleMailNativeProvider, type NativeAppleMailDeps } from './appleMailNative';
-import { ownsNativeComparison, verifiedNativeBodyText } from './appleMailBody';
+import { createIcloudMailComposeProvider, type IcloudComposeWriter } from './icloudMail';
+import { readFile, writeFile } from 'node:fs/promises';
 import type { EmailMarkupService } from './markup';
 
 const semantic = (html: string, text: string): string =>
@@ -31,11 +28,6 @@ const semantic = (html: string, text: string): string =>
     .update(JSON.stringify([html, text]))
     .digest('hex');
 const escapeHtml = (value: string): string => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-const address = (value: string): string =>
-  value
-    .replace(/^.*<([^<>]+)>$/, '$1')
-    .trim()
-    .toLowerCase();
 const graphAddresses = (recipients: GraphMessage['toRecipients']): string[] =>
   recipients.map((recipient) => {
     const value = recipient.emailAddress?.address;
@@ -55,7 +47,7 @@ type ThreadEvidence =
       forwardOrigin?: Extract<ProviderDraftBinding, { provider: 'gmail' }>['forwardOrigin'];
     }
   | { provider: 'outlook-mail'; conversationId: string | null; headers: readonly Header[] }
-  | { provider: 'apple-mail'; headers: readonly Header[]; nativeForwardCommand: boolean };
+  | { provider: 'apple-mail'; headers: readonly Header[] };
 
 const headerValue = (headers: readonly Header[], name: string): string | null =>
   headers.find((header) => header.name.toLowerCase() === name)?.value.trim() ?? null;
@@ -102,8 +94,8 @@ export function proveProviderThread(
     )
       return null;
   }
-  if (expected.kind === 'forward')
-    return evidence.provider === 'apple-mail' && !evidence.nativeForwardCommand ? null : expected;
+  // An iCloud Mail draft has no provider proof of its forwarded original.
+  if (expected.kind === 'forward') return evidence.provider === 'apple-mail' ? null : expected;
   if (!expected.inReplyTo) return null;
   const inReplyTo = evidence.provider === 'gmail' ? evidence.inReplyTo : headerValue(evidence.headers, 'in-reply-to');
   const references =
@@ -123,8 +115,8 @@ export interface EmailComposeProvidersDeps {
   stagingRoot: string;
   /** Rechecks the account and exact draft generation/revision before private file changes. */
   authorize(owner: ComposeFileOwner): void;
-  markup: Pick<EmailMarkupService, 'import' | 'render'> & Partial<Pick<EmailMarkupService, 'normalizeAppleMailHtml'>>;
-  gmailWriterFor(owner: ComposeAccountFence, signal: AbortSignal): GogGmailWriter | Promise<GogGmailWriter>;
+  markup: Pick<EmailMarkupService, 'import' | 'render'>;
+  gmailWriterFor(owner: ComposeAccountFence, signal: AbortSignal): GmailDraftWriter | Promise<GmailDraftWriter>;
   gmailDownload(
     owner: ComposeAccountFence,
     messageId: string,
@@ -142,7 +134,14 @@ export interface EmailComposeProvidersDeps {
   ): Promise<void>;
   /** Durable main-owned private provider revision journal. */
   recordObserved(draft: PrivateEmailDraft, operationId: string, snapshot: ProviderDraftSnapshot | null): Promise<void>;
-  apple: Omit<NativeAppleMailDeps, 'materialize'>;
+  /** Apple Mail on the browser path (add-browser-session-sources task 10.4): the account's iCloud Mail writer. */
+  icloud?: {
+    writerFor(owner: ComposeAccountFence, signal: AbortSignal): IcloudComposeWriter | Promise<IcloudComposeWriter>;
+    /** The Apple Account's address of the compose account. */
+    accountAddress(owner: ComposeAccountFence): string;
+    /** True once the stored-MIME fidelity check passed on a real account (task 15.8). */
+    fidelityVerified: boolean;
+  };
   now?: () => number;
 }
 
@@ -152,7 +151,9 @@ export function createEmailComposeProviders(deps: EmailComposeProvidersDeps) {
     stagingRoot: deps.stagingRoot,
     files: deps.files,
     authorize: deps.authorize,
-    findReusable: (owner, key) => listReusableEmailFiles(deps.db(), owner, key).map((file) => file.id),
+    // An observation is fenced by its draft, account and generation; the draft's local revision may be newer.
+    findReusable: ({ revision: _revision, ...draft }, key) =>
+      listReusableEmailFiles(deps.db(), draft, key).map((file) => file.id),
   });
   const owner = (draft: PrivateEmailDraft): ComposeFileOwner => ({
     accountId: draft.accountId,
@@ -186,45 +187,22 @@ export function createEmailComposeProviders(deps: EmailComposeProvidersDeps) {
     const operation = heldEmailOperation(db, draft.id);
     const committed = readEmailRevision(db, draft.id, draft.providerRevisionId);
     const candidates = [
-      operation?.kind === 'save' && operation.prepared?.thread
-        ? { thread: operation.prepared.thread, operationId: operation.id }
-        : null,
-      committed?.snapshot.message.thread
-        ? { thread: committed.snapshot.message.thread, operationId: committed.operationId }
-        : null,
-    ].filter((item): item is { thread: EmailThread; operationId: string } => item !== null);
-    for (const candidate of candidates) {
-      const parent = emailComposeTarget(db, candidate.thread.parentRecordId);
-      const nativeForwardCommand =
-        evidence.provider === 'apple-mail' &&
-        nativeJournalForOperation(db, candidate.operationId).some((entry) => {
-          const created = entry.candidate;
-          return (
-            entry.stage !== 'prepared' &&
-            !!created &&
-            created.provider === 'apple-mail' &&
-            binding.provider === 'apple-mail' &&
-            created.accountId === binding.accountId &&
-            created.generation === binding.generation &&
-            created.storeEpoch === binding.storeEpoch &&
-            created.nativeAccountId === binding.nativeAccountId &&
-            created.mailboxId === binding.mailboxId &&
-            created.messageId === binding.messageId
-          );
-        });
+      operation?.kind === 'save' ? operation.prepared?.thread : null,
+      committed?.snapshot.message.thread,
+    ].filter((thread): thread is EmailThread => !!thread);
+    for (const thread of candidates) {
+      const parent = emailComposeTarget(db, thread.parentRecordId);
       const proven = proveProviderThread(
         draft,
-        candidate.thread,
+        thread,
         parent,
-        evidence.provider === 'apple-mail'
-          ? { ...evidence, nativeForwardCommand }
-          : evidence.provider === 'gmail' && binding.provider === 'gmail'
-            ? {
-                ...evidence,
-                draftId: binding.draftId,
-                ...(binding.forwardOrigin ? { forwardOrigin: binding.forwardOrigin } : {}),
-              }
-            : evidence,
+        evidence.provider === 'gmail' && binding.provider === 'gmail'
+          ? {
+              ...evidence,
+              draftId: binding.draftId,
+              ...(binding.forwardOrigin ? { forwardOrigin: binding.forwardOrigin } : {}),
+            }
+          : evidence,
       );
       if (proven) return proven;
     }
@@ -261,7 +239,9 @@ export function createEmailComposeProviders(deps: EmailComposeProvidersDeps) {
         signal.aborted
       )
         throw new Error('email-compose-draft-fence');
-      const fileOwner = owner(draft);
+      // The provider reads its own draft back during a save, which takes seconds on the browser path, while the user
+      // can type: its reads are observations of this revision, and a newer local revision does not fence them.
+      const fileOwner: ComposeFileOwner = { ...owner(draft), observation: true };
       deps.authorize(fileOwner);
       if (account.provider === 'gmail')
         return createGmailComposeProvider({
@@ -291,7 +271,11 @@ export function createEmailComposeProviders(deps: EmailComposeProvidersDeps) {
               signal,
             );
             const html = remote.bodyHtml || escapeHtml(remote.bodyText).replace(/\n/g, '<br>');
-            const text = remote.bodyText || (await canonicalText(html));
+            // Gmail's compose form keeps the HTML that Brief pasted and makes the text form itself, without the "> "
+            // marks of a quotation. As for Outlook, the exact HTML proves Brief's readable text.
+            const text = remote.bodyHtml
+              ? await canonicalText(html, draft)
+              : remote.bodyText || (await canonicalText(html));
             return {
               from: remote.from,
               to: remote.to,
@@ -368,78 +352,45 @@ export function createEmailComposeProviders(deps: EmailComposeProvidersDeps) {
           },
         });
       }
-      if (account.provider === 'apple-mail') {
-        const nativeEvidence = () => {
-          const db = deps.db();
-          const operation = heldEmailOperation(db, draft.id);
-          const committed = readEmailRevision(db, draft.id, draft.providerRevisionId);
-          const operationIds = new Set(
-            [operation?.kind === 'save' ? operation.id : null, committed?.operationId].filter((id): id is string =>
-              Boolean(id),
-            ),
-          );
-          return {
-            operation,
-            committed,
-            entries: [...operationIds].flatMap((id) => nativeJournalForOperation(db, id)),
-          };
-        };
-        return createAppleMailNativeProvider({
-          ...deps.apple,
-          normalizeHtml: async (html, binding) => {
-            const context = nativeEvidence();
-            return ownsNativeComparison(draft, binding, context.entries) && deps.markup.normalizeAppleMailHtml
-              ? deps.markup.normalizeAppleMailHtml(html)
-              : html;
-          },
-          materialize: async (
-            { binding, envelope, sourcePath, mime, comparisonHtml },
-            readSignal,
-          ): Promise<RenderedEmail> => {
+      if (account.provider === 'apple-mail' && deps.icloud) {
+        const icloud = deps.icloud;
+        return createIcloudMailComposeProvider({
+          writer: await icloud.writerFor(account, signal),
+          accountAddress: icloud.accountAddress(account),
+          fidelityVerified: icloud.fidelityVerified,
+          ...(deps.now ? { now: deps.now } : {}),
+          readFile: (file) => readFile(file.path),
+          recordObserved: (operationId, snapshot) => deps.recordObserved(draft, operationId, snapshot),
+          materialize: async (stored, binding): Promise<RenderedEmail> => {
             const files = await privateFiles.stageObserved(
               fileOwner,
-              mime.attachments.map((part, index) => ({
+              stored.files.map((part) => ({
                 name: part.name,
-                mimeType: part.mimeType,
+                mimeType: part.mimeType || 'application/octet-stream',
                 size: part.size,
                 sha256: part.sha256,
-                download: (path, downloadSignal) =>
-                  extractSavedMailAttachment(sourcePath, mime, index, path, downloadSignal),
+                download: (path) => writeFile(path, part.bytes, { mode: 0o600 }),
               })),
-              readSignal,
+              signal,
             );
-            const from = address(envelope.participants.find((part) => part.role === 'sender')?.value ?? '');
-            const recipients = (role: 'to' | 'cc' | 'bcc') =>
-              envelope.participants.filter((part) => part.role === role).map((part) => address(part.value));
-            const html = mime.mimeType === 'text/html' ? mime.body : escapeHtml(mime.body).replace(/\n/g, '<br>');
-            const context = nativeEvidence();
-            const committed = context.committed?.snapshot;
-            const provenText = verifiedNativeBodyText({
-              owned: ownsNativeComparison(draft, binding, context.entries),
-              comparisonHtml,
-              rawHtml: html,
-              sourceSha256: mime.sourceSha256,
-              prepared: context.operation?.kind === 'save' ? context.operation.prepared : null,
-              committed: committed?.revision ? { revision: committed.revision, message: committed.message } : null,
-            });
-            const text =
-              mime.mimeType === 'text/plain' ? mime.body : (provenText ?? (await canonicalText(comparisonHtml)));
+            const html = stored.html || escapeHtml(stored.text).replace(/\n/g, '<br>');
+            const text = stored.text || (await canonicalText(html, draft));
+            const headers = [
+              ...(stored.inReplyTo ? [{ name: 'In-Reply-To', value: stored.inReplyTo }] : []),
+              ...(stored.references.length ? [{ name: 'References', value: stored.references.join(' ') }] : []),
+            ];
             return {
-              from,
-              to: recipients('to'),
-              cc: recipients('cc'),
-              bcc: recipients('bcc'),
-              subject: envelope.subject,
+              from: stored.from ?? '',
+              to: stored.to,
+              cc: stored.cc,
+              bcc: stored.bcc,
+              subject: stored.subject,
               html,
               text,
-              semanticFingerprint: semantic(mime.mimeType === 'text/html' ? comparisonHtml : html, text),
+              semanticFingerprint: semantic(html, text),
               files,
-              thread: threadFor(draft, binding, {
-                provider: 'apple-mail',
-                headers: mime.headers,
-                nativeForwardCommand: false,
-              }),
-              inReplyTo: headerValue(mime.headers, 'in-reply-to') || null,
+              thread: threadFor(draft, binding, { provider: 'apple-mail', headers }),
+              inReplyTo: stored.inReplyTo,
             };
           },
         });

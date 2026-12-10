@@ -45,7 +45,7 @@ export interface SourceRepository {
    * This delivery saw the record, whether or not its payload changed. Called
    * inside the publishing transaction for every upsert, so a source that
    * reconciles by SIGHTING rather than by deletion can record coverage
-   * crash-safely. Apple Calendar uses it: EventKit cannot report a deleted
+   * crash-safely. Apple Calendar uses it: iCloud Calendar does not report a deleted
    * event, so an occurrence a complete walk no longer returns is marked
    * rather than removed, and an unchanged occurrence must still count as
    * seen. Optional: a source that does not reconcile this way omits it, and

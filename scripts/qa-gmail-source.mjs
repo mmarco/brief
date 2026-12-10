@@ -14,16 +14,14 @@ let completed = false;
 let app;
 const launch = () =>
   launchServices(dir, {
-    BRIEF_NOTESTORE_PATH: join(dir, 'absent-notes'),
     BRIEF_GMAIL_FIXTURE: '',
-    BRIEF_GMAIL_OAUTH_TIMEOUT_MS: '600000',
   });
 try {
   app = await launch();
   let page = await app.firstWindow();
   await page.waitForFunction(() => !!window.brief);
   if (!resumeDir) {
-    console.log('GMAIL_QA_CONSENT: Complete the read-only Google sign-in opened by Brief.');
+    console.log('GMAIL_QA_CONSENT: Complete the Google sign-in that Brief opens.');
     const state = await page.evaluate(() => window.brief.connectConnector('gmail', { backfillDays: 90 }));
     if (state.status !== 'connected') throw new Error('Gmail sign-in did not complete: ' + state.status);
   }

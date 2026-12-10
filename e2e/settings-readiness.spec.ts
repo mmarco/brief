@@ -2,15 +2,14 @@ import { test, expect } from '@playwright/test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { launchServices } from './helpers/launchServices';
 import { openSettings } from './helpers/settings';
+import { launchStockElectron } from './helpers/stockElectronLaunch';
 
 test('fixture setup recovers unavailable connector status through Retry before connecting', async () => {
   const profile = mkdtempSync(join(tmpdir(), 'brief-settings-readiness-'));
-  const app = await launchServices(profile, {
+  const app = await launchStockElectron(profile, {
     ...process.env,
     BRIEF_WHATSAPP_FIXTURE: '1',
-    BRIEF_NOTESTORE_PATH: join(profile, 'absent'),
   });
   try {
     const page = await app.firstWindow();

@@ -22,7 +22,7 @@ import type { AskModelList } from '../../shared/web/askBackends.js';
 import type { DecisionProviderId } from '../../shared/web/decisionProviders.js';
 import type { LlmapiLimiter } from '../../llm/llmapiLimiter.js';
 import type { AskHeldGate } from '../../llm/matchingGate.js';
-import { readOpenRouterModels } from '../../llm/openRouterModels.js';
+import { readOpenRouterModels, readOpenRouterStructuredModels } from '../../llm/openRouterModels.js';
 import { connectInProcess, type BriefToolClient } from '../../mcp/inProcess.js';
 import type { SourceKind } from '../../source/contract.js';
 import { DEFAULT_LLM_SETTINGS } from '../../shared/web/types.js';
@@ -32,7 +32,7 @@ import { readPrefs } from '../prefs-store.js';
 import type { RetrievalClient } from '../workers/retrieval-client.js';
 import type { ReaderPort } from '../workers/reader-protocol.js';
 import type { SourceEmbeddingController } from '../sourceEmbeddingController.js';
-import { fdaProbePath } from '../sources/apple-notes/module.js';
+import { imessageChatDbPath } from '../sources/imessage/module.js';
 import type { SourceModule } from '../sources/module.js';
 import { createAskIpc } from './ask.js';
 import { createChatsIpc } from './chats.js';
@@ -67,13 +67,14 @@ import { createSearchIpc } from './search.js';
 import { driveClientForAccount } from '../google/googleDriveAccess.js';
 import { readDriveFile } from '../google/googleDriveReadFile.js';
 import { createSettingsIpc } from './settings.js';
+import { suppressDisallowedPriorityHistory } from '../../db/inbox/priorityAnswers.js';
 import { createSourcesIpc, type SourceOperations } from './sources.js';
+import { createBrowserSessionIpc, type BrowserSessionIpcDeps } from './browserSession.js';
 import { createObsidianIpc, type ObsidianOperations } from './obsidian.js';
 import { createSlackIpc, type SlackOperations } from './slack.js';
 import { createSlackSendIpc } from './slackSend.js';
 import { createWhatsappSendIpc } from './whatsappSend.js';
 import { whatsappSendContext } from './whatsappSendContext.js';
-import { createMicrosoftIpc, type MicrosoftOperations } from './microsoft.js';
 import { createEmailComposeIpc, type EmailComposeIpcDeps } from './emailCompose.js';
 import { readSlackPicker } from './slackDisplay';
 import { createMediaIpc } from './media.js';
@@ -87,6 +88,13 @@ export interface IpcDeps {
   /** The open database, or undefined before boot and after quit. */
   db(): Db | undefined;
   chatBackfill(): import('../workers/backfill-client.js').BackfillClient;
+  /**
+   * The browser part of a WhatsApp send context (add-browser-session-sources task 9.5): `{ browser: null }` while the
+   * account's session is not connected, which sends nothing.
+   */
+  whatsappSendBrowser?(accountId: string): {
+    browser: NonNullable<import('../workers/whatsappSendWorker.js').WhatsappExecutionContext['browser']> | null;
+  };
   retrieval(): RetrievalClient | undefined;
   /** The Content and Contacts reader; undefined before boot and after quit. */
   reader(): ReaderPort | undefined;
@@ -99,9 +107,10 @@ export interface IpcDeps {
   senderCheck: SenderCheck;
   modules: Record<SourceKind, SourceModule>;
   sources: SourceOperations;
+  /** The browser session's upgrade notice (add-browser-session-sources D9). */
+  browserSession: BrowserSessionIpcDeps;
   obsidian: ObsidianOperations;
   slack: SlackOperations;
-  microsoft: MicrosoftOperations;
   /** Gmail compose: main's compose service and the account facts its requests fence on. */
   emailCompose: EmailComposeIpcDeps;
   /** Start a source's file work again after a Retry. */
@@ -129,7 +138,7 @@ export interface IpcDeps {
   /** Main's one llmapi.ai request limiter (add-inbox-priorities D3): Ask on LLM API records its requests and answers. */
   llmapiLimiter: LlmapiLimiter;
   /** The OpenRouter and OpenAI matching gates: an Ask answer on one of them holds matching there (unify-ai-provider D6). */
-  matchingGates: Partial<Record<'openrouter' | 'openai', AskHeldGate>>;
+  matchingGates: Partial<Record<'openrouter' | 'openai' | 'anthropic', AskHeldGate>>;
   /** The OpenAI account's model lists (unify-ai-provider D7): runtime.ts holds the one cache that matching also reads. */
   openAiModels: OpenAiModels;
   /** The decision model list of one provider: the same cached readers that matching checks its model against. */
@@ -261,6 +270,7 @@ export function composeHandlers(deps: IpcDeps): Handlers {
   const filesRoot = (source: FileSource): string =>
     source === 'apple-mail' ? join(app.getPath('userData'), 'source-files', 'apple-mail') : sourceFilesRoot(source);
   const contentIpc = createContentIpc({
+    summaryModelKey: () => deps.priorities.summaries.modelKey(),
     announceSourceChange: deps.announceSourceChange,
     db,
     reader,
@@ -372,21 +382,32 @@ export function composeHandlers(deps: IpcDeps): Handlers {
 
   const settingsIpc = createSettingsIpc({
     prefsPath,
+    db,
+    onPriorityContextNarrowed: (current) => suppressDisallowedPriorityHistory(current, Date.now()),
+    onPriorityContextChanged: () => deps.announceInbox('priorities'),
     // A changed Ask backend, model or key changes Group suggestions' readiness and consent (D3).
     onAskSettingsChanged: () => deps.groupSuggestions()?.settingsChanged(),
+    onSummaryRouteChanged: () => {
+      deps.priorities.summaries.clear();
+      deps.announceInbox('priority-summary-route');
+    },
     // A provider key, the provider, a decision model or the switch changed: mirror the on state and re-check
     // (unify-ai-provider D5).
-    onPrioritySettingsChanged: () => void deps.priorities.settingsChanged(),
+    onPrioritySettingsChanged: () => {
+      void deps.priorities.settingsChanged();
+      deps.announceInbox('priority-summary-route');
+    },
     localAskModel: deps.localAskModel,
     llmapiModels: () => readLlmapiModels(),
     openRouterModels: () => readOpenRouterModels(),
+    openRouterStructuredModels: () => readOpenRouterStructuredModels(),
     decisionModels: deps.decisionModels,
     openAiModels: deps.openAiModels,
     askKeys: deps.askKeys,
     openExternal: (url) => shell.openExternal(url),
   });
   const fdaIpc = createFdaIpc({
-    noteStorePath: fdaProbePath,
+    chatDbPath: imessageChatDbPath,
     prefsPath,
     takeBootBanner: deps.takeBootBanner,
     relaunch: () => {
@@ -483,6 +504,7 @@ export function composeHandlers(deps: IpcDeps): Handlers {
       messageDetail,
     }),
     sourcesIpc,
+    createBrowserSessionIpc(deps.browserSession),
     fdaIpc,
     settingsIpc,
     ask.handlers,
@@ -504,7 +526,12 @@ export function composeHandlers(deps: IpcDeps): Handlers {
       db,
       reader,
       backfill: deps.chatBackfill,
-      context: whatsappSendContext,
+      context: (db, accountId) => {
+        const base = whatsappSendContext(db, accountId);
+        const browser = deps.whatsappSendBrowser?.(accountId).browser;
+        if (!browser) throw new Error('whatsapp-send-account-unavailable');
+        return { ...base, browser };
+      },
       region: phoneRegion,
       send: sendToWindows,
     }),
@@ -519,7 +546,6 @@ export function composeHandlers(deps: IpcDeps): Handlers {
       userData: () => app.getPath('userData'),
       ...(deps.imessageConfirmAccepted ? { confirmAccepted: deps.imessageConfirmAccepted } : {}),
     }),
-    createMicrosoftIpc(deps.microsoft),
     createEmailComposeIpc(deps.emailCompose),
     createSearchIpc({
       db,

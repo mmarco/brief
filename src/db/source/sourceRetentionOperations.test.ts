@@ -8,7 +8,7 @@ import { activateGmail } from '../gmail/gmailAccounts';
 import { activateGoogleCalendar } from '../google/googleCalendarAccounts';
 import { acceptSourceRetention } from './sourceRetention';
 import { retentionConflict, retentionOperations, requireNoRetentionConflict } from './sourceRetentionOperations';
-import { activateWhatsapp, createPairingStore } from '../whatsapp/whatsappAccounts';
+import { activateWhatsapp } from '../whatsapp/whatsappAccounts';
 import { observeSourceLifecycle } from '../../shared/node/sourceLifecycle';
 
 describe('durable retention acceptance', () => {
@@ -90,7 +90,7 @@ describe('durable retention acceptance', () => {
       const link = (e164: string) =>
         activateWhatsapp(db, {
           e164,
-          storeId: createPairingStore(db, 1).store_id,
+          rebind: true,
           ownJid: `${e164.slice(1)}@s.whatsapp.net`,
           lowerBound: 0,
           now: 1,

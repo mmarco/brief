@@ -6,7 +6,7 @@ import type { ComposeSession, ComposeStatus } from '../../../../shared/web/email
 import { setBriefForTests } from '../../lib/brief';
 import { claimComposer, openComposers } from '../../lib/composeRegistry';
 import { answerSession, clearComposeSessionsForTests, openAnswer } from '../../lib/composeSessions';
-import { MailComposer } from './MailComposer';
+import { composeErrorReason, MailComposer } from './MailComposer';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -67,7 +67,6 @@ const api = {
   composeResolveConflict: vi.fn(async () => initial()),
   composeCloneFrom: vi.fn(async () => initial()),
   composeResolveImport: vi.fn(async (): Promise<ComposeSession> => initial()),
-  enableMailSending: vi.fn(async () => ({ allowed: true })),
   inspectContent: vi.fn(async (): Promise<unknown> => null),
   openExternal: vi.fn(async () => undefined),
 };
@@ -224,69 +223,6 @@ it('opens provider-neutral Markdown and labels the two save truths', async () =>
   expect(host.textContent).toContain('Saved to Gmail');
   expect(host.textContent).toContain('Hello');
 });
-it('prompts for the Gmail grant on explicit open and retries the same target only after consent', async () => {
-  api.composeOpen.mockRejectedValueOnce(new Error('compose-not-allowed'));
-  await render({ accountId: 'a1', address: 'me@example.com', provider: 'gmail' });
-  expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain('me@example.com');
-  expect(api.composeOpen).toHaveBeenCalledTimes(1);
-  expect(api.composeSave).not.toHaveBeenCalled();
-  const enable = [...document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(
-    (candidate) => candidate.textContent === 'Enable sending',
-  )!;
-  await act(async () => enable.click());
-  expect(api.enableMailSending).toHaveBeenCalledWith('a1');
-  expect(api.composeOpen).toHaveBeenCalledTimes(2);
-  expect(api.composeOpen).toHaveBeenLastCalledWith({ kind: 'new', accountId: 'a1' });
-  expect(api.composeSave).not.toHaveBeenCalled();
-});
-it('does not create or save a Gmail preparation when the grant is denied and the dialog is cancelled', async () => {
-  api.composeOpen.mockRejectedValueOnce(new Error('compose-not-allowed'));
-  api.enableMailSending.mockResolvedValueOnce({ allowed: false });
-  await render({ accountId: 'a1', address: 'me@example.com', provider: 'gmail' });
-  const enable = [...document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(
-    (candidate) => candidate.textContent === 'Enable sending',
-  )!;
-  await act(async () => enable.click());
-  expect(api.composeOpen).toHaveBeenCalledTimes(1);
-  expect(api.composeSave).not.toHaveBeenCalled();
-  const cancel = [...document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(
-    (candidate) => candidate.textContent === 'Cancel',
-  )!;
-  await act(async () => cancel.click());
-  expect(onClosed).toHaveBeenCalledTimes(1);
-});
-it('asks for the destination Gmail grant before creating a separate From draft', async () => {
-  api.composeAccounts.mockResolvedValueOnce([
-    { accountId: 'a1', address: 'me@example.com', provider: 'gmail' },
-    { accountId: 'a2', address: 'other@example.com', provider: 'gmail' },
-  ]);
-  api.composeCloneFrom.mockRejectedValueOnce(new Error('compose-not-allowed'));
-  api.enableMailSending.mockResolvedValueOnce({ allowed: false });
-  await render();
-  await act(async () => {
-    button('me@example.com')?.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0 }));
-  });
-  const option = [...document.body.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find((item) =>
-    item.textContent?.includes('other@example.com'),
-  );
-  expect(option).toBeTruthy();
-  await act(async () => option?.click());
-  await act(async () => button('Create separate draft')?.click());
-  expect(api.composeCloneFrom).toHaveBeenCalledWith('c1', 1, 'a2');
-  expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain('other@example.com');
-  const enable = [...document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(
-    (candidate) => candidate.textContent === 'Enable sending',
-  )!;
-  await act(async () => enable.click());
-  expect(api.composeCloneFrom).toHaveBeenCalledTimes(1);
-  const cancel = [...document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(
-    (candidate) => candidate.textContent === 'Cancel',
-  )!;
-  await act(async () => cancel.click());
-  expect(onClosed).not.toHaveBeenCalled();
-  expect(host.querySelector<HTMLInputElement>('input[name="subject"]')?.value).toBe('Hello');
-  expect(api.composeSave).not.toHaveBeenCalled();
-});
 it('shows the current provider save acknowledgement even when its session object is older', async () => {
   api.composeOpen.mockResolvedValueOnce({
     ...initial(),
@@ -324,6 +260,27 @@ it('sends exactly the held revision and offers Undo', async () => {
   expect(button('Undo')).toBeTruthy();
   await act(async () => button('Undo')?.click());
   expect(api.composeUndo).toHaveBeenCalledWith('c1');
+});
+// Value: protects=Undo cancels the send also before main answered the Send request; fails_when=the Undo click is
+// dropped while the composer is busy with the Send request, and the send goes out after its countdown;
+// why_new=e2e/gmail-compose.spec.ts "Undo while quitting sends nothing" sent once (task 17.1); seam=composeSend held
+it('Undo cancels while the Send request has not answered yet', async () => {
+  await render();
+  let answer!: () => void;
+  const undoing = {
+    ...initial(),
+    status: { ...initial().status, state: 'undo' as const, sendsAt: Date.now() + 5000, attemptId: 'attempt' },
+  };
+  api.composeSend.mockImplementationOnce(() => new Promise((resolve) => (answer = () => resolve(undoing))));
+  await act(async () => button('Send')?.click());
+  // Main started the countdown and said so before its answer to the Send request arrived.
+  await act(async () => {
+    for (const listener of statuses)
+      listener({ ...initial().status, state: 'undo', sendsAt: Date.now() + 5000, attemptId: 'attempt' });
+  });
+  await act(async () => button('Undo')?.click());
+  expect(api.composeUndo).toHaveBeenCalledWith('c1');
+  await act(async () => answer());
 });
 it('quitting Undo shows the quit note and Undo still cancels', async () => {
   await render();
@@ -896,21 +853,6 @@ it('holds the editor and asks before leaving when the newest text cannot be save
   expect(onClosed).not.toHaveBeenCalled();
 });
 
-it('asks for the account grant after a refused autosave and retries only the save', async () => {
-  api.composeSave.mockRejectedValueOnce(new Error('compose-not-allowed'));
-  await render();
-  await typeSubject('Needs grant');
-  await act(async () => vi.advanceTimersByTime(2000));
-  expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain('me@example.com');
-  const enable = [...document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(
-    (candidate) => candidate.textContent === 'Enable sending',
-  )!;
-  await act(async () => enable.click());
-  expect(api.enableMailSending).toHaveBeenCalledWith('a1');
-  expect(api.composeSave).toHaveBeenCalledTimes(2);
-  expect(api.composeSend).not.toHaveBeenCalled();
-});
-
 it('stages files against the revision returned after saving a pending edit', async () => {
   const next = {
     ...initial(),
@@ -1088,42 +1030,6 @@ it('Forward: a To typed before an unmount during the open is saved', async () =>
   expect(api.composeSave.mock.calls[0]?.[2]).toMatchObject({ to: 'ben@example.com', subject: 'Fwd: Budget' });
 });
 
-// Value: protects=declining the grant on a box's first edit keeps the typed text and the composer (fix 3), and the
-// grant is the user's own action (fix 8); fails_when=Cancel ends the composer; why_new=task 9 review; seam=grant dialog
-it('a declined grant on a box keeps its text and composer; Enable sending retries once', async () => {
-  api.composeOpen.mockRejectedValueOnce(new Error('compose-not-allowed'));
-  await renderBoxForward();
-  await addRecipient('to', 'ben@example.com');
-  const dialogButton = (name: string) =>
-    [...document.body.querySelectorAll('button')].find((b) => b.textContent?.trim() === name);
-  expect(dialogButton('Enable sending')).toBeDefined();
-  // Asked by the user's own edit: Enable sending takes focus.
-  expect(document.activeElement).toBe(dialogButton('Enable sending'));
-  await act(async () => dialogButton('Cancel')!.click());
-  expect(onClosed).not.toHaveBeenCalled();
-  expect(chipsOf('to')).toEqual(['ben@example.com']);
-  // The next edit asks again; this time the grant is given, and an edit during the retry opens nothing more.
-  api.composeOpen.mockRejectedValueOnce(new Error('compose-not-allowed'));
-  await addRecipient('to', 'cy@example.com');
-  expect(api.composeOpen).toHaveBeenCalledTimes(2);
-  let release!: (session: ComposeSession) => void;
-  api.composeOpen.mockImplementationOnce(
-    () =>
-      new Promise<ComposeSession>((resolve) => {
-        release = resolve;
-      }),
-  );
-  await act(async () => dialogButton('Enable sending')!.click());
-  expect(api.composeOpen).toHaveBeenCalledTimes(3);
-  await addRecipient('to', 'dee@example.com');
-  expect(api.composeOpen).toHaveBeenCalledTimes(3);
-  await act(async () => release(forwardSession()));
-  await act(async () => vi.advanceTimersByTimeAsync(2_500));
-  expect(api.composeSave.mock.calls.at(-1)?.[2]).toMatchObject({
-    to: 'ben@example.com, cy@example.com, dee@example.com',
-  });
-});
-
 // Value: protects=text typed in a box whose session turns out to be held by another composer is kept, with a notice,
 // never dropped (fix 4); fails_when=the box yields and its text goes; why_new=task 9 review; seam=composeRegistry
 it('a box whose opened session another composer holds keeps its typed text with a notice', async () => {
@@ -1148,13 +1054,10 @@ it('a box whose opened session another composer holds keeps its typed text with 
 // leave guard reports it unsaved, and an unmount hands it to the box; fails_when=close() answers closed, or the unmount
 // drops the text; why_new=final review item 1; seam=composeRegistry handle and onUnsavedText
 it('a box with typed text and no session reports unsaved and hands its text over on unmount', async () => {
-  api.composeOpen.mockRejectedValueOnce(new Error('compose-not-allowed'));
+  api.composeOpen.mockRejectedValueOnce(new Error('helper-unavailable'));
   const onUnsavedText = vi.fn();
   await renderBoxForward({ onUnsavedText });
   await addRecipient('to', 'ben@example.com');
-  const dialogButton = (name: string) =>
-    [...document.body.querySelectorAll('button')].find((b) => b.textContent?.trim() === name);
-  await act(async () => dialogButton('Cancel')!.click());
   const handle = openComposers()[0]!;
   let result = '';
   await act(async () => {
@@ -1537,4 +1440,11 @@ it('reports actual save, Undo and unknown state to a mounted collapsed host', as
   });
   expect(presentation.mock.calls.at(-1)?.[0].blockingError).toContain('Outcome unknown');
   expect(api.composeSend).not.toHaveBeenCalled();
+});
+
+// Value: protects=the owner decision of 2026-12-08: unread mail in a thread no longer stops a Gmail reply, so the
+// composer has no unread reason to show; fails_when=the composer still names unread mail as a reason; why_new=replaces
+// the reason test of review 14.1, finding 3; seam=composeErrorReason
+it('shows no unread-mail reason for a write (owner decision 2026-12-08)', () => {
+  expect(composeErrorReason(new Error('thread-unread'))).not.toMatch(/unread/i);
 });

@@ -29,9 +29,12 @@ import {
  * counts, Email only and Messaging only across views and a relaunch, source and Brief stars, mixed Drafts & Sent, Threads, retired Chat links and Mark
  * all read in one Slack workspace.
  *
- * Test-only seeds, written into this spec's own profile as e2e/inbox-membership.spec.ts does: Gmail STARRED, DRAFT
- * and SENT labels on three fixture messages (the Gmail fixture labels every message INBOX only) and an Apple Mail
- * flag. Slack's #design is starred by the slacrawl fixture and WhatsApp's stub stars one message.
+ * Gmail, Apple Mail, Slack and WhatsApp are the fixture pages of the browser path (add-browser-session-sources group
+ * 17): Gmail holds the removed gog fixture's default six (or the filing corpus), Apple Mail signs in to the fixture
+ * iCloud with Anna's flagged "Q3 launch sync", Slack holds the removed default corpus (#design starred in Slack) and
+ * WhatsApp is the fixture WhatsApp Web. iMessage stays the local fixture. Test-only seeds, written into this spec's own
+ * profile as e2e/inbox-membership.spec.ts does: Gmail STARRED, DRAFT and SENT labels on three fixture messages.
+ * In WhatsApp the user starred Ana's older question (ANA1), set on the fixture WhatsApp Web before its pairing.
  */
 import { test, expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test';
 import { cpSync } from 'node:fs';
@@ -39,12 +42,28 @@ import { join, resolve } from 'node:path';
 import Database from 'better-sqlite3';
 import { conversationHref, type ChatReadJob } from '../src/shared/web/chat';
 import type { InboxFilterAccountCount } from '../src/shared/web/inboxConversations';
-import { FIXTURE_JIDS } from '../src/connectors/whatsapp/fixture-core.mjs';
-import { openSettings } from './helpers/settings';
 
 import { createTestProfile } from './helpers/profileOwnership';
 import { launchServices } from './helpers/launchServices';
 import { seedRetainedAppleFixtures, appendRetainedMessageFixture } from './helpers/retainedAppleFixtures';
+import { annaQ3IcloudMail, connectAppleMailFixture, connectGmailDefaultSix } from './helpers/fixtureMailSources';
+import { connectGoogleFixture } from './helpers/googleBrowserFixture';
+import {
+  addGmailMessages,
+  clearFixtureMailbox,
+  defaultSixGmailMessages,
+  filingGmailMessages,
+  gmailImportComplete,
+} from './helpers/gmailFixtureMail';
+import { SLACK_ACME, slackAccountId } from './helpers/slackBrowserFixture';
+import { addSlackCorpus, connectSlackFixtureWith, slackFirstImportDone } from './helpers/slackFixtureConversations';
+import {
+  chooseDefaultSlackCorpus,
+  defaultSlackCorpus,
+  SLACK_DEFAULT_CHOSEN,
+} from './helpers/slackFixtureDefaultCorpus';
+import { connectWhatsappFixtureWith } from './helpers/whatsappFixtureChats';
+import { ANA, ANA_PAGE, whatsappFixture } from './helpers/whatsappSending';
 
 const anchor = String(Math.floor(Date.now() / 86_400_000) * 86_400_000);
 const olderFixtureStart = Number(anchor) - 2 * 86_400_000;
@@ -55,14 +74,34 @@ const fixtureEnv = (profile: string, originals: string) => ({
   BRIEF_IMESSAGE_FIXTURE: '1',
   BRIEF_WHATSAPP_FIXTURE: '1',
   BRIEF_SLACK_FIXTURE: '1',
-  BRIEF_CONTACTS_FIXTURE: '1',
-  SLACRAWL_STUB_NOW: anchor,
-  WACLI_STUB_NOW: anchor,
-  WACLI_STUB_QR_MS: '100',
   IMSG_STUB_NOW: anchor,
   IMSG_STUB_ATTACHMENTS_ROOT: originals,
-  BRIEF_NOTESTORE_PATH: join(profile, 'absent'),
 });
+/**
+ * Connects `sources`: Gmail signs in to the fixture Gmail web app over the removed gog fixture's default six, iMessage
+ * connects its local fixture.
+ */
+async function connectSources(
+  app: ElectronApplication,
+  page: Page,
+  profile: string,
+  sources: readonly ('gmail' | 'imessage')[],
+): Promise<void> {
+  if (sources.includes('gmail')) await connectGmailDefaultSix(app, page, profile);
+  if (sources.includes('imessage'))
+    expect((await page.evaluate(() => window.brief.connectConnector('imessage'))).status).toBe('connected');
+}
+/**
+ * Signs in to the fixture Slack workspace Acme with the removed default corpus, chooses the conversations the removed
+ * picker held after the user checked #random and #eng, and waits for the first walk.
+ */
+async function connectSlackDefault(app: ElectronApplication, page: Page, profile: string): Promise<void> {
+  await connectSlackFixtureWith(app, page, profile, () =>
+    addSlackCorpus(app, SLACK_ACME.team, defaultSlackCorpus(Number(anchor))),
+  );
+  await chooseDefaultSlackCorpus(page, slackAccountId(profile, SLACK_ACME), SLACK_DEFAULT_CHOSEN);
+  await slackFirstImportDone(profile);
+}
 /** The source mark of a mail row. */
 const MAIL_ROW = /^(Gmail|Apple Mail)$/;
 /** The sidebar holds Inbox only: no view list and no disclosure (compact-inbox-density-and-controls D2). */
@@ -123,7 +162,6 @@ test('Inbox filters: View selector, counts, Email/Messaging only across views an
     await seedRetainedAppleFixtures(profile, {
       imessage: true,
       contacts: true,
-      appleMail: true,
       now: Number(anchor),
       attachmentsRoot: originals,
     });
@@ -152,53 +190,38 @@ test('Inbox filters: View selector, counts, Email/Messaging only across views an
     }, hash);
   try {
     let page = await launch();
-    // Connect the five sources: the fixture connectors directly, Slack and WhatsApp through their Settings flows
-    // (as e2e/chat-navigation.spec.ts does).
-    for (const id of (process.platform === 'win32'
-      ? ['gmail']
-      : ['gmail', 'apple-mail', 'imessage', 'apple-contacts']) as (
-      'gmail' | 'apple-mail' | 'imessage' | 'apple-contacts'
-    )[])
-      await page.evaluate((c) => window.brief.connectConnector(c), id);
-    await openSettings(page, 'slack');
-    await page.getByTestId('add-slack-workspace').click();
-    await page.getByTestId('slack-sign-in-start').click();
-    // The picker opens when the user chooses it (show-import-progress D7).
-    await page.getByTestId('slack-sign-in-choose').click({ timeout: 30_000 });
-    await expect(page.getByTestId('slack-picker')).toBeVisible({ timeout: 30_000 });
-    for (const id of ['C1DESIGN', 'C2RANDOM', 'C3ENG']) await page.getByTestId(`slack-picker-${id}`).check();
-    await page.getByTestId('slack-picker-save').click();
-    await openSettings(page, 'whatsapp');
-    await page.getByTestId('add-whatsapp-account').click();
-    await expect(page.getByTestId('whatsapp-linked')).toBeVisible({ timeout: 30_000 });
-    await page.getByTestId('whatsapp-pair-close').click();
+    // Connect the five sources (add-browser-session-sources group 17): Gmail, Apple Mail, WhatsApp and Slack sign in
+    // to their fixture pages, iMessage connects its local fixture. WhatsApp comes before Slack: after a large Slack
+    // selection its pairing window did not open within 60 s.
+    const fixtureApp = app!;
+    await connectGmailDefaultSix(fixtureApp, page, profile);
+    if (process.platform !== 'win32')
+      expect((await page.evaluate(() => window.brief.connectConnector('imessage'))).status).toBe('connected');
+    // Anna's "Q3 launch sync", flagged in iCloud Mail: Apple Mail's own flag.
+    await connectAppleMailFixture(fixtureApp, page, profile, [annaQ3IcloudMail(Number(anchor), { flagged: true })]);
+    // In WhatsApp the user starred Ana's older question: WhatsApp's own star.
+    await connectWhatsappFixtureWith(fixtureApp, page, profile, [], () =>
+      whatsappFixture(fixtureApp).star(ANA_PAGE, 'ANA1', true),
+    );
+    await connectSlackDefault(fixtureApp, page, profile);
     await go(page, '/');
+    // The fixture Apple Account never reaches the settled state this wait reads; its connect waited for its messages.
     await settledInboxFixtures(
       page,
-      process.platform === 'win32'
-        ? ['gmail', 'whatsapp', 'slack']
-        : ['gmail', 'apple-mail', 'imessage', 'whatsapp', 'slack'],
+      process.platform === 'win32' ? ['gmail', 'whatsapp', 'slack'] : ['gmail', 'imessage', 'whatsapp', 'slack'],
     );
-    // WhatsApp's stars arrive with its check; the stub stars one held message.
+    // WhatsApp's stars arrive with its check: the fixture WhatsApp Web stars one held message.
     await expect.poll(() => n('SELECT count(*) n FROM whatsapp_starred_state'), { timeout: 60_000 }).toBe(1);
     expect(n('SELECT count(*) n FROM whatsapp_starred_messages')).toBe(1);
     expect(n('SELECT count(*) n FROM slack_conversations WHERE starred=1')).toBeGreaterThan(0);
+    expect(
+      n("SELECT count(*) n FROM apple_mail_messages WHERE rfc_message_id='<fixture-anna-1@example.com>' AND flagged=1"),
+    ).toBe(1);
 
-    // Test-only seeds: a starred, a draft and a sent Gmail message, and a flagged Apple Mail message.
+    // Test-only seeds: a starred, a draft and a sent Gmail message.
     const gmail = all<{ id: string }>('SELECT record_id id FROM gmail_messages ORDER BY timestamp DESC, record_id');
     expect(gmail.length).toBeGreaterThanOrEqual(3);
     const [starredMail, draftMail, sentMail] = gmail as [(typeof gmail)[0], (typeof gmail)[0], (typeof gmail)[0]];
-    // The Apple Mail fixture's message ROWID 1 (<fixture-anna-1@example.com>).
-    const flaggedMail = all<{ id: string }>(
-      "SELECT record_id id FROM apple_mail_messages WHERE rfc_message_id='<fixture-anna-1@example.com>'",
-    )[0]!.id;
-    // The flag is the Mail store's first, so an Apple Mail check committing between these writes (or the one at
-    // relaunch, which rewrites Brief's row from the store) keeps it.
-    {
-      const store = new Database(join(profile, 'fixtures', 'apple-mail', 'V10', 'MailData', 'Envelope Index'));
-      expect(store.prepare('UPDATE messages SET flagged=1 WHERE ROWID=1').run().changes).toBe(1);
-      store.close();
-    }
     {
       const db = new Database(join(profile, 'brief.db'));
       db.transaction(() => {
@@ -210,7 +233,6 @@ test('Inbox filters: View selector, counts, Email/Messaging only across views an
         db.prepare("INSERT OR IGNORE INTO gmail_message_labels(record_id,label) VALUES(?,'DRAFT')").run(draftMail.id);
         db.prepare("DELETE FROM gmail_message_labels WHERE record_id=? AND label='INBOX'").run(sentMail.id);
         db.prepare("INSERT OR IGNORE INTO gmail_message_labels(record_id,label) VALUES(?,'SENT')").run(sentMail.id);
-        db.prepare('UPDATE apple_mail_messages SET flagged=1 WHERE record_id=?').run(flaggedMail);
       })();
       db.close();
     }
@@ -609,12 +631,7 @@ test('Remove star on a Slack-starred channel takes it out of Starred and Favorit
   const launch = async (): Promise<Page> => {
     app = await electron.launch({
       args: ['.', `--user-data-dir=${profile}`],
-      env: {
-        ...process.env,
-        BRIEF_SLACK_FIXTURE: '1',
-        SLACRAWL_STUB_NOW: anchor,
-        BRIEF_NOTESTORE_PATH: join(profile, 'absent'),
-      },
+      env: { ...process.env, BRIEF_SLACK_FIXTURE: '1' },
     });
     app.process().stdout?.on('data', (b: Buffer) => logs.push(b.toString()));
     app.process().stderr?.on('data', (b: Buffer) => logs.push(b.toString()));
@@ -649,18 +666,13 @@ test('Remove star on a Slack-starred channel takes it out of Starred and Favorit
 
   try {
     let page = await launch();
-    await openSettings(page, 'slack');
-    await page.getByTestId('add-slack-workspace').click();
-    await page.getByTestId('slack-sign-in-start').click();
-    await page.getByTestId('slack-sign-in-choose').click({ timeout: 30_000 });
-    await expect(page.getByTestId('slack-picker')).toBeVisible({ timeout: 30_000 });
-    for (const id of ['C1DESIGN', 'C2RANDOM', 'C3ENG']) await page.getByTestId(`slack-picker-${id}`).check();
-    await page.getByTestId('slack-picker-save').click();
+    await connectSlackDefault(app!, page, profile);
+    const account = slackAccountId(profile, SLACK_ACME);
     await page.evaluate(() => {
       location.hash = '/inbox';
     });
     await settledInboxFixtures(page, ['slack']);
-    // The slacrawl fixture stars #design in Slack; Brief has no star of its own on it.
+    // The Slack fixture stars #design in Slack; Brief has no star of its own on it.
     expect(n("SELECT count(*) n FROM slack_conversations WHERE conversation_id='C1DESIGN' AND starred=1")).toBe(1);
     expect(n("SELECT count(*) n FROM chat_favorites WHERE kind='conversation'")).toBe(0);
 
@@ -686,24 +698,31 @@ test('Remove star on a Slack-starred channel takes it out of Starred and Favorit
     // In All, the channel's control is not set and says that Slack still has its star.
     await setInboxFilter(page, 'Starred', false);
     await page.getByRole('tab', { name: 'Standard', exact: true }).click();
+    // The #design channel's own row: the group DM's "Mockups are in #design" names it too.
     const allDesign = page
       .getByTestId('inbox-list')
       .locator('.brief-inbox__item')
-      .filter({ has: page.locator('.inbox-row__mark[aria-label="Slack"]') })
-      .filter({ hasText: 'design' })
-      .first();
+      .filter({ has: page.locator(`[data-inbox-record$=${JSON.stringify(',"native","C1DESIGN"]')}]`) });
     await expect(allDesign).toBeVisible({ timeout: 30_000 });
     await allDesign.hover();
     const unset = allDesign.getByTestId('inbox-row-star');
     await expect(unset).toHaveAttribute('aria-pressed', 'false');
     await expect(unset).toHaveAttribute('title', 'Star · Still starred in Slack');
 
-    // A later Slack check (the one a relaunch starts) still reports the star; Brief keeps #design out.
+    // A later Slack check still reports the star; Brief keeps #design out, also after a relaunch. On the browser path
+    // a relaunch has no signed-in fixture session, so the check is the one that saving the unchanged selection starts.
     const removedAt = Date.now();
+    await page.evaluate(async (accountId) => {
+      const picker = await window.brief.getSlackPicker(accountId);
+      await window.brief.setSlackSelection(
+        accountId,
+        picker.rows.map((c) => ({ conversationId: c.conversationId, selected: c.selected })),
+      );
+    }, account);
+    await expect.poll(() => lastSlackSuccess(page), { timeout: 120_000 }).toBeGreaterThan(removedAt);
+    expect(n("SELECT count(*) n FROM slack_conversations WHERE conversation_id='C1DESIGN' AND starred=1")).toBe(1);
     await app!.close();
     page = await launch();
-    await expect.poll(() => lastSlackSuccess(page), { timeout: 60_000 }).toBeGreaterThan(removedAt);
-    expect(n("SELECT count(*) n FROM slack_conversations WHERE conversation_id='C1DESIGN' AND starred=1")).toBe(1);
     await page.evaluate(() => {
       location.hash = '/inbox';
     });
@@ -749,12 +768,10 @@ test('filing corpus: Unread excludes archived unread and Mark all read leaves a 
       env: {
         ...process.env,
         BRIEF_GMAIL_FIXTURE: '1',
-        BRIEF_GMAIL_FIXTURE_CORPUS: 'filing',
         BRIEF_IMESSAGE_FIXTURE: '1',
         IMSG_STUB_NOW: anchor,
         IMSG_STUB_SCENARIO: scenario,
         IMSG_STUB_ATTACHMENTS_ROOT: originals,
-        BRIEF_NOTESTORE_PATH: join(profile, 'absent'),
       },
     });
     app.process().stdout?.on('data', (b: Buffer) => logs.push(b.toString()));
@@ -800,14 +817,23 @@ test('filing corpus: Unread excludes archived unread and Mark all read leaves a 
   };
   try {
     let page = await launch('default');
-    for (const id of (process.platform === 'win32' ? ['gmail'] : ['gmail', 'imessage']) as ('gmail' | 'imessage')[])
-      await page.evaluate((c) => window.brief.connectConnector(c), id);
+    // The fixture Gmail web app with the removed gog fixture's default six and filing corpus (task 17.1).
+    const filing = filingGmailMessages();
+    await connectGoogleFixture(app!, page, profile, undefined, {
+      beforeSignIn: async () => {
+        await clearFixtureMailbox(app!);
+        await addGmailMessages(app!, [...defaultSixGmailMessages(), ...filing]);
+      },
+    });
+    await gmailImportComplete(page);
+    if (process.platform !== 'win32') await page.evaluate(() => window.brief.connectConnector('imessage'));
     await settledInboxFixtures(page, process.platform === 'win32' ? ['gmail'] : ['gmail', 'imessage']);
 
     // 1. The filing corpus is held: the archived unread message too, with its UNREAD label and no INBOX.
     const gmailId = (messageId: string): string =>
       all<{ id: string }>('SELECT record_id id FROM gmail_messages WHERE message_id=?', messageId)[0]!.id;
-    const archived = gmailId('fxfl0003');
+    // The filing corpus's third message, "Archived invoice".
+    const archived = gmailId(filing[2]!.id!);
     expect(
       all<{ label: string }>('SELECT label FROM gmail_message_labels WHERE record_id=? ORDER BY label', archived).map(
         (r) => r.label,
@@ -825,18 +851,15 @@ test('filing corpus: Unread excludes archived unread and Mark all read leaves a 
     await page.evaluate(() => {
       location.hash = '/inbox/unread?source=gmail&mode=standard';
     });
-    await expect(page.locator('.brief-inbox__list-scope').first()).toHaveText(
-      'Only unread messages in Inbox · Standard · Gmail · 32 conversations · 32 unread messages',
-      { timeout: 30_000 },
-    );
+    // The list-scope line under the title is gone (v1.103): Unread's list holds the 32 conversations, two pages.
+    await expect(page.getByTestId('inbox-list').getByTestId('inbox-row').first()).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator('.brief-inbox__list-scope')).toHaveCount(0);
+    await expect(page.getByTestId('page-label')).toContainText('of 2');
 
     // 3. Mark all read under All sources fixes its set at invocation; the relaunch below brings a later message.
     // The Gmail address above saved its choice; All sources is chosen in the menu (it has no address of its own).
     await choose(page, /^All sources/);
     await expect(page).toHaveURL(/#\/inbox\/unread\?mode=standard$/);
-    await expect(page.locator('.brief-inbox__list-scope').first()).toContainText(
-      'Only unread messages in Inbox · Standard · All sources · ',
-    );
     await expect(page.getByTestId('inbox-list').getByTestId('inbox-row').first()).toBeVisible();
     const before = await counts(page);
     const unreadBefore = sum(before, 'unread');
@@ -921,7 +944,6 @@ test('Unread keeps a read iMessage conversation until Refresh', async ({}, info)
         BRIEF_IMESSAGE_FIXTURE: '1',
         IMSG_STUB_NOW: anchor,
         IMSG_STUB_ATTACHMENTS_ROOT: originals,
-        BRIEF_NOTESTORE_PATH: join(profile, 'absent'),
       },
     });
     app.process().stdout?.on('data', (b: Buffer) => logs.push(b.toString()));
@@ -954,8 +976,16 @@ test('Unread keeps a read iMessage conversation until Refresh', async ({}, info)
       .slice(1, 3)
       .map((other) => list.locator(`[data-inbox-record=${JSON.stringify(other.key)}]`));
     for (const other of others) await expect(other).toHaveAttribute('data-unread', 'true');
-    const scopeLine = page.locator('.brief-inbox__list-scope').first();
-    const conversationTotal = async () => Number((await scopeLine.textContent())?.match(/(\d+) conversations?/)?.[1]);
+    // The list-scope line that showed the total is gone (v1.103); the total is main's Unread read.
+    await expect(page.locator('.brief-inbox__list-scope')).toHaveCount(0);
+    const conversationTotal = async () =>
+      (
+        await stableInboxRead(() =>
+          page.evaluate(() =>
+            window.brief.listInboxConversations({ source: 'imessage', mode: 'standard', unread: true, limit: 25 }),
+          ),
+        )
+      ).conversationCount;
     await expect.poll(conversationTotal).toBe(listed.conversationCount);
     const unreadBefore = await imessageUnread();
     const jobsBefore = n("SELECT count(*) n FROM chat_mark_read_jobs WHERE state='complete'");
@@ -1029,7 +1059,7 @@ test('row read actions mark a mail thread and a chat in Brief only, without open
     await page.waitForFunction(() => !!window.brief);
     await page.setViewportSize({ width: 1920, height: 960 });
     const sources = process.platform === 'win32' ? (['gmail'] as const) : (['gmail', 'imessage'] as const);
-    for (const id of sources) await page.evaluate((c) => window.brief.connectConnector(c), id);
+    await connectSources(app!, page, profile, sources);
     await settledInboxFixtures(page, [...sources]);
     const unreadOf = async (source: string) => sum(await counts(page), 'unread', [source]);
     const providerUnread = () => n('SELECT count(*) n FROM gmail_messages WHERE provider_unread=1');
@@ -1111,14 +1141,14 @@ test('Sort: Oldest first across pages', async ({}, info) => {
   try {
     app = await electron.launch({
       args: ['.', `--user-data-dir=${profile}`],
-      env: { ...process.env, BRIEF_GMAIL_FIXTURE: '1', BRIEF_NOTESTORE_PATH: join(profile, 'absent') },
+      env: { ...process.env, BRIEF_GMAIL_FIXTURE: '1' },
     });
     app.process().stdout?.on('data', (b: Buffer) => logs.push(b.toString()));
     app.process().stderr?.on('data', (b: Buffer) => logs.push(b.toString()));
     const page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief);
     await page.setViewportSize({ width: 1920, height: 960 });
-    await page.evaluate(() => window.brief.connectConnector('gmail'));
+    await connectSources(app!, page, profile, ['gmail']);
     await settledInboxFixtures(page, ['gmail']);
     // Test-only seed: 60 more Gmail conversations in Inbox, each older than every fixture message, the oldest first.
     const db = new Database(join(profile, 'brief.db'));
@@ -1240,9 +1270,6 @@ test('two starred WhatsApp messages persist across relaunch, independent of the 
     const env = {
       ...process.env,
       BRIEF_WHATSAPP_FIXTURE: '1',
-      WACLI_STUB_NOW: anchor,
-      WACLI_STUB_QR_MS: '100',
-      BRIEF_NOTESTORE_PATH: join(profile, 'absent'),
     };
     app =
       process.platform === 'win32'
@@ -1271,17 +1298,18 @@ test('two starred WhatsApp messages persist across relaunch, independent of the 
     }, hash);
   try {
     let page = await launch();
-    await openSettings(page, 'whatsapp');
-    await page.getByTestId('add-whatsapp-account').click();
-    await expect(page.getByTestId('whatsapp-linked')).toBeVisible({ timeout: 30_000 });
-    await page.getByTestId('whatsapp-pair-close').click();
+    // The fixture WhatsApp Web (task 17.8): its pairing, then its first check holds Ana's chat. In WhatsApp the user
+    // starred Ana's older question (ANA1), which is not one of the 2 newest messages.
+    const running = app as ElectronApplication;
+    await connectWhatsappFixtureWith(running, page, profile, [], () =>
+      whatsappFixture(running).star(ANA_PAGE, 'ANA1', true),
+    );
     await go(page, '/');
     await settledInboxFixtures(page, ['whatsapp']);
-    // Ana's chat and its two newest messages: the stub's first sync only adds to and edits that chat, while it
-    // revokes a Family message, and a star on a record retained Deleted at source leaves Starred (BUG-006).
+    // Ana's chat and its two newest messages.
     const chat = all<{ accountId: string; jid: string }>(
       `SELECT m.account_id accountId,m.chat_jid jid FROM whatsapp_messages m WHERE m.chat_jid=? LIMIT 1`,
-      FIXTURE_JIDS.ana,
+      ANA,
     )[0]!;
     const ids = all<{ id: string }>(
       `SELECT m.record_id id FROM whatsapp_messages m JOIN source_records r ON r.id=m.record_id
@@ -1326,15 +1354,15 @@ test('two starred WhatsApp messages persist across relaunch, independent of the 
     );
     // Starred lists the conversation once and discloses both messages; each opens the reader at that message.
     await go(page, `/inbox/starred?source=whatsapp&account=${encodeURIComponent(chat.accountId)}`);
-    // The stub's own WhatsApp starred message (Ana's older question) is in the same chat: the row discloses three,
-    // newest first, so the second is one of ours.
+    // WhatsApp's own star (Ana's older question) is in the same chat: the row discloses three, newest first, so the
+    // second is one of ours.
     const disclosure = page
       .getByTestId('inbox-starred-messages')
       .getByRole('button', { name: /\d+ starred messages$/ });
     await expect(disclosure).toHaveCount(1, { timeout: 30_000 });
     await disclosure.click();
     const listed = page.getByTestId('inbox-starred-message');
-    await expect.poll(() => listed.count()).toBeGreaterThanOrEqual(2);
+    await expect.poll(() => listed.count()).toBe(3);
     await listed.nth(1).focus();
     await page.keyboard.press('Enter');
     await expect(page).toHaveURL(/record=/);
@@ -1368,7 +1396,7 @@ test('Delete from Brief removes a message star', async ({}, info) => {
     }
   };
   try {
-    const env = { ...process.env, BRIEF_GMAIL_FIXTURE: '1', BRIEF_NOTESTORE_PATH: join(profile, 'absent') };
+    const env = { ...process.env, BRIEF_GMAIL_FIXTURE: '1' };
     app =
       process.platform === 'win32'
         ? await launchServices(profile, env)
@@ -1380,7 +1408,7 @@ test('Delete from Brief removes a message star', async ({}, info) => {
     const page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief);
     await page.setViewportSize({ width: 1600, height: 960 });
-    await page.evaluate(() => window.brief.connectConnector('gmail'));
+    await connectSources(app as ElectronApplication, page, profile, ['gmail']);
     await settledInboxFixtures(page, ['gmail']);
     // A Gmail message with no STARRED label, so the only star is the Brief one.
     const target = all<{ id: string }>(
@@ -1401,12 +1429,18 @@ test('Delete from Brief removes a message star', async ({}, info) => {
     await star.click();
     await expect(star).toHaveAttribute('aria-pressed', 'true');
     await expect
-      .poll(() => all<{ sync: string }>('SELECT sync FROM message_stars WHERE record_id=?', target))
+      // The browser path writes the star through Gmail's page: allow it the time e2e/gmail-stars.spec.ts allows.
+      .poll(() => all<{ sync: string }>('SELECT sync FROM message_stars WHERE record_id=?', target), {
+        timeout: 40_000,
+      })
       .toEqual([{ sync: 'synced' }]);
+    // Each label change that reached the fixture Gmail web app (e2e/gmail-stars.spec.ts).
     const starWrites = () =>
-      app!.evaluate(() =>
-        (globalThis as { __briefGmailFixture?: { starWrites(): string[] } }).__briefGmailFixture!.starWrites(),
-      );
+      app!.evaluate(() => [
+        ...(
+          globalThis as unknown as { __briefBrowserFixture: { gmail: { labelChanges(): readonly string[] } } }
+        ).__briefBrowserFixture.gmail.labelChanges(),
+      ]);
     const written = await starWrites();
     expect(written).toHaveLength(1);
     const starredRecords = async () =>
@@ -1475,7 +1509,7 @@ test('People: Anna by email only, Mark all read withheld, Contact deleted while 
     const page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief);
     await page.setViewportSize({ width: 1920, height: 960 });
-    for (const id of sources) await page.evaluate((c) => window.brief.connectConnector(c), id);
+    await connectSources(app!, page, profile, sources);
     await settledInboxFixtures(page, sources);
     // A created Contact (only a created one can be deleted) sharing the Gmail fixture's Bob Chen address and the
     // Messages fixture's first chat number.
@@ -1627,7 +1661,7 @@ test('Attachments: mail with attachments, Mark all read withheld', async ({}, in
     const page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief);
     await page.setViewportSize({ width: 1920, height: 960 });
-    for (const id of sources) await page.evaluate((c) => window.brief.connectConnector(c), id);
+    await connectSources(app!, page, profile, sources);
     await settledInboxFixtures(page, sources);
     // Main's lists, in one snapshot: All sources with and without Attachments.
     const main = () =>
@@ -1779,14 +1813,14 @@ test('View selector keeps history, Attention settings returns with Back, and Unr
   try {
     app = await electron.launch({
       args: ['.', `--user-data-dir=${profile}`],
-      env: { ...process.env, BRIEF_GMAIL_FIXTURE: '1', BRIEF_NOTESTORE_PATH: join(profile, 'absent') },
+      env: { ...process.env, BRIEF_GMAIL_FIXTURE: '1' },
     });
     app.process().stdout?.on('data', (b: Buffer) => logs.push(b.toString()));
     app.process().stderr?.on('data', (b: Buffer) => logs.push(b.toString()));
     const page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief);
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.evaluate(() => window.brief.connectConnector('gmail'));
+    await connectSources(app!, page, profile, ['gmail']);
     await settledInboxFixtures(page, ['gmail']);
     // Two pages of All, and one starred conversation so Starred has a list to focus.
     seedGmailCopies(profile, 'Lunch?', 'History page', 30);
@@ -1937,7 +1971,7 @@ test('Favorites: no Favorites is an empty list, then Favorites across pages and 
     const page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief);
     await page.setViewportSize({ width: 1920, height: 960 });
-    for (const id of sources) await page.evaluate((c) => window.brief.connectConnector(c), id);
+    await connectSources(app!, page, profile, sources);
     await settledInboxFixtures(page, sources);
     // Bob Chen's "Lunch?" 30 more times: Favorites then fill more than one page.
     seedGmailCopies(profile, 'Lunch?', 'Favorite lunch', 30);

@@ -4,9 +4,9 @@
  * Forking, multiplexing, crash rejection and disposal are UtilityClient's and
  * are covered in utility-client.test.ts. What stays here is what only the
  * backfill protocol does: what a request carries across the boundary,
- * cancellation through an AbortSignal, the worker's error names, and the
- * Gmail token side channel. `utilityProcess.fork` needs a live Electron main
- * process, so the fork is injected.
+ * cancellation through an AbortSignal and the worker's error names.
+ * `utilityProcess.fork` needs a live Electron main process, so the fork is
+ * injected.
  */
 
 import { describe, expect, it } from 'vitest';
@@ -19,34 +19,38 @@ import {
 } from './backfill-client.js';
 import type { BackfillPaths, BackfillSpec, WorkerToMain } from './backfill-protocol.js';
 import { describeSyncError, safeSyncError } from '../sourceSyncErrors.js';
-import { appleCalendarFailure, calendarPermissionState } from '../sources/apple-calendar/status.js';
-import { AppleCalendarSourceError } from '../../connectors/apple-calendar/errors.js';
+import { PROVIDER_ORIGINS } from '../../shared/node/browser-session/providerOrigins.js';
 
 const PATHS: BackfillPaths = {
   dbPath: '/tmp/brief-test/brief.db',
   stateDir: '/tmp/brief-test/state',
 };
 
+/** The Google account's page in the one Brief-owned Chrome, as main hands it to the worker. */
+const GOOGLE_BROWSER = {
+  endpoint: 'ws://127.0.0.1:1/devtools/browser/none',
+  account: { provider: 'google', accountKey: 'me@example.test' },
+  origins: PROVIDER_ORIGINS.google,
+} as const;
+
 const GMAIL: BackfillSpec = {
   kind: 'gmail',
-  credentials: { clientId: 'c', clientSecret: 's' },
-  tokens: {
-    accessToken: 'a',
-    refreshToken: 'r',
-    expiresAtMs: 9999999999999,
-    refreshTokenExpiresAtMs: null,
-    scope: 'gmail.readonly',
-  },
-  gogBinaryPath: '/fixture/gog',
-  gogHome: '/fixture/home',
   workDomains: [],
   sourceAccount: { id: 'account', key: 'me@example.test', generation: 1 },
+  browser: GOOGLE_BROWSER,
 };
+
+/** The Apple Account's page in the one Brief-owned Chrome: Apple Notes runs on it. */
+const APPLE_BROWSER = {
+  endpoint: 'ws://127.0.0.1:1/devtools/browser/none',
+  account: { provider: 'apple', accountKey: 'me@icloud.example' },
+  origins: PROVIDER_ORIGINS.apple,
+} as const;
 
 const NOTES: BackfillSpec = {
   kind: 'apple-notes',
-  noteStorePath: '/tmp/NoteStore.sqlite',
   sourceModel: { activate: false, controlGeneration: 1 },
+  browser: APPLE_BROWSER,
 };
 
 const RESULT = {
@@ -256,11 +260,11 @@ describe('BackfillClient', () => {
     current().reply({
       id: current().idAt(0),
       type: 'error',
-      message: 'Reconnect needed',
-      name: 'GmailAuthRevokedError',
+      message: 'sign-in-needed',
+      name: 'BrowserSignInNeededError',
     });
-    await expect(p).rejects.toThrow('Reconnect needed');
-    await p.catch((e: Error) => expect(e.name).toBe('GmailAuthRevokedError'));
+    await expect(p).rejects.toThrow('sign-in-needed');
+    await p.catch((e: Error) => expect(e.name).toBe('BrowserSignInNeededError'));
   });
 
   it('preserves safe per-account results for a mixed store run and does not mistake yielded for success', async () => {
@@ -294,22 +298,6 @@ describe('BackfillClient', () => {
       result: { ...RESULT, accountOutcomes: [{ accountId: 'partial', generation: 3, state: 'yielded' }] },
     });
     await expect(next).resolves.toMatchObject({ accountOutcomes: [{ state: 'yielded' }] });
-  });
-
-  it('round-trips an EventKit status as a fixed enum so Calendar still shows add-only access', async () => {
-    const { client, current } = makeClient();
-    const p = client.run(NOTES);
-    // Exactly what the worker's withAbort sends for a refused read.
-    current().reply({
-      id: current().idAt(0),
-      type: 'error',
-      ...safeSyncError(new AppleCalendarSourceError('apple-calendar-access-denied', 'writeOnly')),
-    });
-    const err = await p.catch((e: unknown) => e);
-    expect(err).toMatchObject({ message: 'apple-calendar-access-denied', detail: 'writeOnly' });
-    const failure = appleCalendarFailure(err);
-    expect(failure).toMatchObject({ kind: 'access', status: 'writeOnly' });
-    if (failure.kind === 'access') expect(calendarPermissionState(failure.status)).toBe('denied');
   });
 
   it('maps an iMessage permission failure to its safe category without carrying the path', async () => {
@@ -355,48 +343,15 @@ describe('BackfillClient', () => {
     expect(err).not.toHaveProperty('origin');
   });
 
-  it('drops a detail outside the fixed enum and never carries unknown text', async () => {
+  it('drops a detail field and never carries unknown text', async () => {
     const { client, current } = makeClient();
     const p = client.run(NOTES);
     const safe = safeSyncError(Object.assign(new Error('private body text'), { detail: 'private detail' }));
     expect(safe).not.toHaveProperty('detail');
-    current().reply({ id: current().idAt(0), type: 'error', ...safe, detail: 'private detail' as unknown as 'denied' });
+    current().reply({ id: current().idAt(0), type: 'error', ...safe, detail: 'private detail' } as WorkerToMain);
     const err = await p.catch((e: unknown) => e);
     expect(err).not.toHaveProperty('detail');
     expect((err as Error).message).toBe('source-check-failed');
-  });
-
-  it('forwards refreshed Gmail tokens to main WITHOUT settling the request', async () => {
-    // safeStorage lives in main, so this callback is the only path by which a
-    // refreshed token reaches disk. The backfill must keep running.
-    const seen: unknown[] = [];
-    const { client, current } = makeClient({ onGoogleTokens: (u) => seen.push(u) });
-    const p = client.run(GMAIL);
-    const tokens = { accessToken: 'a', refreshToken: 'r', expiresAt: 1 } as never;
-    current().reply({ id: current().idAt(0), type: 'tokens-updated', source: 'gmail', basis: 'b', tokens });
-
-    expect(seen).toEqual([
-      {
-        source: 'gmail',
-        basis: 'b',
-        tokens,
-        ...(GMAIL.kind === 'gmail' && GMAIL.sourceAccount ? { account: GMAIL.sourceAccount } : {}),
-      },
-    ]);
-    let settled = false;
-    void p.then(
-      () => {
-        settled = true;
-      },
-      () => {
-        settled = true;
-      },
-    );
-    await Promise.resolve();
-    expect(settled).toBe(false);
-
-    current().reply({ id: current().idAt(0), type: 'done', result: RESULT });
-    await expect(p).resolves.toEqual(RESULT);
   });
 
   it('a progress message settles nothing', async () => {
@@ -470,24 +425,6 @@ describe('BackfillClient', () => {
     current().reply({ id: current().idAt(0), type: 'done', result: RESULT });
     await expect(p).resolves.toEqual(RESULT);
   });
-});
-
-it('drops unsolicited, cancelled and completed request token notifications', async () => {
-  const seen: unknown[] = [];
-  const { client, current } = makeClient({ onGoogleTokens: (u) => seen.push(u) });
-  const controller = new AbortController();
-  const p = client.run(GMAIL, { signal: controller.signal });
-  const id = current().idAt(0),
-    tokens = GMAIL.kind === 'gmail' ? GMAIL.tokens : undefined!;
-  current().reply({ id: id + 1, type: 'tokens-updated', source: 'gmail', basis: 'b', tokens });
-  expect(seen).toEqual([]);
-  controller.abort();
-  current().reply({ id, type: 'tokens-updated', source: 'gmail', basis: 'b', tokens });
-  expect(seen).toEqual([]);
-  current().reply({ id, type: 'done', result: RESULT });
-  await p;
-  current().reply({ id, type: 'tokens-updated', source: 'gmail', basis: 'b', tokens });
-  expect(seen).toEqual([]);
 });
 
 describe('BackfillClient: the iMessage source path', () => {
@@ -567,77 +504,17 @@ describe('BackfillClient: the iMessage source path', () => {
 describe('BackfillClient: Google Calendar', () => {
   const CALENDAR: BackfillSpec = {
     kind: 'google-calendar',
-    credentials: { clientId: 'c', clientSecret: 's' },
-    tokens: {
-      accessToken: 'a',
-      refreshToken: 'r',
-      expiresAtMs: 9999999999999,
-      refreshTokenExpiresAtMs: null,
-      scope: 'calendar.readonly',
-    },
     workDomains: ['acme.test'],
     sourceAccount: { id: 'cal-account', key: 'me@example.test', generation: 4 },
+    browser: GOOGLE_BROWSER,
   };
 
-  it('sends the account, generation and work domains, and no paths or fixture', () => {
+  it('sends the account, generation, work domains and browser page, and no paths or fixture', () => {
     const { client, current } = makeClient();
     void client.run(CALENDAR).catch(() => undefined);
     const sent = current().sent.at(-1) as { spec: BackfillSpec };
     expect(sent.spec).toEqual(CALENDAR);
-    expect(Object.keys(sent.spec).sort()).toEqual(['credentials', 'kind', 'sourceAccount', 'tokens', 'workDomains']);
-  });
-
-  it('forwards a refreshed credential with its source, account and basis, only while the request lives', async () => {
-    const seen: unknown[] = [];
-    const { client, current } = makeClient({ onGoogleTokens: (u) => seen.push(u) });
-    const controller = new AbortController();
-    const p = client.run(CALENDAR, { signal: controller.signal });
-    const id = current().idAt(0);
-    const tokens = { ...(CALENDAR.kind === 'google-calendar' ? CALENDAR.tokens : undefined!), accessToken: 'b' };
-    current().reply({ id, type: 'tokens-updated', source: 'google-calendar', basis: 'basis', tokens });
-    expect(seen).toEqual([
-      {
-        source: 'google-calendar',
-        basis: 'basis',
-        tokens,
-        account: { id: 'cal-account', key: 'me@example.test', generation: 4 },
-      },
-    ]);
-    controller.abort();
-    current().reply({ id, type: 'tokens-updated', source: 'google-calendar', basis: 'basis', tokens });
-    expect(seen).toHaveLength(1);
-    current().reply({ id, type: 'done', result: RESULT });
-    await p.catch(() => undefined);
-  });
-});
-
-describe('BackfillClient: Google Contacts refresh fence', () => {
-  it('forwards a worker refresh only for the live Contacts account and request', async () => {
-    const seen: unknown[] = [];
-    const { client, current } = makeClient({ onGoogleTokens: (update) => seen.push(update) });
-    const controller = new AbortController();
-    const tokens = {
-      accessToken: 'a',
-      refreshToken: 'r',
-      expiresAtMs: 9999999999999,
-      refreshTokenExpiresAtMs: null,
-      scope: 'https://www.googleapis.com/auth/contacts.readonly',
-    };
-    const spec: BackfillSpec = {
-      kind: 'google-contacts',
-      credentials: { clientId: 'c', clientSecret: 's' },
-      tokens,
-      sourceAccount: { id: 'contacts-account', key: 'me@example.test', generation: 8 },
-    };
-    const promise = client.run(spec, { signal: controller.signal });
-    const id = current().idAt(0);
-    current().reply({ id, type: 'tokens-updated', source: 'google-contacts', basis: 'basis', tokens });
-    expect(seen).toEqual([{ source: 'google-contacts', basis: 'basis', tokens, account: spec.sourceAccount }]);
-    controller.abort();
-    current().reply({ id, type: 'tokens-updated', source: 'google-contacts', basis: 'basis', tokens });
-    expect(seen).toHaveLength(1);
-    current().reply({ id, type: 'done', result: RESULT });
-    await promise.catch(() => undefined);
+    expect(Object.keys(sent.spec).sort()).toEqual(['browser', 'kind', 'sourceAccount', 'workDomains']);
   });
 });
 
@@ -854,13 +731,12 @@ describe('BackfillClient: the progress deadline (refactoring-roadmap-2026-10 D9)
     const time = fakeClock();
     const { client, current } = makeClient({ clock: time.clock, progressDeadlineMs: 200 });
     const account = { id: 'g', key: 'me@example.com', generation: 1 };
-    const google = { credentials: GMAIL.credentials, tokens: GMAIL.tokens };
-    const specs = [
+    const specs: BackfillSpec[] = [
       GMAIL,
-      { kind: 'google-calendar', sourceAccount: account, workDomains: [], ...google },
-      { kind: 'google-contacts', sourceAccount: account, ...google },
-      { kind: 'google-drive', sourceAccount: account, ...google },
-    ] as BackfillSpec[];
+      { kind: 'google-calendar', sourceAccount: account, workDomains: [], browser: GOOGLE_BROWSER },
+      { kind: 'google-contacts', sourceAccount: account, browser: GOOGLE_BROWSER },
+      { kind: 'google-drive', sourceAccount: account, browser: GOOGLE_BROWSER },
+    ];
     const settled: unknown[] = [];
     const runs = specs.map((spec) =>
       client.run(spec).then(
@@ -1202,12 +1078,12 @@ it('round-trips only exact allowlisted Gmail failure facts through the worker bo
     id: current().idAt(0),
     type: 'error',
     ...safeSyncError(
-      Object.assign(new Error('Bearer sentinel-private'), { name: 'GmailTransientError', gmailDiagnostic: diagnostic }),
+      Object.assign(new Error('Bearer sentinel-private'), { name: 'GmailApiError', gmailDiagnostic: diagnostic }),
     ),
     gmailDiagnostic: { ...diagnostic, body: 'sentinel-private' } as typeof diagnostic,
   });
   const error = await pending.catch((e: unknown) => e);
-  expect(safeSyncError(error)).toMatchObject({ code: 'gmail-unavailable', gmailDiagnostic: diagnostic });
+  expect(safeSyncError(error)).toMatchObject({ code: 'source-check-failed', gmailDiagnostic: diagnostic });
   expect(describeSyncError(error)).toContain('"status":503');
   expect(describeSyncError(error)).toContain('"operation":"getProfile"');
   expect(JSON.stringify(error)).not.toContain('sentinel-private');

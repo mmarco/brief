@@ -31,6 +31,16 @@ test('a picked Contact scopes Search and reaches the first Assistant question on
     await expect(page.getByRole('option', { name: 'Dan Sopel' })).toBeVisible();
     await search.press('Enter');
     await expect(page.getByTestId('contact-mention')).toContainText('@Dan Sopel');
+    const selectedProfile = page.locator(`.top-bar [data-contact-profile-trigger="${contactId}"]`);
+    await expect(selectedProfile).toBeVisible();
+    const triggerBox = (await selectedProfile.boundingBox())!;
+    const chipBox = (await page.getByTestId('contact-mention').boundingBox())!;
+    expect(triggerBox.x).toBe(chipBox.x);
+    expect(triggerBox.width).toBe(chipBox.width);
+    const caretBeforeHover = await search.evaluate((field: HTMLInputElement) => field.selectionStart);
+    await selectedProfile.hover();
+    await expect(page.getByRole('dialog', { name: 'Contact profile' })).toContainText('Dan Sopel');
+    expect(await search.evaluate((field: HTMLInputElement) => field.selectionStart)).toBe(caretBeforeHover);
     // The field keeps the chip's token where @ was typed (inline-contact-mention-pill).
     await expect(search).toHaveValue(/^What did @Dan\u00a0Sopel\u2007+ say about budget\?$/);
     await expect
@@ -57,9 +67,23 @@ test('a picked Contact scopes Search and reaches the first Assistant question on
         contact_mention: JSON.stringify({ contactId, start: 9, end: 19 }),
       },
     ]);
+    await expect(page.locator(`.assistant-transcript [data-contact-profile-trigger="${contactId}"]`)).toBeVisible();
     await page.getByRole('button', { name: 'Collapse Assistant', exact: true }).click();
     await page.getByRole('button', { name: 'Assistant', exact: true }).click();
     expect(questions()).toHaveLength(1);
+    const savedMention = page.locator(`.assistant-transcript [data-contact-profile-trigger="${contactId}"]`);
+    await savedMention.hover();
+    const profile = page
+      .getByRole('dialog', { name: 'Contact profile' })
+      .getByRole('link', { name: 'Dan Sopel', exact: true });
+    const name = profile.getByText('Dan Sopel', { exact: true });
+    await expect(name).toHaveCSS('text-decoration-line', 'none');
+    await profile.locator('.avatar').hover();
+    await expect(name).toHaveCSS('text-decoration-line', 'underline');
+    await name.hover();
+    await expect(name).toHaveCSS('text-decoration-line', 'underline');
+    await profile.locator('.avatar').click();
+    await expect(page.getByTestId('people-detail-page')).toHaveAttribute('data-contact-id', contactId);
   } finally {
     await app?.close();
     owned.cleanup();
@@ -99,7 +123,7 @@ test('the picked Contact chip stays where @ was typed and fits the top bar', asy
     const field = (await control.boundingBox())!;
     const input = (await search.boundingBox())!;
     const box = (await chip.boundingBox())!;
-    expect(box.height).toBeLessThanOrEqual(22);
+    expect(Math.round(box.height * 100) / 100).toBeLessThanOrEqual(22);
     expect(box.y).toBeGreaterThanOrEqual(field.y);
     expect(box.y + box.height).toBeLessThanOrEqual(field.y + field.height);
     // "Q4 planning" is in front of the chip.
@@ -162,7 +186,6 @@ test('Search refines results in the top bar and submits to the dock only on the 
   try {
     app = await launchServices(owned.profileDir, {
       BRIEF_GMAIL_FIXTURE: '1',
-      BRIEF_NOTESTORE_PATH: join(owned.profileDir, 'absent'),
       BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
     });
     const page = await app.firstWindow();

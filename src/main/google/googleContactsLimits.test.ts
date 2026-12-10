@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { open } from '../../db/index';
 import { activateGoogleContacts } from '../../db/google/googleContactsAccounts';
 import { runGoogleContactsSource } from '../googleContactsSourceDriver';
-import { PEOPLE_PREPARED_LIMIT } from '../../connectors/google-contacts/api-client';
+import { PEOPLE_PREPARED_LIMIT } from '../../connectors/google-contacts/source-client';
 
 it('commits a multi-page corpus without buffering all cards and rejects an oversized prepared page', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'brief-google-card-limit-'));

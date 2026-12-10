@@ -67,9 +67,10 @@ export function InboxSortMenu({
         <DropdownMenuRadioGroup
           value={current}
           onValueChange={(value) => {
-            // Radix reports the checked option chosen again: that saves nothing, so a saved Unread order stays for All.
+            // On All, choosing even the displayed default records the user's preference. On Unread,
+            // reselecting Newest preserves All's saved Unread order.
             const next = options.find((option) => option === value);
-            if (next && next !== current) onChoose(next);
+            if (next && (view === 'all' || next !== current)) onChoose(next);
           }}
         >
           {options.map((option) => (

@@ -5,7 +5,7 @@
  *   1. BRIEF_OLLAMA_BINARY in a dev build (dev/test only). It also skips the user's Ollama at the standard address,
  *      so a fixture pointed at a missing file shows the unavailable state even while the owner's Ollama runs.
  *   2. A real packaged build → <resourcesPath>/ollama/ollama (electron-builder extraResources).
- *   3. Dev → <project>/resources/ollama/ollama, put there by `npm run install:ollama`. Like wacli it is not embedded in
+ *   3. Dev → <project>/resources/ollama/ollama, put there by `npm run install:ollama`. It is not embedded in
  *      the shared dev bundle (that would re-sign Brief-Dev.app), so the dev branch is chosen by isDevBuild, never
  *      app.isPackaged, which is TRUE for the dev bundle.
  *

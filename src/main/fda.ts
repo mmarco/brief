@@ -36,17 +36,19 @@ import Database from 'better-sqlite3';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 
-import { defaultNoteStorePath } from '../connectors/apple-notes/permission.js';
+import { defaultChatDbPath } from '../connectors/imessage/permission.js';
 import { readPrefs, updatePrefs } from './prefs-store.js';
 
 /**
- * Outcome of probing the FDA-gated NoteStore file.
+ * Outcome of probing the FDA-gated iMessage chat.db file. iMessage is the
+ * only source that needs Full Disk Access: the Apple sources read iCloud
+ * in the browser (add-browser-session-sources task 17.10).
  *
  *   granted  — file opened cleanly; FDA is effective right now.
  *   denied   — file exists but open() returned EACCES/EPERM.
  *              User has not granted FDA, OR macOS has a stale-grant
  *              cache (rare; remediation: toggle off + on in Settings).
- *   no-file  — the path doesn't exist on disk. Apple Notes never used,
+ *   no-file  — the path doesn't exist on disk. Messages never used,
  *              or the user is on an unusual setup. Treat as denied for
  *              UI purposes — we can't read what isn't there.
  */
@@ -62,18 +64,18 @@ export type FdaProbeResult = 'granted' | 'denied' | 'no-file';
 export type BootBanner = 'fda-granted' | 'fda-still-denied' | null;
 
 /**
- * Try to open NoteStore.sqlite read-only. Most reliable signal — macOS
+ * Try to open chat.db read-only. Most reliable signal — macOS
  * TCC daemon caching can make System Settings show "granted" while
  * the actual file open still EACCES'es. Trust the file, not the UI.
  */
-export function probeFda(noteStorePath: string = defaultNoteStorePath(homedir())): FdaProbeResult {
-  console.log('[FDA] probe path=' + noteStorePath);
-  if (!existsSync(noteStorePath)) {
+export function probeFda(chatDbPath: string = defaultChatDbPath(homedir())): FdaProbeResult {
+  console.log('[FDA] probe path=' + chatDbPath);
+  if (!existsSync(chatDbPath)) {
     console.log('[FDA] probe result=no-file');
     return 'no-file';
   }
   try {
-    const db = new Database(noteStorePath, { readonly: true, fileMustExist: true });
+    const db = new Database(chatDbPath, { readonly: true, fileMustExist: true });
     db.close();
     console.log('[FDA] probe result=granted');
     return 'granted';
@@ -95,17 +97,14 @@ export function probeFda(noteStorePath: string = defaultNoteStorePath(homedir())
  *   - 'fda-still-denied'  — user clicked Restart but probe still denies
  *   - null                — silent boot (probe ran, prefs synced, no UI)
  */
-export function evaluateBootFda(
-  prefsPath: string,
-  noteStorePath: string = defaultNoteStorePath(homedir()),
-): BootBanner {
+export function evaluateBootFda(prefsPath: string, chatDbPath: string = defaultChatDbPath(homedir())): BootBanner {
   const prefs = readPrefs(prefsPath);
   const pending = prefs.fda_check_pending === true;
   console.log(
     '[FDA] boot eval: fda_check_pending=' + String(pending) + ' prior_state=' + prefs.permissions.full_disk_access,
   );
 
-  const probe = probeFda(noteStorePath);
+  const probe = probeFda(chatDbPath);
 
   // Map probe result → permission state. `no-file` collapses to denied
   // for UI purposes (nothing to read).
@@ -141,10 +140,10 @@ export function evaluateBootFda(
  * Returns a stop() handle so callers can cancel mid-poll (e.g., the
  * user navigated away from Settings).
  */
-export function startFdaWatcher(opts: { noteStorePath?: string; intervalMs?: number; onGrant: () => void }): {
+export function startFdaWatcher(opts: { chatDbPath?: string; intervalMs?: number; onGrant: () => void }): {
   stop: () => void;
 } {
-  const noteStorePath = opts.noteStorePath ?? defaultNoteStorePath(homedir());
+  const chatDbPath = opts.chatDbPath ?? defaultChatDbPath(homedir());
   const intervalMs = opts.intervalMs ?? 3000;
   let timer: NodeJS.Timeout | null = null;
   let stopped = false;
@@ -153,7 +152,7 @@ export function startFdaWatcher(opts: { noteStorePath?: string; intervalMs?: num
 
   function tick(): void {
     if (stopped) return;
-    const result = probeFda(noteStorePath);
+    const result = probeFda(chatDbPath);
     if (result === 'granted') {
       console.log('[FDA] watcher detected grant; firing onGrant + stopping');
       stopped = true;

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { open, type Db } from '../../db/index';
 import { activateAccount } from '../../db/source/sourceRepositoryHelpers';
-import { createEmailDraft } from '../../db/email-compose/drafts';
+import { createEmailDraft, saveEmailDraft } from '../../db/email-compose/drafts';
 import { listEmailFiles, listReusableEmailFiles, removeEmailFile } from '../../db/email-compose/files';
 import { createComposeFileStore, type ComposeFileOwner } from './files';
 import { recordProviderRevision } from '../../db/email-compose/revisions';
@@ -84,6 +84,26 @@ it('stages actual provider bytes unselected and releases new batch files after a
   const folder = join(directory, 'private', createHash('sha256').update(owner.accountId).digest('hex'), owner.draftId);
   expect(await readdir(folder)).toHaveLength(2);
   expect(await readFile(verified!.path, 'utf8')).toBe('provider');
+});
+it('stages a provider observation after the local text moved on, and only as an unselected provider file', async () => {
+  // A save through Gmail's page takes seconds; the user types meanwhile, so the draft's local revision moves on before
+  // the save reads its own draft back (add-browser-session-sources task 17.1).
+  const typed = saveEmailDraft(db, owner.draftId, 1, { to: '', cc: '', bcc: '', subject: '', markdown: 'more' }, 3);
+  expect(typed.kind).toBe('saved');
+  const providerPath = await selected('provider.txt', 'provider');
+  const options = { origin: 'provider' as const, selected: false, mimeTypes: ['text/plain'] };
+  // The local revision still fences what the user picks and every plain owner.
+  await expect(store.stageComposeFiles(owner, [providerPath], options)).rejects.toThrow('email-compose-stale-draft');
+  const observation: ComposeFileOwner = { ...owner, observation: true };
+  const observed = await store.stageComposeFiles(observation, [providerPath], options);
+  const [verified] = await store.resolveComposeFiles(observation, [observed[0]!.attachmentId]);
+  expect(await readFile(verified!.path, 'utf8')).toBe('provider');
+  expect(listEmailFiles(db, owner.draftId)).toEqual([]);
+  // An observation never stages a selected file, and never one of a revision newer than the draft.
+  await expect(store.stageComposeFiles(observation, [await selected('local.txt', 'local')])).rejects.toThrow();
+  await expect(store.stageComposeFiles({ ...observation, revision: 3 }, [providerPath], options)).rejects.toThrow(
+    'email-compose-stale-draft',
+  );
 });
 it('rejects linked directories, traversal and another account', async () => {
   const path = await selected();

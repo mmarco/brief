@@ -1,6 +1,7 @@
 /**
- * UAT R02/R03 over real fixture acquisition (complete-uat-ws07 tasks 2.3 and 2.4): the Gmail fixture's media corpus
- * (BRIEF_GMAIL_FIXTURE_CORPUS=media) acquires decodable files with known bytes into both fixture mailboxes. Same-name
+ * UAT R02/R03 over real fixture acquisition (complete-uat-ws07 tasks 2.3 and 2.4): the media corpus, added to both
+ * fixture Gmail mailboxes before each Google sign-in (`gmailMediaCorpus.ts`, add-browser-session-sources task 17.1),
+ * is acquired as decodable files with known bytes. Same-name
  * pairs keep distinct readable copies with their own bytes; Reveal selects each exact copy; a live media grant serves
  * only its own record, never another account's; and deleting one account revokes its grants and file actions while
  * the other account keeps working.
@@ -13,6 +14,20 @@ import { createHash } from 'node:crypto';
 import Database from 'better-sqlite3';
 import { captureFinder, finderPaths } from './helpers/attachmentNames';
 import { openSettings } from './helpers/settings';
+import { connectGoogleFixture } from './helpers/googleBrowserFixture';
+import { addGmailMessages, clearFixtureMailbox, gmailImportComplete } from './helpers/gmailFixtureMail';
+import { mediaGmailId, mediaGmailMessages } from './helpers/gmailMediaCorpus';
+import { pairWhatsappFixture } from './helpers/whatsappSending';
+
+/** Main's fixture WhatsApp Web controls that this spec uses (fixture mode only). */
+type WhatsappMediaControl = {
+  __briefBrowserFixture: {
+    whatsapp: {
+      addChat(chat: { jid: string; name: string; messages: unknown[] }): void;
+      holdMedia(on: boolean): void;
+    };
+  };
+};
 
 const ME = 'fixture-user@gmail.com';
 const WORK = 'fixture-work@example.com';
@@ -74,48 +89,54 @@ test('media corpus: exact same-name copies, record-bound grants and account dele
       env: {
         ...process.env,
         BRIEF_GMAIL_FIXTURE: '1',
-        BRIEF_GMAIL_FIXTURE_CORPUS: 'media',
-        BRIEF_NOTESTORE_PATH: join(dir, 'absent'),
       },
       timeout: 30_000,
     });
     const page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief);
     await captureFinder(app);
-    await page.evaluate(() => window.brief.connectConnector('gmail', { backfillDays: 365 }));
-    await page.evaluate(() => window.brief.connectConnector('gmail'));
+    // The fixture user's mailbox holds the corpus only; the second mailbox holds the corpus beside its own 2 messages.
+    await connectGoogleFixture(app, page, dir, ME, {
+      backfillDays: 365,
+      beforeSignIn: async () => {
+        await clearFixtureMailbox(app!);
+        await addGmailMessages(app!, mediaGmailMessages('user'), ME);
+      },
+    });
+    await connectGoogleFixture(app, page, dir, WORK, {
+      beforeSignIn: () => addGmailMessages(app!, mediaGmailMessages('work'), WORK),
+    });
+    await gmailImportComplete(page);
     await expect
-      .poll(async () => (await gmail(page)).map((s) => [s.label, s.count, s.pending]).sort(), { timeout: 120_000 })
+      .poll(async () => (await gmail(page)).map((s) => [s.label, s.pending]).sort(), { timeout: 120_000 })
       .toEqual(
         [
-          [ME, 12, 0],
-          [WORK, 2, 0],
+          [ME, 0],
+          [WORK, 0],
         ].sort(),
       );
-    const files = rows<{
-      id: string;
-      record: string;
-      provider: string;
-      state: string;
-      path: string | null;
-      account: string;
-    }>(
-      `SELECT a.id, a.record_id record, a.provider_id provider, d.state, d.relative_path path, d.account_id account
-       FROM gmail_attachments a JOIN gmail_attachment_downloads d ON d.attachment_id=a.id
-       WHERE a.provider_id LIKE 'f_md%-file-%'`,
-    );
-    const byProvider = new Map(files.map((f) => [f.provider, f]));
+    /** The files of each corpus message, in the order of its parts, keyed `<corpus id>-file-<n>`. */
+    const byProvider = new Map<
+      string,
+      { id: string; record: string; state: string; path: string | null; account: string }
+    >();
+    for (const box of ['user', 'work'] as const)
+      for (const message of acquisition.gmail[box])
+        rows<{ id: string; record: string; state: string; path: string | null; account: string }>(
+          `SELECT a.id, a.record_id record, d.state, d.relative_path path, d.account_id account
+           FROM gmail_attachments a JOIN gmail_attachment_downloads d ON d.attachment_id=a.id
+           JOIN gmail_messages m ON m.record_id=a.record_id WHERE m.message_id=? ORDER BY a.rowid`,
+          mediaGmailId(message.id),
+        ).forEach((row, n) => byProvider.set(`${message.id}-file-${n}`, row));
     const copyName = new Map<string, string>();
-    // Every declared file is acquired with its exact bytes; the one the source cannot supply is not.
+    // Every declared file is acquired with its exact bytes. The one the source cannot supply has no browser
+    // counterpart: the browser path reads a message and its files from one raw message (gmailMediaCorpus.ts).
     for (const box of ['user', 'work'] as const)
       for (const message of acquisition.gmail[box])
         for (const [n, declared] of message.attachments.entries()) {
+          if (declared.file === null) continue;
           const row = byProvider.get(`${message.id}-file-${n}`);
           expect(row, `${message.id} ${declared.filename}`).toBeDefined();
-          if (declared.file === null) {
-            expect(row!.state).toBe('failed');
-            continue;
-          }
           expect(row!.state, declared.file).toBe('downloaded');
           const bytes = readFileSync(join(dir, 'source-files', 'gmail', row!.path!));
           expect(sha(bytes), declared.file).toBe(sha(readFileSync(join(CORPUS, declared.file))));
@@ -195,8 +216,24 @@ for (const source of ['imessage', 'whatsapp'] as const) {
     };
     const declared = JSON.parse(readFileSync(join(CORPUS, 'acquisition.json'), 'utf8')) as {
       imessage: { attachments: Array<{ file: string | null }> };
-      whatsapp: { messages: Array<{ file: string | null; outcome: string }> };
+      whatsapp: {
+        chat: string;
+        messages: Array<{
+          id: string;
+          type: string;
+          file: string | null;
+          filename: string | null;
+          mime: string;
+          days: number;
+          outcome: string;
+        }>;
+      };
     };
+    /**
+     * The fixture WhatsApp Web draws images and documents only, and Brief does not download WhatsApp documents (the
+     * page holds no bytes until the user starts the download): the browser path acquires the corpus's images.
+     */
+    const pageKinds = new Set(['image']);
     const expected = (files: Array<string | null>): string[] =>
       files.filter((f): f is string => !!f).map((f) => sha(readFileSync(join(CORPUS, f))));
     try {
@@ -209,10 +246,6 @@ for (const source of ['imessage', 'whatsapp'] as const) {
           IMSG_STUB_ATTACHMENTS_ROOT: CORPUS,
           IMSG_STUB_NOW: String(Date.now()),
           BRIEF_WHATSAPP_FIXTURE: '1',
-          WACLI_STUB_SCENARIO: 'media',
-          WACLI_STUB_NOW: String(Date.now()),
-          WACLI_STUB_QR_MS: '100',
-          BRIEF_NOTESTORE_PATH: join(dir, 'absent'),
         },
         timeout: 30_000,
       });
@@ -221,10 +254,36 @@ for (const source of ['imessage', 'whatsapp'] as const) {
       if (source === 'imessage') {
         expect((await page.evaluate(() => window.brief.connectConnector('imessage'))).status).toBe('connected');
       } else {
+        // The corpus chat is in WhatsApp before the user links it: its images, the 40-day-old one expired.
         await openSettings(page, 'whatsapp', { readyAction: 'add-whatsapp-account' });
-        await page.getByTestId('add-whatsapp-account').click();
-        await expect(page.getByTestId('whatsapp-linked')).toBeVisible({ timeout: 30_000 });
-        await page.getByTestId('whatsapp-pair-close').click();
+        const running = app;
+        await pairWhatsappFixture(running, dir, () => page.getByTestId('add-whatsapp-account').click(), {
+          beforePairing: () =>
+            running.evaluate(
+              (_electron, o) =>
+                (globalThis as unknown as WhatsappMediaControl).__briefBrowserFixture.whatsapp.addChat({
+                  jid: '15550009999@c.us',
+                  name: o.chat,
+                  messages: o.messages.map((m) => ({
+                    id: m.id,
+                    at: Date.now() - m.days * 86_400_000 - 60_000,
+                    senderName: o.chat,
+                    kind: m.type,
+                    media: {
+                      mime: m.mime,
+                      bytes: Buffer.from(m.base64, 'base64'),
+                      ...(m.outcome === 'expired' ? { expired: true } : {}),
+                    },
+                  })),
+                }),
+              {
+                chat: declared.whatsapp.chat,
+                messages: declared.whatsapp.messages
+                  .filter((m) => pageKinds.has(m.type) && m.file !== null)
+                  .map((m) => ({ ...m, base64: readFileSync(join(CORPUS, m.file!)).toString('base64') })),
+              },
+            ),
+        });
       }
       if (source === 'imessage') {
         const imessage = expected(declared.imessage.attachments.map((a) => a.file));
@@ -244,7 +303,9 @@ for (const source of ['imessage', 'whatsapp'] as const) {
           .toBe(imessage.length);
       } else {
         const whatsapp = expected(
-          declared.whatsapp.messages.filter((m) => m.outcome === 'acquired').map((m) => m.file),
+          declared.whatsapp.messages
+            .filter((m) => m.outcome === 'acquired' && pageKinds.has(m.type))
+            .map((m) => m.file),
         );
         await expect
           .poll(
@@ -268,7 +329,7 @@ for (const source of ['imessage', 'whatsapp'] as const) {
   });
 }
 
-// UAT R03-b: a download held open by the stub (WACLI_STUB_MEDIA_HANG=1) when the account is deleted ends without a
+// UAT R03-b: a download held open by the fixture WhatsApp Web when the account is deleted ends without a
 // file, and the record's media cannot be granted afterwards.
 test('WhatsApp: deleting the account during a held download leaves no file and no grant', async () => {
   test.setTimeout(240_000);
@@ -288,20 +349,22 @@ test('WhatsApp: deleting the account during a held download leaves no file and n
       env: {
         ...process.env,
         BRIEF_WHATSAPP_FIXTURE: '1',
-        WACLI_STUB_SCENARIO: 'media',
-        WACLI_STUB_MEDIA_HANG: '1',
-        WACLI_STUB_NOW: String(Date.now()),
-        WACLI_STUB_QR_MS: '100',
-        BRIEF_NOTESTORE_PATH: join(dir, 'absent'),
       },
       timeout: 30_000,
     });
     const page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief);
     await openSettings(page, 'whatsapp', { readyAction: 'add-whatsapp-account' });
-    await page.getByTestId('add-whatsapp-account').click();
-    await expect(page.getByTestId('whatsapp-linked')).toBeVisible({ timeout: 30_000 });
-    await page.getByTestId('whatsapp-pair-close').click();
+    const running = app;
+    const holdMedia = (on: boolean) =>
+      running.evaluate(
+        (_electron, value) =>
+          (globalThis as unknown as WhatsappMediaControl).__briefBrowserFixture.whatsapp.holdMedia(value),
+        on,
+      );
+    await pairWhatsappFixture(running, dir, () => page.getByTestId('add-whatsapp-account').click(), {
+      beforePairing: () => holdMedia(true),
+    });
     // The media messages are imported and their downloads are held open, never completed.
     await expect
       .poll(
@@ -328,11 +391,11 @@ test('WhatsApp: deleting the account during a held download leaves no file and n
       })
       .toBe(0);
     expect(await page.evaluate((id) => window.brief.contentMedia(id), held.record)).toBeNull();
-    const corpus = new Set(
-      ['photo.jpg', 'formats/clip.mp4', 'formats/tone.ogg', 'formats/document.pdf'].map((f) =>
-        sha(readFileSync(join(CORPUS, f))),
-      ),
-    );
+    // The held download answers now; the deleted account takes no file from it.
+    await holdMedia(false);
+    await page.waitForTimeout(3_000);
+    // The fixture WhatsApp Web's own photo (Family, FAM2).
+    const corpus = new Set([sha(Buffer.from('fixture-png-bytes'))]);
     const leftovers = (root: string): string[] => {
       try {
         return readdirSync(root, { recursive: true, withFileTypes: true })

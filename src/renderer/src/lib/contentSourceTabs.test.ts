@@ -41,8 +41,8 @@ it('tabs sources with an account, retained data or a state that asks the user to
     account('gmail'),
     account('imessage', 'importing'),
     { ...account('obsidian'), enabled: false },
-    // Google Calendar access not granted on a Google account: no account of its own yet, but a state to act on.
-    { ...none('google-calendar'), phase: 'access-not-granted' },
+    // Google Calendar with no account of its own yet, but a state to act on.
+    { ...none('google-calendar'), phase: 'error' },
     // Apple Calendar available but not connected: an account listed, not enabled.
     { ...none('apple-calendar'), accountId: 'calendar-account:icloud', label: 'iCloud' },
     { ...none('whatsapp'), phase: 'cleanup-pending' },

@@ -104,18 +104,6 @@ export function useWhatsappSend(draftId: string | null, accountId: string | null
     },
     [draftId, perform],
   );
-  const createGroup = useCallback(
-    (revision: number): Promise<WhatsappSendResult> => {
-      if (!draftId) return Promise.reject(new Error('Draft unavailable'));
-      return perform(`create-group:${draftId}:${revision}`, {
-        action: 'create-group',
-        draftId,
-        revision,
-        requestId: crypto.randomUUID(),
-      });
-    },
-    [draftId, perform],
-  );
   const check = useCallback(
     (operationId: string): Promise<WhatsappSendResult> =>
       perform(`check:${operationId}`, { action: 'check', operationId }),
@@ -165,7 +153,6 @@ export function useWhatsappSend(draftId: string | null, accountId: string | null
     error,
     refresh,
     send,
-    createGroup,
     check,
     retry,
     sendRemaining,

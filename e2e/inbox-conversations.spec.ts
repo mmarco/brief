@@ -21,35 +21,93 @@ import Database from 'better-sqlite3';
 import { refreshInbox } from './helpers/inbox';
 import { openContent, openSettings } from './helpers/settings';
 import { holdRequest } from './helpers/heldRequest';
+import { createTestProfile } from './helpers/profileOwnership';
+import { annaQ3IcloudMail, connectAppleMailFixture } from './helpers/fixtureMailSources';
 
 import { readonlyCount } from './helpers/readonlySql';
 import { launchServices } from './helpers/launchServices';
+import { connectGoogleFixture } from './helpers/googleBrowserFixture';
+import {
+  addGmailMessages,
+  clearFixtureMailbox,
+  defaultSixGmailMessages,
+  gmailImportComplete,
+} from './helpers/gmailFixtureMail';
+import { chooseSlackConversations, SLACK_ACME, slackAccountId } from './helpers/slackBrowserFixture';
+import {
+  addSlackCorpus,
+  connectSlackFixtureWith,
+  INBOX_CONVERSATIONS_IDS,
+  inboxConversationsCorpus,
+} from './helpers/slackFixtureConversations';
 const go = (page: Page, hash: string) =>
   page.evaluate((hash) => {
     location.hash = hash;
   }, hash);
 const countRows = (profile: string, query: string): number => readonlyCount(join(profile, 'brief.db'), query);
 
+/**
+ * Brief on `profile` with the fixture pages (add-browser-session-sources tasks 17.1, 17.5): stock Electron on macOS
+ * and Linux, the Windows launcher on Windows.
+ */
+async function launchFixture(profile: string, env: Record<string, string>): Promise<ElectronApplication> {
+  return process.platform === 'win32'
+    ? ((await launchServices(profile, env)) as unknown as ElectronApplication)
+    : electron.launch({ args: ['.', `--user-data-dir=${profile}`], env: { ...process.env, ...env } });
+}
+
+/** Signs in to the fixture Google account over the removed gog fixture's default six; returns when they are held. */
+async function connectGmailSix(app: ElectronApplication, page: Page, profile: string): Promise<void> {
+  await connectGoogleFixture(app, page, profile, undefined, {
+    beforeSignIn: async () => {
+      await clearFixtureMailbox(app);
+      await addGmailMessages(app, defaultSixGmailMessages());
+    },
+  });
+  await gmailImportComplete(page);
+  await expect
+    .poll(() =>
+      page.evaluate(async () => (await window.brief.inspectionSummaries()).find((s) => s.source === 'gmail')?.count),
+    )
+    .toBe(6);
+}
+
+/**
+ * Signs in to the fixture Slack workspace Acme with the removed Slack helper `inbox-conversations` scenario and chooses its
+ * conversations; returns when the first import is done.
+ */
+async function connectSlackInboxConversations(app: ElectronApplication, page: Page, profile: string): Promise<void> {
+  await connectSlackFixtureWith(app, page, profile, () =>
+    addSlackCorpus(app, SLACK_ACME.team, inboxConversationsCorpus(Date.now())),
+  );
+  await chooseSlackConversations(page, slackAccountId(profile, SLACK_ACME), INBOX_CONVERSATIONS_IDS);
+}
+
 for (const source of ['gmail', 'apple-mail'] as const)
   test(`${source} Inbox uses the email name while Content keeps its identity label`, async ({}, info) => {
-    test.skip(source === 'apple-mail' && process.platform !== 'darwin', 'Apple Mail acquisition is macOS-only');
-    const profile = mkdtempSync(join(tmpdir(), 'brief-inbox-email-names-'));
-    let app: Awaited<ReturnType<typeof launchServices>> | undefined;
+    test.setTimeout(240_000);
+    // Apple Mail signs in to the fixture iCloud (task 17.10), which gets the removed local fixture's "Q3 launch sync"
+    // from Anna Lopez.
+    const owned = createTestProfile();
+    const profile = owned.profileDir;
+    let app: ElectronApplication | undefined;
     try {
-      app = await launchServices(profile, {
-        BRIEF_GMAIL_FIXTURE: source === 'gmail' ? '1' : '0',
-        BRIEF_APPLE_MAIL_FIXTURE: source === 'apple-mail' ? '1' : '0',
-        BRIEF_NOTESTORE_PATH: join(profile, 'absent'),
-      });
+      app = await launchFixture(
+        profile,
+        source === 'gmail' ? { BRIEF_GMAIL_FIXTURE: '1' } : { BRIEF_APPLE_MAIL_FIXTURE: '1' },
+      );
       const page = await app.firstWindow();
-      const address = source === 'gmail' ? 'anna@example.com' : 'anna.lopez@example.com';
+      const address = 'anna@example.com';
       await page.waitForFunction(() => !!window.brief);
       await page.setViewportSize({ width: 1440, height: 900 });
-      expect((await page.evaluate((source) => window.brief.connectConnector(source), source)).status).toBe('connected');
-      await settledInboxFixtures(page, [source]);
+      if (source === 'gmail') await connectGmailSix(app, page, profile);
+      else await connectAppleMailFixture(app, page, profile, [annaQ3IcloudMail(Date.now())]);
+      // The fixture Apple Account never reaches the settled state settledInboxFixtures reads; its connect above waited
+      // for its messages.
+      if (source === 'gmail') await settledInboxFixtures(page, [source]);
       await go(page, `/inbox?source=${source}&mode=standard`);
       const row = page.getByTestId('inbox-row').filter({ hasText: 'Q3 launch sync' });
-      await expect(row).toHaveCount(1);
+      await expect(row).toHaveCount(1, { timeout: 30_000 });
       await expect(row.locator('.inbox-row__name')).toHaveText('Anna Lopez');
       // Two lines and no third (compact-inbox-density-and-controls D1).
       await expect(row.locator('.inbox-row__line')).toHaveCount(2);
@@ -68,7 +126,7 @@ for (const source of ['gmail', 'apple-mail'] as const)
       await expect(contentRow).toContainText(address);
     } finally {
       await app?.close();
-      rmSync(profile, { recursive: true, force: true });
+      owned.cleanup();
     }
   });
 /**
@@ -87,29 +145,15 @@ async function insideScroller(
   return mode === 'start' ? top : top && box.y + box.height <= view.y + view.height + 1;
 }
 test('grouped mail and chat preserve exact targets, per-original replies, files policy and Back', async ({}, info) => {
-  test.setTimeout(240000);
+  test.setTimeout(480_000);
   const profile = mkdtempSync(join(tmpdir(), 'brief-inbox-conversations-fixture-'));
   let app: ElectronApplication | undefined;
   try {
-    app = await electron.launch({
-      args: ['.', `--user-data-dir=${profile}`],
-      env: {
-        ...process.env,
-        BRIEF_GMAIL_FIXTURE: '1',
-        BRIEF_SLACK_FIXTURE: '1',
-        SLACRAWL_STUB_SCENARIO: 'inbox-conversations',
-        BRIEF_NOTESTORE_PATH: join(profile, 'absent'),
-      },
-    });
+    app = await launchFixture(profile, { BRIEF_GMAIL_FIXTURE: '1', BRIEF_SLACK_FIXTURE: '1' });
     const page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief);
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.evaluate(() => window.brief.connectConnector('gmail'));
-    await expect
-      .poll(() =>
-        page.evaluate(async () => (await window.brief.inspectionSummaries()).find((s) => s.source === 'gmail')?.count),
-      )
-      .toBe(6);
+    await connectGmailSix(app, page, profile);
     // A newer sent context remains the preview while the older Inbox email is the only target.
     const before = await page.evaluate(() => window.brief.listInboxConversations({ source: 'gmail', limit: 50 }));
     const original = before.rows.find((row) => row.messageCount === 2)!;
@@ -208,21 +252,7 @@ test('grouped mail and chat preserve exact targets, per-original replies, files 
         }
       })
       .toBe(1);
-    await openSettings(page, 'slack');
-    await page.getByTestId('add-slack-workspace').click();
-    await page.getByTestId('slack-sign-in-start').click();
-    // The picker opens when the user chooses it (show-import-progress D7).
-    await page.getByTestId('slack-sign-in-choose').click({ timeout: 90000 });
-    try {
-      await expect(page.getByTestId('slack-picker')).toBeVisible({ timeout: 90000 });
-    } catch (error) {
-      await info.attach('slack-sign-in-state', {
-        body: (await page.getByTestId('slack-sign-in-dialog').textContent()) ?? 'dialog closed',
-        contentType: 'text/plain',
-      });
-      throw error;
-    }
-    await page.getByTestId('slack-picker-save').click();
+    await connectSlackInboxConversations(app, page, profile);
     const sql = (query: string) => {
       const db = new Database(join(profile, 'brief.db'), { readonly: true });
       try {
@@ -233,7 +263,8 @@ test('grouped mail and chat preserve exact targets, per-original replies, files 
     };
     await expect
       .poll(() => sql('SELECT count(*) n FROM slack_accounts WHERE first_import_done_at IS NOT NULL')[0]?.n, {
-        timeout: 90000,
+        // The browser path walks 59 conversations through the fixture web client's pacing.
+        timeout: 300_000,
       })
       .toBe(1);
     const native = sql(
@@ -461,7 +492,7 @@ test('grouped mail and chat preserve exact targets, per-original replies, files 
 // speed-inbox-and-unread D5: choosing a row marks it read at once; a chat marks its whole conversation locally,
 // and an explicit Mark unread made while that runs survives it.
 test('choosing an Inbox row marks it read at once and a chat marks its conversation', async ({}, info) => {
-  test.setTimeout(240000);
+  test.setTimeout(480_000);
   const profile = mkdtempSync(join(tmpdir(), 'brief-inbox-read-on-choosing-'));
   let app: ElectronApplication | undefined;
   const sql = <T = Record<string, any>>(query: string, ...args: unknown[]): T[] => {
@@ -475,16 +506,8 @@ test('choosing an Inbox row marks it read at once and a chat marks its conversat
   const readOf = (id: string): number | undefined =>
     sql<{ read: number }>('SELECT read FROM record_read_state WHERE record_id=?', id)[0]?.read;
   try {
-    app = await electron.launch({
-      args: ['.', `--user-data-dir=${profile}`],
-      env: {
-        ...process.env,
-        BRIEF_GMAIL_FIXTURE: '1',
-        BRIEF_SLACK_FIXTURE: '1',
-        SLACRAWL_STUB_SCENARIO: 'inbox-conversations',
-        BRIEF_NOTESTORE_PATH: join(profile, 'absent'),
-      },
-    });
+    app = await launchFixture(profile, { BRIEF_GMAIL_FIXTURE: '1', BRIEF_SLACK_FIXTURE: '1' });
+    const launched = app;
     const page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief);
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -494,12 +517,7 @@ test('choosing an Inbox row marks it read at once and a chat marks its conversat
       page.evaluate((ids) => Promise.all(ids.map((id) => window.brief.setRecordRead(id, false))), ids);
 
     // ── Mail: only the chosen target is marked, and the row shows it at once ──
-    await page.evaluate(() => window.brief.connectConnector('gmail'));
-    await expect
-      .poll(() =>
-        page.evaluate(async () => (await window.brief.inspectionSummaries()).find((s) => s.source === 'gmail')?.count),
-      )
-      .toBe(6);
+    await connectGmailSix(launched, page, profile);
     const mails = await page.evaluate(() => window.brief.listInboxConversations({ source: 'gmail', limit: 25 }));
     await setUnread(mails.rows.map((row) => row.targetId));
     const unreadMails = await page.evaluate(() => window.brief.listInboxConversations({ source: 'gmail', limit: 25 }));
@@ -514,16 +532,11 @@ test('choosing an Inbox row marks it read at once and a chat marks its conversat
     await expect.poll(() => readOf(mail!.targetId)).toBe(1);
 
     // ── Slack: choosing a conversation marks every message it held unread ──
-    await openSettings(page, 'slack');
-    await page.getByTestId('add-slack-workspace').click();
-    await page.getByTestId('slack-sign-in-start').click();
-    // The picker opens when the user chooses it (show-import-progress D7).
-    await page.getByTestId('slack-sign-in-choose').click({ timeout: 90000 });
-    await expect(page.getByTestId('slack-picker')).toBeVisible({ timeout: 90000 });
-    await page.getByTestId('slack-picker-save').click();
+    await connectSlackInboxConversations(launched, page, profile);
     await expect
       .poll(() => sql('SELECT count(*) n FROM slack_accounts WHERE first_import_done_at IS NOT NULL')[0]?.n, {
-        timeout: 90000,
+        // The browser path walks 59 conversations through the fixture web client's pacing.
+        timeout: 300_000,
       })
       .toBe(1);
     const messagesOf = (conversation: string) =>
@@ -557,9 +570,18 @@ test('choosing an Inbox row marks it read at once and a chat marks its conversat
     const readPoints = () =>
       sql('SELECT conversation_id id,last_read FROM slack_conversations ORDER BY conversation_id');
     const readPointsBefore = readPoints();
-    const scopeLine = page.locator('.brief-inbox__list-scope').first();
+    // Since v1.104 Unread has no scope line: the pager's label holds the total ("1–25 of 34 conversations").
+    const scopeLine = page.getByTestId('page-label').first();
     const conversationTotal = async () => Number((await scopeLine.textContent())?.match(/(\d+) conversations?/)?.[1]);
+    // The Unread conversation total of the shown scope, as main gives it to the list.
+    const unreadConversations = () =>
+      page.evaluate(
+        async () =>
+          (await window.brief.listInboxConversations({ source: 'slack', mode: 'standard', unread: true, limit: 1 }))
+            .conversationCount,
+      );
     const totalBefore = await conversationTotal();
+    expect(await unreadConversations()).toBe(totalBefore);
     await trioRow.click();
     // Unread keeps the chosen conversation where it was, drawn read, until the list is next read explicitly.
     await expect(trioRow).not.toHaveAttribute('data-unread', 'true', { timeout: 500 });
@@ -568,12 +590,15 @@ test('choosing an Inbox row marks it read at once and a chat marks its conversat
     await expect.poll(() => trio.map((m) => readOf(m.id)), { timeout: 30000 }).toEqual(trio.map(() => 1));
     // Brief's local read state only: Slack's own read points are not written.
     expect(readPoints()).toEqual(readPointsBefore);
-    // The read job's change re-read the list: its total dropped at once, and the read row stays until Refresh.
-    await expect.poll(conversationTotal).toBe(totalBefore - 1);
+    // The read job's change re-read the counts: the conversation total dropped at once, and the read row stays until
+    // Refresh. Since v1.104 the total is in the pager's label, which never names a total below its last shown row
+    // (pageLabel): the trio is on page 2 and stays there, drawn read, so the label keeps its number until Refresh.
+    await expect.poll(unreadConversations).toBe(totalBefore - 1);
     await expect(trioRow).toBeVisible();
     await expect(trioRow).not.toHaveAttribute('data-unread', 'true');
     await refreshInbox(page);
     await expect(trioRow).toHaveCount(0);
+    await expect.poll(conversationTotal).toBe(totalBefore - 1);
     // The retired Chat Unread address opens Inbox Unread (consolidate-inbox-filters), which no longer holds the trio.
     await go(page, '/chat/unread?source=slack&mode=standard');
     await expect(page).toHaveURL(/#\/inbox\/unread/);
@@ -630,30 +655,21 @@ test('Inbox and Unread open warm, and a deleted account never shows', async ({},
   const profile = mkdtempSync(join(tmpdir(), 'brief-inbox-warm-'));
   let app: ElectronApplication | undefined;
   try {
-    app = await electron.launch({
-      args: ['.', `--user-data-dir=${profile}`],
-      env: { ...process.env, BRIEF_GMAIL_FIXTURE: '1', BRIEF_NOTESTORE_PATH: join(profile, 'absent') },
-    });
+    app = await launchFixture(profile, { BRIEF_GMAIL_FIXTURE: '1' });
     const page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief);
     await page.setViewportSize({ width: 1440, height: 900 });
     const inboxLink = page.locator('.sidebar__nav a[href="#/inbox"]'),
       prioritiesLink = page.locator('.sidebar__nav a[href="#/"]'),
       standardTab = page.getByRole('tab', { name: 'Standard', exact: true }),
-      attentionRows = page.getByTestId('inbox-attention-list').locator(':scope > li'),
-      caughtUp = page.getByTestId('inbox-caught-up-bucket'),
-      muted = page.getByTestId('inbox-muted-bucket'),
+      // Conversation rows only: since v1.104 the list also holds the Always group's subheader.
+      attentionRows = page.getByTestId('inbox-attention-list').locator(':scope > li .brief-inbox__item[data-row-id]'),
       rows = page.getByTestId('inbox-row');
     const openStandard = async (): Promise<void> => {
       await inboxLink.click();
       await standardTab.click();
     };
-    await page.evaluate(() => window.brief.connectConnector('gmail'));
-    await expect
-      .poll(() =>
-        page.evaluate(async () => (await window.brief.inspectionSummaries()).find((s) => s.source === 'gmail')?.count),
-      )
-      .toBe(6);
+    await connectGmailSix(app, page, profile);
     const all = await page.evaluate(() =>
       window.brief.listInboxConversations({ mode: 'standard', unread: false, limit: 25 }),
     );
@@ -713,11 +729,12 @@ test('Inbox and Unread open warm, and a deleted account never shows', async ({},
     // Every Inbox read is held in main from here: whatever the lists draw comes from the warm store.
     // (A wall-clock bound cannot tell: the fixture's reads answer well inside 300 ms either way.)
     const held = await holdRequest(app, 'brief:listInboxConversations');
-    // ── Inbox, Prioritized: the rows and all section headings are drawn without waiting for a reader read ──
+    // ── Inbox, Prioritized: waiting rows draw without waiting for a reader read ──
     await inboxLink.click();
     await expect(attentionRows).toHaveCount(waiting);
-    await expect(caughtUp).toContainText(/\d+ conversations? · \d+ messages?/);
-    await expect(muted).toContainText(/\d+ conversations? · \d+ messages?/);
+    // For your information and Muted by rule stay collapsed (v1.104): no rows of theirs draw.
+    await expect(page.getByTestId('inbox-caught-up-list')).toHaveCount(0);
+    await expect(page.getByTestId('inbox-muted-list')).toHaveCount(0);
     // ── Inbox, Standard: page 1 is one click away ──
     await standardTab.click();
     await expect(rows).toHaveCount(all.rows.length);
@@ -729,8 +746,6 @@ test('Inbox and Unread open warm, and a deleted account never shows', async ({},
     await openInboxFilter(page, 'Unread');
     await expect(page).toHaveURL(/#\/inbox\/unread/);
     await expect(attentionRows).toHaveCount(1);
-    await expect(caughtUp).toContainText(/\d+ conversations? · \d+ messages?/);
-    await expect(muted).toContainText(/\d+ conversations? · \d+ messages?/);
     await standardTab.click();
     await expect(rows).toHaveCount(1);
     await expect(rows.first()).toHaveAttribute('data-unread', 'true');
@@ -774,10 +789,8 @@ test('Inbox and Unread open warm, and a deleted account never shows', async ({},
       }).observe(document.body, { childList: true, subtree: true });
     });
     await inboxLink.click();
-    // The counts prepared before the deletion are gone, and the held reads have not answered.
-    await expect(caughtUp).toBeVisible();
-    await expect(caughtUp).not.toContainText(/\d+ conversations?/);
-    await expect(muted).not.toContainText(/\d+ conversations?/);
+    // The prepared rows from the deleted account are gone while reads remain held.
+    await expect(attentionRows).toHaveCount(0);
     await standardTab.click();
     const sample = async (): Promise<number[]> => {
       const counts: number[] = [];

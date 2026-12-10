@@ -2,8 +2,7 @@
  * The first view of Inbox and Inbox Unread under the saved Inbox source choice,
  * kept in the window's memory so a sidebar click draws at once
  * (speed-inbox-and-unread D2, consolidate-inbox-filters, warm-prioritized-inbox-open):
- * page 1 of Standard and of Needs your attention, and the counts of the two
- * sections that start collapsed. Never in browser
+ * page 1 of Standard and of Needs your attention with their counts. Never in browser
  * storage. A list on screen holds its key: the warmer then neither
  * reads nor writes it, and the list writes its own page 1 back. A change
  * announced as an account removal drops the pages holding that account; an
@@ -18,11 +17,11 @@ import { useSourceDataChanged } from './useSourceDataChanged';
 import { READ_STATE_CHANGED } from './useInboxFilterCounts';
 import {
   INBOX_PAGE_SIZE,
-  inboxChoiceKey,
   inboxChoiceScope,
   type InboxConversationPage,
   type InboxConversationScope,
   type InboxSourceChoice,
+  type InboxSort,
 } from '../../../shared/web/inboxConversations';
 import type { InboxDateBounds } from '../../../shared/web/inboxDateRange';
 
@@ -69,6 +68,7 @@ const listFields = (scope: InboxConversationScope): unknown[] => [
   scope.attachments === true,
   scope.dateBounds?.from ?? null,
   scope.dateBounds?.before ?? null,
+  scope.priorityWindow ?? null,
 ];
 /** One key per exact request: the source choice (`group`, `source`, `accountId`) is part of it. */
 export function inboxWarmKey(scope: InboxConversationScope): string {
@@ -98,7 +98,12 @@ export const warmPages = {
     const gone = new Set(accountIds);
     accountEpoch += 1;
     counts.clear();
-    for (const [key, entry] of entries) if ([...entry.accounts].some((id) => gone.has(id))) entries.delete(key);
+    for (const [key, entry] of entries)
+      if (
+        (entry.page.meta && (entry.page.meta as InboxConversationPage).priorityGroups) ||
+        [...entry.accounts].some((id) => gone.has(id))
+      )
+        entries.delete(key);
   },
   /**
    * A Disconnect accepted in Settings: main announces the removal only later,
@@ -136,7 +141,12 @@ export const warmPages = {
     if (discarded) accountEpoch += 1;
     if (lost) counts.clear();
     shown = new Set(accountIds);
-    for (const [key, entry] of entries) if ([...entry.accounts].some((id) => !accountIds.has(id))) entries.delete(key);
+    for (const [key, entry] of entries)
+      if (
+        (lost && (entry.page.meta as InboxConversationPage | undefined)?.priorityGroups) ||
+        [...entry.accounts].some((id) => !accountIds.has(id))
+      )
+        entries.delete(key);
     // Replies in flight are now refused, and no change notice may follow to read them again.
     if (discarded) window.dispatchEvent(new Event(WARM_RESUMED));
   },
@@ -173,62 +183,65 @@ export const warmPages = {
     shown = undefined;
   },
 };
-interface WarmRead {
-  key: string;
-  scope: InboxConversationScope;
-  count: boolean;
+interface WarmSelection {
+  choice: InboxSourceChoice;
+  loaded: boolean;
+  dateBounds?: InboxDateBounds;
+  prioritizedBounds?: InboxDateBounds;
+  standardSort?: InboxSort;
+  prioritizedSort?: InboxSort;
 }
-/**
- * A round for a source choice: Prioritized first, because the sidebar opens it (D4). The count reads send the request
- * a collapsed section sends, field for field, so an unchanged repeat is answered from the read memo (D2).
- */
-function warmReads(choice: InboxSourceChoice, dateBounds?: InboxDateBounds): WarmRead[] {
-  const source = { ...inboxChoiceScope(choice), ...(dateBounds ? { dateBounds } : {}) },
-    unreads = [false, true];
-  const page = (scope: InboxConversationScope): WarmRead => ({ key: inboxWarmKey(scope), scope, count: false }),
-    count = (scope: InboxConversationScope): WarmRead => ({ key: inboxWarmCountKey(scope), scope, count: true });
-  return [
-    ...unreads.flatMap((unread) => [
-      page({ mode: 'prioritized', unread, ...source, bucket: 'attention' }),
-      count({ mode: 'prioritized', unread, ...source, sort: 'newest', bucket: 'caught-up' }),
-      count({ mode: 'prioritized', unread, ...source, sort: 'newest', bucket: 'muted' }),
-    ]),
-    ...unreads.map((unread) => page({ mode: 'standard', unread, ...source })),
-  ];
+
+/** Prepare exactly the pages that a return to the selected mode can display. */
+function warmScopes(input: WarmSelection): InboxConversationScope[] {
+  const source = inboxChoiceScope(input.choice);
+  return (['prioritized', 'standard'] as const).flatMap((mode) => {
+    const prioritized = mode === 'prioritized';
+    const dateBounds = prioritized ? input.prioritizedBounds : input.dateBounds;
+    const sort = prioritized ? (input.prioritizedSort ?? 'newest') : (input.standardSort ?? 'newest');
+    return [false, true].flatMap((unread): InboxConversationScope[] => {
+      const base: InboxConversationScope = {
+        ...source,
+        mode,
+        unread,
+        sort: unread && sort === 'unread' ? 'newest' : sort,
+        ...(dateBounds ? { dateBounds } : {}),
+      };
+      return prioritized
+        ? [
+            { ...base, bucket: 'attention', priorityWindow: 'first' },
+            { ...base, bucket: 'caught-up' },
+            { ...base, bucket: 'muted' },
+          ]
+        : [base];
+    });
+  });
 }
-const warmPageKeys = (choice: InboxSourceChoice, dateBounds?: InboxDateBounds): Set<string> =>
-  new Set(
-    warmReads(choice, dateBounds)
-      .filter((read) => !read.count)
-      .map((read) => read.key),
-  );
-/** Reads one view and stores it, unless a removed account, a Disconnect or a list that took the key made it stale. */
-async function warm({ key, scope, count }: WarmRead): Promise<void> {
+async function warm(scope: InboxConversationScope): Promise<void> {
+  const key = inboxWarmKey(scope);
   if (warmPages.isHeld(key) || warmPages.isPaused()) return;
   const stamp = warmPages.stamp(key);
+  const countsOnly = scope.bucket === 'caught-up' || scope.bucket === 'muted';
   const page = await brief('background').listInboxConversations({
     ...scope,
-    limit: count ? 1 : INBOX_PAGE_SIZE,
+    ...(countsOnly ? { countsOnly: true as const } : {}),
+    limit: countsOnly ? 1 : INBOX_PAGE_SIZE,
   });
   if (warmPages.isHeld(key) || warmPages.isPaused() || warmPages.stamp(key) !== stamp) return;
-  if (count) warmPages.setCounts(key, page);
-  else
-    warmPages.set(
-      key,
-      { items: page.rows, nextCursor: page.nextCursor, meta: page },
-      page.rows.map((row) => row.conversation.accountId),
-    );
+  warmPages.setCounts(inboxWarmCountKey(scope), page);
+  if (countsOnly) return;
+  warmPages.set(
+    key,
+    { items: page.rows, nextCursor: page.nextCursor, meta: page },
+    page.rows.map((row) => row.conversation.accountId),
+  );
 }
 /**
  * Keeps the first view of Inbox All and Unread warm for the saved source choice. Until
  * `loaded` (the saved choice's first read answered) nothing is read, so a
  * saved choice never has an All sources page prepared first.
  */
-export function useWarmPages(input: {
-  choice: InboxSourceChoice;
-  loaded: boolean;
-  dateBounds?: InboxDateBounds;
-}): void {
+export function useWarmPages(input: WarmSelection): void {
   const choiceRef = useRef(input);
   choiceRef.current = input;
   const timer = useRef<number | undefined>(undefined),
@@ -242,11 +255,10 @@ export function useWarmPages(input: {
       round.current.again = true;
       return;
     }
-    const { choice, loaded, dateBounds } = choiceRef.current;
-    if (!loaded) return;
+    if (!choiceRef.current.loaded) return;
     round.current.running = true;
     // A failed read leaves its list to load as before, and the rest of the round stands.
-    void Promise.allSettled(warmReads(choice, dateBounds).map(warm)).then(() => {
+    void Promise.allSettled(warmScopes(choiceRef.current).map(warm)).then(() => {
       const again = round.current.again && round.current.mounted;
       round.current.running = false;
       round.current.again = false;
@@ -266,10 +278,22 @@ export function useWarmPages(input: {
     round.current.mounted = true;
     schedule(WARM_FIRST_DELAY_MS);
     const again = (): void => schedule();
+    const offLocal = brief().onInboxLocalChanged?.((change) => {
+      if (change.kind === 'priorities') {
+        for (const scope of warmScopes(choiceRef.current).filter((scope) => scope.mode === 'prioritized')) {
+          const key = inboxWarmKey(scope);
+          bump(key);
+          entries.delete(key);
+          counts.delete(inboxWarmCountKey(scope));
+        }
+      }
+      again();
+    });
     window.addEventListener(READ_STATE_CHANGED, again);
     window.addEventListener('focus', again);
     window.addEventListener(WARM_RESUMED, again);
     return () => {
+      offLocal?.();
       round.current.mounted = false;
       window.clearTimeout(timer.current);
       burstStart.current = undefined;
@@ -289,12 +313,16 @@ export function useWarmPages(input: {
     ),
   );
   // A new choice (or the saved one arriving) drops the previous choice's pages and re-warms under its own keys.
-  const choiceKey = input.loaded ? JSON.stringify([inboxChoiceKey(input.choice), input.dateBounds]) : null;
+  const choiceKey = input.loaded ? JSON.stringify(warmScopes(input).map(inboxWarmKey)) : null;
   const first = useRef(true);
   useEffect(() => {
-    const { choice, loaded, dateBounds } = choiceRef.current;
-    const keys = loaded ? warmPageKeys(choice, dateBounds) : null;
-    if (keys) warmPages.prepare(keys);
+    const keys = choiceRef.current.loaded ? new Set(warmScopes(choiceRef.current).map(inboxWarmKey)) : null;
+    if (keys)
+      warmPages.prepare(
+        warmScopes(choiceRef.current)
+          .filter((s) => s.bucket !== 'caught-up' && s.bucket !== 'muted')
+          .map(inboxWarmKey),
+      );
     if (first.current) {
       first.current = false;
       return;

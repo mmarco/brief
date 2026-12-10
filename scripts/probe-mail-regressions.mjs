@@ -8,7 +8,6 @@ const files = [
   'src/connectors/gmail/source-connector.test.ts',
   'src/connectors/gmail/source-client.test.ts',
   'src/connectors/gmail/source-process.test.ts',
-  'src/connectors/apple-mail/source-reader.test.ts',
   'src/main/gmailSourceDriver.test.ts',
   'src/main/appleMailSourceDriver.test.ts',
   'src/main/storage/gmailFileStore.test.ts',
@@ -16,7 +15,6 @@ const files = [
   'src/main/gmailCleanup.test.ts',
   'src/main/appleMailCleanup.test.ts',
   'src/main/gmailCrash.test.ts',
-  'src/main/appleMailCrash.test.ts',
   'src/index/sourceIngestion.test.ts',
   'src/db/ask/chats.test.ts',
 ];

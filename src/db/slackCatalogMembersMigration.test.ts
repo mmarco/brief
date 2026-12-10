@@ -29,7 +29,7 @@ it('upgrades catalog identities without touching source records, favorites or ac
     expect(() => openReadOnly(path)).toThrow(ProfileVersionMismatchError);
     expect(applyMigrations(db, MIGRATIONS)).toEqual([
       64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91,
-      92, 93, 94, 95, 96, 97, 98, 99, 100, 101,
+      92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109,
     ]);
     expect(
       db.prepare('SELECT member_ids_json,members_acquired_at,starred,muted FROM slack_conversations').get(),
@@ -41,7 +41,7 @@ it('upgrades catalog identities without touching source records, favorites or ac
     db.close();
     db = open(path);
     expect(applyMigrations(db, MIGRATIONS)).toEqual([]);
-    expect(readProfileVersion(path)).toBe(101); // immutable old-build guard refuses a version above 63
+    expect(readProfileVersion(path)).toBe(109); // immutable old-build guard refuses a version above 63
     expect(db.prepare('SELECT member_ids_json,members_acquired_at FROM slack_conversations').get()).toEqual({
       member_ids_json: '[]',
       members_acquired_at: 9,

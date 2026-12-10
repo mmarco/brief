@@ -1,6 +1,6 @@
 /**
  * The one line splitter for helper processes that speak line-delimited JSON
- * (imsg's JSON-RPC stdout, wacli's NDJSON events on stderr).
+ * (imsg's JSON-RPC stdout).
  *
  * Deliberately NOT node:readline. JSON escapes \n and \r inside strings but
  * leaves U+2028 and U+2029 raw, and both helpers emit them as-is. readline

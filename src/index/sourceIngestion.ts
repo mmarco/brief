@@ -35,8 +35,11 @@ import {
   checkSnapshot,
   commitReceipt,
   getSnapshot,
+  markSourceCommitted,
   replayReceipt,
+  sourceCheckpoint,
 } from '../db/source/sourceSync';
+import { recordSetAside, restoreSetAside } from '../db/source/sourceSetAside';
 import { normalizeContent, NORMALIZATION_VERSION, type NormalizedContent } from '../shared/node/contentNormalization';
 import {
   requireSource,
@@ -385,6 +388,22 @@ export class SourceIngestion {
             }
             for (const p of prepared) this.write(e, repo, p);
             finish?.(values, identity);
+            // The set-aside items and the commit time go with the page and its checkpoint, or not at all
+            // (make-source-imports-resilient D4, D10). A replay returned above, so it writes neither again. The commit
+            // time moves only for an envelope that changes something (review S11): mutations, set-aside or restored
+            // entries, or a new checkpoint. An empty envelope (Gmail's anchor at each run start) is no progress, so it
+            // does not clear a recorded failure.
+            const committedAt = this.now();
+            const items = e.type === 'batch' ? (e.setAside?.length ?? 0) + (e.restored?.length ?? 0) : 0;
+            const progressed =
+              mutations.length > 0 ||
+              items > 0 ||
+              canonical(sourceCheckpoint(this.db, e.accountId, e.streamId)) !== canonical(e.checkpoint);
+            if (e.type === 'batch') {
+              restoreSetAside(this.db, e.accountId, e.restored ?? []);
+              recordSetAside(this.db, e.accountId, e.setAside ?? [], committedAt);
+            }
+            if (progressed) markSourceCommitted(this.db, e.accountId, committedAt);
             return commitReceipt(
               this.db,
               e,

@@ -351,7 +351,14 @@ function ShellLayout({ children }: AppShellProps): JSX.Element {
   const inboxChoice = useInboxChoice();
   // Inbox and Inbox Unread keep page 1 ready for a sidebar click under the saved source choice
   // (speed-inbox-and-unread D2, consolidate-inbox-filters); nothing before that choice is known.
-  useWarmPages({ choice: inboxChoice.choice, loaded: inboxChoice.loaded, dateBounds: inboxChoice.dateBounds });
+  useWarmPages({
+    choice: inboxChoice.choice,
+    loaded: inboxChoice.loaded,
+    dateBounds: inboxChoice.dateBounds,
+    prioritizedBounds: inboxChoice.prioritized.dateBounds,
+    standardSort: inboxChoice.sort,
+    prioritizedSort: inboxChoice.prioritized.sort,
+  });
   // Every Inbox count: one read, re-read on the changes that move it (consolidate-inbox-filters D4).
   useInboxFilterCountsOwner();
   // People's count of decisions that wait: one read for the sidebar and the Review tab.

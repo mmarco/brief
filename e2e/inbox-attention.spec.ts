@@ -18,7 +18,6 @@ test('attention inheritance, source exceptions, bounded People and Inbox views p
   const env = {
     BRIEF_GMAIL_FIXTURE: '1',
     BRIEF_SLACK_FIXTURE: '1',
-    BRIEF_NOTESTORE_PATH: join(dir, 'absent'),
     BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
   };
   let app: Awaited<ReturnType<typeof launchServices>> | undefined;
@@ -42,25 +41,15 @@ test('attention inheritance, source exceptions, bounded People and Inbox views p
     await go(page, '/inbox?mode=prioritized&source=gmail');
     await expect(page.getByText('Nothing needs your attention for this selection.')).toBeVisible();
     // The section header is one disclosure button inside the heading; its chevron is decorative (harmonize-inbox-view-controls D8).
-    await expect(page.getByTestId('inbox-attention-bucket').getByRole('heading')).toHaveAccessibleName(
+    await expect(page.getByTestId('inbox-attention-bucket').getByRole('heading', { level: 2 })).toHaveAccessibleName(
       'Needs your attention 0 waiting for you · 0 messages',
     );
     await expect(
       page.getByTestId('inbox-attention-bucket').getByRole('button', { name: /^Needs your attention/ }),
     ).toHaveAttribute('aria-expanded', 'true');
     await expect(page.getByText('Loading attention items…')).not.toBeVisible();
-    // For your information (bucket id caught-up, prioritized-attention-by-turn) sits between the two, collapsed like
-    // Muted by rule (inbox-attention "One name on all surfaces").
-    await expect(page.getByTestId('inbox-caught-up-bucket').getByRole('heading')).toHaveAccessibleName(
-      'For your information 0 conversations · 0 messages',
-    );
-    await expect(page.getByText(/caught up/i)).toHaveCount(0);
-    await expect(page.getByTestId('inbox-caught-up-bucket').getByRole('button')).toHaveAttribute(
-      'aria-expanded',
-      'false',
-    );
-    await page.getByTestId('inbox-muted-bucket').getByRole('button').click();
-    await expect(page.getByText('No items are muted by rule for this selection.')).toBeVisible();
+    await expect(page.getByTestId('inbox-caught-up-bucket')).toHaveCount(0);
+    await expect(page.getByTestId('inbox-muted-bucket')).toHaveCount(0);
     // Inbox's one Attention rules entry is Attention settings… at the top of the People popup; the toolbar and the
     // intro line have none (inbox-attention "The People filter popup opens Attention settings").
     await expect(page.locator('.brief-inbox__priority-intro a')).toHaveCount(0);
@@ -157,9 +146,7 @@ test('attention inheritance, source exceptions, bounded People and Inbox views p
     sql('DROP TRIGGER attention_test_refusal');
     await go(page, '/inbox?mode=prioritized');
     await expect(page.getByTestId('inbox-attention-list')).toBeVisible();
-    await expect(page.getByTestId('inbox-muted-bucket').getByRole('button')).toHaveAttribute('aria-expanded', 'false');
-    await page.getByTestId('inbox-muted-bucket').getByRole('button').click();
-    await expect(page.getByText('No items are muted by rule for this selection.')).toBeVisible();
+    await expect(page.getByTestId('inbox-muted-bucket')).toHaveCount(0);
     await openInboxFilter(page, 'Unread');
     await expect(page).toHaveURL(/#\/inbox\/unread/);
     await chooseInboxSource(page, /^Gmail/);
@@ -200,7 +187,6 @@ test('Prioritized counts and pages render while checks commit during the reads',
   const env = {
     BRIEF_GMAIL_FIXTURE: '1',
     BRIEF_SLACK_FIXTURE: '1',
-    BRIEF_NOTESTORE_PATH: join(dir, 'absent'),
     BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
   };
   let app: Awaited<ReturnType<typeof launchServices>> | undefined;
@@ -233,7 +219,7 @@ test('Prioritized counts and pages render while checks commit during the reads',
     await page.waitForFunction(() => !!window.brief);
     await page.setViewportSize({ width: 1440, height: 900 });
     await go(page, '/inbox?mode=prioritized');
-    await expect(page.getByTestId('inbox-attention-bucket').getByRole('heading')).toHaveAccessibleName(
+    await expect(page.getByTestId('inbox-attention-bucket').getByRole('heading', { level: 2 })).toHaveAccessibleName(
       'Needs your attention 0 waiting for you · 0 messages',
     );
     // A real check while Prioritized is open: the first import commits page by page; each change event re-reads the counts.
@@ -245,12 +231,10 @@ test('Prioritized counts and pages render while checks commit during the reads',
       .toBe(6);
     // The imported messages carry observed senders only; an explicit Unknown choice makes this a positive-count fixture.
     await page.evaluate(() => window.brief.setContactLevelDefaults({ unknown: 'usual' }));
-    await expect(page.getByTestId('inbox-attention-bucket').getByRole('heading')).not.toHaveAccessibleName(
-      'Needs your attention 0 waiting for you · 0 messages',
-    );
+    await expect(
+      page.getByTestId('inbox-attention-bucket').getByRole('heading', { level: 2 }),
+    ).not.toHaveAccessibleName('Needs your attention 0 waiting for you · 0 messages');
     await expect(page.getByText(changed)).toHaveCount(0);
-    await page.getByTestId('inbox-caught-up-bucket').getByRole('button').click();
-    await page.getByTestId('inbox-muted-bucket').getByRole('button').click();
     // Commits during the reads: every one answers, with the generation of the snapshot it read.
     const [commits, reads] = await Promise.all([
       churn(4_000),
@@ -288,12 +272,17 @@ test('Prioritized counts and pages render while checks commit during the reads',
     expect(reads.ok).toBeGreaterThan(3);
     expect(reads.generations).toBeGreaterThan(1);
     // The window shows the counts it received, never a changed-while-loading state, and settles on the latest state.
-    await expect(page.getByTestId('inbox-attention-bucket').getByRole('heading')).toHaveAccessibleName(heading);
+    await expect(page.getByTestId('inbox-attention-bucket').getByRole('heading', { level: 2 })).toHaveAccessibleName(
+      heading,
+    );
     await expect(page.getByText(changed)).toHaveCount(0);
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
     const shown = async () => {
       const attention = heading.exec(
-        (await page.getByTestId('inbox-attention-bucket').getByRole('heading').getAttribute('aria-label')) ??
+        (await page
+          .getByTestId('inbox-attention-bucket')
+          .getByRole('heading', { level: 2 })
+          .getAttribute('aria-label')) ??
           (await page
             .getByTestId('inbox-attention-bucket')
             .locator('.brief-inbox__bucket-toggle')
@@ -303,23 +292,23 @@ test('Prioritized counts and pages render while checks commit during the reads',
                 .join(' '),
             )),
       );
-      const section = async (id: string) =>
-        /([\d,]+) conversations? · ([\d,]+) messages?/.exec(
-          (await page.getByTestId(id).getByRole('button').first().textContent()) ?? '',
-        );
-      const caughtUp = await section('inbox-caught-up-bucket');
-      const muted = await section('inbox-muted-bucket');
-      return (
-        Number(attention?.[2]?.replace(/,/g, '') ?? NaN) +
-        Number(caughtUp?.[2]?.replace(/,/g, '') ?? NaN) +
-        Number(muted?.[2]?.replace(/,/g, '') ?? NaN)
-      );
+      return Number(attention?.[2]?.replace(/,/g, '') ?? NaN);
     };
-    // The three sections together show every message the counts report (prioritized-attention-by-turn).
-    const counted = await page.evaluate(async () =>
-      (await window.brief.inboxAttentionCounts()).reduce((n, r) => n + r.count + r.caughtUp + r.muted, 0),
-    );
-    expect(counted).toBeGreaterThan(0);
+    const counted = await page.evaluate(async () => {
+      const from = new Date();
+      from.setHours(0, 0, 0, 0);
+      const before = new Date(from);
+      before.setDate(before.getDate() + 1);
+      from.setDate(from.getDate() - 6);
+      return (
+        await window.brief.listInboxConversations({
+          mode: 'prioritized',
+          bucket: 'attention',
+          dateBounds: { from: +from, before: +before },
+          limit: 1,
+        })
+      ).messageCount;
+    });
     await expect.poll(shown).toBe(counted);
   } finally {
     await app?.close();

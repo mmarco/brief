@@ -18,17 +18,6 @@ const echoWorker = (): Worker =>
     { eval: true },
   );
 
-const normalizeWorker = (): Worker =>
-  new Worker(
-    `
-  const { parentPort } = require('node:worker_threads');
-  parentPort.on('message', job => parentPort.postMessage({
-    id: job.id, kind: job.kind, html: job.html === 'known-wrapper' ? '<p>authored</p>' : job.html
-  }));
-`,
-    { eval: true },
-  );
-
 describe('isolated email markup jobs', () => {
   it('accepts only bounded text-only quote jobs and validates their results', async () => {
     expect(
@@ -66,34 +55,6 @@ describe('isolated email markup jobs', () => {
     });
     try {
       expect(await service.prepareReplyQuote('![Logo](cid:logo)')).toEqual({ kind: 'ok', markdown: '[Image omitted]' });
-    } finally {
-      await service.dispose();
-    }
-  });
-  it('uses a distinct bounded, strict worker job and reply for native-only HTML normalization', async () => {
-    expect(markupJobSchema.safeParse({ id: 1, kind: 'normalize-apple-mail-html', html: '<p>x</p>' }).success).toBe(
-      true,
-    );
-    expect(
-      markupJobSchema.safeParse({ id: 1, kind: 'normalize-apple-mail-html', html: '<p>x</p>', path: '/tmp/x' }).success,
-    ).toBe(false);
-    expect(
-      markupJobSchema.safeParse({ id: 1, kind: 'normalize-apple-mail-html', html: 'x'.repeat(1_048_577) }).success,
-    ).toBe(false);
-    expect(markupReplySchema.safeParse({ id: 1, kind: 'normalize-apple-mail-html', html: '<p>x</p>' }).success).toBe(
-      true,
-    );
-    expect(
-      markupReplySchema.safeParse({ id: 1, kind: 'normalize-apple-mail-html', html: '<p>x</p>', path: '/tmp/x' })
-        .success,
-    ).toBe(false);
-    const service = new EmailMarkupService('/unused-in-test', { spawn: normalizeWorker });
-    try {
-      expect(await service.normalizeAppleMailHtml('known-wrapper')).toBe('<p>authored</p>');
-      expect(await service.normalizeAppleMailHtml('<p>ordinary</p>')).toBe('<p>ordinary</p>');
-      await expect(service.normalizeAppleMailHtml('x'.repeat(1_048_577))).rejects.toMatchObject({
-        code: 'markup-invalid-input',
-      });
     } finally {
       await service.dispose();
     }

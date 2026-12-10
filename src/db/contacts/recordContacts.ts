@@ -49,6 +49,8 @@ export interface RecordContacts {
   parties: RecordParty[];
   /** The Contact of the party whose value, normalized value or identity is `text` (case folded), else null. */
   contactOf(...texts: Array<string | null | undefined>): PartyContact | null;
+  /** All holders when the party's stored identity is shared. */
+  sharedOf(...texts: Array<string | null | undefined>): SharedIdentity | null;
 }
 
 interface Row {
@@ -124,7 +126,7 @@ const CARD_NAMED_SQL = (db: Db, c: string): string =>
     AND ki.source_revision=ka.source_revision AND ${contactNameIdentifierSql(db, 'ka.projected_name', 'ki.normalized_value')}))`;
 
 const fold = (text: string): string => text.trim().toLowerCase();
-const EMPTY: RecordContacts = { parties: [], contactOf: () => null };
+const EMPTY: RecordContacts = { parties: [], contactOf: () => null, sharedOf: () => null };
 
 /** IN lists stay well under SQLite's variable limit; a Content page is at most MAX_LIMIT rows. */
 const CHUNK = 200;
@@ -170,6 +172,7 @@ export function recordContacts(
   const out = new Map<string, RecordContacts>();
   for (const [recordId, list] of grouped) {
     const byText = new Map<string, PartyContact>();
+    const sharedByText = new Map<string, SharedIdentity>();
     // A shared identity's party comes once per holder: one party, held by several, credited to none.
     const byOrdinal = new Map<number, Row[]>();
     for (const row of list) {
@@ -189,13 +192,15 @@ export function recordContacts(
       };
       if ((row.holders ?? 0) > 1 && row.identity_kind) {
         const label = labelOf(db, row.identity_kind, row.identity ?? row.normalized ?? row.value);
+        const shared = {
+          label,
+          holders: rows.filter((r) => r.contact_id).map((r) => ({ id: r.contact_id!, name: r.contact_name ?? '' })),
+        };
+        for (const text of [row.value, row.normalized, row.identity]) if (text) sharedByText.set(fold(text), shared);
         return {
           ...party,
           contact: null,
-          shared: {
-            label,
-            holders: rows.filter((r) => r.contact_id).map((r) => ({ id: r.contact_id!, name: r.contact_name ?? '' })),
-          },
+          shared,
           avatarUri: null,
         };
       }
@@ -218,6 +223,13 @@ export function recordContacts(
         for (const text of texts) {
           const contact = text ? byText.get(fold(text)) : undefined;
           if (contact) return contact;
+        }
+        return null;
+      },
+      sharedOf: (...texts) => {
+        for (const text of texts) {
+          const shared = text ? sharedByText.get(fold(text)) : undefined;
+          if (shared) return shared;
         }
         return null;
       },

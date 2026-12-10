@@ -3,16 +3,33 @@
  *
  * /qa targets web apps through a browser; Brief is Electron, so this spec is
  * the harness (same adaptation as e2e/qa-quick.spec.ts). It clicks what a
- * user clicks (mode radio, dropdown, Connect, Cancel, Disconnect, confirm
+ * user clicks (mode radio, dropdown, Connect, Disconnect, confirm
  * dialogs) rather than calling IPC, screenshots every state into
  * .gstack/qa-reports/screenshots/, and writes an evidence log the report is
  * built from. Not a regression suite: assertions are loose on purpose so one
  * failure does not hide the rest of the evidence.
  */
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { signInInWindow } from './helpers/browserSessionWindow';
+import { GOOGLE_FIXTURE_EMAIL } from './helpers/googleBrowserFixture';
+import { connectAppleFixture, holdAppleCalendarBack } from './helpers/appleBrowserFixture';
+
+/** The fixture user completes the Google sign-in in the visible window that Add Google account opened. */
+const signInGoogle = (app: ElectronApplication, userDataDir: string) =>
+  signInInWindow(realpathSync(userDataDir), () =>
+    app.evaluate(
+      (_electron, email) =>
+        (
+          globalThis as unknown as {
+            __briefBrowserFixture: { complete(provider: string, who: { email: string; name?: string }): void };
+          }
+        ).__briefBrowserFixture.complete('google', { email, name: 'Fixture User' }),
+      GOOGLE_FIXTURE_EMAIL,
+    ),
+  );
 
 const SHOTS = '.gstack/qa-reports/screenshots';
 const LOG = '.gstack/qa-reports/qa-i12-log.json';
@@ -102,7 +119,8 @@ test.afterAll(() => {
 });
 
 test('A. fixture mode: full Gmail lifecycle through the UI', async () => {
-  test.setTimeout(180_000);
+  // Each fixture sign-in and the held Apple Calendar run add time to the walk.
+  test.setTimeout(360_000);
   mkdirSync(SHOTS, { recursive: true });
   const { app, window, userDataDir } = await launch(
     { BRIEF_GMAIL_FIXTURE: '1', BRIEF_APPLE_MAIL_FIXTURE: '1' },
@@ -118,13 +136,21 @@ test('A. fixture mode: full Gmail lifecycle through the UI', async () => {
     await openSettings(window);
     note('rows', { rows: await window.locator('.settings-app__name').allTextContents() });
     note('gmail-row', await rowState(window, 'gmail'));
-    note('gmail-backfill-default', { value: await window.getByTestId('gmail-backfill-days').inputValue() });
+    // The first import window is a group of buttons: the pressed button holds the default.
+    note('gmail-backfill-default', {
+      value: await window
+        .locator('[data-testid^="gmail-backfill-days-"][aria-pressed="true"]')
+        .getAttribute('data-testid'),
+    });
     await shot(window, 'A2-connector-rows');
 
     step = 'A3-connect-gmail';
-    await window.getByTestId('gmail-backfill-days').selectOption('180');
+    await window.getByTestId('gmail-backfill-days-180').click();
+    await expect(window.getByTestId('gmail-backfill-days-180')).toHaveAttribute('aria-pressed', 'true');
     await window.getByTestId('add-google-account').click();
-    await window.locator('[data-testid^="disconnect-google-"]').first().waitFor({ timeout: 15_000 });
+    // Add opens the visible sign-in window; the fixture user signs in and closes it.
+    await signInGoogle(app, userDataDir);
+    await window.locator('[data-testid^="disconnect-google-"]').first().waitFor({ timeout: 30_000 });
     await window.waitForTimeout(800);
     note('gmail-row-after-connect', await rowState(window, 'gmail'));
     note('error-banner', { text: await text(window, '.settings-page__error') });
@@ -164,10 +190,15 @@ test('A. fixture mode: full Gmail lifecycle through the UI', async () => {
       ).rejects.toThrow('source-platform-unsupported');
       note('apple-mail-capability', { available: false });
     } else {
-      await window.evaluate(() =>
-        (
-          window as unknown as { brief: { connectConnector(id: string, o?: unknown): Promise<unknown> } }
-        ).brief.connectConnector('apple-mail', { backfillDays: 365 }),
+      // The fixture user signs in to the fixture Apple Account; the Apple Calendar run is held back.
+      note('apple-mail-connect', await connectAppleFixture(app, window, userDataDir));
+      // Evidence, not a gate: an Apple Account that stays on "Brief needs an update" is noted, and the walk goes on.
+      note(
+        'apple-account-after-calendar',
+        await holdAppleCalendarBack(window, userDataDir).then(
+          () => ({ connected: true }),
+          (error: unknown) => ({ connected: false, error: String(error).slice(0, 200) }),
+        ),
       );
     }
     await go(window, '#/settings/google');
@@ -194,7 +225,6 @@ test('A. fixture mode: full Gmail lifecycle through the UI', async () => {
     await window.getByTestId('add-google-account').waitFor({ timeout: 15_000 });
     await window.waitForTimeout(500);
     note('gmail-row-after-disconnect', await rowState(window, 'gmail'));
-    note('revoke-link', { text: await text(window, '[data-testid="revoke-gmail"]') });
     await shot(window, 'A9-gmail-disconnected');
     note('state-files', {
       tokens:
@@ -210,82 +240,15 @@ test('A. fixture mode: full Gmail lifecycle through the UI', async () => {
     step = 'A10-reconnect-resume';
     await go(window, '#/settings/google');
     await window.getByTestId('add-google-account').click();
-    await window.locator('[data-testid^="disconnect-google-"]').first().waitFor({ timeout: 15_000 });
+    // Add opens the visible sign-in window again; the fixture user signs in and closes it. The session was signed in
+    // before, and it is the only unconnected Google session, so the Connect binds it at once (D3, owner decision of
+    // 2026-12-08): no signed-in chooser and no second click.
+    await signInGoogle(app, userDataDir);
+    await window.locator('[data-testid^="disconnect-google-"]').first().waitFor({ timeout: 30_000 });
+    expect(await window.locator('[data-testid^="signed-in-choice-"]').count()).toBe(0);
     await window.waitForTimeout(800);
     note('gmail-row-reconnected', await rowState(window, 'gmail'));
     await shot(window, 'A10-gmail-reconnected');
-  } finally {
-    await app.close();
-    rmSync(userDataDir, { recursive: true, force: true });
-  }
-  expect(true).toBe(true);
-});
-
-test('B. oauth-pending: Cancel and timeout through the UI', async () => {
-  test.setTimeout(120_000);
-  const { app, window, userDataDir } = await launch(
-    { BRIEF_GMAIL_FIXTURE: 'oauth-pending', BRIEF_GMAIL_OAUTH_TIMEOUT_MS: '6000' },
-    'pending',
-  );
-  try {
-    step = 'B1-connect-pending';
-    await openSettings(window);
-    await window.getByTestId('add-google-account').click();
-    await window.getByTestId('cancel-gmail').waitFor({ timeout: 5_000 });
-    await window.waitForTimeout(300);
-    note('pending-row', await rowState(window, 'gmail'));
-    note('buttons-disabled', {
-      // Apple Mail's Connect lives on the Apple page now, not beside the Google sign-in.
-      connectMail: await window
-        .getByTestId('connect-apple-mail')
-        .isDisabled({ timeout: 1_000 })
-        .catch(() => null),
-      cancelEnabled: await window.getByTestId('cancel-gmail').isEnabled(),
-    });
-    await shot(window, 'B1-gmail-pending-light');
-    await window.emulateMedia({ colorScheme: 'dark' });
-    await window.waitForTimeout(200);
-    await shot(window, 'B1-gmail-pending-dark');
-    await window.emulateMedia({ colorScheme: 'light' });
-
-    step = 'B2-cancel';
-    await window.getByTestId('cancel-gmail').click();
-    await window.getByTestId('cancel-gmail').waitFor({ state: 'detached', timeout: 10_000 });
-    await window.waitForTimeout(500);
-    note('row-after-cancel', await rowState(window, 'gmail'));
-    note('error-banner-after-cancel', { text: await text(window, '.settings-page__error') });
-    note('paused-marker', { exists: existsSync(join(userDataDir, 'connector-state', 'gmail-paused')) });
-    await shot(window, 'B2-after-cancel');
-
-    step = 'B3-timeout';
-    await window.getByTestId('add-google-account').click();
-    await window.getByTestId('cancel-gmail').waitFor({ timeout: 5_000 });
-    await window.getByTestId('cancel-gmail').waitFor({ state: 'detached', timeout: 20_000 });
-    await window.waitForTimeout(500);
-    note('row-after-timeout', await rowState(window, 'gmail'));
-    note('error-banner-after-timeout', { text: await text(window, '.settings-page__error') });
-    await shot(window, 'B3-after-timeout');
-  } finally {
-    await app.close();
-    rmSync(userDataDir, { recursive: true, force: true });
-  }
-  expect(true).toBe(true);
-});
-
-test('C. no credentials: Connect explains itself', async () => {
-  test.setTimeout(90_000);
-  const { app, window, userDataDir } = await launch(
-    { BRIEF_GMAIL_OAUTH_CLIENT_ID: '', BRIEF_GMAIL_OAUTH_CLIENT_SECRET: '' },
-    'nocreds',
-  );
-  try {
-    step = 'C1-nocreds';
-    await openSettings(window);
-    await window.getByTestId('add-google-account').click();
-    await window.waitForTimeout(1200);
-    note('row-nocreds', await rowState(window, 'gmail'));
-    note('error-banner-nocreds', { text: await text(window, '.settings-page__error') });
-    await shot(window, 'C1-nocreds');
   } finally {
     await app.close();
     rmSync(userDataDir, { recursive: true, force: true });

@@ -85,7 +85,6 @@ for (const scenario of ['send-before-dispatch-fail', 'send-post-native-exit', 's
           IMSG_STUB_NOW: anchor,
           IMSG_STUB_ATTACHMENTS_ROOT: attachments,
           IMSG_STUB_SEND_STATE: state,
-          BRIEF_NOTESTORE_PATH: join(profile, 'absent'),
           ...(fault ? { IMSG_STUB_SCENARIO: fault } : {}),
         },
       });
@@ -154,7 +153,6 @@ for (const retention of ['keep', 'delete'] as const)
           IMSG_STUB_NOW: anchor,
           IMSG_STUB_ATTACHMENTS_ROOT: attachments,
           IMSG_STUB_SEND_STATE: state,
-          BRIEF_NOTESTORE_PATH: join(profile, 'absent'),
           ...(hold ? { IMSG_STUB_SCENARIO: 'send-post-native-hold' } : {}),
         },
       });
@@ -220,7 +218,6 @@ function fixtureLaunch(profile: string, extra: Record<string, string> = {}): Pro
       IMSG_STUB_NOW: String(Math.floor(Date.now() / 86_400_000) * 86_400_000),
       IMSG_STUB_ATTACHMENTS_ROOT: attachments,
       IMSG_STUB_SEND_STATE: join(profile, 'native-history.json'),
-      BRIEF_NOTESTORE_PATH: join(profile, 'absent'),
       ...extra,
     },
   });

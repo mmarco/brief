@@ -1,8 +1,6 @@
 import { mailBodyOrInlineSql } from '../source/mailAttachmentPolicy';
-import type { Db } from '../index';
 import { queueAppleMailFileRemoval, type AttachmentRow } from './appleMail';
 import { createFileJobs } from '../source/sourceFileJobs';
-import { stmt } from '../statements';
 export interface AppleMailFileJob extends AttachmentRow {
   account_id: string;
   message_id: string;
@@ -53,21 +51,3 @@ export const {
   finishCleanup: finishAppleMailCleanup,
   markBodyUnhydratable: markAppleMailBodyUnhydratable,
 } = appleMailFileEngine;
-export function* downloadedAppleMailBodies(db: Db, account: string): Iterable<string> {
-  let after = '';
-  for (;;) {
-    const rows = stmt(
-      db,
-      `SELECT a.id FROM apple_mail_attachments a JOIN apple_mail_attachment_downloads d ON d.attachment_id=a.id
-   JOIN apple_mail_messages m ON m.record_id=a.record_id WHERE d.account_id=? AND a.body_format IS NOT NULL
-   AND d.state='downloaded' AND d.error_code IS NULL AND m.body_status IN ('not-downloaded','partial') AND m.body='' AND a.id>? ORDER BY a.id LIMIT 100`,
-    ).all(account, after) as {
-      id: string;
-    }[];
-    if (!rows.length) return;
-    for (const row of rows) {
-      after = row.id;
-      yield row.id;
-    }
-  }
-}

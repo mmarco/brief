@@ -120,7 +120,7 @@ describe('AppleNotesDetailView source link', () => {
             ReaderSourceLinkContext.Provider,
             { value: slot },
             React.createElement(AppleNotesDetailView, {
-              detail: detail({ deepLinkUri: 'applenotes://note/a' }),
+              detail: detail({ deepLinkUri: 'https://www.icloud.com/notes/' }),
               onOpenExternal,
             }),
           ),
@@ -146,7 +146,7 @@ describe('AppleNotesDetailView source link', () => {
     expect(slot.querySelectorAll('button')).toHaveLength(1);
     expect(container.querySelector('.content-detail__open')).toBeNull();
     await act(async () => link!.click());
-    expect(openExternal.mock.calls).toEqual([['applenotes://note/a']]);
+    expect(openExternal.mock.calls).toEqual([['https://www.icloud.com/notes/']]);
     expect(toasts).toEqual([]);
     // A refused link: the existing toast, and the detail's own failure path (which replaces the reader) stays unused.
     await act(async () => link!.click());
@@ -162,6 +162,6 @@ describe('AppleNotesDetailView source link', () => {
     const button = container.querySelector<HTMLButtonElement>('.content-detail__open');
     expect(button?.textContent).toContain('Open in Apple Notes');
     act(() => button!.click());
-    expect(open.mock.calls).toEqual([['applenotes://note/a']]);
+    expect(open.mock.calls).toEqual([['https://www.icloud.com/notes/']]);
   });
 });

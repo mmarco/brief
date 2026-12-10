@@ -1,162 +1,247 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { open, type Db } from '../db';
 import { activateOutlookMail } from '../db/outlook-mail/outlookMailAccounts';
-import { createOutlookGraph } from '../connectors/outlook-mail/graph-client';
-import { createOutlookFixture, FIXTURE_PERSONAL } from '../connectors/outlook-mail/test-fixtures';
-import { installDevFixtures } from './devFixturePort';
-import { createDevFixtures } from './devFixtures';
-import { runSourceSpec } from './sourceDispatch';
-import { runOutlookMailSource } from './outlookMailSourceDriver';
+import { saveOutlookDeltaLink } from '../db/outlook-mail/outlookMailFolders';
 import { beginStarDispatch, finishStarDispatch, setMessageStar } from '../db/stars/messageStars';
+import { fakeMailbox, fakeOwa, type FakeMailbox } from '../connectors/outlook-mail/testing/fakeOwa';
+import type { OutlookMailSourceClient } from '../connectors/outlook-mail/source-client';
+import { runOutlookMailSource } from './outlookMailSourceDriver';
 
-const NOW = Date.UTC(2026, 9, 13);
+const NOW = Date.UTC(2026, 11, 6);
+const DAY = 86_400_000;
+const ADDRESS = 'me@outlook.com';
 let db: Db;
 let account: ReturnType<typeof activateOutlookMail>;
-let fixture: ReturnType<typeof createOutlookFixture>;
+let box: FakeMailbox;
+
 beforeEach(() => {
   db = open(':memory:');
-  account = activateOutlookMail(
-    db,
-    `9188040d-6c67-4c5b-b112-36a304b66dad:${FIXTURE_PERSONAL.address}`,
-    FIXTURE_PERSONAL.address,
-    NOW - 365 * 86_400_000,
-  );
-  fixture = createOutlookFixture({ now: () => NOW });
+  account = activateOutlookMail(db, `tenant:${ADDRESS}`, ADDRESS, NOW - 365 * DAY);
+  box = fakeMailbox();
+  box.add('inbox', 'in-1', NOW - 3 * DAY);
+  box.add('inbox', 'in-2', NOW - 2 * DAY);
+  box.add('inbox', 'in-3', NOW - DAY);
+  box.add('sentitems', 'sent-1', NOW - DAY);
+  box.add('archive', 'arch-1', NOW - 10 * DAY);
+  box.add('junkemail', 'junk-1', NOW - DAY);
 });
-const graph = (expiresAtMs = NOW + 3_600_000, now = () => NOW) =>
-  createOutlookGraph({
-    accessToken: `fixture-at:${FIXTURE_PERSONAL.address}`,
-    expiresAtMs,
-    fetchImpl: fixture.fetchImpl,
-    now,
-    sleep: async () => {},
-  });
-const keys = (): string[] =>
-  (
-    db.prepare("SELECT native_key k FROM source_records WHERE state='live' ORDER BY k").all() as Array<{ k: string }>
-  ).map((r) => r.k);
 
-describe('runOutlookMailSource', () => {
+const run = (
+  client: OutlookMailSourceClient = fakeOwa(box),
+  o: { maxCommittedPages?: number; now?: () => number } = {},
+) =>
+  runOutlookMailSource(db, client, account, {
+    address: ADDRESS,
+    workDomains: [],
+    signal: new AbortController().signal,
+    now: () => NOW,
+    step: 'metadata',
+    ...o,
+  });
+
+const live = (): string[] =>
+  (
+    db
+      .prepare("SELECT native_key k FROM source_records WHERE account_id=? AND state='live' ORDER BY k")
+      .all(account.id) as Array<{ k: string }>
+  ).map((r) => r.k);
+const records = (): number =>
+  db.prepare('SELECT count(*) FROM source_records WHERE account_id=?').pluck().get(account.id) as number;
+/** The calls of the next run only. */
+const callsOf = async (fn: () => Promise<unknown>): Promise<string[]> => {
+  const before = box.calls.length;
+  await fn();
+  return box.calls.slice(before);
+};
+const INBOX = 'AQMk-0-inbox';
+
+describe('Outlook Mail conversation walk (add-browser-session-sources 7.3)', () => {
+  it('imports every held folder within the window and skips junk', async () => {
+    const r = await run();
+    expect(r.accountOutcomes?.[0]).toMatchObject({ state: 'completed' });
+    expect(live()).toEqual(['arch-1', 'in-1', 'in-2', 'in-3', 'sent-1']);
+  });
+
+  it('resumes an interrupted first walk after its last committed page, with no message stored twice', async () => {
+    box.pageSize = 1;
+    const first = await run(fakeOwa(box), { maxCommittedPages: 3 });
+    expect(first.yielded).toBe(true);
+    const partial = live();
+    expect(partial.length).toBeGreaterThan(0);
+    expect(partial.length).toBeLessThan(5);
+    const resumed = await callsOf(() => run());
+    // The resumed run continues the walk where it stopped, not from the newest conversation of Inbox.
+    expect(resumed.find((c) => c.startsWith(`conversationPage ${INBOX}`))).not.toBe(`conversationPage ${INBOX} start`);
+    expect(live()).toEqual(['arch-1', 'in-1', 'in-2', 'in-3', 'sent-1']);
+    expect(records()).toBe(5);
+  });
+
+  it('reads no conversation items of a quiet folder and writes no record for it', async () => {
+    await run();
+    const before = records();
+    const calls = await callsOf(() => run());
+    const inboxConversations = ['conv-in-1', 'conv-in-2', 'conv-in-3'];
+    for (const call of calls.filter((c) => c.startsWith('conversationItems')))
+      for (const id of inboxConversations) expect(call.split(' ')[1]!.split(',')).not.toContain(id);
+    expect(calls).toContain(`conversationPage ${INBOX} start`);
+    expect(records()).toBe(before);
+  });
+
+  it('reads only the conversations with new activity after the catch-up point', async () => {
+    await run();
+    box.add('inbox', 'in-4', NOW - 60_000);
+    const calls = await callsOf(() => run());
+    const reads = calls.filter((c) => c.startsWith('conversationItems')).map((c) => c.split(' ')[1]);
+    expect(reads).toContain('conv-in-4');
+    expect(reads.join(',')).not.toContain('conv-in-1');
+    expect(live()).toContain('in-4');
+  });
+
+  it('imports a new conversation listed before the saved point at the same delivery time', async () => {
+    await run();
+    box.add('inbox', 'in-0', NOW - DAY);
+    await run();
+    expect(live()).toContain('in-0');
+  });
+
+  it('re-walks a folder whose catch-up point is no longer listed and deletes nothing on absence', async () => {
+    await run();
+    // The point's conversation leaves the listing, but the message still exists.
+    box.forgetSilently('in-3');
+    const calls = await callsOf(() => run());
+    expect(calls.filter((c) => c === `conversationPage ${INBOX} start`)).toHaveLength(2);
+    expect(live()).toEqual(['arch-1', 'in-1', 'in-2', 'in-3', 'sent-1']);
+  });
+
+  it('deletes only on the answer of Outlook that the message no longer exists', async () => {
+    await run();
+    box.destroy('in-3');
+    box.failMessages.add('in-2');
+    box.forgetSilently('in-2');
+    await run();
+    // in-3 is gone for good: Outlook answered. in-2 failed to read: it stays and is read again later.
+    expect(live()).toEqual(['arch-1', 'in-1', 'in-2', 'sent-1']);
+    box.failMessages.delete('in-2');
+    await run();
+    expect(live()).toEqual(['arch-1', 'in-1', 'in-2', 'sent-1']);
+  });
+
+  // Review 14.1, finding 4: the Outlook web app's ids change with a move (the real app answered the same ids with and
+  // without `Prefer: IdType="ImmutableId"`, 2026-12-07). A moved message keeps its record and its key.
+  const messageIdOf = (key: string): string | undefined =>
+    db
+      .prepare(
+        'SELECT m.message_id FROM outlook_mail_messages m JOIN source_records r ON r.id=m.record_id WHERE r.native_key=?',
+      )
+      .pluck()
+      .get(key) as string | undefined;
+
+  it('keeps the record and its key when a move gives a held message a new id (the walk finds it first)', async () => {
+    await run();
+    const before = records();
+    box.moveWithNewId('in-2', 'archive', 'in-2-moved');
+    await run();
+    expect(live()).toEqual(['arch-1', 'in-1', 'in-2', 'in-3', 'sent-1']);
+    expect(records()).toBe(before);
+    expect(messageIdOf('in-2')).toBe('in-2-moved');
+  });
+
+  it('keeps the record and its key when a move gives a held message a new id (the verification finds it first)', async () => {
+    await run();
+    const before = records();
+    // The new folder is not walked: only the Internet Message-ID search finds the message.
+    box.moveWithNewId('in-2', 'archive', 'in-2-moved');
+    box.forgetSilently('in-2-moved');
+    // The checks reconcile 1 held folder in full each time, in turn: within a few checks the Inbox's turn comes.
+    const checks = async () => {
+      for (let i = 0; i < 8; i++) await run();
+    };
+    await checks();
+    expect(live()).toEqual(['arch-1', 'in-1', 'in-2', 'in-3', 'sent-1']);
+    expect(records()).toBe(before);
+    expect(messageIdOf('in-2')).toBe('in-2-moved');
+    // Deleted for good: the search finds it nowhere, so the record is deleted.
+    box.destroy('in-2-moved');
+    await checks();
+    expect(live()).toEqual(['arch-1', 'in-1', 'in-3', 'sent-1']);
+  });
+
+  it('verifies a folder that an earlier run walked with 1 folder read for each 25 held messages', async () => {
+    // A relaunch keeps the walk's checkpoint but not the ids that the walk found: the verification of a large folder
+    // must not read each held message again (3 paced reads each), or it takes hours on a real mailbox.
+    for (let i = 0; i < 60; i++) box.add('inbox', `bulk-${String(i).padStart(2, '0')}`, NOW - 5 * DAY + i * 60_000);
+    box.pageSize = 100;
+    let committed = 0;
+    // Stop each run after 1 committed page, until the walk reaches the verification.
+    for (let i = 0; i < 40; i++) {
+      await run(fakeOwa(box), { maxCommittedPages: 1 });
+      committed++;
+      const phase = db
+        .prepare("SELECT json_extract(checkpoint_json,'$.phase') FROM source_checkpoints WHERE account_id=?")
+        .pluck()
+        .get(account.id);
+      if (phase === 'verify') break;
+    }
+    expect(committed).toBeLessThan(40);
+    box.destroy('bulk-07');
+    const calls = await callsOf(() => run());
+    expect(calls.filter((c) => c.startsWith('message '))).toEqual([]);
+    expect(calls.filter((c) => c.startsWith('attachments '))).toEqual([]);
+    // 63 held Inbox messages in 3 reads, and 1 read for each other held folder that the walk covered in full (2).
+    const folderReads = calls.filter((c) => c.startsWith('messageFolder'));
+    expect(folderReads.length).toBeLessThanOrEqual(5);
+    for (const read of folderReads) expect(read.split(' ')[1]!.split(',').length).toBeLessThanOrEqual(25);
+    // The verification still deletes on Outlook's answer only, and keeps every other message.
+    expect(live()).not.toContain('bulk-07');
+    expect(live()).toContain('bulk-08');
+    expect(live()).toContain('in-3');
+  });
+
+  it('ignores a folder link that the earlier Graph path stored and walks that folder again', async () => {
+    await run();
+    const before = records();
+    saveOutlookDeltaLink(db, account.id, INBOX, 'https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta');
+    const calls = await callsOf(() => run());
+    expect(calls).toContain(`conversationPage ${INBOX} start`);
+    expect(live()).toEqual(['arch-1', 'in-1', 'in-2', 'in-3', 'sent-1']);
+    expect(records()).toBe(before);
+  });
+
   // Value: protects=D6 end to end through the driver: the run's start fences the flag it reads against a star write
   // confirmed after it; fails_when=the driver does not hand its start to ingestion, or takes it after the reads;
-  // why_new=complete-uat-ws03-chat-threads-stars 5.3; seam=the Outlook fixture's flag
+  // why_new=complete-uat-ws03-chat-threads-stars 5.3; seam=the fake mailbox's flag
   it('fences a flag it reads against a star write confirmed after its check started', async () => {
-    const run = (at: number) =>
-      runOutlookMailSource(db, graph(), account, {
-        address: FIXTURE_PERSONAL.address,
-        workDomains: [],
-        signal: new AbortController().signal,
-        now: () => at,
-      });
-    await run(NOW);
+    await run();
     const recordId = db
-      .prepare("SELECT record_id FROM outlook_mail_messages WHERE message_id='fx-p-in-2'")
+      .prepare("SELECT record_id FROM outlook_mail_messages WHERE message_id='in-2'")
       .pluck()
       .get() as string;
     const star = () => db.prepare('SELECT sync FROM message_stars WHERE record_id=?').pluck().get(recordId);
     setMessageStar(db, recordId, true, true, NOW, true);
     beginStarDispatch(db, recordId, NOW);
     finishStarDispatch(db, recordId, 1, NOW + 100);
-    // The message changes in Outlook (still unflagged): a check that started before the confirmation keeps the star.
-    expect(fixture.stars.setFlag('fx-p-in-2', 'notFlagged')).toBe(true);
-    await run(NOW + 50);
+    // The message changes in Outlook (still unflagged).
+    const changed = () => {
+      const m = box.messages.get('in-2')!;
+      box.messages.set('in-2', { ...m, changeKey: `${m.changeKey}+` });
+    };
+    // The checks reconcile 1 held folder in full each time, in turn: within a few checks the Inbox's turn comes.
+    const checks = async (at: number) => {
+      for (let i = 0; i < 8; i++) await run(fakeOwa(box), { now: () => at });
+    };
+    // Checks that started before the confirmation keep the star.
+    changed();
+    await checks(NOW + 50);
     expect(star()).toBe('synced');
-    // A check that started after it makes Outlook's flag the truth again.
-    expect(fixture.stars.setFlag('fx-p-in-2', 'notFlagged')).toBe(true);
-    await run(NOW + 200);
+    // Checks that started after it make Outlook's flag the truth again.
+    changed();
+    await checks(NOW + 200);
     expect(star()).toBeUndefined();
   });
-  it('imports the held folders within the window, saves every folder link, then downloads files', async () => {
-    const filesRoot = mkdtempSync(join(tmpdir(), 'brief-outlook-files-'));
-    const r = await runOutlookMailSource(db, graph(), account, {
-      address: FIXTURE_PERSONAL.address,
-      workDomains: [],
-      signal: new AbortController().signal,
-      filesRoot,
-      now: () => NOW,
-    });
-    expect(r.yielded).toBeFalsy();
-    expect(keys()).toEqual(['fx-p-arch-1', 'fx-p-cl-1', 'fx-p-draft-1', 'fx-p-in-1', 'fx-p-in-2', 'fx-p-sent-1']);
-    expect(db.prepare('SELECT count(*) n FROM outlook_mail_folders WHERE held=1 AND delta_link IS NULL').get()).toEqual(
-      {
-        n: 0,
-      },
-    );
-    expect(db.prepare('SELECT state FROM outlook_mail_attachment_downloads ORDER BY state').all()).toEqual([
-      { state: 'downloaded' },
-      { state: 'downloaded' },
-      { state: 'missing' },
-    ]);
-    expect(fixture.calls.some((c) => /junk|deleteditems/i.test(c) && c.includes('/messages'))).toBe(false);
-  });
-  it('yields during the folder-tree read when the token expires, and resumes there', async () => {
-    let clock = NOW;
-    const tick = () => (clock += 60_000);
-    const first = await runOutlookMailSource(
-      db,
-      graph(NOW + 4 * 60_000, () => tick()),
-      account,
-      {
-        address: FIXTURE_PERSONAL.address,
-        workDomains: [],
-        signal: new AbortController().signal,
-        now: () => NOW,
-      },
-    );
-    expect(first).toMatchObject({
-      yielded: true,
-      accountOutcomes: [{ state: 'yielded', errorCode: 'outlook-mail-token-expired' }],
-    });
-    const before = keys().length;
-    await runOutlookMailSource(db, graph(), account, {
-      address: FIXTURE_PERSONAL.address,
-      workDomains: [],
-      signal: new AbortController().signal,
-      now: () => NOW,
-    });
-    expect(keys().length).toBeGreaterThanOrEqual(before);
-    expect(keys()).toHaveLength(6);
-  });
-  it('a token that expires mid-walk keeps the pages and folder links it committed', async () => {
-    // Expiry after 16 requests: Archive and Clients commit, then the Drafts message read finds the token expired.
-    let requests = 0;
-    const counting: typeof fetch = (input, init) => {
-      requests++;
-      return fixture.fetchImpl(input, init);
-    };
-    const expiring = createOutlookGraph({
-      accessToken: `fixture-at:${FIXTURE_PERSONAL.address}`,
-      expiresAtMs: NOW + 3_600_000,
-      fetchImpl: counting,
-      now: () => (requests >= 16 ? NOW + 3_600_000 : NOW),
-      sleep: async () => {},
-    });
-    const first = await runOutlookMailSource(db, expiring, account, {
-      address: FIXTURE_PERSONAL.address,
-      workDomains: [],
-      signal: new AbortController().signal,
-      now: () => NOW,
-    });
-    expect(first).toMatchObject({ yielded: true, accountOutcomes: [{ errorCode: 'outlook-mail-token-expired' }] });
-    expect(keys()).toEqual(['fx-p-arch-1', 'fx-p-cl-1']);
-    expect(
-      db.prepare('SELECT folder_id FROM outlook_mail_folders WHERE delta_link IS NOT NULL ORDER BY folder_id').all(),
-    ).toEqual([{ folder_id: 'fx-p-archive' }, { folder_id: 'fx-p-clients' }]);
-    await runOutlookMailSource(db, graph(), account, {
-      address: FIXTURE_PERSONAL.address,
-      workDomains: [],
-      signal: new AbortController().signal,
-      now: () => NOW,
-    });
-    expect(keys()).toHaveLength(6);
-    expect(db.prepare('SELECT max(revision) r FROM source_records').get()).toEqual({ r: 1 });
-  });
+
   it('saves a committed folder link at its next start when a crash lost it (D143)', async () => {
-    const crash = runOutlookMailSource(db, graph(), account, {
-      address: FIXTURE_PERSONAL.address,
+    const crash = runOutlookMailSource(db, fakeOwa(box), account, {
+      address: ADDRESS,
       workDomains: [],
       signal: new AbortController().signal,
       now: () => NOW,
@@ -165,116 +250,27 @@ describe('runOutlookMailSource', () => {
       },
     });
     await expect(crash).rejects.toThrow('crash');
+    const link = (): unknown =>
+      db.prepare('SELECT delta_link FROM outlook_mail_folders WHERE folder_id=?').pluck().get(INBOX);
     // The crash came between the commit and the link's write.
-    db.prepare("UPDATE outlook_mail_folders SET delta_link=NULL WHERE folder_id='fx-p-archive'").run();
-    const archiveLink = (): unknown =>
-      (
-        db.prepare("SELECT delta_link FROM outlook_mail_folders WHERE folder_id='fx-p-archive'").get() as {
-          delta_link: string | null;
-        }
-      ).delta_link;
+    db.prepare('UPDATE outlook_mail_folders SET delta_link=NULL WHERE folder_id=?').run(INBOX);
     let atFirstPage: unknown = 'not reached';
-    await runOutlookMailSource(db, graph(), account, {
-      address: FIXTURE_PERSONAL.address,
+    await runOutlookMailSource(db, fakeOwa(box), account, {
+      address: ADDRESS,
       workDomains: [],
       signal: new AbortController().signal,
       now: () => NOW,
       // Before any envelope of this run is accepted, the start of the run has already restored the link.
       beforeAccept: async () => {
-        if (atFirstPage === 'not reached') atFirstPage = archiveLink();
+        if (atFirstPage === 'not reached') atFirstPage = link();
       },
     });
-    expect(atFirstPage).toEqual(expect.stringContaining('fx-p-archive'));
-    expect(db.prepare('SELECT count(*) n FROM outlook_mail_folders WHERE held=1 AND delta_link IS NULL').get()).toEqual(
-      {
-        n: 0,
-      },
-    );
-    expect(fixture.calls.filter((c) => c.endsWith('/fx-p-archive/messages/delta'))).toHaveLength(1);
+    expect(atFirstPage).toEqual(expect.stringMatching(/^owa:/));
   });
-  it('a run-ending rate limit stops the run with its code, keeping the pages it committed', async () => {
-    const limited: typeof fetch = (input, init) => {
-      const url = input instanceof Request ? input.url : String(input);
-      if (url.includes('/fx-p-drafts/messages/delta'))
-        return Promise.resolve(
-          new Response(JSON.stringify({ error: { code: 'TooManyRequests', message: 'TooManyRequests' } }), {
-            status: 429,
-            headers: { 'content-type': 'application/json', 'retry-after': '120' },
-          }),
-        );
-      return fixture.fetchImpl(input, init);
-    };
-    const g = createOutlookGraph({
-      accessToken: `fixture-at:${FIXTURE_PERSONAL.address}`,
-      expiresAtMs: NOW + 3_600_000,
-      fetchImpl: limited,
-      now: () => NOW,
-      sleep: async () => {},
-    });
-    await expect(
-      runOutlookMailSource(db, g, account, {
-        address: FIXTURE_PERSONAL.address,
-        workDomains: [],
-        signal: new AbortController().signal,
-        now: () => NOW,
-      }),
-    ).rejects.toMatchObject({ code: 'outlook-mail-rate-limited' });
-    expect(keys()).toEqual(['fx-p-arch-1', 'fx-p-cl-1']);
-  });
-  it('refuses a second concurrent run for the same account', async () => {
-    const a = runOutlookMailSource(db, graph(), account, {
-      address: FIXTURE_PERSONAL.address,
-      workDomains: [],
-      signal: new AbortController().signal,
-      now: () => NOW,
-    });
-    await expect(
-      runOutlookMailSource(db, graph(), account, {
-        address: FIXTURE_PERSONAL.address,
-        workDomains: [],
-        signal: new AbortController().signal,
-        now: () => NOW,
-      }),
-    ).rejects.toThrow('outlook-mail-import-already-running');
-    await a;
-  });
-});
 
-describe('the outlook-mail dispatch', () => {
-  it('builds the Graph client over the dev fixture and runs the driver', async () => {
-    installDevFixtures(createDevFixtures({ BRIEF_OUTLOOK_MAIL_FIXTURE: '1' } as NodeJS.ProcessEnv));
-    try {
-      const profile = mkdtempSync(join(tmpdir(), 'brief-outlook-dispatch-'));
-      const outcome = await runSourceSpec(
-        db,
-        join(profile, 'brief.db'),
-        {
-          kind: 'outlook-mail',
-          sourceAccount: account,
-          address: FIXTURE_PERSONAL.address,
-          fixture: true,
-          accessToken: `fixture-at:${FIXTURE_PERSONAL.address}`,
-          expiresAtMs: Date.now() + 3_600_000,
-          workDomains: [],
-          step: 'metadata',
-        },
-        {
-          signal: new AbortController().signal,
-          phoneRegion: 'US',
-          onTokens: () => undefined,
-          fetchFor: () => fetch,
-          loadCalendarNative: () => {
-            throw new Error('unused');
-          },
-          loadContactsNative: () => {
-            throw new Error('unused');
-          },
-        },
-      );
-      expect(outcome).toMatchObject({ type: 'backfill', result: { accountOutcomes: [{ state: 'completed' }] } });
-      expect(keys()).toEqual(['fx-p-arch-1', 'fx-p-cl-1', 'fx-p-draft-1', 'fx-p-in-1', 'fx-p-in-2', 'fx-p-sent-1']);
-    } finally {
-      installDevFixtures(null);
-    }
+  it('refuses a second concurrent run for the same account', async () => {
+    const a = run();
+    await expect(run()).rejects.toThrow('outlook-mail-import-already-running');
+    await a;
   });
 });

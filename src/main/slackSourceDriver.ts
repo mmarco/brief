@@ -1,4 +1,3 @@
-import { fixtureHelperOptions } from './devFixturePort.js';
 /**
  * Shared worker/in-process Slack source driver (add-slack-source). The
  * backfill worker runs it for every step; main's in-process arm
@@ -8,16 +7,16 @@ import { fixtureHelperOptions } from './devFixturePort.js';
  *   suggest:  suggest ─▶ picker signals (only while the picker is open, D119)
  *   check:    counts (+ boot when 6 h old) ─▶ catalog ─▶ plan the changed selected
  *             conversations (unread first, bounded; one Slack refused waits out its backoff)
- *             ─▶ slacrawl brief sync (a conversation Slack refuses is reported and passed, never
+ *             ─▶ the walk (a conversation Slack refuses is reported and passed, never
  *             a failed check: it is set aside, 1 h doubling to 24 h) ─▶ the walk's
- *             own marks, read from the store (saved before the import) ─▶ import page by
+ *             own marks, read from the source (saved before the import) ─▶ import page by
  *             page (committed; a conversation whose walk is done but whose import a yield
  *             cut short is imported again, not walked) ─▶ files of old messages on demand
  *             ─▶ late replies in old threads (D122, src/db/slack/slackThreads.ts): the
  *             followed-threads view on thread unreads, else every 5 min (a failed view is logged, the check
  *             goes on, and unreads wait 5 min) + a thread-reply sweep of a few conversations ─▶ unread
- *             followed threads, then swept ones by whole conversation (planSlackThreadReads) ─▶ slacrawl
- *             brief replies (a refused thread is set aside the same way, and read again from its own row
+ *             followed threads, then swept ones by whole conversation (planSlackThreadReads) ─▶ thread
+ *             replies (a refused thread is set aside the same way, and read again from its own row
  *             after its backoff) ─▶ import (walk marks untouched)
  *   files:    download pending files one at a time into source-files/slack
  *   free-files: the user's Free up space (D120)
@@ -26,8 +25,10 @@ import { fixtureHelperOptions } from './devFixturePort.js';
  * workspace's first import, slower after. Slack rate-limiting two requests in a
  * row pauses the workspace for 15 minutes, checks and downloads alike; a
  * refused session marks it lost. Checks and downloads run in separate slots,
- * but one helper process at a time talks to Slack for a workspace
- * (`withSlackHelperTurn`): the other waits its turn.
+ * but one run at a time talks to Slack for a workspace
+ * (`withSlackHelperTurn`): the other waits its turn. Every read goes through
+ * the workspace source (add-browser-session-sources D14): the workspace's
+ * page in the Brief-owned browser.
  */
 import { publishSlackChatMentions, reconcileSlackChatMentions } from '../db/slack/slackChatMentions';
 import { getSourceRecord, sourceRecordSignatures } from '../db/source/sourceRecords';
@@ -100,23 +101,21 @@ import {
   SLACK_SOURCE_STREAM,
   type SlackImportTarget,
 } from '../connectors/slack/source-connector';
-import { SlackStoreReader, type SlackFollowedThreadRow } from '../connectors/slack/store-reader';
-import {
-  SlacrawlClient,
-  SlackReadYieldedError,
-  SlacrawlError,
-  SlackSessionLostError,
-  type SlackEmojiFetchLine,
-  type SlackPace,
-  type SlacrawlErrorCode,
-  type SlacrawlSpawnFn,
-  type SlackSweepTarget,
-  type SlackSyncProgress,
-  type SlackThreadError,
-  type SlackThreadsResult,
-  type SlackThreadTarget,
-  type SlackWalkTarget,
-} from '../connectors/slack/slacrawl-client';
+import type { SlackFollowedThreadRow } from '../connectors/slack/rows';
+import type {
+  SlackEmojiFetchLine,
+  SlackMessageTarget,
+  SlackPace,
+  SlackSweepTarget,
+  SlackSyncProgress,
+  SlackThreadError,
+  SlackThreadsResult,
+  SlackThreadTarget,
+  SlackWalkTarget,
+  SlackWorkspaceSource,
+  SlackWorkspaceView,
+} from '../connectors/slack/workspace-source';
+import { SlackError, SlackReadYieldedError, type SlackErrorCode } from '../connectors/slack/errors';
 import {
   applyFollowedThreads,
   applySlackSweep,
@@ -140,11 +139,17 @@ import {
   type SlackSweepOutcome,
   type SlackThreadFetch,
 } from '../db/slack/slackThreads';
-import { requireSource, SourceContractError, type SourceEnvelope } from '../source/contract';
+import { requireSource, type SourceEnvelope } from '../source/contract';
+import { SourceOutageError } from '../source/itemErrors';
+import { isFailureCode } from '../shared/web/sourceFailureCodes';
+import { ItemFaultTally } from '../connectors/shared/itemGuard';
+import { dueSetAside, SET_ASIDE_RETRY_LIMIT, setAsideKeys } from '../db/source/sourceSetAside';
+import { slackMessageKey } from '../source/payloads/slack';
 import { describeSyncError, safeSyncError } from './sourceSyncErrors';
+import { BrowserSignInNeededError } from '../shared/node/browser-session/errors';
 import type { RunBackfillResult, SlackSourceSpec } from './workers/backfill-protocol.js';
 import { budgetAndBarriers, runExclusive, runSourceStream } from '../index/sourceStream';
-import { downloadSlackFiles, freeSlackSpace } from './storage/slackFileStore';
+import { downloadSlackFiles, freeSlackSpace, type SlackFileClient } from './storage/slackFileStore';
 import type { SourceFileHooks } from './storage/sourceFileStore';
 import type { SlackFileJob } from '../db/slack/slackFiles';
 
@@ -195,7 +200,6 @@ export interface SlackDriverOptions {
   filesRoot: string;
   /** `<userData>/slack-emoji`, for the custom emoji runs; absent in a run that never saves emoji. */
   emojiRoot?: string;
-  spawnFn?: SlacrawlSpawnFn;
   now?: () => number;
   maxCommittedPages?: number;
   pageSize?: number;
@@ -205,8 +209,8 @@ export interface SlackDriverOptions {
   fileHooks?: SourceFileHooks<SlackFileJob>;
   /** The pace's waits (abortable); tests pair it with `now`. */
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
-  /** The helper client's silence limit (its default otherwise); tests shorten it. */
-  stallMs?: number;
+  /** The workspace's reads (add-browser-session-sources D14): the workspace's page source, or a test's fake. */
+  workspaceSource: SlackWorkspaceSource;
 }
 
 /** An abortable timer: rejects with the abort's reason. */
@@ -304,30 +308,17 @@ function stillCurrent(db: Db, account: SlackSourceAccount): boolean {
   return !!c.enabled && c.generation === account.generation;
 }
 
-function openReader(storeDir: string): SlackStoreReader {
-  try {
-    return SlackStoreReader.open(storeDir);
-  } catch (e) {
-    throw new SourceContractError((e as { code?: string }).code ?? 'slack-store-unreadable');
-  }
-}
-
 /** One thread's key in a check's reads. */
 const threadKey = (t: { conversationId: string; threadTs: string }): string => `${t.conversationId}\u0000${t.threadTs}`;
 /** Failures of the followed-threads read that are not the view's: they keep their own handling and leave its cadence alone. */
-const SLACK_NOT_THE_VIEW: ReadonlySet<SlacrawlErrorCode> = new Set([
-  'slack-cancelled',
-  'slack-invalid-auth',
-  'slack-rate-paused',
-  'slack-offline',
-]);
+const SLACK_NOT_THE_VIEW: ReadonlySet<SlackErrorCode> = new Set(['slack-rate-paused', 'slack-offline']);
 /**
  * A failure of the followed-threads view's helper run itself (it failed or its
  * answer was malformed): the check goes on without it. Anything else keeps
  * its own handling. A store Brief cannot read afterwards is no helper failure:
  * it fails the check as every other store read does (see the read below).
  */
-const isThreadViewFailure = (e: unknown): boolean => e instanceof SlacrawlError && !SLACK_NOT_THE_VIEW.has(e.code);
+const isThreadViewFailure = (e: unknown): boolean => e instanceof SlackError && !SLACK_NOT_THE_VIEW.has(e.code);
 
 /** Slack seconds.micros from epoch ms, for a walk's lower bound. */
 export function slackTsFromMs(ms: number): string {
@@ -338,18 +329,19 @@ export function slackTsFromMs(ms: number): string {
  * The helper's store read into Brief's catalog (names, kinds, stars, mutes, sections, counts, suggestions, VIPs).
  * `markProfiles`: `'all'` makes every held DM and group DM's people's profiles due (a catalog read again, or local
  * profiles that changed); `'new'` only those of a conversation new to the catalog or whose counterpart or members changed.
+ * `from` is the helper's store directory or the run's workspace source.
  */
 export function importSlackCatalog(
   db: Db,
   account: SlackSourceAccount,
   epoch: string,
-  storeDir: string,
+  source: SlackWorkspaceSource,
   now: number,
   signal: AbortSignal,
   opts: { markProfiles: 'all' | 'new' },
 ): void {
   const accountId = account.id;
-  const reader = openReader(storeDir);
+  const reader = source.view();
   try {
     const rows: SlackCatalogInput[] = reader.catalog().map((c) => ({
       conversationId: c.conversation_id,
@@ -398,7 +390,7 @@ export function importSlackCatalog(
     db.transaction(() => {
       signal.throwIfAborted();
       fence(db, account);
-      requireSource(slackAccount(db, accountId)?.store_epoch === epoch, 'stale-slack-request');
+      requireSource(slackAccount(db, accountId)?.epoch === epoch, 'stale-slack-request');
       const before = opts.markProfiles === 'new' ? slackDmNamingEvidence(db, accountId) : null;
       upsertSlackCatalog(db, accountId, rows, now);
       // Recheck already-local profiles even with no new messages, when their naming evidence can have changed. Due
@@ -436,7 +428,7 @@ export function planSlackWalk(db: Db, accountId: string, now: number, max: numbe
     .map((c): SlackWalkPlan => {
       const base = { conversationId: c.conversation_id, kind: c.kind, name: c.name, latest: c.latest };
       if (slackRefusalWaiting(c, now) && c.import_since !== null)
-        return { ...base, toWindow: c.reached_window === 0, walk: false, since: c.import_since };
+        return { ...base, toWindow: c.reached_window === 0, walk: false, since: c.import_since, waiting: true };
       if (c.reached_window === 0) {
         const toWindow = { ...base, toWindow: true, since: lowerTs };
         if (c.walked_oldest !== null && c.walked_oldest <= lowerTs) return { ...toWindow, walk: false };
@@ -461,13 +453,15 @@ export function planSlackWalk(db: Db, accountId: string, now: number, max: numbe
 /**
  * One conversation a check plans: the import target; `toWindow` while it has not reached the window start yet; `walk`
  * false when its walk is done and only Brief's import is owed; `until` when the walk continues below what an earlier
- * walk read; `latest`, Slack's newest message the walk runs against (client.counts, read before it).
+ * walk read; `latest`, Slack's newest message the walk runs against (client.counts, read before it); `waiting` while
+ * it waits out a refusal: no Slack request is made for it.
  */
 export type SlackWalkPlan = SlackImportTarget & {
   toWindow: boolean;
   walk: boolean;
   latest: string | null;
   until?: string;
+  waiting?: boolean;
 };
 
 /** What the helper reported of one walk run: the conversations it finished, and the first history page each one wrote. */
@@ -475,29 +469,27 @@ interface WalkReport {
   completed: ReadonlySet<string>;
   /** The first `page` heartbeat of each conversation: its first history page, written before any of its threads. */
   firstPage: ReadonlyMap<string, number>;
-  /** The store's newest message rowid just before the helper ran (`SlackStoreReader.messagesRowid`). */
-  rowidBefore: number;
 }
 
 /**
- * What each walk did, read from the helper's store right after it, so it can be saved before Brief's import:
+ * What each walk did, read from the workspace source right after it, so it can be saved before Brief's import:
  *
  *   oldest (a walk still reading down to the window start): its `since` once it finished; when it was cut short, the
- *     lower of the oldest top-level message it inserted (the store did not hold it before) and the oldest message its
- *     first history page must have reached (the page's message count, counted down from its top). A walk that only
- *     re-read what the store already held still moves on by its first page.
+ *     oldest point the walk reached (`SlackWorkspaceView.walkedOldest`: for the helper, the lower of the oldest
+ *     top-level message it inserted and the oldest message its first history page must have reached). A walk that
+ *     only re-read what the store already held still moves on by its first page.
  *   newest and latest (a walk that read Slack's newest messages: no `until`, and it finished, or it is a first walk
  *     that wrote its first page): the store's newest top-level message, which that walk read through, and the
  *     `latest` it ran against. A catch-up cut short records neither: below what it read lies a gap it never walked.
  */
 function walkProgress(
-  storeDir: string,
+  source: SlackWorkspaceSource,
   walked: readonly SlackWalkPlan[],
   report: WalkReport,
 ): Map<string, SlackWalkProgress> {
   const progress = new Map<string, SlackWalkProgress>();
   if (!walked.length) return progress;
-  const reader = openReader(storeDir);
+  const reader = source.view();
   try {
     for (const t of walked) {
       const id = t.conversationId,
@@ -505,14 +497,7 @@ function walkProgress(
         firstPage = report.firstPage.get(id);
       let oldest: string | null = null;
       if (t.toWindow && done) oldest = t.since;
-      else if (t.toWindow) {
-        const until = t.until ?? null;
-        const points = [
-          reader.oldestInsertedTopLevel(id, t.since, until, report.rowidBefore),
-          firstPage ? reader.nthNewestTs(id, t.since, until, firstPage) : null,
-        ].filter((x): x is string => x !== null);
-        oldest = points.length ? points.reduce((a, b) => (a < b ? a : b)) : null;
-      }
+      else if (t.toWindow) oldest = reader.walkedOldest(id, t.since, t.until ?? null, firstPage);
       const readTop = !t.until && (done || (t.toWindow && firstPage !== undefined));
       progress.set(id, {
         oldest,
@@ -546,6 +531,7 @@ export async function importSlackStore(
   targets: SlackImportTarget[],
   o: SlackDriverOptions,
   marks: ImportMarks = {},
+  source: SlackWorkspaceSource = o.workspaceSource,
 ): Promise<{ batches: number; seen: number; yielded: boolean }> {
   const { walk = true } = marks;
   const account = spec.sourceAccount;
@@ -554,8 +540,8 @@ export async function importSlackStore(
   fence(db, account);
   const row = slackAccount(db, account.id);
   requireSource(row, 'unknown-slack-account');
-  requireSource(row.store_epoch === spec.storeEpoch, 'stale-slack-request');
-  const reader = openReader(spec.storeDir);
+  requireSource(row.epoch === spec.storeEpoch, 'stale-slack-request');
+  const reader = source.view();
   /** The conversations this run's profiles pass covered, once it has read them. */
   let profiled: string[] | null = null;
   /** The catalog counterparts this run's profiles pass covered, once it has read them. */
@@ -578,6 +564,7 @@ export async function importSlackStore(
       repositories: { slack: slackRepository },
       limits: { records: 2000, bytes: 32 * 1024 * 1024 },
       staleCode: 'stale-slack-request',
+      ...(o.now ? { now: o.now } : {}),
       connector: (operationId) =>
         (connector = new SlackSourceConnector({
           reader,
@@ -614,6 +601,7 @@ export async function importSlackStore(
             profileUserIds: () =>
               (profiledCatalog = slackCatalogProfileUserIds(db, account.id, profiled ?? profileConversationIds())),
             profileConversations: () => (profiled = profileConversationIds()),
+            setAsideMessageKeys: () => setAsideKeys(db, account.id, 'message'),
           },
         })),
       consumesBudget: (_envelope, index) => index > 1,
@@ -630,7 +618,7 @@ export async function importSlackStore(
         await o.beforeAccept?.(envelope);
         o.signal.throwIfAborted();
         fence(db, account);
-        requireSource(slackAccount(db, account.id)?.store_epoch === spec.storeEpoch, 'stale-slack-request');
+        requireSource(slackAccount(db, account.id)?.epoch === spec.storeEpoch, 'stale-slack-request');
       },
     });
     // The terminal batch committed after the profiles pass: the people of what it covered are delivered.
@@ -653,7 +641,7 @@ export async function importSlackStore(
  * With no stamp held for this store, every profile counts as updated.
  */
 function noteDeliveredProfileStamp(
-  reader: SlackStoreReader,
+  reader: SlackWorkspaceView,
   accountId: string,
   epoch: string,
   conversationIds: readonly string[],
@@ -697,6 +685,8 @@ async function runStep(db: Db, spec: SlackSourceSpec, o: SlackDriverOptions): Pr
     if (spec.step === 'catalog' || spec.step === 'suggest') return await readSlackPickerStep(c);
     reconcileSlackMentionsStep(c);
     await readSlackCheckCatalogStep(c);
+    const retried = await retrySlackSetAside(c);
+    if (retried) return retried;
     const walked = await importWalk(c);
     if (walked) return walked;
     return await threadReads(c);
@@ -731,13 +721,16 @@ export interface SlackStepContext {
   account: SlackSourceAccount;
   row: NonNullable<ReturnType<typeof slackAccount>>;
   pace: SlackPace;
-  client: SlacrawlClient;
+  /** The workspace's reads (D14). */
+  source: SlackWorkspaceSource;
   turn: <T>(command: PacedCommand, work: () => Promise<T>) => Promise<T>;
-  fileClient: Pick<SlacrawlClient, 'filesFetch'>;
+  fileClient: SlackFileClient;
   pausedUntil: () => number | null;
   pause: () => number;
   result: (value: SlackStepResult) => SlackRunResult;
   totals: { batches: number; seen: number };
+  /** The run's fault tally (make-source-imports-resilient D2): an outage or a changed page ends the run. */
+  tally: ItemFaultTally;
 }
 
 /** Assemble the one result shape for every step, including deferred and failed outcomes. */
@@ -774,17 +767,7 @@ export function createSlackStepContext(db: Db, spec: SlackSourceSpec, o: SlackDr
   const row = slackAccount(db, account.id);
   requireSource(row, 'unknown-slack-account');
   const pace = row.first_import_done_at ? SLACK_PACE.steady : SLACK_PACE.firstImport;
-  const client = new SlacrawlClient({
-    ...fixtureHelperOptions('slacrawl'),
-    readYieldFile: join(spec.storeDir, 'read-yield'),
-    binaryPath: spec.binaryPath,
-    storeDir: spec.storeDir,
-    session: spec.session,
-    ...(spec.proxy ? { proxy: spec.proxy } : {}),
-    ...(o.spawnFn ? { spawnFn: o.spawnFn } : {}),
-    ...(spec.fixtureEnv ? { fixtureEnv: spec.fixtureEnv } : {}),
-    ...(o.stallMs !== undefined ? { stallMs: o.stallMs } : {}),
-  });
+  const source = o.workspaceSource;
   const pausedUntil = (): number | null => {
     const until = slackAccount(db, account.id)?.paused_until ?? null;
     return until && until > now() ? until : null;
@@ -814,15 +797,15 @@ export function createSlackStepContext(db: Db, spec: SlackSourceSpec, o: SlackDr
   const turn = async <T>(command: PacedCommand, work: () => Promise<T>): Promise<T> => {
     await paced(command);
     return withSlackHelperTurn(account.id, o.signal, () => {
-      if (pausedUntil()) throw new SlacrawlError('slack-rate-paused');
+      if (pausedUntil()) throw new SlackError('slack-rate-paused');
       return command === 'filesFetch' ? work() : start(command, work);
     });
   };
-  // Each download in one pass launches its own helper and spends its own files interval.
-  const fileClient = {
-    filesFetch: async (...args: Parameters<SlacrawlClient['filesFetch']>) => {
+  // Each download in one pass spends its own files interval.
+  const fileClient: SlackFileClient = {
+    filesFetch: async (...args) => {
       await paced('filesFetch');
-      return start('filesFetch', () => client.filesFetch(...args));
+      return start('filesFetch', () => source.downloadFile(...args));
     },
   };
   const c: SlackStepContext = {
@@ -834,13 +817,14 @@ export function createSlackStepContext(db: Db, spec: SlackSourceSpec, o: SlackDr
     account,
     row,
     pace,
-    client,
+    source,
     turn,
     fileClient,
     pausedUntil,
     pause,
     result: (r) => assembleSlackRunResult(c, r),
     totals: { batches: 0, seen: 0 },
+    tally: new ItemFaultTally(),
   };
   return c;
 }
@@ -866,7 +850,7 @@ export async function runSlackFilesStep(c: SlackStepContext): Promise<SlackRunRe
       }),
     );
   } catch (e) {
-    if (o.signal.aborted || !(e instanceof SlacrawlError && e.code === 'slack-rate-paused')) throw e;
+    if (o.signal.aborted || !(e instanceof SlackError && e.code === 'slack-rate-paused')) throw e;
     requeueTransientSlackFiles(db, account.id, now());
     return result({ pausedUntil: pause() });
   }
@@ -923,7 +907,7 @@ function usedEmojiNames(db: Db, accountId: string, at: number): Set<string> {
  * is never a failure of the workspace's import and changes no account state that Settings shows.
  */
 function logEmojiFailure(e: unknown): void {
-  const code = e instanceof SlacrawlError ? e.code : ((e as { code?: unknown } | null)?.code ?? safeSyncError(e).code);
+  const code = e instanceof SlackError ? e.code : ((e as { code?: unknown } | null)?.code ?? safeSyncError(e).code);
   console.warn(`[slack-emoji] ${typeof code === 'string' && /^[a-z0-9-]{1,64}$/.test(code) ? code : 'failed'}`);
 }
 /** Neither emoji command runs for a workspace with no session, no catalog yet, or in a rate pause. */
@@ -939,7 +923,7 @@ function emojiHeld(c: SlackStepContext): SlackRunResult | null {
  * answered), reconcile it into `slack_emoji` and set the stamp. One Web API request, on the `meta` class.
  */
 export async function runSlackEmojiStep(c: SlackStepContext): Promise<SlackRunResult> {
-  const { db, spec, o, now, account, pace, client, turn, pause, result } = c;
+  const { db, o, now, account, pace, source, turn, pause, result } = c;
   const held = emojiHeld(c);
   if (held) return held;
   const checkedAt = slackAccount(db, account.id)?.emoji_checked_at ?? null;
@@ -949,9 +933,9 @@ export async function runSlackEmojiStep(c: SlackStepContext): Promise<SlackRunRe
     (failedAt === undefined || now() - failedAt >= SLACK_EMOJI_RETRY_MS);
   if (due) {
     try {
-      await turn('emoji', () => client.emojiList(pace, { signal: o.signal }));
+      await turn('emoji', () => source.readEmojiList(pace, { signal: o.signal }));
       fence(db, account);
-      const reader = openReader(spec.storeDir);
+      const reader = source.view();
       let listed;
       try {
         listed = reader.emoji();
@@ -963,7 +947,7 @@ export async function runSlackEmojiStep(c: SlackStepContext): Promise<SlackRunRe
       listFailures(db).delete(account.id);
     } catch (e) {
       if (o.signal.aborted) throw e;
-      if (e instanceof SlacrawlError && e.code === 'slack-rate-paused')
+      if (e instanceof SlackError && e.code === 'slack-rate-paused')
         return result({ pausedUntil: pause(), emojiPending: false });
       listFailures(db).set(account.id, now());
       logEmojiFailure(e);
@@ -978,7 +962,7 @@ export async function runSlackEmojiStep(c: SlackStepContext): Promise<SlackRunRe
  * starts only when no other run of the workspace waits, and stops after the image in flight when one starts to wait.
  */
 export async function runSlackEmojiFilesStep(c: SlackStepContext): Promise<SlackRunResult> {
-  const { db, spec, o, now, account, client, result } = c;
+  const { db, spec, o, now, account, source, result } = c;
   const held = emojiHeld(c);
   if (held) return held;
   requireSource(o.emojiRoot, 'slack-emoji-root-missing');
@@ -1001,12 +985,10 @@ export async function runSlackEmojiFilesStep(c: SlackStepContext): Promise<Slack
     ...candidates.filter((name) => deferred.has(name)),
   ].slice(0, batch);
   if (names.length === 0) return result({ emojiPending: false, emojiMoved: false });
-  const namesFile = join(spec.storeDir, 'emoji-names.json'),
-    staging = join(spec.storeDir, 'emoji-staging'),
+  const staging = join(spec.storeDir, 'emoji-staging'),
     yieldFile = join(spec.storeDir, 'read-yield');
   rmSync(staging, { recursive: true, force: true });
   mkdirSync(staging, { recursive: true, mode: 0o700 });
-  writeFileSync(namesFile, JSON.stringify(names), { mode: 0o600 });
   const asked = new Set(names);
   const lines: SlackEmojiFetchLine[] = [];
   let yielded = false;
@@ -1021,8 +1003,8 @@ export async function runSlackEmojiFilesStep(c: SlackStepContext): Promise<Slack
   try {
     try {
       ({ yielded } = await withSlackHelperTurn(account.id, o.signal, () => {
-        if (c.pausedUntil()) throw new SlacrawlError('slack-rate-paused');
-        return client.emojiFetch(namesFile, staging, yieldFile, {
+        if (c.pausedUntil()) throw new SlackError('slack-rate-paused');
+        return source.fetchEmojiImages(names, staging, yieldFile, {
           signal: o.signal,
           onImage: (line) => {
             if (asked.delete(line.name)) lines.push(line);
@@ -1033,7 +1015,7 @@ export async function runSlackEmojiFilesStep(c: SlackStepContext): Promise<Slack
       }));
     } catch (e) {
       if (o.signal.aborted) throw e;
-      if (!(e instanceof SlacrawlError && e.code === 'slack-rate-paused')) logEmojiFailure(e);
+      if (!(e instanceof SlackError && e.code === 'slack-rate-paused')) logEmojiFailure(e);
     } finally {
       stopYield();
     }
@@ -1060,7 +1042,6 @@ export async function runSlackEmojiFilesStep(c: SlackStepContext): Promise<Slack
     return result({ ...(yielded ? { yielded: true } : {}), emojiPending: pending, emojiMoved: moved });
   } finally {
     rmSync(staging, { recursive: true, force: true });
-    rmSync(namesFile, { force: true });
   }
 }
 
@@ -1075,7 +1056,7 @@ export function pausedSlackRead(c: SlackStepContext): SlackRunResult | null {
 
 /** The picker's catalog and suggestion reads preserve their distinct failure marks. */
 export async function readSlackPickerStep(c: SlackStepContext): Promise<SlackRunResult> {
-  const { db, spec, o, now, account, row, pace, client, turn, result } = c;
+  const { db, spec, o, now, account, row, pace, source, turn, result } = c;
   const picker = spec.step === 'catalog' ? 'catalog' : 'suggest';
   const failed = (): void => {
     if (!o.signal.aborted && !existsSync(join(spec.storeDir, 'read-yield')))
@@ -1091,10 +1072,10 @@ export async function readSlackPickerStep(c: SlackStepContext): Promise<SlackRun
     // helper reports none); a read that fails is marked failed with its reason.
     let reading: 'catalog' | 'counts' = 'catalog';
     try {
-      await turn('boot', () => client.boot(pace, progress));
+      await turn('boot', () => source.readCatalog(pace, progress));
       catalogNote({ phase: 'catalog' });
       reading = 'counts';
-      await turn('counts', () => client.counts(pace, progress));
+      await turn('counts', () => source.readCounts(pace, progress));
       catalogNote({ phase: 'counts' });
     } catch (e) {
       failed();
@@ -1104,9 +1085,9 @@ export async function readSlackPickerStep(c: SlackStepContext): Promise<SlackRun
           readFailed: {
             phase: reading,
             reason:
-              e instanceof SlacrawlError && e.code === 'slack-offline'
+              e instanceof SlackError && e.code === 'slack-offline'
                 ? 'offline'
-                : e instanceof SlacrawlError && e.code === 'slack-rate-paused'
+                : e instanceof SlackError && e.code === 'slack-rate-paused'
                   ? 'paused'
                   : 'failed',
           },
@@ -1115,14 +1096,14 @@ export async function readSlackPickerStep(c: SlackStepContext): Promise<SlackRun
     }
     let suggested = true;
     try {
-      await turn('suggest', () => client.suggest(pace, progress));
+      await turn('suggest', () => source.readSuggestions(pace, progress));
     } catch (e) {
       // A failed optional suggestion still leaves the catalog readable; auth loss and pause end the run.
       if (
         o.signal.aborted ||
         e instanceof SlackReadYieldedError ||
-        e instanceof SlackSessionLostError ||
-        (e instanceof SlacrawlError && e.code === 'slack-rate-paused')
+        e instanceof BrowserSignInNeededError ||
+        (e instanceof SlackError && e.code === 'slack-rate-paused')
       ) {
         failed();
         throw e;
@@ -1130,13 +1111,13 @@ export async function readSlackPickerStep(c: SlackStepContext): Promise<SlackRun
       suggested = false;
       catalogNote({
         phase: 'suggest',
-        suggestFailed: e instanceof SlacrawlError && e.code === 'slack-offline' ? 'offline' : 'failed',
+        suggestFailed: e instanceof SlackError && e.code === 'slack-offline' ? 'offline' : 'failed',
       });
     }
     fence(db, account);
     try {
       // The catalog was read again: every DM and group DM's naming evidence can have changed.
-      importSlackCatalog(db, account, spec.storeEpoch, spec.storeDir, now(), o.signal, { markProfiles: 'all' });
+      importSlackCatalog(db, account, spec.storeEpoch, c.source, now(), o.signal, { markProfiles: 'all' });
     } catch (e) {
       failed();
       throw e;
@@ -1150,7 +1131,7 @@ export async function readSlackPickerStep(c: SlackStepContext): Promise<SlackRun
   }
   requireSource(row.catalog_read_at !== null, 'slack-catalog-unavailable');
   try {
-    await turn('suggest', () => client.suggest(pace, { signal: o.signal }));
+    await turn('suggest', () => source.readSuggestions(pace, { signal: o.signal }));
   } catch (e) {
     failed();
     throw e;
@@ -1158,7 +1139,7 @@ export async function readSlackPickerStep(c: SlackStepContext): Promise<SlackRun
   fence(db, account);
   try {
     // Suggestions read no catalog: only a conversation new to it, or whose members changed, has profiles due.
-    importSlackCatalog(db, account, spec.storeEpoch, spec.storeDir, now(), o.signal, { markProfiles: 'new' });
+    importSlackCatalog(db, account, spec.storeEpoch, c.source, now(), o.signal, { markProfiles: 'new' });
   } catch (e) {
     failed();
     throw e;
@@ -1169,7 +1150,7 @@ export async function readSlackPickerStep(c: SlackStepContext): Promise<SlackRun
 
 /** Reconcile local native mention facts before any remote catalog request. */
 export function reconcileSlackMentionsStep(c: SlackStepContext): number {
-  return reconcileSlackChatMentionStore(c.db, c.spec, c.o);
+  return reconcileSlackChatMentionStore(c.db, c.spec, c.o, c.source);
 }
 
 /**
@@ -1178,27 +1159,27 @@ export function reconcileSlackMentionsStep(c: SlackStepContext): number {
  * only for a conversation new to the catalog or whose members changed (stop-unchanged-source-rewrites D5).
  */
 export async function readSlackCheckCatalogStep(c: SlackStepContext): Promise<void> {
-  const { db, spec, o, now, account, row, pace, client, turn } = c;
+  const { db, spec, o, now, account, row, pace, source, turn } = c;
   const catalogRead = !row.catalog_read_at || now() - row.catalog_read_at > SLACK_CATALOG_MAX_AGE_MS;
   if (catalogRead) {
-    await turn('boot', () => client.boot(pace, { signal: o.signal }));
+    await turn('boot', () => source.readCatalog(pace, { signal: o.signal }));
     markSlackRead(db, account.id, 'catalog', now());
   }
-  await turn('counts', () => client.counts(pace, { signal: o.signal }));
+  await turn('counts', () => source.readCounts(pace, { signal: o.signal }));
   fence(db, account);
-  const stamp = slackProfilesUpdatedAt(spec.storeDir);
+  const stamp = slackProfilesUpdatedAt(source);
   const seen = lastProfileStamp.get(account.id);
   const profilesMoved = !seen || seen.epoch !== spec.storeEpoch || seen.stamp !== stamp;
-  importSlackCatalog(db, account, spec.storeEpoch, spec.storeDir, now(), o.signal, {
+  importSlackCatalog(db, account, spec.storeEpoch, c.source, now(), o.signal, {
     markProfiles: catalogRead || profilesMoved ? 'all' : 'new',
   });
   lastProfileStamp.set(account.id, { epoch: spec.storeEpoch, stamp });
   markSlackRead(db, account.id, 'counts', now());
 }
 
-/** The helper store's newest profile update (`SlackStoreReader.profilesUpdatedAt`). */
-function slackProfilesUpdatedAt(storeDir: string): string | null {
-  const reader = openReader(storeDir);
+/** The workspace source's newest profile update (`SlackWorkspaceView.profilesUpdatedAt`). */
+function slackProfilesUpdatedAt(source: SlackWorkspaceSource): string | null {
+  const reader = source.view();
   try {
     return reader.profilesUpdatedAt();
   } finally {
@@ -1206,26 +1187,84 @@ function slackProfilesUpdatedAt(storeDir: string): string | null {
   }
 }
 
-/** A lost session is durable; a pause or offline run returns the standard failed outcome. */
+/**
+ * A lost session is durable; a pause or offline run returns the standard failed outcome. The browser path's lost
+ * session (`BrowserSignInNeededError`) is a lost session too: no further check runs until the user signs in again,
+ * and main moves the account to "Sign-in needed". Nothing is deleted.
+ */
 export function handleSlackStepError(c: SlackStepContext, e: unknown): SlackRunResult {
   const { db, spec, o, now, account, pause, result } = c;
   if (o.signal.aborted) throw e;
-  if (e instanceof SlackSessionLostError) {
+  if (e instanceof BrowserSignInNeededError) {
     markSlackSessionLost(db, account.id, spec.storeEpoch, now());
     throw e;
   }
-  if (e instanceof SlacrawlError && e.code === 'slack-rate-paused') {
+  if (e instanceof SlackError && e.code === 'slack-rate-paused') {
     // Settings says why the import is quiet until Slack lets Brief go on (show-import-progress D5).
     noteRunActivity({ accountId: account.id, slowReason: 'provider-paused' });
     return result({ errorCode: 'slack-rate-paused', pausedUntil: pause() });
   }
-  if (e instanceof SlacrawlError && e.code === 'slack-offline') return result({ errorCode: 'slack-offline' });
+  if (e instanceof SlackError && e.code === 'slack-offline') return result({ errorCode: 'slack-offline' });
+  // 5 conversations or messages in a row with no answer: Slack itself does not answer (make-source-imports-resilient D2).
+  if (e instanceof SourceOutageError) return result({ errorCode: e.code });
   throw e;
+}
+
+/** The most due messages that a retry looks at to find the ones that it can read in this check. */
+const SET_ASIDE_LOOK_LIMIT = 500;
+
+/**
+ * Reads again the set-aside messages whose own wait ended, before new work (make-source-imports-resilient D6, 9.2): at
+ * most SET_ASIDE_RETRY_LIMIT, each at its own timestamp, in chosen conversations that are not waiting out a refusal.
+ * Then it imports their conversations from the oldest of those messages, with the walk marks as they are. A message
+ * that now has its form is stored and leaves the list. One that fails again waits longer. One that Slack no longer
+ * gives leaves the list, and no record is deleted or marked. Returns the result when the import yielded.
+ */
+export async function retrySlackSetAside(c: SlackStepContext): Promise<SlackRunResult | null> {
+  const { db, spec, o, now, account, pace, source, turn, result, totals } = c;
+  const readMessages = source.readMessages?.bind(source);
+  if (!readMessages) return null;
+  const targets: SlackMessageTarget[] = [];
+  // The due messages are looked at, not taken: a message that this check cannot read (its conversation is not chosen,
+  // or waits out a refusal) keeps its next try. Each message that the check reads writes its own entry (review S6).
+  for (const item of dueSetAside(db, account.id, now(), SET_ASIDE_LOOK_LIMIT, ['message'])) {
+    if (targets.length >= SET_ASIDE_RETRY_LIMIT) break;
+    if (item.containerKey === undefined) continue;
+    const [conversationId = '', threadTs] = item.containerKey.split('/');
+    const prefix = slackMessageKey(conversationId, '');
+    if (!item.key.startsWith(prefix)) continue;
+    const row = slackConversation(db, account.id, conversationId);
+    if (!row || row.selected !== 1 || row.unavailable_at !== null || slackRefusalWaiting(row, now())) continue;
+    targets.push({
+      conversationId,
+      ts: item.key.slice(prefix.length),
+      ...(threadTs ? { threadTs } : {}),
+      key: item.key,
+      code: item.code,
+    });
+  }
+  if (!targets.length) return null;
+  await turn('sync', () => readMessages(targets, pace, { signal: o.signal, tally: c.tally }));
+  fence(db, account);
+  const since = new Map<string, string>();
+  for (const t of targets) {
+    const oldest = since.get(t.conversationId);
+    if (oldest === undefined || t.ts < oldest) since.set(t.conversationId, t.ts);
+  }
+  const imports: SlackImportTarget[] = [...since].map(([conversationId, ts]) => {
+    const row = slackConversation(db, account.id, conversationId)!;
+    return { conversationId, kind: row.kind, name: row.name, since: ts };
+  });
+  const imported = await importSlackStore(db, spec, imports, o, { walk: false }, source);
+  if (imported.yielded) return result({ ...imported, yielded: true });
+  totals.batches += imported.batches;
+  totals.seen += imported.seen;
+  return null;
 }
 
 /** Import the planned conversation walk and preserve partial committed pages on a helper failure. */
 export async function importWalk(c: SlackStepContext): Promise<SlackRunResult | null> {
-  const { db, spec, o, now, account, pace, client, turn, result, totals } = c;
+  const { db, spec, o, now, account, pace, source, turn, result, totals } = c;
   const targets = planSlackWalk(db, account.id, now(), spec.maxConversations ?? SLACK_CONVERSATIONS_PER_CHECK);
   if (targets.length) {
     const toWalk = targets.filter((t) => t.walk);
@@ -1237,7 +1276,13 @@ export async function importWalk(c: SlackStepContext): Promise<SlackRunResult | 
     /** Threads Slack refused inside this walk (`thread_error`, fork brief-v0.2.4): the walk of their conversation went on. */
     const walkThreadErrors: SlackThreadError[] = [];
     const firstPage = new Map<string, number>();
-    let failure: SlacrawlError | null = null;
+    let failure: SlackError | null = null;
+    /**
+     * Any other error of the walk (a changed page, an outage of the run's tally, a lost session): the walk's marks and
+     * the conversations it finished are saved and imported first, then it ends the run (make-source-imports-resilient
+     * 9.2).
+     */
+    let stop: { error: unknown } | null = null;
     let yielded = false;
     // The chosen conversations are a real total: Settings shows done of it while the first import walks (D5).
     const chosen = slackChosenConversations(db, account.id);
@@ -1252,32 +1297,18 @@ export async function importWalk(c: SlackStepContext): Promise<SlackRunResult | 
     if (chosen > 0) noteRunActivity({ accountId: account.id, listed: { noun: 'conversations', total: chosen } });
     noteDone();
     if (toWalk.length) {
-      const walkFile = join(spec.storeDir, 'walk.json');
-      writeFileSync(
-        walkFile,
-        JSON.stringify(
-          toWalk.map((t): SlackWalkTarget => ({
-            id: t.conversationId,
-            since: t.since,
-            ...(t.until ? { until: t.until } : {}),
-          })),
-        ),
-        { mode: 0o600 },
-      );
-      let rowidBefore = 0;
+      const walkTargets = toWalk.map((t): SlackWalkTarget => ({
+        id: t.conversationId,
+        since: t.since,
+        ...(t.until ? { until: t.until } : {}),
+      }));
       try {
         const yieldFile = join(spec.storeDir, 'read-yield');
-        const run = await turn('sync', () => {
-          // Inside the helper turn: no other helper of the workspace writes the store between this read and the walk.
-          const reader = openReader(spec.storeDir);
-          try {
-            rowidBefore = reader.messagesRowid();
-          } finally {
-            reader.close();
-          }
-          return client.sync(walkFile, pace, {
+        const run = await turn('sync', () =>
+          source.walk(walkTargets, pace, {
             yieldFile,
             signal: o.signal,
+            tally: c.tally,
             onProgress: (p: SlackSyncProgress) => {
               if (!p.conversationId) return;
               if (p.unavailable) unavailable.add(p.conversationId);
@@ -1295,20 +1326,21 @@ export async function importWalk(c: SlackStepContext): Promise<SlackRunResult | 
             onThreadError: (e) => {
               walkThreadErrors.push(e);
             },
-          });
-        });
+          }),
+        );
         yielded = run.yielded === true;
       } catch (e) {
-        // A walk that failed partway keeps what the helper committed: the conversations it finished, and the
-        // pages of the one it was walking (not marked reached). An abort or a lost session keeps nothing here.
-        if (o.signal.aborted || e instanceof SlackSessionLostError || !(e instanceof SlacrawlError)) throw e;
-        failure = e;
+        // A walk that failed partway keeps what it read: the conversations it finished, and the pages of the one it
+        // was walking (not marked reached). An abort keeps nothing here.
+        if (o.signal.aborted) throw e;
+        if (e instanceof SlackError) failure = e;
+        else stop = { error: e };
       }
       fence(db, account);
       for (const id of unavailable) markSlackUnavailable(db, account.id, id, now());
       // The helper walks in file order: the first conversation it did not finish (and did not report refused) was the one it was walking.
       const cut =
-        failure || yielded
+        failure || stop || yielded
           ? toWalk.find(
               (t) =>
                 !completed.has(t.conversationId) &&
@@ -1322,10 +1354,14 @@ export async function importWalk(c: SlackStepContext): Promise<SlackRunResult | 
       const walkedNow = toWalk.filter(
         (t) => !unavailable.has(t.conversationId) && (completed.has(t.conversationId) || started.has(t.conversationId)),
       );
-      const progress = walkProgress(spec.storeDir, walkedNow, { completed, firstPage, rowidBefore });
+      const progress = walkProgress(source, walkedNow, { completed, firstPage });
+      // A walk that a changed page or an outage ended sets none of its failed conversations aside (D2): only Slack's
+      // own refusals are kept.
+      if (stop) for (const [id, code] of refused) if (isFailureCode(code)) refused.delete(id);
       db.transaction(() => {
         for (const [id, p] of progress) markSlackWalkProgress(db, account.id, id, p, now());
-        // A refusal sets the conversation aside for its backoff; a finished walk ends an earlier one.
+        // A refusal or a failure of the conversation sets it aside for its backoff, in its own columns (D8); a
+        // finished walk ends an earlier one.
         for (const [id, code] of refused) markSlackConversationRefused(db, account.id, id, code, now());
         for (const id of completed) clearSlackConversationRefusal(db, account.id, id);
         // A thread refused inside the walk is set aside like one refused in a replies read; its own row retries it
@@ -1345,12 +1381,47 @@ export async function importWalk(c: SlackStepContext): Promise<SlackRunResult | 
     // Imported: what this walk wrote, and the conversations whose walk is done but whose import is still owed. A
     // conversation Slack refused is imported only for the pages it committed first.
     const walked = (id: string): boolean =>
-      completed.has(id) || started.has(id) || (!failure && !yielded && !refused.has(id));
-    const imports = targets.filter((t) => !t.walk || (!unavailable.has(t.conversationId) && walked(t.conversationId)));
-    const imported = imports.length
-      ? await importSlackStore(db, spec, imports, o)
-      : { batches: 0, seen: 0, yielded: false };
+      completed.has(id) || started.has(id) || (!failure && !stop && !yielded && !refused.has(id));
+    // After a stop, only what this walk read is imported: no more Slack request is made.
+    let imports = targets.filter(
+      (t) => (!t.walk && !stop) || (t.walk && !unavailable.has(t.conversationId) && walked(t.conversationId)),
+    );
+    // The source reads what an import-only conversation needs first.
+    const importOnly = imports.filter((t) => !t.walk);
+    if (importOnly.length) {
+      const prepared = await turn('sync', () =>
+        source.prepareImport(importOnly, pace, { signal: o.signal, tally: c.tally }),
+      );
+      fence(db, account);
+      // A conversation the read did not bring is not imported: its owed range (import_since) stays. A refusal waits
+      // out its backoff like a walk's refusal, and the unavailable codes end it like a walk's (no retry at each check).
+      db.transaction(() => {
+        for (const id of prepared.unavailable) markSlackUnavailable(db, account.id, id, now());
+        for (const e of prepared.refused) markSlackConversationRefused(db, account.id, e.conversationId, e.code, now());
+        for (const id of prepared.read) clearSlackConversationRefusal(db, account.id, id);
+      }).immediate();
+      const notHeld = new Set([
+        ...prepared.unavailable,
+        ...prepared.waiting,
+        ...prepared.refused.map((e) => e.conversationId),
+      ]);
+      if (prepared.refused.length)
+        console.warn(
+          `[slack] Slack refused ${prepared.refused.length} conversation(s) before an import (${[...new Set(prepared.refused.map((e) => e.code))].sort().join(', ')}); set aside for a backoff`,
+        );
+      imports = imports.filter((t) => !notHeld.has(t.conversationId));
+    }
+    let imported = { batches: 0, seen: 0, yielded: false };
+    try {
+      // The messages that the walk could not use are set aside also after a stop: they are of the pages that the walk
+      // read whole before it, whose marks are saved past them (review M4). The page that stopped the walk noted none.
+      if (imports.length) imported = await importSlackStore(db, spec, imports, o, {}, source);
+    } catch (e) {
+      if (stop && !o.signal.aborted) throw stop.error;
+      throw e;
+    }
     // The check still reports its failure.
+    if (stop) throw stop.error;
     if (failure) throw failure;
     if (imported.yielded || yielded) return result({ ...imported, yielded: true });
     totals.batches += imported.batches;
@@ -1362,22 +1433,17 @@ export async function importWalk(c: SlackStepContext): Promise<SlackRunResult | 
 
 /** Search selected conversations for late replies without advancing their marks yet. */
 export async function sweep(c: SlackStepContext, lowerTs: string) {
-  const { db, spec, o, now, account, pace, client, turn } = c;
+  const { db, o, now, account, pace, source, turn } = c;
   const sweeps = slackConversationsToSweep(db, account.id, now(), SLACK_SWEEPS_PER_CHECK);
   let sweptFetch: SlackThreadFetch[] = [];
   let sweepOutcomes: SlackSweepOutcome[] = [];
   let sweptAt = now();
   if (sweeps.length) {
-    const sweepFile = join(spec.storeDir, 'sweep.json');
-    writeFileSync(
-      sweepFile,
-      JSON.stringify(sweeps.map((p): SlackSweepTarget => ({ conversation: p.conversationId, after_ts: p.afterTs }))),
-      { mode: 0o600 },
-    );
-    await turn('sweep', () => client.sweep(sweepFile, pace, { signal: o.signal }));
+    const sweepTargets = sweeps.map((p): SlackSweepTarget => ({ conversation: p.conversationId, after_ts: p.afterTs }));
+    await turn('sweep', () => source.searchThreadReplies(sweepTargets, pace, { signal: o.signal }));
     fence(db, account);
     sweptAt = now();
-    const reader = openReader(spec.storeDir);
+    const reader = source.view();
     try {
       sweepOutcomes = reader
         .sweepStates(sweeps.map((p) => p.conversationId))
@@ -1400,7 +1466,7 @@ export async function sweep(c: SlackStepContext, lowerTs: string) {
 
 /** Read followed and swept threads, then move marks only after their imports commit. */
 export async function threadReads(c: SlackStepContext): Promise<SlackRunResult> {
-  const { db, spec, o, now, account, pace, client, turn, result, totals } = c;
+  const { db, spec, o, now, account, pace, source, turn, result, totals } = c;
   /** A failed view waits for its next cadence while the rest of the check proceeds. */
   const threadViewFailed = (e: unknown): void => {
     markSlackThreadCheck(db, account.id, now());
@@ -1410,7 +1476,7 @@ export async function threadReads(c: SlackStepContext): Promise<SlackRunResult> 
   const lowerTs = slackTsFromMs(slackLowerBound(db, account.id, now()));
   // Slack's own thread unreads read the view at once; the cadence brings replies the user already read in Slack.
   const threadCounts = (() => {
-    const reader = openReader(spec.storeDir);
+    const reader = source.view();
     try {
       return reader.threadCounts();
     } finally {
@@ -1435,7 +1501,9 @@ export async function threadReads(c: SlackStepContext): Promise<SlackRunResult> 
   ) {
     let read: SlackThreadsResult | null = null;
     try {
-      read = await turn('threads', () => client.threads(slackThreadsUntil(db, account.id), pace, { signal: o.signal }));
+      read = await turn('threads', () =>
+        source.readFollowedThreads(slackThreadsUntil(db, account.id), pace, { signal: o.signal }),
+      );
     } catch (e) {
       // An abort, a lost session, a pause or the network being down says nothing about the view: those keep their own handling.
       if (o.signal.aborted || !isThreadViewFailure(e)) throw e;
@@ -1445,7 +1513,7 @@ export async function threadReads(c: SlackStepContext): Promise<SlackRunResult> 
       fence(db, account);
       let followed: SlackFollowedThreadRow[];
       try {
-        const reader = openReader(spec.storeDir);
+        const reader = source.view();
         try {
           followed = reader.followedThreads();
         } finally {
@@ -1520,18 +1588,11 @@ export async function threadReads(c: SlackStepContext): Promise<SlackRunResult> 
   /** Threads Slack refused in this check's replies read, and their refusals in a row after it. */
   let refusedThreads = new Map<string, number>();
   if (fetch.length) {
-    const repliesFile = join(spec.storeDir, 'replies.json');
-    writeFileSync(
-      repliesFile,
-      JSON.stringify(
-        fetch.map((t): SlackThreadTarget => ({
-          conversation: t.conversationId,
-          thread_ts: t.threadTs,
-          since: t.since,
-        })),
-      ),
-      { mode: 0o600 },
-    );
+    const replyTargets = fetch.map((t): SlackThreadTarget => ({
+      conversation: t.conversationId,
+      thread_ts: t.threadTs,
+      since: t.since,
+    }));
     // A thread Slack refuses is reported and the read goes on (fork brief-v0.2.3): it fails nothing, and waits out its backoff.
     const threadErrors: SlackThreadError[] = [];
     const keepRefusals = (): void => {
@@ -1543,7 +1604,7 @@ export async function threadReads(c: SlackStepContext): Promise<SlackRunResult> 
     };
     try {
       await turn('replies', () =>
-        client.replies(repliesFile, pace, {
+        source.readThreadReplies(replyTargets, pace, {
           signal: o.signal,
           onThreadError: (e) => {
             threadErrors.push(e);
@@ -1565,11 +1626,11 @@ export async function threadReads(c: SlackStepContext): Promise<SlackRunResult> 
       const had = since.get(t.conversationId);
       if (!had || t.since < had) since.set(t.conversationId, t.since);
     }
-    const replyTargets = [...since].flatMap(([id, from]): SlackImportTarget[] => {
+    const threadImports = [...since].flatMap(([id, from]): SlackImportTarget[] => {
       const c = slackConversation(db, account.id, id);
       return c ? [{ conversationId: id, kind: c.kind, name: c.name, since: from }] : [];
     });
-    const imported = await importSlackStore(db, spec, replyTargets, o, { walk: false });
+    const imported = await importSlackStore(db, spec, threadImports, o, { walk: false }, source);
     totals.batches += imported.batches;
     totals.seen += imported.seen;
     if (imported.yielded) return result({ ...totals, yielded: true });
@@ -1599,23 +1660,28 @@ export async function threadReads(c: SlackStepContext): Promise<SlackRunResult> 
 
 /** Deliver profiles left due by a yielded import, even when no messages are walked this check. */
 export async function importSlackProfilePass(c: SlackStepContext): Promise<SlackRunResult | null> {
-  const { db, spec, o, account, result, totals } = c;
+  const { db, spec, o, account, source, result, totals } = c;
   if (!slackProfilesDueConversationIds(db, account.id).length) return null;
-  const imported = await importSlackStore(db, spec, [], o, { walk: false });
+  const imported = await importSlackStore(db, spec, [], o, { walk: false }, source);
   totals.batches += imported.batches;
   totals.seen += imported.seen;
   return imported.yielded ? result({ ...totals, yielded: true }) : null;
 }
 
-/** Read only the existing local helper store, never a remote walk or directory. */
-export function reconcileSlackChatMentionStore(db: Db, spec: SlackSourceSpec, o: SlackDriverOptions): number {
+/** Read only what the workspace source already holds, never a remote walk or directory. */
+export function reconcileSlackChatMentionStore(
+  db: Db,
+  spec: SlackSourceSpec,
+  o: SlackDriverOptions,
+  source: SlackWorkspaceSource = o.workspaceSource,
+): number {
   const account = spec.sourceAccount,
     row = slackAccount(db, account.id);
   if (!row) return 0;
   o.signal.throwIfAborted();
-  let reader: SlackStoreReader;
+  let reader: SlackWorkspaceView;
   try {
-    reader = openReader(spec.storeDir);
+    reader = source.view();
   } catch {
     return 0;
   }

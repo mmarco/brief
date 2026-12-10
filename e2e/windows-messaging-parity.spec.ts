@@ -1,37 +1,44 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type ElectronApplication } from '@playwright/test';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { launchServices } from './helpers/launchServices';
 import { createTestProfile } from './helpers/profileOwnership';
-import { openSettings } from './helpers/settings';
+import { SLACK_ACME, slackAccountId } from './helpers/slackBrowserFixture';
+import { addSlackCorpus, connectSlackFixtureWith, slackFirstImportDone } from './helpers/slackFixtureConversations';
+import { chooseDefaultSlackCorpus, defaultSlackCorpus } from './helpers/slackFixtureDefaultCorpus';
+import { connectWhatsappFixtureWith } from './helpers/whatsappFixtureChats';
 
 test.describe('Windows messaging source lifecycle', () => {
   test.skip(process.platform !== 'win32', 'Native Windows acceptance');
   for (const source of ['slack', 'whatsapp'] as const) {
     test(source + ' acquires held records, survives restart and respects explicit Keep/Delete', async () => {
-      test.setTimeout(180000);
+      test.setTimeout(420_000);
       const profile = createTestProfile();
       let app: Awaited<ReturnType<typeof launchServices>> | undefined;
       const launch = () =>
         launchServices(profile.profileDir, {
           ...(source === 'slack' ? { BRIEF_SLACK_FIXTURE: '1' } : { BRIEF_WHATSAPP_FIXTURE: '1' }),
-          BRIEF_NOTESTORE_PATH: join(profile.root, 'absent'),
         });
       try {
         app = await launch();
         let page = await app.firstWindow();
         await page.waitForFunction(() => !!window.brief);
+        // The fixture pages (add-browser-session-sources tasks 17.6 and 17.8): Slack with the removed default corpus
+        // and #eng chosen, and the fixture WhatsApp Web.
+        const fixtureApp = app as unknown as ElectronApplication;
         if (source === 'slack') {
-          await openSettings(page, 'slack');
-          await page.getByTestId('add-slack-workspace').click();
-          await page.getByTestId('slack-sign-in-start').click();
-          // The picker opens when the user chooses it (show-import-progress D7).
-          await page.getByTestId('slack-sign-in-choose').click({ timeout: 30000 });
-          await expect(page.getByTestId('slack-picker')).toBeVisible({ timeout: 30000 });
-          await page.getByTestId('slack-picker-C3ENG').check();
-          await page.getByTestId('slack-picker-save').click();
+          await connectSlackFixtureWith(fixtureApp, page, profile.profileDir, () =>
+            addSlackCorpus(fixtureApp, SLACK_ACME.team, defaultSlackCorpus(Date.now())),
+          );
+          await chooseDefaultSlackCorpus(page, slackAccountId(profile.profileDir, SLACK_ACME), [
+            'D1ANA',
+            'G1TRIO',
+            'C1DESIGN',
+            'C3ENG',
+          ]);
+          await slackFirstImportDone(profile.profileDir);
         } else {
-          await page.evaluate((source) => window.brief.connectConnector(source), source);
+          await connectWhatsappFixtureWith(fixtureApp, page, profile.profileDir, []);
         }
         const summaries = () =>
           page.evaluate(

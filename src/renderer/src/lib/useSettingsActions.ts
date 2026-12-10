@@ -3,17 +3,14 @@ import { useCallback } from 'react';
 import { useAppearance } from './appearance.js';
 import { useSettingsState } from './settingsActions/shared.js';
 import { useGoogleActions, isGoogleRow } from './settingsActions/useGoogleActions.js';
-import { useAppleActions, isExplainerConnector } from './settingsActions/useAppleActions.js';
+import { useAppleActions, isAppleConnector } from './settingsActions/useAppleActions.js';
 import { useWhatsappActions } from './settingsActions/useWhatsappActions.js';
 import { useObsidianActions } from './settingsActions/useObsidianActions.js';
 import { useSlackActions } from './settingsActions/useSlackActions.js';
 import { useMicrosoftActions } from './settingsActions/useMicrosoftActions.js';
 import { useAppActions } from './settingsActions/useAppActions.js';
 
-export { FDA_GATED_CONNECTORS, isExplainerConnector } from './settingsActions/useAppleActions.js';
 export { isGoogleRow } from './settingsActions/useGoogleActions.js';
-export { slackUserOf } from './settingsActions/useSlackActions.js';
-export type { SlackSignInRequest } from './settingsActions/useSlackActions.js';
 export { isRetentionSource } from './settingsActions/useAppActions.js';
 export type { RetentionRequest } from './settingsActions/useAppActions.js';
 
@@ -30,10 +27,10 @@ export function useSettingsActions() {
   const onConnect = useCallback(
     async (id: string, accountKey?: string, googlePermissions = false) => {
       console.log('[FDA] onConnect clicked for ' + id);
-      if (isExplainerConnector(id) || id === 'imessage' || id === 'apple-notes' || id === 'apple-mail') {
+      if (isAppleConnector(id)) {
         await apple.connectApple(id, accountKey);
       } else if (id === 'slack') {
-        slack.connectSlack(accountKey);
+        await slack.connectSlack(accountKey);
       } else if (id === 'whatsapp') {
         await whatsapp.connectWhatsapp(accountKey);
       } else if (isGoogleRow(id)) {
@@ -67,7 +64,6 @@ export function useSettingsActions() {
     disconnecting: shared.disconnecting,
     error: shared.error,
     setError: shared.setError,
-    pendingContactsConnect: apple.pendingContactsConnect,
     pendingFdaConnect: apple.pendingFdaConnect,
     appBundlePath: shared.appBundlePath,
     revokeUrls: shared.revokeUrls,
@@ -78,20 +74,11 @@ export function useSettingsActions() {
     setMailBackfillDays: apple.setMailBackfillDays,
     gmailBackfillDays: google.gmailBackfillDays,
     setGmailBackfillDays: google.setGmailBackfillDays,
-    gmailSendingNotices: google.gmailSendingNotices,
-    onEnableGmailSending: google.enableGmailSending,
-    gmailStarSyncNotices: google.gmailStarSyncNotices,
-    onAllowGmailStarSync: google.allowGmailStarSync,
     whatsappBackfillDays: whatsapp.whatsappBackfillDays,
     setWhatsappBackfillDays: whatsapp.setWhatsappBackfillDays,
-    whatsappPairing: whatsapp.whatsappPairing,
-    setWhatsappPairing: whatsapp.setWhatsappPairing,
     whatsappHistory: shared.whatsappHistory,
     slackBackfillDays: slack.slackBackfillDays,
     setSlackBackfillDays: slack.setSlackBackfillDays,
-    slackSignIn: slack.slackSignIn,
-    setSlackSignIn: slack.setSlackSignIn,
-    startSlackSignIn: slack.startSlackSignIn,
     slackPicker: slack.slackPicker,
     setSlackPicker: slack.setSlackPicker,
     onSlackWindow: slack.onSlackWindow,
@@ -102,9 +89,6 @@ export function useSettingsActions() {
     slackNotice: slack.slackNotice,
     outlookBackfillDays: microsoft.outlookBackfillDays,
     setOutlookBackfillDays: microsoft.setOutlookBackfillDays,
-    copyApprovalLink: microsoft.copyApprovalLink,
-    outlookStarSyncNotices: microsoft.outlookStarSyncNotices,
-    onAllowOutlookStarSync: microsoft.allowOutlookStarSync,
     connectingId: shared.connectingId,
     banner: shared.banner,
     retention: app.retention,
@@ -115,8 +99,6 @@ export function useSettingsActions() {
     obsidianNotice: obsidian.obsidianNotice,
     onObsidian: obsidian.onObsidian,
     onCancelConnect: app.onCancelConnect,
-    onCancelExplainer: apple.onCancelExplainer,
-    onContinueExplainer: apple.onContinueExplainer,
     onCancelFda: apple.onCancelFda,
     onOpenFdaSettings: apple.onOpenFdaSettings,
     onRestartForFda: apple.onRestartForFda,
@@ -125,6 +107,12 @@ export function useSettingsActions() {
     onRetryRetention: app.onRetryRetention,
     onDisconnect: app.onDisconnect,
     onRevoke: app.onRevoke,
+    checkingAccount: app.checkingAccount,
+    onCheckBrowserAccount: app.onCheckBrowserAccount,
+    signedInChoices: app.signedInChoices,
+    signedInBusy: app.signedInBusy,
+    onConnectSignedIn: app.onConnectSignedIn,
+    onDismissSignedIn: app.onDismissSignedIn,
   };
 }
 

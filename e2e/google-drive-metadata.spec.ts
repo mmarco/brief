@@ -1,11 +1,21 @@
 /** Test-only committed Drive metadata in an isolated Brief profile; no Google credential or file body. */
 import { openContent } from './helpers/settings';
-import { test, expect } from '@playwright/test';
+import { test, expect, _electron as electron } from '@playwright/test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { launchServices } from './helpers/launchServices';
+
+/** Stock Electron on macOS and Linux; the Windows launcher on Windows. */
+const launch = (dir: string) =>
+  process.platform === 'win32'
+    ? launchServices(dir, {})
+    : electron.launch({
+        args: ['.', `--user-data-dir=${dir}`],
+        env: { ...process.env },
+        timeout: 30_000,
+      });
 
 function seed(path: string): void {
   const db = new Database(path);
@@ -58,15 +68,15 @@ function seed(path: string): void {
 // Value: protects=Search opens a retained Drive metadata hit in Content detail; fails_when=the Search row loses its Content route or Drive detail binding; why_new=existing E2E reaches Drive detail only through Content browsing; seam=none
 test('Drive Content pages retained metadata and refuses an unsafe stored link', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'brief-drive-metadata-e2e-'));
-  let app: Awaited<ReturnType<typeof launchServices>> | undefined;
+  let app: Awaited<ReturnType<typeof launch>> | undefined;
   try {
-    app = await launchServices(dir, {});
+    app = await launch(dir);
     let page = await app.firstWindow();
     await page.waitForFunction(() => Boolean(window.brief));
     await app.close();
     app = undefined;
     seed(join(dir, 'brief.db'));
-    app = await launchServices(dir, {});
+    app = await launch(dir);
     page = await app.firstWindow();
     await page.waitForFunction(() => Boolean(window.brief));
     const summary = (await page.evaluate(() => window.brief.inspectionSummaries())).find(
@@ -74,7 +84,7 @@ test('Drive Content pages retained metadata and refuses an unsafe stored link', 
     );
     expect(summary).toMatchObject({ count: 65, enabled: false, phase: 'retained' });
     await openContent(page);
-    await page.getByRole('tab', { name: /Google Drive 65/ }).click();
+    await page.getByRole('tab', { name: /^Google Drive/ }).click();
     await expect(page.getByText('65 stored items')).toBeVisible();
     await expect(page.locator('.content-browser__row')).toHaveCount(50);
     const first = await page.evaluate(() =>
