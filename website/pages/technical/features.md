@@ -10,7 +10,7 @@ One message can appear in several places. Content shows the imported record. Inb
 | People | Contact projection gathers identities and interactions across sources. A name seen only in a message can be a suggestion. Recognition and the user’s explicit choices determine how Brief presents that person. | `src/db/contacts/`, `docs/contacts.md` |
 | [Search](./indexing) | SQLite FTS5 matches indexed text. When local embeddings are available, Brief can also rank by meaning. Quoted words constrain both paths to the phrase. With Google Drive connected, the desktop Search UI also sends the typed query to Google to find text inside files. | `src/db/rag/`, `docs/search.md` |
 | Ask | The model selected in Settings can request eligible records through nine read-only tools. A citation ties the answer back to the record version supplied to the model. | `src/ask/`, `src/mcp/`, `docs/ask.md` |
-| [Priorities](./priorities) | When enabled, priority matching checks messages against the user’s priorities with a decision model of the AI provider that also answers Ask (LLM API, OpenRouter or OpenAI, with its key saved in Settings). | `src/main/priorities/`, `docs/priorities.md` |
+| [Priorities](./priorities) | When enabled and approved, priority matching ranks eligible messages for active priorities, then classifies the two shortlist waves through independently selected model routes. | `src/main/priorities/`, `docs/priorities.md` |
 
 ## Trace a missing result
 

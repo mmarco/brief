@@ -7,27 +7,31 @@ import { gmailMuteCoverageGeneration } from '../db/gmail/gmailThreadMutes';
  * The one dispatch from a BackfillSpec to its source driver (task 11.6), used
  * by the backfill worker and by main's in-process arm
  * (BRIEF_BACKFILL_IN_PROCESS=1). The two differ only in what `env` supplies:
- * where a refreshed Google token goes, which fetch the Google clients use and
- * how the native bindings load. Adding a spec kind is a compile error here
+ * which fetch the Graph client uses. Adding a spec kind is a compile error here
  * until it is dispatched.
  */
 import { dirname, join } from 'node:path';
-import type { NativeCalendar } from '../connectors/apple-calendar/native/index.js';
-import { AppleCalendarSourceError } from '../connectors/apple-calendar/errors.js';
-import type { NativeContacts } from '../connectors/apple-contacts/native/index.js';
-import { credentialBasis, type GmailTokens } from '../connectors/gmail/auth.js';
-import { GogGmailClient } from '../connectors/gmail/gog-client.js';
-import { GoogleCalendarClient } from '../connectors/google-calendar/api-client.js';
-import { GoogleContactsClient } from '../connectors/google-contacts/api-client.js';
-import { GoogleDriveClient } from '../connectors/google-drive/api-client.js';
-import { createOutlookGraph } from '../connectors/outlook-mail/graph-client.js';
+import { createGmailBrowserClient } from '../connectors/gmail/browser/client.js';
+import { createOutlookBrowserClient } from '../connectors/outlook-mail/browser/client.js';
+import { createGoogleCalendarBrowserClient } from '../connectors/google-calendar/browser/client.js';
+import { createGoogleContactsBrowserClient } from '../connectors/google-contacts/browser/client.js';
+import { createGoogleDriveBrowserClient } from '../connectors/google-drive/browser/client.js';
+import { createSlackBrowserWorkspaceSource, heldSlackWorkspace } from '../connectors/slack/browser/workspaceSource.js';
+import { slackAccount } from '../db/slack/slackAccounts.js';
+import { createWhatsappBrowserClient, heldWhatsappPage } from '../connectors/whatsapp/browser/client.js';
+import { createIcloudNotesBrowserClient } from '../connectors/apple-notes/browser/client.js';
+import { createIcloudContactsBrowserClient } from '../connectors/apple-contacts/browser/client.js';
+import { createIcloudCalendarBrowserClient } from '../connectors/apple-calendar/browser/client.js';
+import { createIcloudMailBrowserClient } from '../connectors/apple-mail/browser/client.js';
+import { appleImportAllowed } from './browser-session/appleUpgrade.js';
+import { WHATSAPP_MEDIA_LIMIT_BYTES } from '../db/whatsapp/whatsapp.js';
+import { createPacer, PACING } from '../shared/node/browser-session/pacing.js';
+import { systemClock } from '../shared/node/browser-session/clock.js';
+import { runYieldingBrowserWork, withWorkerAccountPage } from './workers/browserLeaseClient.js';
 import type { Db } from '../db/index.js';
-import { getSourceConnection } from '../db/source/sourceAccounts.js';
 import { changedAccounts, sourceRecordSignatures } from '../db/source/sourceRecords.js';
-import type { SourceEnvelope } from '../source/contract.js';
+import { requireSource, type SourceEnvelope } from '../source/contract.js';
 import { runAppleCalendarSource } from './appleCalendarSourceDriver.js';
-import { requireDevFixtures } from './devFixturePort.js';
-import type { CalendarAccessStatus } from './sources/apple-calendar/status.js';
 import { runAppleContactsSource } from './appleContactsSourceDriver.js';
 import { runAppleMailSource } from './appleMailSourceDriver.js';
 import { runAppleNotesSource } from './appleNotesSourceDriver.js';
@@ -45,8 +49,6 @@ import { runObsidianRelabel, runObsidianSource } from './obsidianSourceDriver.js
 import { runOutlookMailSource } from './outlookMailSourceDriver.js';
 import { gmailReadGate } from '../shared/node/gmailReadHold.js';
 
-export type GoogleSource = 'gmail' | 'google-calendar' | 'google-contacts' | 'google-drive';
-
 export interface SourceDispatchEnv {
   signal: AbortSignal;
   /** The Mac's region for phones written in a local format. */
@@ -54,31 +56,13 @@ export interface SourceDispatchEnv {
   maxCommittedPages?: number;
   /** Told of each accepted envelope (the worker reports committed pages to main). */
   afterAccept?: (envelope: SourceEnvelope, committed: boolean) => Promise<void>;
-  /**
-   * A Google client refreshed its access token. It reaches disk only in main,
-   * behind the refresh fence (src/main/google/googleConnection.ts).
-   */
-  onTokens(
-    source: GoogleSource,
-    account: { id: string; key: string; generation: number },
-    basis: string,
-    tokens: GmailTokens,
-  ): void;
-  /** The fetch a Google API or Graph client uses (the worker counts requests for QA). */
-  fetchFor(source: 'google-calendar' | 'google-contacts' | 'google-drive' | 'outlook-mail'): typeof fetch;
-  loadCalendarNative(): NativeCalendar;
-  loadContactsNative(): NativeContacts;
   log?(line: string): void;
 }
 
-export interface CalendarAccounts {
-  status: CalendarAccessStatus;
-  accounts: Array<{ sourceIdentifier: string; title: string; calendars: number }>;
+export interface SourceSpecResult {
+  type: 'backfill';
+  result: RunBackfillResult & { walkComplete?: boolean; gmailMutesChanged?: boolean };
 }
-
-export type SourceSpecResult =
-  | { type: 'backfill'; result: RunBackfillResult & { walkComplete?: boolean; gmailMutesChanged?: boolean } }
-  | ({ type: 'calendar-accounts' } & CalendarAccounts);
 
 /** A file batch (attachments and body hydration) or a metadata walk; the sync coordinator orders them. */
 export function specPhase(spec: BackfillSpec): 'files' | 'metadata' {
@@ -98,7 +82,6 @@ export function specPhase(spec: BackfillSpec): 'files' | 'metadata' {
     case 'apple-notes':
     case 'apple-contacts':
     case 'apple-calendar':
-    case 'apple-calendar-accounts':
     case 'google-calendar':
     case 'google-contacts':
     case 'google-drive':
@@ -131,7 +114,6 @@ export function specChangesRecords(spec: BackfillSpec): boolean {
     case 'apple-notes':
     case 'apple-contacts':
     case 'apple-calendar':
-    case 'apple-calendar-accounts':
     case 'google-calendar':
     case 'google-contacts':
     case 'google-drive':
@@ -142,16 +124,6 @@ export function specChangesRecords(spec: BackfillSpec): boolean {
       throw new Error(`No record-change rule for ${JSON.stringify(unhandled)}`);
     }
   }
-}
-
-/**
- * The refresh fence's question: may a token refreshed during this run be
- * stored? Only while the run's account is still enabled at the generation the
- * run began with, and the run itself was not aborted (Cancel, Disconnect).
- */
-export function refreshIsCurrent(db: Db, account: { id: string; generation: number }, aborted = false): boolean {
-  const current = getSourceConnection(db, account.id);
-  return !aborted && !!current.enabled && current.generation === account.generation;
 }
 
 /**
@@ -172,7 +144,7 @@ export async function runTrackedSourceSpec(
     return runSlackWork(spec.sourceAccount.id, 'acquire', env.signal, () =>
       runTrackedSourceSpec(db, dbPath, spec, env),
     );
-  if (spec.kind === 'apple-calendar-accounts' || !specChangesRecords(spec)) return runSourceSpec(db, dbPath, spec, env);
+  if (!specChangesRecords(spec)) return runSourceSpec(db, dbPath, spec, env);
   const chatAccount =
     spec.kind === 'slack' || spec.kind === 'whatsapp' || spec.kind === 'imessage' ? spec.sourceAccount.id : null;
   const catalogBefore = chatAccount ? chatCatalogSignature(db, spec.kind, chatAccount) : '';
@@ -187,10 +159,10 @@ export async function runTrackedSourceSpec(
     spec.kind === 'whatsapp' ? whatsappStarredSignature(db, spec.sourceAccount.id) : null;
   const starsBefore = starSignature();
   const groupAccount =
-    spec.kind === 'google-contacts'
-      ? spec.sourceAccount.id
-      : spec.kind === 'apple-contacts'
-        ? spec.sourceModel.accountId
+    spec.kind === 'apple-contacts'
+      ? spec.sourceModel.accountId
+      : spec.kind === 'google-contacts'
+        ? spec.sourceAccount.id
         : null;
   const groupSignature = (): string | null => (groupAccount ? contactImportedGroupSignature(db, groupAccount) : null);
   const groupsBefore = groupSignature();
@@ -220,7 +192,6 @@ export async function runTrackedSourceSpec(
     }
     throw err;
   }
-  if (outcome.type !== 'backfill') return outcome;
   if (spec.kind === 'gmail') gmailMutesChanged = outcome.result.gmailMutesChanged === true;
   return {
     type: 'backfill',
@@ -228,20 +199,72 @@ export async function runTrackedSourceSpec(
   };
 }
 
-/** A binding that will not load is its own state, not an empty calendar. */
-function calendarNative(env: SourceDispatchEnv): NativeCalendar {
-  try {
-    return env.loadCalendarNative();
-  } catch (err) {
-    throw new AppleCalendarSourceError('apple-calendar-binding-unavailable', (err as Error).message);
-  }
-}
-
 export async function runSourceSpec(
   db: Db,
   dbPath: string,
   spec: BackfillSpec,
   env: SourceDispatchEnv,
+): Promise<SourceSpecResult> {
+  if (!('browser' in spec) || !spec.browser) return runSpec(db, dbPath, spec, env, {});
+  // A browser run holds its account's page for the whole run. A sign-in or another source of the account that waits
+  // asks it to yield (D1, D3): the run ends at its next committed page, keeps what it committed, and runs again later.
+  // An Apple run binds its source account inside the run, so it names none here.
+  const account = 'sourceAccount' in spec ? spec.sourceAccount : null;
+  const started = Date.now();
+  // A connector's first envelope only restates its checkpoint: it is not a page of progress, so a turn never ends there.
+  let accepted = 0;
+  try {
+    return await runYieldingBrowserWork<SourceSpecResult>(
+      env.signal,
+      (signal, onYield, pageCommitted, yieldAsked) =>
+        runSpec(
+          db,
+          dbPath,
+          spec,
+          {
+            ...env,
+            signal,
+            afterAccept: async (envelope, committed) => {
+              await env.afterAccept?.(envelope, committed);
+              if (committed && envelope.type === 'batch' && !envelope.terminal && ++accepted > 1) pageCommitted();
+            },
+          },
+          { onYield, yieldAsked },
+        ),
+      () => ({
+        type: 'backfill',
+        result: {
+          batchesProcessed: 0,
+          contactsSeen: 0,
+          contentSeen: 0,
+          durationMs: Date.now() - started,
+          yielded: true,
+          accountOutcomes: account ? [{ accountId: account.id, generation: account.generation, state: 'yielded' }] : [],
+        },
+      }),
+    );
+  } catch (error) {
+    // D7: which call or page control changed, as its code label. Never page text.
+    const stopped = browserStopLabel(error);
+    if (stopped) (env.log ?? ((line: string) => console.log(line)))(`[${spec.kind}] browser run stopped: ${stopped}`);
+    throw error;
+  }
+}
+
+/** The code and label of a browser run that stopped for a lost session or a changed web app, else null. */
+function browserStopLabel(error: unknown): string | null {
+  const e = error as { name?: unknown; where?: unknown } | null;
+  if (e?.name === 'BrowserSignInNeededError') return 'sign-in-needed';
+  if (e?.name !== 'BrowserNeedsUpdateError') return null;
+  return `needs-update ${typeof e.where === 'string' ? e.where : 'unknown'}`;
+}
+
+async function runSpec(
+  db: Db,
+  dbPath: string,
+  spec: BackfillSpec,
+  env: SourceDispatchEnv,
+  lease: { onYield?: () => void; yieldAsked?: () => boolean },
 ): Promise<SourceSpecResult> {
   const { signal, afterAccept, maxCommittedPages } = env;
   const filesRoot = (source: string): string => join(dirname(dbPath), 'source-files', source);
@@ -252,142 +275,217 @@ export async function runSourceSpec(
     result,
   });
   switch (spec.kind) {
-    case 'apple-notes':
-      return done(await runAppleNotesSource(db, { path: spec.noteStorePath, ...spec.sourceModel, signal, ...common }));
-    case 'apple-contacts': {
-      const { fixture, fixtureScenario } = spec.sourceModel;
-      const native = fixture
-        ? requireDevFixtures().contactsNative(fixtureScenario ?? 'default')
-        : env.loadContactsNative();
-      const result = await runAppleContactsSource(db, {
-        ...spec.sourceModel,
-        native,
-        phoneRegion: env.phoneRegion,
-        signal,
-        ...(afterAccept ? { afterAccept } : {}),
-      });
-      return done(result);
-    }
-    case 'apple-mail':
+    case 'apple-notes': {
+      // The Apple Account's iCloud page under its lease (add-browser-session-sources task 11.4).
+      const browser = spec.browser;
+      requireSource(appleImportAllowed(db, 'apple-notes'), 'apple-removal-pending');
       return done(
-        await runAppleMailSource(db, {
-          indexPath: spec.mailIndexPath,
-          ...spec.sourceModel,
-          days: spec.backfillDays ?? 365,
-          workDomains: spec.workDomains,
-          filesRoot: filesRoot('apple-mail'),
+        await withWorkerAccountPage(
+          browser,
+          (page) =>
+            runAppleNotesSource(db, {
+              ...spec.sourceModel,
+              client: createIcloudNotesBrowserClient(page, {
+                origins: browser.origins,
+                pacer: createPacer({ ...PACING.apple, clock: systemClock }),
+                signal,
+                account: browser.account.accountKey,
+              }),
+              signal,
+              ...common,
+            }),
           signal,
-          ...common,
-        }),
+          lease,
+        ),
       );
+    }
+    case 'apple-contacts': {
+      // The Apple Account's iCloud page under its lease (add-browser-session-sources task 11.2).
+      const browser = spec.browser;
+      requireSource(appleImportAllowed(db, 'apple-contacts'), 'apple-removal-pending');
+      return done(
+        await withWorkerAccountPage(
+          browser,
+          (page) =>
+            runAppleContactsSource(db, {
+              ...spec.sourceModel,
+              client: createIcloudContactsBrowserClient(page, {
+                origins: browser.origins,
+                pacer: createPacer({ ...PACING.apple, clock: systemClock }),
+                signal,
+                account: browser.account.accountKey,
+              }),
+              phoneRegion: env.phoneRegion,
+              signal,
+              ...common,
+            }),
+          signal,
+          lease,
+        ),
+      );
+    }
+    case 'apple-mail': {
+      // The Apple Account's iCloud page under its lease (add-browser-session-sources task 10.2).
+      const browser = spec.browser;
+      requireSource(appleImportAllowed(db, 'apple-mail'), 'apple-removal-pending');
+      return done(
+        await withWorkerAccountPage(
+          browser,
+          (page) =>
+            runAppleMailSource(db, {
+              ...spec.sourceModel,
+              client: createIcloudMailBrowserClient(page, {
+                origins: browser.origins,
+                pacer: createPacer({ ...PACING.apple, clock: systemClock }),
+                signal,
+                account: browser.account.accountKey,
+              }),
+              days: spec.backfillDays ?? 365,
+              workDomains: spec.workDomains,
+              filesRoot: filesRoot('apple-mail'),
+              signal,
+              ...common,
+            }),
+          signal,
+          lease,
+        ),
+      );
+    }
     case 'gmail': {
       const account = spec.sourceAccount;
-      const fixture = spec.fixture ? requireDevFixtures().gmailWalk(spec.gogHome) : undefined;
-      const basis = credentialBasis(spec.tokens);
-      const client = new GogGmailClient({
-        binaryPath: spec.gogBinaryPath,
-        gogHome: spec.gogHome,
-        credentials: spec.credentials,
-        tokens: spec.tokens,
+      const options = {
+        workDomains: spec.workDomains,
         signal,
-        ...(fixture ? { spawnFn: fixture.spawnFn, fetchImpl: fixture.fetchImpl } : {}),
-        onTokens: (tokens) => env.onTokens('gmail', account, basis, tokens),
-        // D10: no new gog read while the user composes on this account (src/shared/node/gmailReadHold.ts); the hold
-        // yields only this account's Gmail queue, so its other Google apps and other accounts keep running.
-        beforeSpawn: gmailReadGate(account.id),
-      });
+        filesRoot: filesRoot('gmail'),
+        ...common,
+        ...(spec.backfillDays === undefined ? {} : { days: spec.backfillDays }),
+        ...(spec.step ? { step: spec.step } : {}),
+        ...(spec.maxFileJobs ? { maxFileJobs: spec.maxFileJobs } : {}),
+      };
+      // The account's page under its lease for the whole run (add-browser-session-sources D1, D5). D10: a compose hold
+      // ends the run as yielded at the next request, which releases the lease.
+      const browser = spec.browser;
       return done(
-        await runGmailSource(db, client, account, {
-          workDomains: spec.workDomains,
+        await withWorkerAccountPage(
+          browser,
+          (page) =>
+            runGmailSource(
+              db,
+              createGmailBrowserClient(page, {
+                origins: browser.origins,
+                pacer: createPacer({ ...PACING.google, clock: systemClock }),
+                signal,
+                account: account.key,
+                beforeRequest: gmailReadGate(account.id),
+              }),
+              account,
+              options,
+            ),
           signal,
-          filesRoot: filesRoot('gmail'),
-          ...common,
-          ...(spec.backfillDays === undefined ? {} : { days: spec.backfillDays }),
-          ...(spec.step ? { step: spec.step } : {}),
-          ...(spec.maxFileJobs ? { maxFileJobs: spec.maxFileJobs } : {}),
-        }),
+          lease,
+        ),
       );
     }
     case 'google-calendar': {
-      // The access token stays in this process's memory; a refresh reaches
-      // disk only through env.onTokens, behind main's refresh fence.
-      const basis = credentialBasis(spec.tokens);
-      const client = new GoogleCalendarClient({
-        credentials: spec.credentials,
-        tokens: spec.tokens,
-        fetchImpl: env.fetchFor('google-calendar'),
-        signal,
-        onTokens: (tokens) => env.onTokens('google-calendar', spec.sourceAccount, basis, tokens),
-        log,
-      });
+      // The account's page under its lease (add-browser-session-sources D1, D5, task 6.1).
+      const browser = spec.browser;
       return done(
-        await runGoogleCalendarSource(db, client, spec.sourceAccount, {
-          workDomains: spec.workDomains,
+        await withWorkerAccountPage(
+          browser,
+          (page) =>
+            runGoogleCalendarSource(
+              db,
+              createGoogleCalendarBrowserClient(page, {
+                origins: browser.origins,
+                pacer: createPacer({ ...PACING.google, clock: systemClock }),
+                signal,
+                account: spec.sourceAccount.key,
+              }),
+              spec.sourceAccount,
+              { workDomains: spec.workDomains, signal, log, ...common },
+            ),
           signal,
-          log,
-          ...common,
-        }),
+          lease,
+        ),
       );
     }
     case 'google-contacts': {
-      const basis = credentialBasis(spec.tokens);
-      const client = new GoogleContactsClient({
-        credentials: spec.credentials,
-        tokens: spec.tokens,
-        fetchImpl: env.fetchFor('google-contacts'),
-        signal,
-        onTokens: (tokens) => env.onTokens('google-contacts', spec.sourceAccount, basis, tokens),
-      });
+      // The account's page under its lease (add-browser-session-sources D1, D5, task 6.2).
+      const browser = spec.browser;
       return done(
-        await runGoogleContactsSource(db, client, spec.sourceAccount, {
+        await withWorkerAccountPage(
+          browser,
+          (page) =>
+            runGoogleContactsSource(
+              db,
+              createGoogleContactsBrowserClient(page, {
+                origins: browser.origins,
+                pacer: createPacer({ ...PACING.google, clock: systemClock }),
+                signal,
+                account: spec.sourceAccount.key,
+              }),
+              spec.sourceAccount,
+              {
+                signal,
+                phoneRegion: env.phoneRegion,
+                ...common,
+                ...(spec.forceFull ? { forceFull: true } : {}),
+              },
+            ),
           signal,
-          phoneRegion: env.phoneRegion,
-          ...common,
-          ...(spec.forceFull ? { forceFull: true } : {}),
-        }),
+          lease,
+        ),
       );
     }
     case 'google-drive': {
-      const basis = credentialBasis(spec.tokens);
-      const client = new GoogleDriveClient({
-        credentials: spec.credentials,
-        tokens: spec.tokens,
-        fetchImpl: env.fetchFor('google-drive'),
-        signal,
-        onTokens: (tokens) => env.onTokens('google-drive', spec.sourceAccount, basis, tokens),
-      });
-      return done(await runGoogleDriveSource(db, client, spec.sourceAccount, { signal, ...common }));
-    }
-    case 'apple-calendar-accounts': {
-      // Discovery: the calendars this launch's store exposes, grouped by the
-      // account that owns them. Metadata only; never an event.
-      const native = calendarNative(env);
-      const status = native.getAuthStatus() as CalendarAccessStatus;
-      const accounts = new Map<string, CalendarAccounts['accounts'][number]>();
-      if (status === 'fullAccess')
-        for (const calendar of native.listCalendars()) {
-          if (!calendar.accountIdentifier) continue;
-          const seen = accounts.get(calendar.accountIdentifier) ?? {
-            sourceIdentifier: calendar.accountIdentifier,
-            title: calendar.accountTitle,
-            calendars: 0,
-          };
-          seen.calendars += 1;
-          accounts.set(calendar.accountIdentifier, seen);
-        }
-      return { type: 'calendar-accounts', status, accounts: [...accounts.values()] };
-    }
-    case 'apple-calendar':
+      // The account's page under its lease (add-browser-session-sources D1, D5, task 6.3).
+      const browser = spec.browser;
       return done(
-        await runAppleCalendarSource(db, spec.sourceAccount, {
-          native: calendarNative(env),
-          workDomains: spec.workDomains ?? [],
-          selfEmail: spec.selfEmail ?? null,
+        await withWorkerAccountPage(
+          browser,
+          (page) =>
+            runGoogleDriveSource(
+              db,
+              createGoogleDriveBrowserClient(page, {
+                origins: browser.origins,
+                pacer: createPacer({ ...PACING.google, clock: systemClock }),
+                signal,
+                account: spec.sourceAccount.key,
+              }),
+              spec.sourceAccount,
+              { signal, ...common },
+            ),
           signal,
-          log,
-          ...common,
-        }),
+          lease,
+        ),
       );
+    }
+    case 'apple-calendar': {
+      // The Apple Account's iCloud page under its lease (add-browser-session-sources task 11.3).
+      const browser = spec.browser;
+      requireSource(appleImportAllowed(db, 'apple-calendar'), 'apple-removal-pending');
+      return done(
+        await withWorkerAccountPage(
+          browser,
+          (page) =>
+            runAppleCalendarSource(db, spec.sourceAccount, {
+              client: createIcloudCalendarBrowserClient(page, {
+                origins: browser.origins,
+                pacer: createPacer({ ...PACING.apple, clock: systemClock }),
+                signal,
+                account: browser.account.accountKey,
+              }),
+              workDomains: spec.workDomains ?? [],
+              selfEmail: spec.selfEmail ?? null,
+              signal,
+              log,
+              ...common,
+            }),
+          signal,
+          lease,
+        ),
+      );
+    }
     case 'imessage':
       return done(
         await runImessageSpec(db, spec, {
@@ -397,25 +495,67 @@ export async function runSourceSpec(
           ...common,
         }),
       );
-    case 'whatsapp':
+    case 'whatsapp': {
+      const options = { signal, region: env.phoneRegion, filesRoot: filesRoot('whatsapp'), ...common };
+      // The account's WhatsApp Web page under its lease for the whole run, at WhatsApp's pace (add-browser-session-sources
+      // D1, D5, task 9.3). The reads of one generation stay in this worker, so a run that yields hands them to the next
+      // run of the same check. An older-history step that the lease was asked to yield for (a waiting write, owner
+      // decision 2026-12-08) asks the phone for no next chat.
+      const browser = spec.browser;
       return done(
-        await runWhatsappSpec(db, spec, {
+        await withWorkerAccountPage(
+          browser,
+          (page) =>
+            runWhatsappSpec(db, spec, {
+              ...options,
+              ...(lease.yieldAsked ? { yieldAsked: lease.yieldAsked } : {}),
+              source: createWhatsappBrowserClient(page, {
+                origins: browser.origins,
+                pacer: createPacer({ ...PACING.whatsapp, clock: systemClock }),
+                signal,
+                ownJid: spec.ownJid,
+                maxMediaBytes: WHATSAPP_MEDIA_LIMIT_BYTES,
+                held: heldWhatsappPage(spec.sourceAccount.id, spec.sourceAccount.generation),
+              }),
+            }),
           signal,
-          region: env.phoneRegion,
-          filesRoot: filesRoot('whatsapp'),
-          ...common,
-        }),
+          lease,
+        ),
       );
-    case 'slack':
+    }
+    case 'slack': {
+      const options = {
+        signal,
+        region: env.phoneRegion,
+        filesRoot: filesRoot('slack'),
+        emojiRoot: slackEmojiRoot(dirname(dbPath)),
+        ...common,
+      };
+      // The workspace's page under its lease for the whole run, at Slack's pace (add-browser-session-sources D1, D5,
+      // task 8.5). No token and no helper.
+      const browser = spec.browser;
+      const account = slackAccount(db, spec.sourceAccount.id);
+      if (!account) throw new Error('unknown-slack-account');
       return done(
-        await runSlackSpec(db, spec, {
+        await withWorkerAccountPage(
+          browser,
+          (page) =>
+            runSlackSpec(db, spec, {
+              ...options,
+              workspaceSource: createSlackBrowserWorkspaceSource(page, {
+                origins: browser.origins,
+                pacer: createPacer({ ...PACING.slack, clock: systemClock }),
+                signal,
+                team: account.team_id,
+                user: account.user_id,
+                held: heldSlackWorkspace(spec.sourceAccount.id, spec.sourceAccount.generation),
+              }),
+            }),
           signal,
-          region: env.phoneRegion,
-          filesRoot: filesRoot('slack'),
-          emojiRoot: slackEmojiRoot(dirname(dbPath)),
-          ...common,
-        }),
+          lease,
+        ),
       );
+    }
     case 'obsidian':
       return done(
         spec.step === 'relabel'
@@ -433,25 +573,37 @@ export async function runSourceSpec(
             }),
       );
     case 'outlook-mail': {
-      // The worker gets an access token only and never refreshes it; expiry yields (D141).
-      const fetchImpl = spec.fixture ? requireDevFixtures().outlookGraphFetch() : env.fetchFor('outlook-mail');
-      const graph = createOutlookGraph({
-        accessToken: spec.accessToken,
-        expiresAtMs: spec.expiresAtMs,
-        fetchImpl,
+      const options = {
+        address: spec.address,
+        workDomains: spec.workDomains,
         signal,
-      });
+        filesRoot: filesRoot('outlook-mail'),
+        ...common,
+        ...(spec.backfillDays === undefined ? {} : { days: spec.backfillDays }),
+        ...(spec.step ? { step: spec.step } : {}),
+        ...(spec.maxFileJobs ? { maxFileJobs: spec.maxFileJobs } : {}),
+      };
+      // The account's Outlook web app page under its lease for the whole run, at Microsoft's pace
+      // (add-browser-session-sources D1, D5, task 7.4).
+      const browser = spec.browser;
       return done(
-        await runOutlookMailSource(db, graph, spec.sourceAccount, {
-          address: spec.address,
-          workDomains: spec.workDomains,
+        await withWorkerAccountPage(
+          browser,
+          (page) =>
+            runOutlookMailSource(
+              db,
+              createOutlookBrowserClient(page, {
+                origins: browser.origins,
+                pacer: createPacer({ ...PACING.microsoft, clock: systemClock }),
+                signal,
+                account: spec.address,
+              }),
+              spec.sourceAccount,
+              options,
+            ),
           signal,
-          filesRoot: filesRoot('outlook-mail'),
-          ...common,
-          ...(spec.backfillDays === undefined ? {} : { days: spec.backfillDays }),
-          ...(spec.step ? { step: spec.step } : {}),
-          ...(spec.maxFileJobs ? { maxFileJobs: spec.maxFileJobs } : {}),
-        }),
+          lease,
+        ),
       );
     }
     default: {

@@ -4,6 +4,7 @@ import {
   INBOX_GROUP_SOURCES,
   inboxChoiceScope,
   type InboxConversationRow,
+  type InboxPriorityGroup,
 } from '../../../shared/web/inboxConversations.js';
 import type { InboxAccountCount } from '../../../shared/web/sourceInspection.js';
 import { HAS_THREAD_REPLY, INBOX_ROWS, RECORDS } from './records.js';
@@ -40,13 +41,35 @@ function counts(rows: InboxConversationRow[], unread: boolean): InboxAccountCoun
 
 export const inboxHandlers: PreviewHandlers = {
   listInboxConversations: (scope) => {
-    const matching = INBOX_ROWS.filter((row) => inScope(row, scope));
+    const priorities: InboxPriorityGroup[] = [
+      { id: 'story-priority', text: 'Prepare for the design review', today: true },
+      { id: 'story-release', text: 'Review the launch schedule', today: false },
+      { id: 'always' },
+    ];
+    const grouped = scope.mode === 'prioritized' && scope.bucket === 'attention';
+    const matching = INBOX_ROWS.flatMap((row, index) => {
+      if (!inScope(row, scope)) return [];
+      const bucket = index < 5 ? 'attention' : index % 2 ? 'caught-up' : 'muted';
+      if (scope.bucket && scope.bucket !== bucket) return [];
+      return [grouped ? { ...row, priorityGroup: priorities[Math.min(2, Math.floor(index / 2))]! } : row];
+    });
+    const priorityGroups = priorities.flatMap((group, rank) => {
+      const groupRows = matching.filter((row) => row.priorityGroup?.id === group.id);
+      return groupRows.length
+        ? [{ group, rank, count: groupRows.length, unreadCount: groupRows.filter((row) => row.unreadCount > 0).length }]
+        : [];
+    });
+    const window = scope.priorityWindow;
+    const groupId = window === 'first' ? priorityGroups[0]?.group.id : window?.groupId;
+    const shown = window ? matching.filter((row) => row.priorityGroup?.id === groupId) : matching;
+    const totals = window && window !== 'first' ? shown : matching;
     return {
-      rows: matching.slice(0, scope.limit),
+      ...(window ? { priorityGroups } : {}),
+      rows: scope.countsOnly ? [] : shown.slice(0, scope.limit),
       nextCursor: null,
       generation: 'preview',
-      conversationCount: matching.length,
-      messageCount: matching.reduce((sum, row) => sum + row.messageCount, 0),
+      conversationCount: totals.length,
+      messageCount: totals.reduce((sum, row) => sum + row.messageCount, 0),
       nextChangeAt: null,
     };
   },

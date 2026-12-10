@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import sharp from 'sharp';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { FIXTURE_EMOJI } from '../../connectors/slack/fixture-core.mjs';
+import { FIXTURE_EMOJI } from '../../connectors/slack/testing/emojiImages';
 import {
   SLACK_EMOJI_MAX_BYTES,
   publishSlackEmoji,

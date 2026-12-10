@@ -493,7 +493,7 @@
     .chat-action-message.chat-message.chat-message--slack:not(
       .chat-message--compact-reply,
       .chat-message--inline-actions,
-      .chat-message--actions-above
+      .chat-message--contact-actions
     ):has(.chat-message-actions [aria-label='React'])
     .chat-message__content
     > header {
@@ -503,7 +503,7 @@
     .chat-action-message.chat-message.chat-message--slack:not(
       .chat-message--compact-reply,
       .chat-message--inline-actions,
-      .chat-message--actions-above
+      .chat-message--contact-actions
     ):has(.message-star__origin, .message-star__retry):has(.chat-message-actions [aria-label='React'])
     .chat-message__content
     > header {
@@ -721,7 +721,7 @@
 }
 .brief-theme
   .contact-conversation
-  .chat-message--whatsapp.chat-message--incoming.chat-message--actions-above
+  .chat-message--whatsapp.chat-message--incoming.chat-message--contact-actions
   .chat-message__bubble {
   width: auto;
 }
@@ -972,7 +972,7 @@
 .brief-theme
   .chat-message:is(.chat-message--imessage, .chat-message--whatsapp).chat-message--outgoing:is(
     .chat-message--inline-actions,
-    .chat-message--actions-above
+    .chat-message--contact-actions
   )
   .chat-message__bubble {
   width: fit-content;

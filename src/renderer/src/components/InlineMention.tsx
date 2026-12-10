@@ -35,6 +35,7 @@ import {
   type MentionRange,
 } from '../lib/contactMention.js';
 import { ContactMentionChip, useContactMentionPicker, type ContactMentionPicker } from './ContactMentionPicker.js';
+import { ContactProfileHover } from './ContactProfileHover.js';
 
 type Field = HTMLInputElement | HTMLTextAreaElement;
 
@@ -427,13 +428,29 @@ export function useInlineMention<T extends Field>({
           onMouseDown={(event) => event.preventDefault()}
           onClick={selectChip}
         >
-          <ContactMentionChip
-            variant="inline"
-            selected={selected}
-            label={chipLabel ?? `@${contact.label}`}
-            fullLabel={chipLabel ?? `@${contact.label}`}
-            remove={remove}
-          />
+          {chipLabel === undefined ? (
+            <ContactProfileHover
+              contacts={[{ id: contact.contactId, displayName: contact.label }]}
+              className="inline-mention__hover"
+              interactiveChild
+            >
+              <ContactMentionChip
+                variant="inline"
+                selected={selected}
+                label={`@${contact.label}`}
+                fullLabel={`@${contact.label}`}
+                remove={remove}
+              />
+            </ContactProfileHover>
+          ) : (
+            <ContactMentionChip
+              variant="inline"
+              selected={selected}
+              label={chipLabel}
+              fullLabel={chipLabel}
+              remove={remove}
+            />
+          )}
         </div>
       </div>
     ) : null;

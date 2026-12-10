@@ -3,6 +3,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite';
 import { DeleteContactDialog } from './DeleteContactDialog';
 import { PEOPLE } from '../../../preview/data/cast';
 import { contactDetail } from '../../../preview/data/details';
+import { Button } from '../ui/button';
 const meta = { title: 'Components/Contacts/DeleteContactDialog', component: DeleteContactDialog } satisfies Meta<
   typeof DeleteContactDialog
 >;
@@ -11,9 +12,9 @@ function ControlledDialog(args: ComponentProps<typeof DeleteContactDialog>): JSX
   const [open, setOpen] = useState(true);
   return (
     <>
-      <button type="button" onClick={() => setOpen(true)}>
+      <Button type="button" onClick={() => setOpen(true)}>
         Delete contact
-      </button>
+      </Button>
       <DeleteContactDialog {...args} open={open} onOpenChange={setOpen} onDeleted={() => setOpen(false)} />
     </>
   );

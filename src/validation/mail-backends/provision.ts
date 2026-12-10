@@ -23,7 +23,7 @@ export function owned(run: RunManifest, kind: RunManifest['resources'][number]['
   saveRun(run); // journal before mutation, including partial failure
   return name;
 }
-export async function provision(artifact: string, mode: 'fixture' | 'real-setup' = 'fixture'): Promise<RunManifest> {
+export async function provision(artifact: string): Promise<RunManifest> {
   if (createHash('sha256').update(readFileSync(artifact)).digest('hex') !== versions.mail.sha256)
     throw new Error('mail-checksum');
   docker(['info', '--format', '{{.ServerVersion}}']);
@@ -31,29 +31,27 @@ export async function provision(artifact: string, mode: 'fixture' | 'real-setup'
   console.log(`Run manifest: ${join(run.root, 'manifest.json')}`);
   const label = `${OWNER_LABEL}=${run.id}`;
   const network = owned(run, 'network', 'fixture');
-  docker(['network', 'create', ...(mode === 'fixture' ? ['--internal'] : []), '--label', label, network]);
+  docker(['network', 'create', '--internal', '--label', label, network]);
   const volume = owned(run, 'volume', 'nextcloud-data');
   docker(['volume', 'create', '--label', label, volume]);
-  if (mode === 'fixture') {
-    const imap = owned(run, 'container', 'imap');
-    docker([
-      'run',
-      '-d',
-      '--name',
-      imap,
-      '--label',
-      label,
-      '--network',
-      network,
-      '--network-alias',
-      'imap',
-      '-p',
-      '127.0.0.1::3143',
-      '-e',
-      'GREENMAIL_OPTS=-Dgreenmail.setup.test.imap -Dgreenmail.hostname=0.0.0.0 -Dgreenmail.users=fixture:fixture@fixture.test',
-      versions.imap.image,
-    ]);
-  }
+  const imap = owned(run, 'container', 'imap');
+  docker([
+    'run',
+    '-d',
+    '--name',
+    imap,
+    '--label',
+    label,
+    '--network',
+    network,
+    '--network-alias',
+    'imap',
+    '-p',
+    '127.0.0.1::3143',
+    '-e',
+    'GREENMAIL_OPTS=-Dgreenmail.setup.test.imap -Dgreenmail.hostname=0.0.0.0 -Dgreenmail.users=fixture:fixture@fixture.test',
+    versions.imap.image,
+  ]);
   const password = randomBytes(24).toString('hex');
   writeFileSync(join(run.root, 'credentials.json'), JSON.stringify({ user: 'probe', password }), { mode: 0o600 });
   const env = join(run.root, 'server.env');
@@ -102,7 +100,7 @@ export async function provision(artifact: string, mode: 'fixture' | 'real-setup'
   occ(server, ['config:system:set', 'has_internet_connection', '--type=boolean', '--value=false']);
   writeFileSync(join(run.root, 'health.json'), occ(server, ['status', '--output=json']), { mode: 0o600 });
   writeFileSync(join(run.root, 'apps.json'), occ(server, ['app:list', '--output=json']), { mode: 0o600 });
-  writeFileSync(join(run.root, 'mode.json'), JSON.stringify({ mode }), { mode: 0o600 });
+  writeFileSync(join(run.root, 'mode.json'), JSON.stringify({ mode: 'fixture' }), { mode: 0o600 });
   console.log('Nextcloud and Mail provisioned. No web UI opened.');
   return run;
 }

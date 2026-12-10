@@ -556,11 +556,14 @@ export function createImsgFixtureServer({
   for (const entry of sendState.sends) installSend(entry);
   let subscriptions = 0;
   let historyCalls = 0;
+  // Test faults (make-source-imports-resilient 15.3): silent chats, and a chat list of another form.
+  const faults = { silentChats: new Set(), chatListForm: false };
   const reply = (id, result) => JSON.stringify({ jsonrpc: '2.0', id, result });
   const fail = (id, code, message, data) =>
     JSON.stringify({ jsonrpc: '2.0', id, error: data === undefined ? { code, message } : { code, message, data } });
   return {
     corpus,
+    faults,
     async handle(line) {
       let req;
       try {
@@ -571,6 +574,7 @@ export function createImsgFixtureServer({
       const { id = null, method, params = {} } = req;
       switch (method) {
         case 'chats.list': {
+          if (faults.chatListForm) return { lines: [reply(id, { chats: 'another form' })] };
           const limit = Math.max(Number(params.limit ?? 20), 1);
           const rows = [...corpus.chats]
             .sort((a, b) => Date.parse(b.last_message_at) - Date.parse(a.last_message_at))
@@ -582,6 +586,8 @@ export function createImsgFixtureServer({
           if (scenario === 'exit') return { lines: [], exit: 3 };
           if (scenario === 'slow') await new Promise((r) => setTimeout(r, delayMs));
           if (typeof params.chat_id !== 'number') return { lines: [fail(id, -32602, 'chat_id is required')] };
+          // A silent chat: the request never gets an answer.
+          if (faults.silentChats.has(params.chat_id)) return { lines: [] };
           const start = params.start === undefined ? -Infinity : Date.parse(params.start);
           const end = params.end === undefined ? Infinity : Date.parse(params.end);
           if (Number.isNaN(start) || Number.isNaN(end)) return { lines: [fail(id, -32602, 'invalid ISO date')] };

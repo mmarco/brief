@@ -23,7 +23,7 @@ const ELECTRON = createRequire(import.meta.url)('electron') as unknown as string
 function smoke(entry: string): { status: number | null; output: string } {
   const profile = createTestProfile();
   try {
-    const env: NodeJS.ProcessEnv = { ...process.env, BRIEF_GOG_BINARY: '/usr/bin/false' };
+    const env: NodeJS.ProcessEnv = { ...process.env, BRIEF_IMSG_BINARY: '/usr/bin/false' };
     // The launcher's own name must not decide the result: only the bundle and the hostile inputs below do.
     delete env.BRIEF_DEV_PROJECT_DIR;
     delete env.ELECTRON_RUN_AS_NODE;

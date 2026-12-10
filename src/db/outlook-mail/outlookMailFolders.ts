@@ -102,3 +102,55 @@ export function saveOutlookDeltaLink(db: Db, accountId: string, folderId: string
     folderId,
   );
 }
+
+/**
+ * Live messages of one folder received at or after `lower`, by record id after `after`. The Outlook web app path reads
+ * them again after a full walk of the folder (add-browser-session-sources 7.3).
+ */
+export function liveOutlookMessagesInFolder(
+  db: Db,
+  accountId: string,
+  folderId: string,
+  lower: number,
+  after: string,
+  limit: number,
+): Array<{ id: string; nativeKey: string }> {
+  return stmt(
+    db,
+    `SELECT m.record_id id, r.native_key nativeKey FROM outlook_mail_messages m
+     JOIN source_records r ON r.id = m.record_id
+     WHERE m.account_id = ? AND m.folder_id = ? AND r.state = 'live' AND coalesce(m.received_at, 0) >= ?
+       AND m.record_id > ?
+     ORDER BY m.record_id LIMIT ?`,
+  ).all(accountId, folderId, lower, after, limit) as Array<{ id: string; nativeKey: string }>;
+}
+
+/** The key and current ids of a live Outlook message (review 14.1, finding 4). */
+export interface OutlookHeldIdentity {
+  nativeKey: string;
+  messageId: string;
+  internetMessageId: string | null;
+}
+
+const IDENTITY_SQL = `SELECT r.native_key nativeKey, m.message_id messageId, m.internet_message_id internetMessageId
+  FROM outlook_mail_messages m JOIN source_records r ON r.id = m.record_id
+  WHERE m.account_id = ? AND r.state = 'live'`;
+
+/**
+ * The live messages of the account by one of their ids: their record key (`native_key`), their current Outlook id
+ * (`message_id`) or their Internet Message-ID. On the Outlook web app path a move gives a message a new id; its record
+ * keeps the key that it was first imported under.
+ */
+export function outlookHeldIdentities(
+  db: Db,
+  accountId: string,
+  by: 'nativeKey' | 'messageId' | 'internetMessageId',
+  values: readonly string[],
+): OutlookHeldIdentity[] {
+  if (values.length === 0) return [];
+  const column = by === 'nativeKey' ? 'r.native_key' : by === 'messageId' ? 'm.message_id' : 'm.internet_message_id';
+  return stmt(db, `${IDENTITY_SQL} AND ${column} IN (SELECT value FROM json_each(?))`).all(
+    accountId,
+    JSON.stringify([...new Set(values)]),
+  ) as OutlookHeldIdentity[];
+}

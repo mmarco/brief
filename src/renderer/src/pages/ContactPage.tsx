@@ -91,7 +91,7 @@ type RailState = RailPane | RailThread;
 // namespace). It names no Contact, so a merge that moves the visit to the surviving Contact keeps the pane.
 const RAIL_SLOT = 'contact-rail';
 const EVENT_SLOT = 'contact-next-event';
-type EventDisclosure = 'expanded' | 'collapsed' | 'draft';
+type EventDisclosure = 'expanded' | 'collapsed';
 
 declare global {
   interface Window {
@@ -349,9 +349,6 @@ export function ContactPage(): JSX.Element {
     },
     [visit, visits],
   );
-  const onDraftStarted = useCallback(() => {
-    if (!eventDisclosure) setEventDisclosure('draft');
-  }, [eventDisclosure, setEventDisclosure]);
   const rememberRecord = useCallback(
     (recordId: string) => {
       const position: SavedConversation = {
@@ -805,7 +802,7 @@ export function ContactPage(): JSX.Element {
             initialOffset={restoring?.offset}
             holdPosition={typeof rail !== 'string' || restoring?.focusId !== undefined}
           />
-          <ContactReplyBox contact={contact} onDraftStarted={onDraftStarted} />
+          <ContactReplyBox contact={contact} />
         </div>
         <aside
           className="brief-pane-layout__rail brief-contact__rail"
@@ -831,19 +828,14 @@ export function ContactPage(): JSX.Element {
             <ContactUpcomingEvents
               contactId={contact.id}
               sourceRevision={sourceRevision}
-              collapsed={eventDisclosure === 'collapsed' || eventDisclosure === 'draft'}
+              collapsed={eventDisclosure !== 'expanded'}
               onCollapsedChange={(collapsed) => setEventDisclosure(collapsed ? 'collapsed' : 'expanded')}
               onOpen={() => {
                 const recordId = conversation.current?.visibleRecord();
                 if (recordId) rememberRecord(recordId);
               }}
             />
-            <ContactAskPane
-              contact={contact}
-              held={held}
-              onDraftStarted={onDraftStarted}
-              shownInRail={railPane === 'ask'}
-            />
+            <ContactAskPane contact={contact} held={held} shownInRail={railPane === 'ask'} />
           </div>
           {typeof rail !== 'string' ? (
             <div

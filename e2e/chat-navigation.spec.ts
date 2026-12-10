@@ -4,7 +4,6 @@ import { writeFileSync, readFileSync, unlinkSync, existsSync, cpSync } from 'nod
 import { join, resolve } from 'node:path';
 import Database from 'better-sqlite3';
 import { conversationHref, type ChatSource } from '../src/shared/web/chat';
-import { openSettings } from './helpers/settings';
 import { holdRequest } from './helpers/heldRequest';
 import { chooseInboxSource, closeSenderCard, openInboxFilter, openSenderCard } from './helpers/inbox';
 import { acquiredMediaRecord, publishMediaFixture } from './helpers/mediaFixtures';
@@ -12,6 +11,15 @@ import { captureFinder, finderPaths } from './helpers/attachmentNames';
 import { createTestProfile } from './helpers/profileOwnership';
 import { seedRetainedAppleFixtures } from './helpers/retainedAppleFixtures';
 import { launchServices } from './helpers/launchServices';
+import { SLACK_ACME, SLACK_OTHER, slackAccountId, chooseSlackConversations } from './helpers/slackBrowserFixture';
+import {
+  addSlackConversation,
+  addSlackCorpus,
+  connectSlackFixtureWith,
+  engCorpus,
+} from './helpers/slackFixtureConversations';
+import { chooseDefaultSlackCorpus, defaultSlackCorpus } from './helpers/slackFixtureDefaultCorpus';
+import { ANNA_LOPEZ, annaLopezChat, connectWhatsappFixtureWith } from './helpers/whatsappFixtureChats';
 type FixtureApplication = Pick<ElectronApplication, 'firstWindow' | 'evaluate' | 'close'>;
 test.use({ actionTimeout: process.platform === 'win32' ? 15000 : 0 });
 const revealLabel = process.platform === 'win32' ? 'Show in File Explorer' : 'Reveal in Finder';
@@ -23,29 +31,23 @@ const fixtureEnv = (profile: string, originals: string) => ({
   BRIEF_SLACK_FIXTURE: '1',
   BRIEF_WHATSAPP_FIXTURE: '1',
   BRIEF_IMESSAGE_FIXTURE: '1',
-  BRIEF_CONTACTS_FIXTURE: '1',
-  SLACRAWL_STUB_NOW: anchor,
-  WACLI_STUB_NOW: anchor,
-  WACLI_STUB_SCENARIO: 'chat-navigation',
   IMSG_STUB_NOW: anchor,
   IMSG_STUB_ATTACHMENTS_ROOT: originals,
-  WACLI_STUB_QR_MS: '100',
-  BRIEF_NOTESTORE_PATH: join(profile, 'absent'),
 });
 test('Option C: three sources, native history, local catch-up, favorites, recipient drafts, files, relaunch and retention', async ({}, info) => {
-  test.setTimeout(360000);
+  test.setTimeout(600_000);
   const ownedProfile = createTestProfile();
   const profile = ownedProfile.profileDir;
   const logs: string[] = [];
   const originals = join(profile, 'Attachments');
   cpSync(resolve('seeds/imsg-fixture/attachments'), originals, { recursive: true });
-  if (process.platform === 'win32')
-    await seedRetainedAppleFixtures(profile, {
-      imessage: true,
-      contacts: true,
-      attachmentsRoot: originals,
-      now: Number(anchor),
-    });
+  // The earlier local Apple Contacts cards (task 17.10): Anna Lopez names the iMessage chat of +14155551234.
+  await seedRetainedAppleFixtures(profile, {
+    imessage: process.platform === 'win32',
+    contacts: true,
+    attachmentsRoot: originals,
+    now: Number(anchor),
+  });
   let app: FixtureApplication | undefined;
   let lastPage: Page | undefined;
   const launch = async (): Promise<Page> => {
@@ -91,27 +93,19 @@ test('Option C: three sources, native history, local catch-up, favorites, recipi
     });
     // Leave Inbox, whose coverage note links Settings too, before opening Settings from the sidebar.
     await route(page, '/');
-    if (process.platform === 'darwin') {
-      await page.evaluate(() => window.brief.connectConnector('imessage'));
-      await page.evaluate(() => window.brief.connectConnector('apple-contacts'));
-    } else {
+    if (process.platform === 'darwin') await page.evaluate(() => window.brief.connectConnector('imessage'));
+    else
       for (const source of ['imessage', 'apple-contacts'] as const)
         await expect(page.evaluate((id) => window.brief.connectConnector(id), source)).rejects.toThrow(
           'source-platform-unsupported',
         );
-    }
-    await openSettings(page, 'slack');
-    await page.getByTestId('add-slack-workspace').click();
-    await page.getByTestId('slack-sign-in-start').click();
-    // The picker opens when the user chooses it (show-import-progress D7).
-    await page.getByTestId('slack-sign-in-choose').click({ timeout: 30000 });
-    await expect(page.getByTestId('slack-picker')).toBeVisible({ timeout: 30000 });
-    for (const id of ['C2RANDOM', 'C3ENG']) await page.getByTestId(`slack-picker-${id}`).check();
-    await page.getByTestId('slack-picker-save').click();
-    await openSettings(page, 'whatsapp');
-    await page.getByTestId('add-whatsapp-account').click();
-    await expect(page.getByTestId('whatsapp-linked')).toBeVisible({ timeout: 30000 });
-    await page.getByTestId('whatsapp-pair-close').click();
+    // The fixture Slack web client (task 17.6) with the removed default corpus, #random and #eng chosen; the fixture
+    // WhatsApp Web (task 17.8) with Anna Lopez's chat of the removed corpus beside its default chats.
+    await connectSlackFixtureWith(app as ElectronApplication, page, profile, () =>
+      addSlackCorpus(app!, SLACK_ACME.team, defaultSlackCorpus(Number(anchor))),
+    );
+    await chooseDefaultSlackCorpus(page, slackAccountId(profile, SLACK_ACME));
+    await connectWhatsappFixtureWith(app as ElectronApplication, page, profile, [annaLopezChat(Date.now())]);
     for (const source of ['slack', 'whatsapp', 'imessage'] as const)
       await expect
         .poll(
@@ -267,14 +261,12 @@ test('Option C: three sources, native history, local catch-up, favorites, recipi
       window.brief.chatConversations({ scope: { sources: ['slack', 'whatsapp', 'imessage'], accountIds: [] } }),
     );
     const slack = catalog.items.find((c) => c.source === 'slack' && c.nativeConversationId === 'C3ENG')!,
-      wa = catalog.items.find((c) => c.source === 'whatsapp' && c.count > 50)!,
+      wa = catalog.items.find((c) => c.source === 'whatsapp' && c.nativeConversationId === ANNA_LOPEZ)!,
       imsg = catalog.items.find((c) => c.source === 'imessage' && c.count > 0)!;
     expect(slack).toBeTruthy();
     expect(wa).toBeTruthy();
     expect(imsg).toBeTruthy();
-    expect(catalog.items.filter((c) => c.source === 'whatsapp').map((c) => c.mute?.state)).toEqual(
-      expect.arrayContaining(['until', 'permanent']),
-    );
+    // WhatsApp mutes are not asserted: the browser path reads no mute state from WhatsApp Web (task 17.8).
     const namedGuid = all<{ guid: string }>(
       "SELECT chat_guid guid FROM imessage_chats WHERE identifier='+14155551234'",
     )[0]!.guid;
@@ -463,11 +455,12 @@ test('Option C: three sources, native history, local catch-up, favorites, recipi
       page.getByRole('complementary', { name: 'Thread', exact: true }).locator('.chat-composer__status'),
     ).toContainText('Saved locally');
     const attemptsBeforeReply = n('SELECT count(*) n FROM slack_send_attempts');
-    // Per-message Reply retains the canonical thread and the saved local text.
+    // A Slack reply that its Thread shows has no Reply: the Thread field already replies in that thread
+    // (refine-dock-citations-and-inbox-controls D5, v1.87). The Thread keeps the canonical thread and the saved text.
     const latestReply = page.getByTestId('chat-thread-history').locator('[data-chat-record]').last();
     await latestReply.hover();
-    await latestReply.getByRole('button', { name: 'Reply', exact: true }).click();
-    await expect(page.getByRole('textbox', { name: 'Reply message' })).toBeFocused();
+    await expect(latestReply.getByRole('button', { name: 'Show more', exact: true })).toBeVisible();
+    await expect(latestReply.getByRole('button', { name: 'Reply', exact: true })).toHaveCount(0);
     await expect(page.getByRole('textbox', { name: 'Reply message' })).toHaveValue('Durable native thread reply');
     expect(new URL(page.url()).hash).toContain(`parent=${encodeURIComponent(thread.parentId)}`);
     expect(n('SELECT count(*) n FROM slack_send_attempts')).toBe(attemptsBeforeReply);
@@ -719,6 +712,11 @@ test('Option C: three sources, native history, local catch-up, favorites, recipi
           .first()
           .evaluate((el) => getComputedStyle(el).backgroundColor),
       ).toBe('rgba(0, 0, 0, 0)');
+      // A chat row shows a compact media strip; its Preview opens the shared viewer (message-attachment-previews, v1.102).
+      await row
+        .getByTestId('content-media')
+        .getByRole('button', { name: `Preview ${name}`, exact: true })
+        .click();
       if (source === 'slack') {
         const video = row.locator('.yarl__slide_current video');
         await expect(video).toBeVisible({ timeout: 30000 });
@@ -770,12 +768,8 @@ test('Option C: three sources, native history, local catch-up, favorites, recipi
         return jobs.some((j) => j.state === 'complete');
       })
       .toBe(true);
-    const backToChannel = page
-      .getByRole('complementary', { name: 'Thread', exact: true })
-      .getByRole('button', { name: /^Back to / });
-    // The first row is a thread reply, so its Thread opens in place and hides the reader's Close. Wait for the
-    // Thread's Back: a check at one instant can run before the Thread shows.
-    await backToChannel.click();
+    // The first row is Anna Lopez's WhatsApp chat, the newest held message (the removed Slack helper corpus put a Slack
+    // thread reply first, whose Thread hid the reader's Close until its Back).
     await page.getByTestId('inbox-close-reader').click();
     await page.getByTestId('inbox-mark-all-read').getByRole('button', { name: 'Mark all read', exact: true }).click();
     await expect(
@@ -856,18 +850,16 @@ test('Option C: three sources, native history, local catch-up, favorites, recipi
     await route(page, '/inbox/drafts');
     await expect(drafts.filter({ hasText: 'Durable native thread reply' })).toBeVisible();
     expect(existsSync(join(profile, 'chat-draft-files', slackStaged))).toBe(true);
-    // A retained workspace and a live second workspace can hold identical native IDs/names.
-    await app!.evaluate(() => {
-      process.env.SLACRAWL_STUB_ACCOUNT = 'second';
-    });
-    await openSettings(page, 'slack');
-    await page.getByTestId('add-slack-workspace').click();
-    await page.getByTestId('slack-sign-in-start').click();
-    // The picker opens when the user chooses it (show-import-progress D7).
-    await page.getByTestId('slack-sign-in-choose').click({ timeout: 30000 });
-    await expect(page.getByTestId('slack-picker')).toBeVisible({ timeout: 30000 });
-    await page.getByTestId('slack-picker-C3ENG').check();
-    await page.getByTestId('slack-picker-save').click();
+    // A retained workspace and a live second workspace can hold identical native IDs/names: the fixture workspace
+    // Other gets an #eng with the same id.
+    await connectSlackFixtureWith(
+      app as ElectronApplication,
+      page,
+      profile,
+      () => addSlackConversation(app!, SLACK_OTHER.team, engCorpus(Number(anchor), 10, SLACK_OTHER.user)),
+      SLACK_OTHER,
+    );
+    await chooseSlackConversations(page, slackAccountId(profile, SLACK_OTHER), ['C3ENG']);
     await expect.poll(() => n('SELECT count(DISTINCT account_id) n FROM slack_messages'), { timeout: 60000 }).toBe(2);
     const both = await page.evaluate(() =>
       window.brief.chatConversations({
@@ -930,15 +922,13 @@ test('Inbox Unread opens warm from the sidebar with chat sources', async ({}, in
     const page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief);
     await page.setViewportSize({ width: 1920, height: 882 });
-    if (process.platform === 'darwin') {
-      await page.evaluate(() => window.brief.connectConnector('imessage'));
-      await page.evaluate(() => window.brief.connectConnector('apple-contacts'));
-    } else {
+    // Apple Contacts needs the iCloud sign-in since task 17.10; this test reads iMessage only.
+    if (process.platform === 'darwin') await page.evaluate(() => window.brief.connectConnector('imessage'));
+    else
       for (const source of ['imessage', 'apple-contacts'] as const)
         await expect(page.evaluate((id) => window.brief.connectConnector(id), source)).rejects.toThrow(
           'source-platform-unsupported',
         );
-    }
     await expect
       .poll(
         async () =>
@@ -953,11 +943,13 @@ test('Inbox Unread opens warm from the sidebar with chat sources', async ({}, in
     // Unread opens from the Filters row (move-unread-starred-to-filters); its address opens the same list.
     const openUnread = () =>
       page.evaluate(() => {
-        location.hash = '/inbox/unread';
+        location.hash = '/inbox/unread?mode=standard';
       });
-    // First load: Unread reads normally.
+    // First load: Unread reads normally. Since v1.103 Prioritized holds only active priorities; the flat Unread list
+    // this test reads is Standard, and its address names the mode.
     await inboxLink.click();
     await openInboxFilter(page, 'Unread');
+    await page.getByRole('tab', { name: 'Standard', exact: true }).click();
     await expect(inboxLink).toHaveAttribute('aria-current', 'page');
     await expect(groups.first()).toBeVisible({ timeout: 10000 });
     // A committed change to an account drops its prepared pages (they re-read after it), so the warm check waits

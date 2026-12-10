@@ -187,29 +187,18 @@ export function SourceRecordDelete({
   );
 }
 
-/** The helper stores that hold a copy of a message: Brief erases it there, or the account's Disconnect releases them. */
-const HELPER_CACHE_SOURCE: Readonly<Record<string, string>> = Object.freeze({ whatsapp: 'WhatsApp', slack: 'Slack' });
-
 /** The cleanup's honest state, as one sentence. Pure, for tests. */
 export function purgeProgressText(progress: RecordPurgeProgress): string {
   if (progress.status === 'complete')
     return 'Its retained versions, the files Brief copied and its Ask source evidence are gone from this Mac.';
   if (progress.status === 'failed')
     return 'Brief no longer shows or uses it, but removing its files from this Mac failed.';
-  if (progress.errorCode === 'helper-cache-retained') {
-    const helper = HELPER_CACHE_SOURCE[progress.source] ?? 'The source helper';
-    if (progress.helperCleanup === 'erasing')
-      return `Brief no longer shows or uses it. ${helper}’s local cache on this Mac still holds a copy; Brief is erasing it there and tries again until it can.`;
-    if (progress.helperCleanup === 'waiting-for-send')
-      return `Brief no longer shows or uses it. ${helper}’s local cache on this Mac still holds a copy; Brief erases it there once its send from Brief is settled.`;
-    return `Brief no longer shows or uses it. ${helper}’s local cache on this Mac still holds a copy until you disconnect this account; cleanup finishes then.`;
-  }
   return 'Brief no longer shows or uses it; removing its retained content from this Mac is still in progress.';
 }
 
 /**
- * A record's Delete from Brief cleanup (content-free readback): pending, the WhatsApp or Slack helper cache that
- * still holds it, failed with Retry, or complete. Renders nothing for a record Brief never deleted.
+ * A record's Delete from Brief cleanup (content-free readback): pending, failed with Retry, or complete. Renders
+ * nothing for a record Brief never deleted.
  */
 export function SourceRecordPurgeStatus({
   recordId,

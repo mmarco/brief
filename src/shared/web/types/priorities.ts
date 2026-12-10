@@ -6,6 +6,16 @@
 
 export type PriorityQuadrant = 1 | 2 | 3 | 4;
 
+export interface RowSummaryWording {
+  summary: string;
+  compact?: string;
+}
+
+export interface PriorityRowSummary extends RowSummaryWording {
+  id: string;
+  version: string;
+}
+
 export interface Priority {
   id: string;
   quadrant: PriorityQuadrant;
@@ -26,6 +36,17 @@ export const PRIORITY_LIMIT = 20;
 /** An answer at or above this probability is a match (D1). */
 export const PRIORITY_MATCH_THRESHOLD = 0.5;
 
+/** The selected Slack evidence mode. A sent reply supplies history only while history is enabled. */
+export interface PriorityContextSettings {
+  historyEnabled: boolean;
+  includeSentReplies: boolean;
+  modeRevision: number;
+}
+
+export type PriorityContextSettingsPatch = Partial<
+  Pick<PriorityContextSettings, 'historyEnabled' | 'includeSentReplies'>
+>;
+
 /**
  * The state of priority matching (D3), as main's PriorityMatcher reports it. `matching` counts candidate messages:
  * `done` have an answer for every current priority, out of `total`.
@@ -34,6 +55,8 @@ export type PriorityMatchingStatus =
   | { state: 'off' }
   | { state: 'no-key' }
   | { state: 'idle' }
+  | { state: 'ranking-limit' }
+  | { state: 'ranking'; done: number; total: number }
   | { state: 'matching'; done: number; total: number }
   | { state: 'paused' }
   /** The provider refused its key (401 or 403); `provider` names which, so the page can say it. */

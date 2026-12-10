@@ -1,5 +1,5 @@
 /** WS-09: account retention over seeded, offline, owned source versions. */
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, _electron as electron, type Page } from '@playwright/test';
 import { cpSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,12 +8,25 @@ import { launchServices } from './helpers/launchServices';
 import { createTestProfile } from './helpers/profileOwnership';
 import { retentionAcceptanceEnv, seedOwnedRetentionLab } from './helpers/retentionAcceptance';
 
+/** Stock Electron on macOS and Linux; the Windows launcher on Windows. */
+const launch = (dir: string, env: NodeJS.ProcessEnv) =>
+  process.platform === 'win32'
+    ? launchServices(dir, env)
+    : electron.launch({
+        args: ['.', `--user-data-dir=${dir}`],
+        // retentionAcceptanceEnv clears inherited BRIEF_* names with undefined; Electron gets the set names only.
+        env: Object.fromEntries(
+          Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined),
+        ),
+        timeout: 30_000,
+      });
+
 for (const lifecycle of ['current', 'deleted-at-source', 'access-lost'] as const) {
   test(`Drive ${lifecycle}: Keep/restart retains read text and Delete purges only its account`, async () => {
     test.setTimeout(120_000);
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'brief-ws09-')));
     const profile = createTestProfile();
-    let app: Awaited<ReturnType<typeof launchServices>> | undefined;
+    let app: Awaited<ReturnType<typeof launch>> | undefined;
     try {
       const lab = await seedOwnedRetentionLab(root, 'drive-versions');
       // Transfer the closed synthetic DB into the launcher's existing ownership protocol.
@@ -50,7 +63,7 @@ for (const lifecycle of ['current', 'deleted-at-source', 'access-lost'] as const
         }
       };
       const open = async (): Promise<Page> => {
-        app = await launchServices(profile.profileDir, retentionAcceptanceEnv(lab));
+        app = await launch(profile.profileDir, retentionAcceptanceEnv(lab));
         const page = await app.firstWindow();
         await page.waitForFunction(() => Boolean(window.brief));
         return page;

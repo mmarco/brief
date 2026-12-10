@@ -1,0 +1,10 @@
+{
+  "dsInfo": {
+    "dsid": "1000000001",
+    "appleId": "Ada@iCloud.com",
+    "appleIdAliases": [],
+    "appleIdEntries": [{ "isPrimary": true, "type": "EMAIL", "value": "Ada@iCloud.com" }],
+    "iCDPEnabled": false
+  },
+  "webservices": { "mail": { "url": "https://p00-mailws.icloud.com:443", "pcsRequired": false } }
+}

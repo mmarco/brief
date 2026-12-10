@@ -23,14 +23,9 @@ describe('Windows ARM64 packaging', () => {
     expect(config.extraResources ?? []).toEqual([]);
     expect(config.mac.extraResources.map((r: { to: string }) => r.to)).toContain('imsg');
     expect(config.win.extraResources.map((r: { to: string }) => r.to).sort()).toEqual([
-      'gog',
       'media-notices',
       'pdfjs-host',
       'reader-media',
-      'slacrawl',
-      'wacli',
-      'wacli-source',
-      'wacli-source',
       'windows-package-manifest.json',
     ]);
   });
@@ -59,19 +54,15 @@ describe('Windows ARM64 packaging', () => {
     const manifest = JSON.parse(readFileSync(p, 'utf8'));
     expect(manifest.target).toBe('win32-arm64');
     expect(manifest.appleResources).toEqual([]);
-    expect(manifest.helpers.map((x: { path: string }) => x.path)).toEqual([
-      'gog/gog.exe',
-      'wacli/wacli.exe',
-      'slacrawl/slacrawl.exe',
-    ]);
+    expect(manifest.helpers).toEqual([]);
   });
   it('rejects missing and changed staged resources using exact lock bytes', () => {
     const { verifyWindowsResources } = require(resolve('scripts/windows/package-resources.cjs'));
     const root = mkdtempSync(join(tmpdir(), 'brief-package-contract-Ω & '));
     try {
       expect(() => verifyWindowsResources(root)).toThrow(/missing/);
-      mkdirSync(join(root, 'gog'), { recursive: true });
-      writeFileSync(join(root, 'gog/gog.exe'), 'untrusted');
+      mkdirSync(join(root, 'reader-media'), { recursive: true });
+      writeFileSync(join(root, 'reader-media/untrusted.exe'), 'untrusted');
       expect(() => verifyWindowsResources(root)).toThrow(/hash|missing/);
     } finally {
       rmSync(root, { recursive: true, force: true });

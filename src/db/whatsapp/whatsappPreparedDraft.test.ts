@@ -1,6 +1,6 @@
 import { afterEach, expect, it } from 'vitest';
 import { open, type Db } from '../index';
-import { activateWhatsapp, createPairingStore } from './whatsappAccounts';
+import { activateWhatsapp, whatsappStoreFor } from './whatsappAccounts';
 import { createWhatsappPendingDraft, saveWhatsappPendingDraft } from './whatsappPreparedDraft';
 
 let db: Db | null = null;
@@ -11,15 +11,15 @@ afterEach(() => {
 
 it('keeps a verified private new-number proof with saved body edits and refuses stale revisions', () => {
   db = open(':memory:');
-  const store = createPairingStore(db, 1);
   const account = activateWhatsapp(db, {
     e164: '+14155552699',
-    storeId: store.store_id,
+    rebind: true,
     ownJid: '14155552699@s.whatsapp.net',
     lowerBound: 0,
     now: 1,
   });
-  const binding = { accountId: account.id, accountGeneration: account.generation, storeBinding: store.store_epoch };
+  const store = whatsappStoreFor(db, account.id)!;
+  const binding = { accountId: account.id, accountGeneration: account.generation, storeBinding: store.epoch };
   const proof = {
     proofKind: 'new-number' as const,
     ...binding,

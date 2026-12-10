@@ -12,6 +12,7 @@ import type { Db } from '../db';
 import type { RunBackfillResult } from './workers/backfill-protocol.js';
 import { getSourceAccount, getSourceConnection, beginSourceOperation } from '../db/source/sourceAccounts';
 import { sourceCheckpoint } from '../db/source/sourceSync';
+import { setAsideKeys, setAsidePorts } from '../db/source/sourceSetAside';
 import { readSourceRecords } from '../db/source/sourceRecords';
 import { SourceIngestion } from '../index/sourceIngestion';
 import { requireSource, SourceContractError, type SourceEnvelope } from '../source/contract';
@@ -127,7 +128,7 @@ export function runObsidianSource(db: Db, o: ObsidianRunOptions): Promise<RunBac
     const ingest = new SourceIngestion(
       db,
       { obsidian: repository },
-      { limits: { records: 200, bytes: 36 * 1024 * 1024 } },
+      { limits: { records: 200, bytes: 36 * 1024 * 1024 }, now },
     );
     ingest.recover(o.accountId);
     c = getSourceConnection(db, o.accountId);
@@ -151,6 +152,9 @@ export function runObsidianSource(db: Db, o: ObsidianRunOptions): Promise<RunBac
       fs,
       ...(o.mintKey ? { mintKey: o.mintKey } : {}),
       ...(o.timeZone ? { timeZone: o.timeZone } : {}),
+      // The set-aside notes and folders (make-source-imports-resilient 15.5): a due path is read again.
+      ...setAsidePorts(db, o.accountId, now),
+      setAsideKeys: (kind) => setAsideKeys(db, o.accountId, kind),
       finalPayloads: (outcome) => {
         const at = now();
         const out: ObsidianPayload[] = [];

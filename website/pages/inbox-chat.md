@@ -4,8 +4,8 @@ Use **Inbox** to work through incoming messages and **Chat** to read a provider 
 
 ## Open the message that brought you to Inbox
 
-1. Choose **Standard** for source Inbox membership or **Prioritized** for Brief’s attention sections. Narrow the list by account or unread state if needed.
-2. Open a conversation row. The row can preview a newer held message. The reader selects the qualifying Inbox message and shows it in context.
+1. Choose **Standard** for source Inbox membership or **Prioritized** for active priority matches followed by Always. Narrow the list by account or unread state if needed.
+2. Open a conversation row. Prioritized previews the message that qualifies the row for its group. A sparkles icon marks an Assistant summary. Hover or focus the row to read the original wording. Standard can preview a newer held message. The reader selects the qualifying Inbox message and shows it in context.
 3. Use **Previous Inbox message** and **Next Inbox message** to move among qualifying messages. Choose **Latest context** to jump to the newest held message. In mail, expand a body to read it. In Slack, open the reply summary for the original message to read its thread.
 4. If you want to act later, distinguish **Unread** from **Done for now**. Unread is a local reading choice. Done clears a covered wait in Prioritized Inbox. [People and Inbox attention](./people-inbox) explains when a later message can bring the conversation back.
 

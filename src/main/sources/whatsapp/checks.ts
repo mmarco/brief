@@ -5,7 +5,7 @@ import {
   type WhatsappSourceAccount,
 } from '../../../db/whatsapp/whatsappAccounts.js';
 import { listSourceSyncHealth } from '../../../db/source/sourceSyncSchedule.js';
-import { WacliError } from '../../../connectors/whatsapp/wacli-client.js';
+import { WhatsappError } from '../../../connectors/whatsapp/errors.js';
 import { HISTORY_CHATS_PER_DISPATCH, type WhatsappSourceSpec } from '../../whatsappSourceDriver.js';
 import { SCHEDULED_COMMITTED_PAGES } from '../../sourceWorkBudget.js';
 import { runWhatsappWork } from '../../workers/whatsappWork.js';
@@ -13,14 +13,12 @@ import { describeSyncError } from '../../sourceSyncErrors.js';
 import { runScheduledCheck, type SourceContext } from '../context.js';
 import type { SourceModule } from '../module.js';
 import type { WhatsappRuntime } from './runtime.js';
-import { isLinkLost, slot } from './runtime.js';
-
-/** How long a scheduled check waits while a pairing's first history sync holds the account's store. */
-const BOOTSTRAP_RECHECK_MS = 60_000;
+import { slot } from './runtime.js';
+import { scheduledBrowserRunAllowed } from '../../browser-session/checkRuns.js';
 
 export function createWhatsappChecks(r: WhatsappRuntime, startFiles: (account: WhatsappSourceAccount) => void) {
   const { ctx, runs, account, spec, settle } = r;
-  /** Each accepted page is a safe handoff. Later pages continue the saved stream without repeating a helper sync/history request. */
+  /** Each accepted page is a safe handoff. Later pages continue the saved stream without reading the page again. */
   async function pagedImport(
     initial: WhatsappSourceSpec,
     signal: AbortSignal,
@@ -33,9 +31,23 @@ export function createWhatsappChecks(r: WhatsappRuntime, startFiles: (account: W
       result = await runWhatsappWork(initial.sourceAccount.id, 'acquisition', signal, () =>
         ctx.backfill(current, signal, reason, 1),
       );
-      if (!result.yielded || (result as { unreachable?: boolean }).unreachable) return result;
-      // A helper lock can yield before sync or any import page. Do not consume
-      // a page turn or skip that still-requested sync on the next dispatch.
+      const unreachable = (result as { unreachable?: boolean }).unreachable === true;
+      if (!result.yielded || unreachable) {
+        // A check reads due chats in batches: a check that left due chats reads the next batch at once. A page that
+        // did not load ends the check: its due chats are those of an earlier read, and the next check retries.
+        if (
+          !unreachable &&
+          (result as { moreDue?: boolean }).moreDue &&
+          initial.step === 'messages' &&
+          initial.sync !== false
+        ) {
+          current = { ...initial, step: 'messages', sync: true };
+          continue;
+        }
+        return result;
+      }
+      // A run can yield before any import page. Do not consume a page turn or skip that still-requested read on the
+      // next dispatch.
       if (result.batchesProcessed === 0) return result;
       current = { ...current, step: 'messages', sync: false };
     }
@@ -50,7 +62,7 @@ export function createWhatsappChecks(r: WhatsappRuntime, startFiles: (account: W
     runs.hold(key, abort);
     const run = (async (): Promise<void> => {
       try {
-        const s = spec(a, 'messages', { sync: o.sync });
+        const s = await spec(a, 'messages', { sync: o.sync });
         if (!s) return;
         await pagedImport(s, abort.signal);
       } finally {
@@ -72,11 +84,10 @@ export function createWhatsappChecks(r: WhatsappRuntime, startFiles: (account: W
     runs.hold(key, abort);
     const run = (async (): Promise<void> => {
       try {
-        const s = spec(a, 'history', { historyChats });
+        const s = await spec(a, 'history', { historyChats });
         if (s) await pagedImport(s, abort.signal, 'boot');
       } catch (e) {
         if (!abort.signal.aborted) console.warn('[whatsapp] older history paused:', describeSyncError(e));
-        if (isLinkLost(e)) ctx.statusChanged?.();
       } finally {
         runs.drop(key, abort);
         startFiles(a);
@@ -85,7 +96,7 @@ export function createWhatsappChecks(r: WhatsappRuntime, startFiles: (account: W
     void runs.track(key, run); // track returns run itself, which catches its failures
   }
 
-  /** Boot: every enabled, still-linked account syncs and imports; then history and media. */
+  /** Boot: every enabled account with a connected session imports; then history and media. */
   const resume: NonNullable<SourceModule['resume']> = async () => {
     const db = ctx.db;
     if (!db) return;
@@ -100,7 +111,6 @@ export function createWhatsappChecks(r: WhatsappRuntime, startFiles: (account: W
           startFollowUps(account(stored.id), HISTORY_CHATS_PER_DISPATCH);
         } catch (e) {
           console.warn('[whatsapp] resume failed:', describeSyncError(e));
-          if (isLinkLost(e)) ctx.statusChanged?.();
         }
       }),
     );
@@ -113,43 +123,41 @@ export function createWhatsappChecks(r: WhatsappRuntime, startFiles: (account: W
       if (!db) throw new Error('DB not open');
       const store = whatsappStoreFor(db, accountId);
       if (!store || store.link_state !== 'linked')
-        return { state: 'blocked', reason: 'reconnect-required', errorCode: 'whatsapp-link-lost' };
-      // The pairing helper still holds the new store for WhatsApp's first sync; Connect imports right after it.
-      if (r.bootstrapping.has(accountId)) return { state: 'deferred', notBefore: Date.now() + BOOTSTRAP_RECHECK_MS };
+        return { state: 'blocked', reason: 'reconnect-required', errorCode: 'sign-in-needed' };
+      // Only a connected session is checked; nothing is asked of WhatsApp otherwise (task 9.2). A needs-update account
+      // runs only the recovery check of the source that stopped it (D7).
+      const session = r.browserState(account(accountId).key);
+      if (!scheduledBrowserRunAllowed(session, accountId))
+        return {
+          state: 'blocked',
+          reason: 'reconnect-required',
+          errorCode: session === 'needs-update' ? 'needs-update' : 'sign-in-needed',
+        };
       const a: WhatsappSourceAccount = { ...account(accountId), generation };
       const due = listSourceSyncHealth(db).find((row) => row.account_id === accountId)?.reconciliation_due_at;
       const reconciling = due === null || due === undefined || due <= Date.now();
-      const s = spec(a, 'messages', { sync: true });
+      const s = await spec(a, 'messages', { sync: true });
       if (!s) return { state: 'blocked', reason: 'unavailable', errorCode: 'whatsapp-store-missing' };
       let yielded = false;
-      try {
-        const result = await pagedImport(s, signal, 'automatic', SCHEDULED_COMMITTED_PAGES);
-        yielded = !!result.yielded;
-        // New media downloads beside reconciliation and older history, not after them.
-        startFiles(a);
-        // What was already in the store is imported; the check itself failed and is retried with backoff.
-        if ((result as { unreachable?: boolean }).unreachable) throw new WacliError('whatsapp-unreachable');
-        if (reconciling && !yielded) {
-          const rec = spec(a, 'messages', { reconcile: true, sync: false });
-          if (rec) yielded = !!(await pagedImport(rec, signal, 'automatic', SCHEDULED_COMMITTED_PAGES)).yielded;
-        }
-        if (!yielded) {
-          const history = spec(a, 'history', { historyChats: HISTORY_CHATS_PER_DISPATCH });
-          if (history)
-            yielded = !!(
-              await pagedImport(history, signal, 'automatic', SCHEDULED_COMMITTED_PAGES).catch((e: unknown) => {
-                if (isLinkLost(e)) throw e;
-                console.warn('[whatsapp] older history paused:', describeSyncError(e));
-                return { yielded: false };
-              })
-            ).yielded;
-        }
-      } catch (e) {
-        if (isLinkLost(e)) {
-          ctx.statusChanged?.();
-          return { state: 'blocked', reason: 'reconnect-required', errorCode: 'whatsapp-link-lost' };
-        }
-        throw e;
+      const result = await pagedImport(s, signal, 'automatic', SCHEDULED_COMMITTED_PAGES);
+      yielded = !!result.yielded;
+      // New media downloads beside reconciliation and older history, not after them.
+      startFiles(a);
+      // What earlier reads brought is imported; the check itself failed and is retried with backoff.
+      if ((result as { unreachable?: boolean }).unreachable) throw new WhatsappError('whatsapp-unreachable');
+      if (reconciling && !yielded) {
+        const rec = await spec(a, 'messages', { reconcile: true, sync: false });
+        if (rec) yielded = !!(await pagedImport(rec, signal, 'automatic', SCHEDULED_COMMITTED_PAGES)).yielded;
+      }
+      if (!yielded) {
+        const history = await spec(a, 'history', { historyChats: HISTORY_CHATS_PER_DISPATCH });
+        if (history)
+          yielded = !!(
+            await pagedImport(history, signal, 'automatic', SCHEDULED_COMMITTED_PAGES).catch((e: unknown) => {
+              console.warn('[whatsapp] older history paused:', describeSyncError(e));
+              return { yielded: false };
+            })
+          ).yielded;
       }
       startFiles(a);
       return {

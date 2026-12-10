@@ -1,11 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { GraphMessage } from '../../connectors/outlook-mail/graph-client';
 import type { RenderedEmail } from '../../shared/node/emailComposeProvider';
 import { createOutlookComposeProvider } from './outlook';
-import { createOutlookFixture, FIXTURE_PERSONAL } from '../../connectors/outlook-mail/test-fixtures';
-import { createOutlookGraphWriter } from '../../connectors/outlook-mail/graph-writer';
-import { createHash } from 'node:crypto';
-import { importEmailHtml, renderEmailMarkdown } from '../../shared/node/emailMarkup';
+import {
+  OutlookWriteNotStartedError,
+  type GraphMessage,
+  type OutlookDraftWriter,
+} from '../../connectors/outlook-mail/types';
 
 const rendered = (subject: string): RenderedEmail => ({
   from: 'me@example.test',
@@ -43,61 +43,6 @@ const operation = {
 };
 
 describe('Outlook compose provider', () => {
-  it('creates and reads back a new draft through the isolated Graph fixture', async () => {
-    const fixture = createOutlookFixture();
-    const writer = createOutlookGraphWriter({
-      accessToken: `fixture-at:${FIXTURE_PERSONAL.address}`,
-      expiresAtMs: Date.now() + 600_000,
-      fetchImpl: fixture.fetchImpl,
-      accountAddress: FIXTURE_PERSONAL.address,
-    });
-    const body = renderEmailMarkdown('A formatted note for Outlook.');
-    if (body.kind !== 'ok') throw new Error('test render unavailable');
-    const desired: RenderedEmail = {
-      ...rendered('Fixture private draft'),
-      from: FIXTURE_PERSONAL.address,
-      to: ['ana@example.test'],
-      html: body.html,
-      text: body.text,
-      semanticFingerprint: body.semanticFingerprint,
-    };
-    const provider = createOutlookComposeProvider({
-      writer,
-      recordObserved: async () => {},
-      materialize: async (message) => {
-        const html = message.body.content;
-        const imported = importEmailHtml(html);
-        const restored = renderEmailMarkdown(imported.markdown);
-        if (restored.kind !== 'ok') throw new Error('test import unavailable');
-        const text = restored.text;
-        return {
-          ...desired,
-          from: message.from?.emailAddress?.address ?? '',
-          to: message.toRecipients.map((recipient) => recipient.emailAddress?.address ?? ''),
-          cc: message.ccRecipients.map((recipient) => recipient.emailAddress?.address ?? ''),
-          bcc: message.bccRecipients.map((recipient) => recipient.emailAddress?.address ?? ''),
-          subject: message.subject ?? '',
-          html,
-          text,
-          semanticFingerprint: createHash('sha256')
-            .update(JSON.stringify([html, text]))
-            .digest('hex'),
-        };
-      },
-    });
-    const result = await provider.saveDraft(
-      {
-        ...operation,
-        binding: null,
-        expectedRevision: null,
-        message: desired,
-      },
-      new AbortController().signal,
-    );
-    expect(result.kind).toBe('saved');
-    if (result.kind === 'saved') expect(result.snapshot.message.semanticFingerprint).toBe(desired.semanticFingerprint);
-    expect(fixture.calls).toContain('POST /v1.0/me/messages');
-  });
   it('journals the exact observed revision before changing a draft', async () => {
     const order: string[] = [];
     const current = graph('Original');
@@ -322,5 +267,85 @@ describe('Outlook compose provider', () => {
     expect(result.kind).toBe('saved');
     expect(update).toHaveBeenCalledTimes(1);
     expect(current.subject).toBe('Changed');
+  });
+});
+
+describe('Outlook compose provider on the browser path (add-browser-session-sources 7.5)', () => {
+  const withRecipients = (): GraphMessage =>
+    ({ ...graph('Ready'), toRecipients: [{ emailAddress: { address: 'ana@example.test' } }] }) as GraphMessage;
+  const writer = (send: OutlookDraftWriter['send']): OutlookDraftWriter => ({
+    verifyAccount: async () => ({
+      id: 'user',
+      userPrincipalName: 'me@example.test',
+      mail: 'me@example.test',
+      proxyAddresses: [],
+    }),
+    message: async () => withRecipients(),
+    attachments: async () => [],
+    create: async () => {
+      throw new OutlookWriteNotStartedError('reconnect-needed');
+    },
+    update: async () => withRecipients(),
+    addFile: async () => {},
+    removeAttachment: async () => {},
+    discard: async () => {
+      throw new OutlookWriteNotStartedError('browser-needs-update');
+    },
+    send,
+  });
+  const provider = (w: OutlookDraftWriter) =>
+    createOutlookComposeProvider({
+      writer: w,
+      materialize: async (message) => ({ ...rendered(message.subject ?? ''), to: ['ana@example.test'] }),
+      recordObserved: async () => {},
+      now: () => 42,
+    });
+  async function dispatch(w: OutlookDraftWriter) {
+    const p = provider(w);
+    const found = await p.readDraft(binding, new AbortController().signal);
+    if (found.kind !== 'found') throw new Error('expected draft');
+    return p.dispatch(
+      {
+        ...operation,
+        attemptId: 'attempt',
+        authorizationId: 'auth',
+        binding,
+        expectedRevision: found.snapshot.revision,
+        messageFingerprint: found.snapshot.message.semanticFingerprint,
+        message: found.snapshot.message,
+      },
+      new AbortController().signal,
+    );
+  }
+
+  it('reports a read-back that stopped before the send as not sent, and passes the attempt recipients', async () => {
+    const send = vi.fn(async () => {
+      throw new OutlookWriteNotStartedError('browser-recipient-mismatch');
+    });
+    expect(await dispatch(writer(send))).toEqual({ kind: 'not-sent', code: 'browser-recipient-mismatch' });
+    expect(send).toHaveBeenCalledWith('AAMk1', { to: ['ana@example.test'], cc: [], bcc: [] });
+  });
+
+  it('reports a send that Sent Items confirmed as sent-confirmed with its evidence', async () => {
+    expect(await dispatch(writer(async () => ({ sentMessageId: 'S1' })))).toEqual({
+      kind: 'sent-confirmed',
+      evidence: { nativeMessageId: 'S1', observedAt: 42 },
+    });
+  });
+
+  it('reports a save or discard that changed nothing as unavailable, never unknown', async () => {
+    const p = provider(writer(async () => 'accepted'));
+    const saved = await p.saveDraft(
+      { ...operation, binding: null, expectedRevision: null, message: rendered('New') },
+      new AbortController().signal,
+    );
+    expect(saved).toEqual({ kind: 'unavailable', code: 'reconnect-needed' });
+    const found = await p.readDraft(binding, new AbortController().signal);
+    if (found.kind !== 'found') throw new Error('expected draft');
+    const discarded = await p.discardDraft(
+      { ...operation, binding, expectedRevision: found.snapshot.revision },
+      new AbortController().signal,
+    );
+    expect(discarded).toEqual({ kind: 'unavailable', code: 'browser-needs-update' });
   });
 });

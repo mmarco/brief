@@ -86,8 +86,9 @@ describe('duplicate check', () => {
     db.close();
   });
 
-  test('the shipped list is exactly versions 1–102, one entry each (pinned, not derived)', () => {
-    expect(MIGRATIONS.map((m) => m.version)).toEqual(Array.from({ length: 102 }, (_, i) => i + 1));
+  // Value: protects=the shipped migration list is pinned; fails_when=109 is not registered or a version is skipped; why_new=the two migration lineages now occupy 105–109; seam=none
+  test('the shipped list is exactly versions 1–109, one entry each (pinned, not derived)', () => {
+    expect(MIGRATIONS.map((m) => m.version)).toEqual(Array.from({ length: 109 }, (_, i) => i + 1));
   });
 
   test('102 preserves an older verified attachment while adding request intent', () => {

@@ -76,7 +76,6 @@ test('the same mail record keeps title, exact actions and safe layout in Content
   try {
     app = await launchServices(profile, {
       BRIEF_GMAIL_FIXTURE: '1',
-      BRIEF_NOTESTORE_PATH: join(profile, 'absent-notes'),
     });
     const page = await app.firstWindow();
     page.setDefaultTimeout(15_000);

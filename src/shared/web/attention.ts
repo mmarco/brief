@@ -251,7 +251,7 @@ export function attentionSourceLabel(source: LevelSource): string {
 
 const DECIDING_ORDER: Record<'attention' | 'muted', readonly AttentionDeciding['kind'][]> = {
   // Spec "Each Prioritized row explains itself on request": the order in which one fact is named.
-  attention: ['conversation-rule', 'star', 'sender', 'message-type'],
+  attention: ['conversation-rule', 'star', 'sender'],
   muted: ['conversation-rule', 'sender', 'message-type'],
 };
 const reasonKind = (reason: AttentionReason): 'conversation-rule' | 'star' | 'sender' | 'message-type' | 'priority' =>

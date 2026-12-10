@@ -1,17 +1,53 @@
-/** Knowledge keeps selected files in one pane and opens only verified PDFs in the embedded viewer. */
-import { test, expect, type Page } from '@playwright/test';
+/**
+ * Knowledge keeps selected files in one pane and opens only verified PDFs in the embedded viewer. Gmail goes through
+ * the browser session and the fixture Gmail web app (add-browser-session-sources task 17.1): a message with files of
+ * the shared media corpus is in the fixture Gmail before the Google sign-in.
+ */
+import { test, expect, _electron as electron, type Page } from '@playwright/test';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { connectGoogleFixture } from './helpers/googleBrowserFixture';
+import { addGmailMessages, fixtureFile } from './helpers/gmailFixtureMail';
 import { launchServices } from './helpers/launchServices';
 import { createTestProfile } from './helpers/profileOwnership';
 import { settledInboxFixtures } from './helpers/inbox';
+
+/** Stock Electron on macOS and Linux; the Windows launcher on Windows. */
+const launch = async (profile: string, root: string) => {
+  const env = { BRIEF_GMAIL_FIXTURE: '1' };
+  return process.platform === 'win32'
+    ? launchServices(profile, env)
+    : electron.launch({ args: ['.', `--user-data-dir=${profile}`], env: { ...process.env, ...env }, timeout: 30_000 });
+};
+
+const MEDIA = join(process.cwd(), 'src', 'connectors', 'testing', 'media');
+
+/** Signs in to Google with one message that carries a PNG and a 2-page PDF of the shared media corpus. */
+async function connectMediaMail(app: Awaited<ReturnType<typeof launch>>, page: Page, profile: string): Promise<void> {
+  await connectGoogleFixture(app, page, profile, undefined, {
+    beforeSignIn: () =>
+      addGmailMessages(app, [
+        {
+          id: '18c00000000002a1',
+          from: '"Fixture Media" <media@fixture.example>',
+          subject: 'UAT media',
+          text: 'UAT media: owned synthetic files.\n',
+          minutesAgo: 2,
+          files: [
+            fixtureFile('photo.png', 'image/png', readFileSync(join(MEDIA, 'photo.png'))),
+            fixtureFile('document.pdf', 'application/pdf', readFileSync(join(MEDIA, 'formats', 'document.pdf'))),
+          ],
+        },
+      ]),
+  });
+}
 
 const go = (page: Page, hash: string) =>
   page.evaluate((target) => {
     location.hash = target;
   }, hash);
 
-async function guestEvaluate<T>(app: Awaited<ReturnType<typeof launchServices>>, script: string): Promise<T | null> {
+async function guestEvaluate<T>(app: Awaited<ReturnType<typeof launch>>, script: string): Promise<T | null> {
   return app.evaluate(async ({ webContents }, code) => {
     for (const contents of webContents.getAllWebContents()) {
       if (contents.isDestroyed()) continue;
@@ -28,7 +64,7 @@ async function guestEvaluate<T>(app: Awaited<ReturnType<typeof launchServices>>,
   }, script);
 }
 
-async function footerStaysOutsideDocumentScroll(app: Awaited<ReturnType<typeof launchServices>>): Promise<boolean> {
+async function footerStaysOutsideDocumentScroll(app: Awaited<ReturnType<typeof launch>>): Promise<boolean> {
   return (
     (await guestEvaluate<boolean>(
       app,
@@ -47,7 +83,7 @@ async function footerStaysOutsideDocumentScroll(app: Awaited<ReturnType<typeof l
   );
 }
 
-async function pageControlsWork(app: Awaited<ReturnType<typeof launchServices>>): Promise<boolean | null> {
+async function pageControlsWork(app: Awaited<ReturnType<typeof launch>>): Promise<boolean | null> {
   return guestEvaluate<boolean>(
     app,
     `(() => {
@@ -75,17 +111,13 @@ test('Knowledge previews acquired and added PDFs and keeps fallback file actions
   const pdf = join(process.cwd(), 'seeds', 'obsidian-fixture', 'vault', '_attachments', 'report.pdf');
   const textFile = join(dir, 'preview-fallback.txt');
   writeFileSync(textFile, 'The original file remains available without a PDF preview.\n');
-  let app: Awaited<ReturnType<typeof launchServices>> | undefined;
+  let app: Awaited<ReturnType<typeof launch>> | undefined;
   try {
-    app = await launchServices(profile, {
-      BRIEF_GMAIL_FIXTURE: '1',
-      BRIEF_GMAIL_FIXTURE_CORPUS: 'media',
-      BRIEF_NOTESTORE_PATH: join(dir, 'absent'),
-    });
+    app = await launch(profile, dir);
     const page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief);
     await page.setViewportSize({ width: 1440, height: 900 });
-    expect((await page.evaluate(() => window.brief.connectConnector('gmail'))).status).toBe('connected');
+    await connectMediaMail(app, page, profile);
     await settledInboxFixtures(page, ['gmail']);
     await go(page, '#/knowledge');
     const attached = page.locator('.knowledge-row__open').filter({ hasText: 'document.pdf' }).first();
@@ -193,16 +225,12 @@ test('Knowledge previews acquired and added PDFs and keeps fallback file actions
 test('Knowledge previews the exact acquired PNG', async () => {
   test.setTimeout(120_000);
   const owned = createTestProfile();
-  let app: Awaited<ReturnType<typeof launchServices>> | undefined;
+  let app: Awaited<ReturnType<typeof launch>> | undefined;
   try {
-    app = await launchServices(owned.profileDir, {
-      BRIEF_GMAIL_FIXTURE: '1',
-      BRIEF_GMAIL_FIXTURE_CORPUS: 'media',
-      BRIEF_NOTESTORE_PATH: join(owned.root, 'absent'),
-    });
+    app = await launch(owned.profileDir, owned.root);
     const page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief);
-    expect((await page.evaluate(() => window.brief.connectConnector('gmail'))).status).toBe('connected');
+    await connectMediaMail(app, page, owned.profileDir);
     await settledInboxFixtures(page, ['gmail']);
     await go(page, '#/knowledge');
     await page.locator('.knowledge-row__open').filter({ hasText: 'photo.png' }).first().click();

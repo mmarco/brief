@@ -1,3 +1,4 @@
+import type Database from 'better-sqlite3';
 /**
  * A Contact's reply channels (add-contact-ask-and-reply D148): one entry per source account Brief can write to the
  * Contact on, from the identities the Contact holds and the conversations Brief holds, with the user's choice.
@@ -18,9 +19,17 @@ import {
   setContactReplyChannel,
 } from './contactReplyChannels';
 import { markSlackSessionLost, slackAccount } from '../slack/slackAccounts';
-import { activateWhatsapp, createPairingStore, markWhatsappLinkLost } from '../whatsapp/whatsappAccounts';
+import { activateWhatsapp, whatsappStoreFor } from '../whatsapp/whatsappAccounts';
 import type { SourcePayload } from '../../source/contract';
 import type { SlackPayload } from '../testing/slack';
+
+/** A store of an earlier version that WhatsApp logged out (the producer went with its helper; task 17.11 drops the column). */
+const markLoggedOut = (db: Database.Database, accountId: string, storeEpoch: string): void => {
+  db.prepare("UPDATE whatsapp_stores SET link_state='logged-out' WHERE account_id=? AND epoch=?").run(
+    accountId,
+    storeEpoch,
+  );
+};
 
 /** Accounts whose chat lookup is refused, with the code the refusal names, as a Disconnect beginning would. */
 const refused = vi.hoisted(() => new Map<string, string>());
@@ -199,28 +208,28 @@ it('Slack: a session Slack ended is the channel step, and none otherwise', async
   await drain();
   const jonas = holderOf(`slack:${TEAM}:U1JON`.toLowerCase());
   expect(contactReplyChannels(db, jonas)[0]).not.toHaveProperty('step');
-  markSlackSessionLost(db, h.account, slackAccount(db, h.account)!.store_epoch, 1_700_000_100_000);
+  markSlackSessionLost(db, h.account, slackAccount(db, h.account)!.epoch, 1_700_000_100_000);
   expect(contactReplyChannels(db, jonas)[0]).toMatchObject({ source: 'slack', step: 'slack-session-lost' });
 });
 
-it('WhatsApp: a link the phone removed is the channel step, and none otherwise', async () => {
+it('WhatsApp: a channel has no reply step, also for the logged-out link of an earlier version', async () => {
   card('ana', 'Ana', [{ kind: 'phone', value: '+14155552671' }]);
-  const store = createPairingStore(db, 1_700_000_000_000);
   const account = activateWhatsapp(db, {
     e164: '+14155559999',
-    storeId: store.store_id,
+    rebind: true,
     ownJid: '14155559999@s.whatsapp.net',
     lowerBound: 0,
     now: 1_700_000_000_000,
   });
+  const store = whatsappStoreFor(db, account.id)!;
   enabled(account.id);
   await drain();
   const ana = holderOf('+14155552671');
   const whatsapp = () => contactReplyChannels(db, ana).find((c) => c.source === 'whatsapp');
   expect(whatsapp()).toMatchObject({ accountId: account.id, address: '+14155552671' });
   expect(whatsapp()).not.toHaveProperty('step');
-  markWhatsappLinkLost(db, account.id, store.store_epoch);
-  expect(whatsapp()).toMatchObject({ step: 'whatsapp-link-lost' });
+  markLoggedOut(db, account.id, store.epoch);
+  expect(whatsapp()).not.toHaveProperty('step');
 });
 
 it.each([

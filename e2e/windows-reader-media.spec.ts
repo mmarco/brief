@@ -12,7 +12,6 @@ test('Windows reader uses native image/AV decoders and an isolated PDF window wh
   try {
     app = await launchServices(profile.profileDir, {
       BRIEF_GMAIL_FIXTURE: '1',
-      BRIEF_NOTESTORE_PATH: join(profile.root, 'absent'),
     });
     const page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief);

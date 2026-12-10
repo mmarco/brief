@@ -14,6 +14,7 @@ import { usePageFocus, useReturnFocus } from '../lib/usePageFocus.js';
 import { PageControls } from '../components/PageControls.js';
 import { Button } from '../components/ui/button.js';
 import { formatRecordDate } from '../lib/listDate.js';
+import { sourceFailureText } from '../../../shared/web/sourceFailureCopy.js';
 import { GoogleCardDetail } from '../components/source-cards/ImportedCardDetail';
 import { SourcePurgedView } from '../components/SourceRecordDelete.js';
 import { purgeReaches, usePurgedRecords } from '../lib/sourceEvidencePurge.js';
@@ -315,7 +316,9 @@ export function GoogleSourceCardsPage({ scopeAccountId }: { scopeAccountId?: str
               from Google are retained until explicitly deleted in Brief.
             </p>
           ) : null}
-          {account.lastError ? <p role="status">Last import error: {account.lastError}</p> : null}
+          {account.lastError ? (
+            <p role="status">{sourceFailureText(account.lastError, 'google-contacts', { run: true })}</p>
+          ) : null}
         </section>
       ) : (
         <p className="muted">No Google Contacts account yet. Connect in Settings to import saved contacts.</p>

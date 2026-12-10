@@ -51,17 +51,6 @@ export interface ComposeAccount {
   address: string;
   provider: MailProvider;
 }
-export interface EnableSendingResult {
-  allowed: boolean;
-  busy?: true;
-  needsAdminApproval?: true;
-}
-export function enableSendingNotice(result: EnableSendingResult | null, address: string): string | null {
-  if (result?.allowed) return null;
-  if (result?.busy) return 'Another sign-in is in progress. Try again when it finishes.';
-  if (result?.needsAdminApproval) return `An administrator must approve sending for ${address}.`;
-  return `Sending is not allowed for ${address}.`;
-}
 export interface ComposeCloseResult {
   kind: 'closed' | 'unsaved';
   localSavedRevision: number;

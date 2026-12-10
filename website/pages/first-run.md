@@ -6,9 +6,11 @@ On macOS, a fresh profile opens the Setup wizard so you can choose what to impor
 
 1. In **Setup**, check the sources you want to use. The checklist starts empty. Selecting a source records your choice. Sign-in, permissions and imports come later.
 2. Choose how far back the first imports should reach. The shared window applies to sources that support one. You can adjust it later where that source offers the setting.
-3. Work through the selected sources one at a time. Choose **Connect** and complete that source’s sign-in, phone scan, folder selection or permission prompt. On macOS, Mail, Notes and Messages can require **System Settings → Privacy & Security → Full Disk Access**. Return to Brief so it can check the grant.
+3. Work through the selected sources one at a time. Choose **Connect** and complete that source’s sign-in, phone scan, folder selection or permission prompt. On macOS, Messages requires **System Settings → Privacy & Security → Full Disk Access**. Return to Brief so it can check the grant.
+
+   Apple Mail, Notes, Contacts and Calendar share one Apple Account. Sign in through the Chrome window that Brief opens. Google, Microsoft, Slack and WhatsApp also connect through Chrome. Brief shows a notice before the window opens. Sign in, then close the window. Only Messages needs Full Disk Access on macOS. If you close the window before sign-in completes, select **Retry** or continue with the next source.
 4. Continue after each connection. An import can run while you set up the next source. If a connection fails or you decline access, retry or skip that source and continue with the others.
-5. Choose an AI provider for Ask and priority matching and, separately, whether to download and use the local search embedding model. Both steps are optional. You can start with keyword search and configure models later in Settings.
+5. Choose an AI provider for Ask and, separately, whether to download and use the local search embedding model. Both steps are optional. Configure the Reranker and Classifier for Inbox priority matching in Settings when you want background matching. You can start with keyword search and configure models later.
 
 **Skip setup** lets you explore an empty profile. Reopen **Setup** from **Settings → Preferences** when you are ready. Setup started automatically on a new profile resumes on launch while it is in progress.
 

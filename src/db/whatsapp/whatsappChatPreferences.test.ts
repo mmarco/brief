@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { open, type Db } from '../index';
-import { activateWhatsapp, createPairingStore, type WhatsappSourceAccount } from './whatsappAccounts';
+import { activateWhatsapp, whatsappStoreFor, type WhatsappSourceAccount } from './whatsappAccounts';
 import { publishWhatsappChatPreferences } from './whatsappChatPreferences';
 
 const NOW = 1_800_000_000_000;
@@ -13,15 +13,14 @@ let epoch: string;
 
 beforeEach(() => {
   db = open(':memory:');
-  const store = createPairingStore(db, NOW);
-  epoch = store.store_epoch;
   account = activateWhatsapp(db, {
     e164: '+14155552699',
-    storeId: store.store_id,
+    rebind: true,
     ownJid: '14155552699@s.whatsapp.net',
     lowerBound: 0,
     now: NOW,
   });
+  epoch = whatsappStoreFor(db, account.id)!.epoch;
   const insert = db.prepare("INSERT INTO whatsapp_chats(account_id,chat_jid,kind,name) VALUES(?,?,'direct',?)");
   insert.run(account.id, ANA, 'Ana');
   insert.run(account.id, BEN, 'Ben');

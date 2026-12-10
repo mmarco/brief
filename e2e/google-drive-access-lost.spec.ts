@@ -5,12 +5,22 @@
  * retained version). Search no longer returns it while its sibling stays; its Content detail still opens, labelled
  * Access lost; Delete from Brief still offers to purge it. No Google credential, network or model request.
  */
-import { test, expect } from '@playwright/test';
+import { test, expect, _electron as electron } from '@playwright/test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { launchServices } from './helpers/launchServices';
+
+/** Stock Electron on macOS and Linux; the Windows launcher on Windows. */
+const launch = (dir: string) =>
+  process.platform === 'win32'
+    ? launchServices(dir, {})
+    : electron.launch({
+        args: ['.', `--user-data-dir=${dir}`],
+        env: { ...process.env },
+        timeout: 30_000,
+      });
 
 const T = 1790697600000;
 
@@ -87,9 +97,9 @@ function loseAccess(path: string, recordId: string): void {
 test('Drive Access lost: out of Search, still openable and purgeable', async () => {
   test.setTimeout(120_000);
   const dir = mkdtempSync(join(tmpdir(), 'brief-drive-access-lost-e2e-'));
-  let app: Awaited<ReturnType<typeof launchServices>> | undefined;
+  let app: Awaited<ReturnType<typeof launch>> | undefined;
   try {
-    app = await launchServices(dir, {});
+    app = await launch(dir);
     let page = await app.firstWindow();
     await page.waitForFunction(() => Boolean(window.brief));
     await app.close();
@@ -97,7 +107,7 @@ test('Drive Access lost: out of Search, still openable and purgeable', async () 
     seed(join(dir, 'brief.db'));
 
     // Search finds both.
-    app = await launchServices(dir, {});
+    app = await launch(dir);
     page = await app.firstWindow();
     await page.waitForFunction(() => Boolean(window.brief));
     await page.evaluate(() => window.brief.sourceSearchRebuild());
@@ -110,7 +120,7 @@ test('Drive Access lost: out of Search, still openable and purgeable', async () 
     app = undefined;
 
     loseAccess(join(dir, 'brief.db'), 'drive-lost');
-    app = await launchServices(dir, {});
+    app = await launch(dir);
     page = await app.firstWindow();
     await page.waitForFunction(() => Boolean(window.brief));
 

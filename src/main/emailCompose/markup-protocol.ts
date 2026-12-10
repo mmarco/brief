@@ -14,7 +14,6 @@ export const markupJobSchema = z.discriminatedUnion('kind', [
     .strict(),
   z.object({ id: z.number().int().positive(), kind: z.literal('import'), html: text }).strict(),
   z.object({ id: z.number().int().positive(), kind: z.literal('prepare-reply-quote'), markdown: text }).strict(),
-  z.object({ id: z.number().int().positive(), kind: z.literal('normalize-apple-mail-html'), html: text }).strict(),
 ]);
 export type EmailMarkupJob = z.infer<typeof markupJobSchema>;
 const renderResult = z.discriminatedUnion('kind', [
@@ -47,6 +46,5 @@ export const markupReplySchema = z.discriminatedUnion('kind', [
       result: z.object({ markdown: z.string(), lossyFeatures: z.array(z.string()) }).strict(),
     })
     .strict(),
-  z.object({ id: z.number().int().positive(), kind: z.literal('normalize-apple-mail-html'), html: text }).strict(),
 ]);
 export type EmailMarkupReply = z.infer<typeof markupReplySchema>;

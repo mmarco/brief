@@ -10,24 +10,9 @@
  */
 import type { ConnectorState, ConnectorStatus } from '../shared/web/types';
 
-/**
- * Only a different status, message or scopeMissing flag is a change; a
- * repeated setStatus is not. scopeMissing alone changes the row's button
- * between Connect and "Add Gmail" (task 14.1); absent and false are equal.
- */
+/** Only a different status or message is a change; a repeated setStatus is not. */
 export function connectorStateChanged(previous: ConnectorState | undefined, next: ConnectorState): boolean {
-  return (
-    previous === undefined ||
-    previous.status !== next.status ||
-    previous.error !== next.error ||
-    !!previous.scopeMissing !== !!next.scopeMissing
-  );
-}
-
-/** What a status write may carry besides status and message. */
-export interface ConnectorStatusFlags {
-  /** The Google credential lacks this row's scope: Settings offers "Add …" (ConnectorState.scopeMissing). */
-  scopeMissing?: boolean;
+  return previous === undefined || previous.status !== next.status || previous.error !== next.error;
 }
 
 export interface ConnectorStatusNotifier {
@@ -61,10 +46,9 @@ export function createConnectorStatusNotifier(
 export function createConnectorStatusSetter(
   statuses: Map<string, ConnectorState>,
   notifier: ConnectorStatusNotifier,
-): (id: string, status: ConnectorStatus, error?: string, flags?: ConnectorStatusFlags) => ConnectorState {
-  return (id, status, error, flags) => {
+): (id: string, status: ConnectorStatus, error?: string) => ConnectorState {
+  return (id, status, error) => {
     const state: ConnectorState = error ? { id, status, error } : { id, status };
-    if (flags?.scopeMissing) state.scopeMissing = true;
     const previous = statuses.get(id);
     statuses.set(id, state);
     if (connectorStateChanged(previous, state)) notifier.changed();

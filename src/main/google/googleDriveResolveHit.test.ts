@@ -3,7 +3,7 @@ import { open } from '../../db/index';
 import { activateGoogleDrive } from '../../db/google/googleDriveAccounts';
 import { setSourceEnabled } from '../../db/source/sourceAccounts';
 import { resolveDriveHit } from './googleDriveResolveHit';
-import type { GoogleDriveClient } from '../../connectors/google-drive/api-client';
+import type { GoogleDriveLiveClient } from '../../connectors/google-drive/live-client';
 
 describe('online-only Drive result', () => {
   it('commits fetched metadata for Content without downloading the file', async () => {
@@ -22,7 +22,7 @@ describe('online-only Drive result', () => {
         db,
         account.id,
         'doc-1',
-        () => ({ getFile }) as unknown as GoogleDriveClient,
+        () => ({ getFile }) as unknown as GoogleDriveLiveClient,
         new AbortController().signal,
       );
       expect(id).toBeTruthy();
@@ -61,7 +61,7 @@ describe('online-only Drive result', () => {
         db,
         account.id,
         'doc-1',
-        () => ({ getFile }) as unknown as GoogleDriveClient,
+        () => ({ getFile }) as unknown as GoogleDriveLiveClient,
         new AbortController().signal,
       );
       setSourceEnabled(db, account.id, false);
@@ -86,7 +86,7 @@ describe('online-only Drive result', () => {
           () =>
             ({
               getFile: async () => ({ id: 'doc-1', name: 'Late', mimeType: 'text/plain' }),
-            }) as unknown as GoogleDriveClient,
+            }) as unknown as GoogleDriveLiveClient,
           cancelled.signal,
         ),
       ).rejects.toThrow();
@@ -100,7 +100,7 @@ describe('online-only Drive result', () => {
               getFile: async () => {
                 throw new Error('network');
               },
-            }) as unknown as GoogleDriveClient,
+            }) as unknown as GoogleDriveLiveClient,
           new AbortController().signal,
         ),
       ).rejects.toThrow('network');

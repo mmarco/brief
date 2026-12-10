@@ -30,8 +30,8 @@ const isSort = (value: string): value is InboxSort => (INBOX_SORTS as readonly s
 export function getInboxNavigation(db: Db): InboxNavigationState {
   const row = stmt(
     db,
-    'SELECT choice_json choice,filters_shown shown,filters_row_shown rowShown,list_sort sort FROM inbox_navigation_state WHERE id=1',
-  ).get() as { choice: string; shown: number; rowShown: number; sort: string } | undefined;
+    'SELECT choice_json choice,filters_shown shown,filters_row_shown rowShown,list_sort sort,explicit_sort explicitSort FROM inbox_navigation_state WHERE id=1',
+  ).get() as { choice: string; shown: number; rowShown: number; sort: string; explicitSort: number } | undefined;
   if (!row) return { choice: INBOX_ALL_CHOICE, filtersShown: true, filtersRowShown: true, sort: 'newest' };
   let parsed: unknown = null;
   try {
@@ -44,6 +44,7 @@ export function getInboxNavigation(db: Db): InboxNavigationState {
   const kept = {
     filtersShown: row.shown === 1,
     filtersRowShown: row.rowShown === 1,
+    ...(row.explicitSort ? { explicitSort: true as const } : {}),
     sort: isSort(row.sort) ? row.sort : 'newest',
   } as const;
   if (!valid.success) return { choice: INBOX_ALL_CHOICE, ...kept, notice: 'unreadable' };
@@ -57,19 +58,21 @@ export function setInboxNavigation(db: Db, next: InboxNavigationState, now = Dat
     filtersShown: next.filtersShown,
     filtersRowShown: next.filtersRowShown,
     sort: next.sort,
+    explicitSort: next.explicitSort,
   });
   requireSource(parsed.success, 'invalid-inbox-navigation');
   requireSource(usable(db, parsed.data.choice), 'inbox-account-unavailable');
   stmt(
     db,
-    `INSERT INTO inbox_navigation_state(id,choice_json,filters_shown,filters_row_shown,list_sort,updated_at) VALUES(1,?,?,?,?,?)
+    `INSERT INTO inbox_navigation_state(id,choice_json,filters_shown,filters_row_shown,list_sort,explicit_sort,updated_at) VALUES(1,?,?,?,?,?,?)
      ON CONFLICT(id) DO UPDATE SET choice_json=excluded.choice_json,filters_shown=excluded.filters_shown,
-       filters_row_shown=excluded.filters_row_shown,list_sort=excluded.list_sort,updated_at=excluded.updated_at`,
+       filters_row_shown=excluded.filters_row_shown,list_sort=excluded.list_sort,explicit_sort=excluded.explicit_sort,updated_at=excluded.updated_at`,
   ).run(
     JSON.stringify(parsed.data.choice),
     parsed.data.filtersShown ? 1 : 0,
     parsed.data.filtersRowShown ? 1 : 0,
     parsed.data.sort,
+    parsed.data.explicitSort ? 1 : 0,
     now,
   );
   return getInboxNavigation(db);

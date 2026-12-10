@@ -68,7 +68,7 @@ test('Obsidian: connect, read, follow, search, edit, move, delete, media, exclud
     app = await electron.launch({
       args: ['.', `--user-data-dir=${join(dir, 'profile')}`],
       timeout: 30_000,
-      env: { ...process.env, BRIEF_OBSIDIAN_FIXTURE: vault, BRIEF_NOTESTORE_PATH: join(dir, 'absent') },
+      env: { ...process.env, BRIEF_OBSIDIAN_FIXTURE: vault },
     });
     const page: Page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief);

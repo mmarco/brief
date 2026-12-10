@@ -1,5 +1,12 @@
-import { _electron as electron, expect, test, type Locator, type Page } from '@playwright/test';
-import { cpSync, existsSync, readFileSync, readdirSync } from 'node:fs';
+import {
+  _electron as electron,
+  expect,
+  test,
+  type ElectronApplication,
+  type Locator,
+  type Page,
+} from '@playwright/test';
+import { cpSync, existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import {
   addRecipient,
@@ -15,19 +22,18 @@ import {
   removeFixtureProfile,
 } from './helpers/emailComposeFixture';
 import { captureFoundationControls } from './helpers/foundationCapture';
-import { createTestProfile, launchBriefForTest, launchSlackFixtureForTest } from './helpers/platformLaunch';
+import { createTestProfile, launchSlackFixtureForTest } from './helpers/platformLaunch';
 import { openSettings } from './helpers/settings';
 import { readonlyRows } from './helpers/readonlySql';
 import { holdRequest } from './helpers/heldRequest';
+import { connectGoogleFixture } from './helpers/googleBrowserFixture';
+import { SLACK_ACME, signInSlackFixture, slackFixture } from './helpers/slackBrowserFixture';
 import {
-  ANCHOR,
   FAMILY,
-  accountId as whatsappAccountId,
+  connectWhatsappFixture,
   count,
-  counters as whatsappCounters,
-  launchEnv as whatsappLaunchEnv,
-  link as linkWhatsapp,
   openConversation as openWhatsappConversation,
+  whatsappFixture,
 } from './helpers/whatsappSending';
 
 /** The footer's action icons of a chat composer, by accessible name, in order. */
@@ -46,15 +52,8 @@ async function chooseEmoji(page: Page, composer: Locator, query: string, name: s
   await expect(page.locator('.emoji-picker')).toHaveCount(0);
 }
 
-/** Posts the Slack fixture helper recorded, over every linked store of the profile. */
-function slackPostCount(profile: string): number {
-  const root = join(profile, 'slack', 'stores');
-  if (!existsSync(root)) return 0;
-  return readdirSync(root).reduce((sum, name) => {
-    const file = join(root, name, '.fixture-state.json');
-    return sum + (existsSync(file) ? ((JSON.parse(readFileSync(file, 'utf8')) as { posts?: number }).posts ?? 0) : 0);
-  }, 0);
-}
+/** The day the Messages fixture treats as now. */
+const IMESSAGE_ANCHOR = String(Math.floor(Date.now() / 86_400_000) * 86_400_000);
 
 /** Sends the Messages fixture helper recorded. */
 function imessageSends(path: string): unknown[] {
@@ -68,7 +67,7 @@ test('mail recipient Remove retains To/Cc/Bcc, pending text, focus and disabled 
   try {
     launched = await launchEmailFixture(profile);
     const { page, app } = launched;
-    await page.evaluate(() => window.brief.connectConnector('gmail'));
+    await connectGoogleFixture(app, page, profile);
     await expect
       .poll(() => page.evaluate(async () => (await window.brief.composeAccounts()).length))
       .toBeGreaterThan(0);
@@ -194,8 +193,6 @@ test('Slack recipient Remove and shared formatting retain input, selection, prev
       ANTHROPIC_API_KEY: '',
       LLMAPI_API_KEY: '',
       BRIEF_SLACK_FIXTURE: '1',
-      SLACRAWL_STUB_NOW: String(Date.now() - 3_600_000),
-      BRIEF_NOTESTORE_PATH: join(owned.root, 'absent'),
     },
   });
   try {
@@ -203,10 +200,11 @@ test('Slack recipient Remove and shared formatting retain input, selection, prev
     await page.waitForFunction(() => !!window.brief);
     await page.setViewportSize({ width: 1440, height: 1000 });
     await openSettings(page, 'slack');
-    await page.getByTestId('add-slack-workspace').click();
-    await page.getByTestId('slack-sign-in-start').click();
-    await page.getByTestId('slack-sign-in-choose').click();
-    await expect(page.getByTestId('slack-picker')).toBeVisible();
+    // Add opens the visible sign-in window; the user signs in to the fixture workspace Acme. The picker opens; Save.
+    await signInSlackFixture(app as ElectronApplication, owned.profileDir, SLACK_ACME, () =>
+      page.getByTestId('add-slack-workspace').click(),
+    );
+    await expect(page.getByTestId('slack-picker')).toBeVisible({ timeout: 30_000 });
     await page.getByTestId('slack-picker-save').click();
     await expect
       .poll(
@@ -221,8 +219,9 @@ test('Slack recipient Remove and shared formatting retain input, selection, prev
       .toBe(true);
     await navigateMail(page, '/chat/new');
     const input = page.getByRole('combobox', { name: 'Add recipients', exact: true });
-    await input.fill('anna');
-    const option = page.getByRole('option').filter({ hasText: /anna/i }).first();
+    // Ana (Ana Costa, U0002) is a member of the fixture workspace Acme.
+    await input.fill('ana');
+    const option = page.getByRole('option').filter({ hasText: /^Ana/ }).first();
     await expect(option).toBeVisible();
     await input.press('ArrowDown');
     await input.press('Enter');
@@ -254,12 +253,12 @@ test('Slack recipient Remove and shared formatting retain input, selection, prev
     await expect(chip).toHaveCount(0);
     await expect(input).toHaveValue('pending handle');
     await expect(input).toBeFocused();
-    await input.fill('anna');
+    await input.fill('ana');
     await expect(option).toBeVisible();
     await option.click();
     await remove.click();
     await expect(input).toBeFocused();
-    await input.fill('anna');
+    await input.fill('ana');
     await expect(option).toBeVisible();
     await option.click();
     const matching = await holdRequest(app, 'brief:matchChatRecipients');
@@ -324,7 +323,7 @@ test('Slack recipient Remove and shared formatting retain input, selection, prev
         ),
       )
       .toBe(true);
-    expect(slackPostCount(owned.profileDir)).toBe(0);
+    expect(await slackFixture(app as ElectronApplication).posts(SLACK_ACME.team)).toEqual([]);
   } finally {
     await app.close();
     owned.cleanup();
@@ -343,9 +342,10 @@ test('WhatsApp and iMessage composers insert a chosen emoji as draft text and se
     args: ['.', `--user-data-dir=${profile}`],
     env: Object.fromEntries(
       Object.entries({
-        ...whatsappLaunchEnv(owned.root),
+        ...process.env,
+        BRIEF_WHATSAPP_FIXTURE: '1',
         BRIEF_IMESSAGE_FIXTURE: '1',
-        IMSG_STUB_NOW: ANCHOR,
+        IMSG_STUB_NOW: IMESSAGE_ANCHOR,
         IMSG_STUB_ATTACHMENTS_ROOT: attachments,
         IMSG_STUB_SEND_STATE: imessageState,
       }).filter((entry): entry is [string, string] => entry[1] != null),
@@ -354,9 +354,8 @@ test('WhatsApp and iMessage composers insert a chosen emoji as draft text and se
   try {
     const page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief);
-    await linkWhatsapp(page);
-    await expect.poll(() => whatsappAccountId(profile), { timeout: 30_000 }).not.toBeNull();
-    const whatsappAccount = whatsappAccountId(profile)!;
+    // The fixture user links WhatsApp in the visible window; the fixture WhatsApp Web holds the Family group.
+    const whatsappAccount = await connectWhatsappFixture(app, page, profile);
     await expect
       .poll(
         () =>
@@ -387,7 +386,7 @@ test('WhatsApp and iMessage composers insert a chosen emoji as draft text and se
         ),
       )
       .toBe(true);
-    expect(whatsappCounters(profile)).toEqual({ briefSends: 0, briefUploads: 0, briefCreates: 0 });
+    expect(await whatsappFixture(app).sends()).toEqual([]);
 
     expect((await page.evaluate(() => window.brief.connectConnector('imessage'))).status).toBe('connected');
     await expect
@@ -427,7 +426,7 @@ test('WhatsApp and iMessage composers insert a chosen emoji as draft text and se
       )
       .toBe(true);
     expect(imessageSends(imessageState)).toHaveLength(0);
-    expect(whatsappCounters(profile).briefSends).toBe(0);
+    expect(await whatsappFixture(app).sends()).toEqual([]);
   } finally {
     await app.close();
     owned.cleanup();

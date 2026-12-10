@@ -1,13 +1,20 @@
-/** Compact reader acceptance uses only owned fixture profiles and stub transports. */
-import { test, expect, type Locator, type Page } from '@playwright/test';
+/** Compact reader acceptance uses only owned fixture profiles and the browser-session fixture pages. */
+import { test, expect, type ElectronApplication, type Locator, type Page } from '@playwright/test';
 import { readonlyCount, readonlySqlText } from './helpers/readonlySql';
 import { join } from 'node:path';
 import { createTestProfile } from './helpers/profileOwnership';
 import { seedRetainedAppleFixtures } from './helpers/retainedAppleFixtures';
-import { launchBriefForTest, launchSlackFixtureForTest } from './helpers/platformLaunch';
+import { launchSlackFixtureForTest } from './helpers/platformLaunch';
 import { openSettings } from './helpers/settings';
 import { settledInboxFixtures, stableInboxRead } from './helpers/inbox';
 import { closeEmailFixture } from './helpers/emailComposeFixture';
+import { connectAppleFixture, holdAppleCalendarBack } from './helpers/appleBrowserFixture';
+import { connectGoogleFixture } from './helpers/googleBrowserFixture';
+import { addGmailMessages, clearFixtureMailbox, defaultSixGmailMessages } from './helpers/gmailFixtureMail';
+import { signInMicrosoft } from './helpers/outlookBrowserFixture';
+import { SLACK_ACME, signInSlackFixture } from './helpers/slackBrowserFixture';
+import { pairWhatsappFixture } from './helpers/whatsappSending';
+import { launchStockElectron } from './helpers/stockElectronLaunch';
 import type { InboxSource } from '../src/shared/web/sourceInspection';
 const sources: readonly InboxSource[] = ['gmail', 'outlook-mail', 'apple-mail', 'slack', 'whatsapp', 'imessage'];
 const go = (page: Page, route: string) =>
@@ -114,44 +121,42 @@ test('all six Inbox sources keep the reader and source composers through disclos
   const owned = createTestProfile();
   const profile = owned.profileDir;
   if (process.platform === 'win32') await seedRetainedAppleFixtures(profile, { appleMail: true, imessage: true });
-  const now = String(Date.now());
   const app = await launchSlackFixtureForTest({
     profileDir: profile,
     fixtureEnv: {
       BRIEF_GMAIL_FIXTURE: '1',
-      BRIEF_GMAIL_FIXTURE_COMPOSE: '1',
       BRIEF_OUTLOOK_MAIL_FIXTURE: '1',
       BRIEF_APPLE_MAIL_FIXTURE: '1',
       BRIEF_IMESSAGE_FIXTURE: '1',
       BRIEF_SLACK_FIXTURE: '1',
       BRIEF_WHATSAPP_FIXTURE: '1',
-      SLACRAWL_STUB_NOW: now,
-      WACLI_STUB_NOW: now,
-      WACLI_STUB_QR_MS: '100',
-      BRIEF_NOTESTORE_PATH: join(profile, 'absent'),
     },
   });
+  // Stock Electron on macOS and Linux: the fixture sign-ins drive main through it.
+  const fixtureApp = app as ElectronApplication;
   const page = await app.firstWindow();
   page.setDefaultTimeout(15_000);
   try {
     await page.waitForFunction(() => !!window.brief);
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.evaluate(() => window.brief.connectConnector('gmail'));
-    if (process.platform === 'darwin')
-      for (const source of ['apple-mail', 'imessage'] as const)
-        await page.evaluate((value) => window.brief.connectConnector(value), source);
+    // Each provider signs in through its visible fixture sign-in window.
+    await connectGoogleFixture(app, page, profile);
+    if (process.platform === 'darwin') {
+      const apple = await connectAppleFixture(app, page, profile);
+      expect(apple.status, apple.error).toBe('connected');
+      await holdAppleCalendarBack(page, profile);
+      await page.evaluate(() => window.brief.connectConnector('imessage'));
+    }
     await openSettings(page, 'microsoft');
     await page.getByTestId('add-microsoft').click();
+    await signInMicrosoft(app, profile);
     await openSettings(page, 'slack');
-    await page.getByTestId('add-slack-workspace').click();
-    await page.getByTestId('slack-sign-in-start').click();
-    await page.getByTestId('slack-sign-in-choose').click({ timeout: 30_000 });
-    for (const channel of ['C1DESIGN', 'C2RANDOM', 'C3ENG']) await page.getByTestId(`slack-picker-${channel}`).check();
+    await signInSlackFixture(fixtureApp, profile, SLACK_ACME, () => page.getByTestId('add-slack-workspace').click());
+    // #general is suggested; #random is chosen too.
+    await page.getByTestId('slack-picker-C1002').check({ timeout: 30_000 });
     await page.getByTestId('slack-picker-save').click();
     await openSettings(page, 'whatsapp');
-    await page.getByTestId('add-whatsapp-account').click();
-    await expect(page.getByTestId('whatsapp-linked')).toBeVisible({ timeout: 30_000 });
-    await page.getByTestId('whatsapp-pair-close').click();
+    await pairWhatsappFixture(fixtureApp, profile, () => page.getByTestId('add-whatsapp-account').click());
     await settledInboxFixtures(page, ['gmail', 'outlook-mail', 'slack', 'whatsapp']).catch(async (error: unknown) => {
       console.error(
         'Fixture readiness',
@@ -166,13 +171,11 @@ test('all six Inbox sources keep the reader and source composers through disclos
       const rows = await stableInboxRead(() =>
         page.evaluate(() => window.brief.listInboxConversations({ source: 'slack', limit: 50 })),
       );
-      const direct = rows.rows.find((row) => row.conversation.identity.id === 'D1ANA');
+      // Ana's direct message in the fixture workspace Acme.
+      const direct = rows.rows.find((row) => row.conversation.identity.id === 'D1001');
       expect(direct).toBeDefined();
       await go(page, `/inbox?source=slack&mode=standard&record=${encodeURIComponent(direct!.targetId)}`);
-      const message = page
-        .locator('.inbox-history-list [data-chat-record]')
-        .filter({ hasText: 'Lunch on Thursday?' })
-        .first();
+      const message = page.locator('.inbox-history-list [data-chat-record]').filter({ hasText: 'Lunch?' }).first();
       for (const width of [1440, 900]) {
         await page.setViewportSize({ width, height: 900 });
         await expect(message).toBeVisible();
@@ -201,8 +204,12 @@ test('all six Inbox sources keep the reader and source composers through disclos
       await page.setViewportSize({ width: 1440, height: 900 });
     });
     await test.step('the outgoing WhatsApp reply shows the same floating toolbar as an incoming message', async () => {
+      // The user's reply "Yes, 8pm" (ANA2) in Ana's chat of the fixture WhatsApp Web.
       const outgoingId = () =>
-        readonlySqlText(join(profile, 'brief.db'), "SELECT record_id FROM whatsapp_messages WHERE message_id='ana-2'");
+        readonlySqlText(
+          join(profile, 'brief.db'),
+          "SELECT record_id FROM whatsapp_messages WHERE message_id LIKE '%ANA2'",
+        );
       await expect.poll(outgoingId).not.toBe('');
       const id = outgoingId();
       await go(page, `/inbox/sent?source=whatsapp&record=${encodeURIComponent(id)}`);
@@ -439,11 +446,6 @@ test('all six Inbox sources keep the reader and source composers through disclos
             : page.locator('.chat-composer textarea');
           await field.click();
           await page.keyboard.insertText(text);
-          if (source === 'outlook-mail') {
-            const grant = page.getByRole('dialog', { name: 'Enable sending' });
-            await expect(grant).toBeVisible();
-            await grant.getByRole('button', { name: 'Enable sending', exact: true }).click();
-          }
           await expect.poll(draftCount, { timeout: 20_000 }).toBeGreaterThan(untouched);
           if (isMail) await page.getByRole('button', { name: 'Collapse reply', exact: true }).click();
           if (isMail) await expect(opener).toBeVisible();
@@ -524,7 +526,7 @@ test('all six Inbox sources keep the reader and source composers through disclos
     await test.step('a pointer at the top edge of the history sees the whole toolbar and opens Show more', async () => {
       const id = readonlySqlText(
         join(profile, 'brief.db'),
-        "SELECT record_id FROM whatsapp_messages WHERE message_id='ana-2'",
+        "SELECT record_id FROM whatsapp_messages WHERE message_id LIKE '%ANA2'",
       );
       await go(page, `/inbox/sent?source=whatsapp&record=${encodeURIComponent(id)}`);
       const reader = page.getByTestId('conversation-reader-frame');
@@ -569,16 +571,19 @@ test('mail header: history disclosure above the envelope, body 6 px below it, an
   test.setTimeout(180_000);
   const owned = createTestProfile();
   const profile = owned.profileDir;
-  const app = await launchBriefForTest({
-    profileDir: profile,
-    fixtureEnv: { BRIEF_GMAIL_FIXTURE: '1', BRIEF_NOTESTORE_PATH: join(profile, 'absent') },
-  });
+  const app = await launchStockElectron(profile, { BRIEF_GMAIL_FIXTURE: '1' });
   const page = await app.firstWindow();
   page.setDefaultTimeout(15_000);
   try {
     await page.waitForFunction(() => !!window.brief);
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.evaluate(() => window.brief.connectConnector('gmail'));
+    // The mailbox holds the removed gog fixture's default six only.
+    await connectGoogleFixture(app, page, profile, undefined, {
+      beforeSignIn: async () => {
+        await clearFixtureMailbox(app);
+        await addGmailMessages(app, defaultSixGmailMessages());
+      },
+    });
     await settledInboxFixtures(page, ['gmail']);
     const rows = await stableInboxRead(() =>
       page.evaluate(() => window.brief.listInboxConversations({ source: 'gmail', limit: 50 })),

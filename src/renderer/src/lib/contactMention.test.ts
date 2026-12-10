@@ -109,6 +109,11 @@ describe('Inline mention token', () => {
     });
   });
 
+  it('keeps the extra space when rounded chip measurements could reverse the fit', () => {
+    expect(fitMentionPad({ pad: 3, tokenWidth: 139.9, neededWidth: 140, figureWidth: 8.5 })).toBe(4);
+    expect(fitMentionPad({ pad: 4, tokenWidth: 148.4, neededWidth: 139.8, figureWidth: 8.5 })).toBe(4);
+  });
+
   it('picks the fewest figure spaces that leave room for the chip', () => {
     // A phone label in 15px digits is wider than its 13.33px bold chip label: drop the spare spaces.
     expect(fitMentionPad({ pad: 4, tokenWidth: 160, neededWidth: 128, figureWidth: 8.5 })).toBe(1);

@@ -1,7 +1,13 @@
-/** A selected Knowledge file can open its exact source without replaying acquisition. */
-import { test, expect, type Page } from '@playwright/test';
+/**
+ * A selected Knowledge file can open its exact source without replaying acquisition. Gmail goes through the browser
+ * session and the fixture Gmail web app (add-browser-session-sources task 17.1): the reference mail is in the fixture
+ * Gmail before the Google sign-in.
+ */
+import { test, expect, _electron as electron, type Page } from '@playwright/test';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
+import { connectGoogleFixture } from './helpers/googleBrowserFixture';
+import { addGmailMessages, referenceGmailMessages } from './helpers/gmailFixtureMail';
 import { launchServices } from './helpers/launchServices';
 import { createTestProfile } from './helpers/profileOwnership';
 import { settledInboxFixtures } from './helpers/inbox';
@@ -15,7 +21,13 @@ test('Knowledge opens an older attachment message and preserves the read choice'
   test.setTimeout(150_000);
   const owned = createTestProfile();
   const dir = owned.profileDir;
-  let app: Awaited<ReturnType<typeof launchServices>> | undefined;
+  const env = { BRIEF_GMAIL_FIXTURE: '1' };
+  /** Stock Electron on macOS and Linux; the Windows launcher on Windows. */
+  const launch = async () =>
+    process.platform === 'win32'
+      ? launchServices(dir, env)
+      : electron.launch({ args: ['.', `--user-data-dir=${dir}`], env: { ...process.env, ...env }, timeout: 30_000 });
+  let app: Awaited<ReturnType<typeof launch>> | undefined;
   const choices = (recordId: string) => {
     const db = new Database(join(dir, 'brief.db'), { readonly: true });
     try {
@@ -45,15 +57,14 @@ test('Knowledge opens an older attachment message and preserves the read choice'
     }
   };
   try {
-    app = await launchServices(dir, {
-      BRIEF_GMAIL_FIXTURE: '1',
-      BRIEF_GMAIL_FIXTURE_CORPUS: 'references',
-      BRIEF_NOTESTORE_PATH: join(dir, 'absent'),
-    });
+    app = await launch();
+    const launched = app;
     const page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief);
     await page.setViewportSize({ width: 1440, height: 900 });
-    expect((await page.evaluate(() => window.brief.connectConnector('gmail'))).status).toBe('connected');
+    await connectGoogleFixture(launched, page, dir, undefined, {
+      beforeSignIn: () => addGmailMessages(launched, referenceGmailMessages()),
+    });
     await settledInboxFixtures(page, ['gmail']);
     await go(page, '#/knowledge');
     await expect(page.getByTestId('knowledge-page')).toBeVisible();

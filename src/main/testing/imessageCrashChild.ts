@@ -7,6 +7,8 @@ import Database from 'better-sqlite3';
 import { writeFileSync, openSync, writeSync, closeSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { runImessageSource } from '../imessageSourceDriver';
+import { copyImessageFiles } from '../storage/imessageFileStore';
+import { changeImessageFile } from '../../db/imessage/imessageFiles';
 import { ImsgClient } from '../../connectors/imessage/imsg-client';
 import { createImessageFixture } from '../../connectors/imessage/test-fixtures';
 const [dir, accountJson, barrier] = (
@@ -54,7 +56,8 @@ const block = async () => {
 const timer = setInterval(() => {}, 1000);
 try {
   const start = performance.now();
-  const result = await runImessageSource(db, client, JSON.parse(accountJson), {
+  const account = JSON.parse(accountJson);
+  const result = await runImessageSource(db, client, account, {
     region: 'US',
     signal: new AbortController().signal,
     now: () => NOW,
@@ -76,6 +79,21 @@ try {
       },
     },
   });
+  if (barrier === 'benchmark-copy') {
+    // The automatic pass defers large files. Measure the worker copying a requested video.
+    const video = db.prepare("SELECT id FROM imessage_attachments WHERE original_path LIKE '%video.mov'").get() as {
+      id: string;
+    };
+    changeImessageFile(db, video.id, 'fetch');
+    await copyImessageFiles(
+      db,
+      join(dir, 'files'),
+      attachments,
+      account.id,
+      account.generation,
+      new AbortController().signal,
+    );
+  }
   if (barrier.startsWith('benchmark')) {
     writeFileSync(
       join(dir, 'metrics.json'),

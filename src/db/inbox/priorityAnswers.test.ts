@@ -5,23 +5,40 @@ import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { open, type Db } from '../index';
+import { setRecordRead } from './recordReadState';
+import { prioritySlackFixture, stamp } from '../testing/slackPriorityHistory';
 import { seedRecord } from '../rag/testing';
 import { setDefaultLevels } from '../contacts/contactGroups';
 import type { SourcePayload } from '../../source/contract';
-import { addPriority, editPriorityText, listPriorities, removePriority } from './priorities';
+import {
+  setPriorityContextSettings,
+  addPriority,
+  editPriorityText,
+  listPriorities,
+  removePriority,
+} from './priorities';
 import {
   PRIORITY_MATCH_THRESHOLD,
-  PRIORITY_MATCH_WINDOW_MS,
   PRIORITY_TEXT_CHARS,
   countPriorityWork,
   missingPriorityWork,
+  priorityRankingCorpus,
+  writeRankedPriorityAnswers,
   priorityMatchText,
+  preparePriorityInput,
+  priorityEvidencePage,
+  invalidatePriorityEvidence,
+  suppressDisallowedPriorityHistory,
   writePriorityAnswers,
+  readRankedDecisionCache,
+  readRankedRankingCache,
+  writeRankedRankingCache,
+  removePriorityAnswersOfRecord,
   type PriorityAnswer,
 } from './priorityAnswers';
 
 const DAY = 86_400_000;
-const NOW = Date.UTC(2026, 10, 30, 12);
+const NOW = new Date(2026, 10, 30, 12).getTime();
 const ME = 'me@example.test';
 
 let db: Db;
@@ -70,6 +87,70 @@ function whatsapp(key: string, at: number): string {
 const answersFor = (recordId: string, probability: number): PriorityAnswer[] =>
   listPriorities(db).map((p) => ({ recordId, priorityId: p.id, textUpdatedAt: p.textUpdatedAt, probability }));
 
+describe('ranked priority answers', () => {
+  it('stores complete decision scores with fenced answers and keeps legacy rows uncached', () => {
+    const priority = addPriority(db, 1, 'Ship the project', 1);
+    const id = gmail('cached-ranked-target', NOW - DAY);
+    const input = preparePriorityInput(db, id, NOW, 8500);
+    if (input.kind === 'ineligible') throw new Error('expected-target');
+    const answer = { recordId: id, priorityId: priority.id, textUpdatedAt: priority.textUpdatedAt, probability: 0.8 };
+    writePriorityAnswers(db, [answer], NOW);
+    const lookup = (key: string) => [{ recordId: id, key, modeRevision: 0, evidenceSignature: null }];
+    expect(readRankedDecisionCache(db, lookup('classifier-v1'))).toEqual({});
+    expect(writeRankedPriorityAnswers(db, [answer], NOW, input, { key: 'classifier-v1', scores: { '1': 0.8 } })).toBe(
+      false,
+    );
+    expect(readRankedDecisionCache(db, lookup('classifier-v1'))).toEqual({
+      [id]: { scores: { '1': 0.8 }, stored: { [priority.id]: 0.8 } },
+    });
+    expect(readRankedDecisionCache(db, [{ ...lookup('next-protocol')[0]!, fallbackKeys: ['classifier-v1'] }])).toEqual({
+      [id]: { scores: { '1': 0.8 }, stored: { [priority.id]: 0.8 } },
+    });
+    expect(readRankedDecisionCache(db, lookup('changed-input'))).toEqual({});
+    expect(
+      writeRankedPriorityAnswers(
+        db,
+        [answer],
+        NOW,
+        { ...input, kind: 'text', text: 'stale' },
+        { key: 'stale', scores: { '1': 1 } },
+      ),
+    ).toBe(false);
+    expect(readRankedDecisionCache(db, lookup('stale'))).toEqual({});
+    writeRankedRankingCache(db, priority.id, 'rank-v1', [{ id: '1', score: 0.7 }]);
+    expect(readRankedRankingCache(db, priority.id, 'rank-v1')).toEqual([{ id: '1', score: 0.7 }]);
+    expect(
+      (db.prepare('SELECT scores_json FROM inbox_priority_ranking_cache').get() as { scores_json: string }).scores_json,
+    ).not.toContain(id);
+    expect(readRankedRankingCache(db, priority.id, 'rank-v2')).toBeUndefined();
+    removePriorityAnswersOfRecord(db, id);
+    expect(readRankedDecisionCache(db, lookup('classifier-v1'))).toEqual({});
+  });
+  it('includes previously answered targets in a rebuild and protects answers from stale or inactive writes', () => {
+    const active = addPriority(db, 1, 'Ship the project', 1);
+    const inactive = addPriority(db, 4, 'Later reading', 1);
+    const id = gmail('ranked-target', NOW - DAY);
+    writePriorityAnswers(
+      db,
+      [{ recordId: id, priorityId: active.id, textUpdatedAt: active.textUpdatedAt, probability: 1 }],
+      NOW,
+    );
+    const corpus = priorityRankingCorpus(db, NOW);
+    expect(corpus.targets.map((t) => t.id)).toContain(id);
+    expect(corpus.priorities.map((p) => p.id)).toContain(active.id);
+    expect(corpus.priorities.map((p) => p.id)).not.toContain(inactive.id);
+    const input = preparePriorityInput(db, id, NOW, 8500);
+    expect(input.kind).toBe('text');
+    if (input.kind !== 'text') throw new Error('expected-target');
+    const negative = { recordId: id, priorityId: active.id, textUpdatedAt: active.textUpdatedAt, probability: 0 };
+    expect(writeRankedPriorityAnswers(db, [negative], NOW, { ...input, text: 'stale text' })).toBe(false);
+    expect(writeRankedPriorityAnswers(db, [{ ...negative, priorityId: inactive.id, probability: 1 }], NOW, input)).toBe(
+      false,
+    );
+    expect(writeRankedPriorityAnswers(db, [negative], NOW, input)).toBe(true);
+  });
+});
+
 describe('missingPriorityWork', () => {
   it('lists only featured incoming messages that are not muted and are in the window', () => {
     const fresh = gmail('fresh', NOW - DAY);
@@ -90,14 +171,17 @@ describe('missingPriorityWork', () => {
       ];
     });
     gmail('old', NOW - 45 * DAY);
-    const edge = gmail('edge', NOW - PRIORITY_MATCH_WINDOW_MS);
-    gmail('just-out', NOW - PRIORITY_MATCH_WINDOW_MS - 1);
+    const firstDate = new Date(2026, 10, 17).getTime();
+    const edge = gmail('edge', firstDate);
+    const outside = gmail('just-out', firstDate - 1);
     expect(missingPriorityWork(db, NOW, 10)).toEqual([]);
     expect(countPriorityWork(db, NOW)).toEqual({ missing: 0, total: 0 });
 
     const priority = addPriority(db, 1, 'Decide my birthday party plans', NOW - 2 * DAY);
     const work = missingPriorityWork(db, NOW, 10);
     expect(ids(work)).toEqual([fresh, edge]);
+    expect(priorityMatchText(db, edge, NOW).kind).toBe('text');
+    expect(priorityMatchText(db, outside, NOW)).toEqual({ kind: 'ineligible' });
     expect(work[0]!.priorities).toEqual([
       { id: priority.id, text: 'Decide my birthday party plans', textUpdatedAt: NOW - 2 * DAY },
     ]);
@@ -125,9 +209,12 @@ describe('missingPriorityWork', () => {
     const chat = whatsapp('chat', NOW - DAY);
     const newer = gmail('newer', NOW - 2 * DAY);
     const tie = whatsapp('tie', NOW - 2 * DAY);
+    for (const id of [older, chat, newer, tie]) setRecordRead(db, id, true, NOW);
     const tieIds = [newer, tie].sort();
     expect(ids(missingPriorityWork(db, NOW, 10))).toEqual([chat, ...tieIds, older]);
     expect(ids(missingPriorityWork(db, NOW, 2))).toEqual([chat, tieIds[0]]);
+    setRecordRead(db, older, false, NOW);
+    expect(ids(missingPriorityWork(db, NOW, 1))).toEqual([older]);
     expect(missingPriorityWork(db, NOW, 0)).toEqual([]);
     expect(countPriorityWork(db, NOW)).toEqual({ missing: 4, total: 4 });
   });
@@ -407,5 +494,70 @@ describe('writePriorityAnswers', () => {
     expect(missingPriorityWork(db, NOW, 10)).toEqual([
       { recordId: message, priorities: [{ id: invalid.id, text: 'Hire a designer', textUpdatedAt: NOW }] },
     ]);
+  });
+});
+
+describe('stored Slack decisions', () => {
+  it('detects a late turn after restart and suppresses a decision when its history is deleted', () => {
+    const { add } = prioritySlackFixture(db);
+    const sec = Math.floor(NOW / 1000) - 10;
+    const older = add(stamp(sec), 'Which brands can print the PDF?');
+    const target = add(stamp(sec + 2), 'Is Juniper included?');
+    const priority = addPriority(db, 1, 'Printing', NOW);
+    setPriorityContextSettings(db, { historyEnabled: true });
+    const read = () => {
+      const input = preparePriorityInput(db, target, NOW, 4000);
+      if (input.kind !== 'text' || !input.evidence) throw new Error('expected evidence');
+      return input.evidence;
+    };
+    const original = read();
+    expect(original.turns.map((t) => t.itemId)).toEqual([older]);
+    writePriorityAnswers(db, answersFor(target, 0.9), NOW, original);
+    const checked = priorityEvidencePage(db, NOW, '');
+    expect(priorityEvidencePage(db, NOW, '', checked.scope)).toMatchObject({ changes: [], next: null });
+    const late = add(stamp(sec + 1), 'Check the PDF layout.');
+    expect(writePriorityAnswers(db, answersFor(target, 0.1), NOW, original).written).toBe(0);
+    const page = priorityEvidencePage(db, NOW, '', checked.scope);
+    const changes = page.changes;
+    expect(changes).toContainEqual(
+      expect.objectContaining({ recordId: target, priorityId: priority.id, suppress: false }),
+    );
+    invalidatePriorityEvidence(db, page, NOW);
+    expect(answerRows().find((r) => r.record_id === target)?.probability).toBe(0.9);
+    expect(ids(missingPriorityWork(db, NOW, 10))).toContain(target);
+    const updated = read();
+    expect(updated.turns.map((t) => t.itemId)).toEqual([older, late]);
+    writePriorityAnswers(db, answersFor(target, 0.9), NOW, updated);
+    db.prepare("UPDATE source_records SET state='deleted' WHERE id=?").run(older);
+    expect(invalidatePriorityEvidence(db, priorityEvidencePage(db, NOW, ''), NOW).removed).toBe(true);
+    expect(answerRows().filter((r) => r.record_id === target)).toEqual([]);
+    expect(writePriorityAnswers(db, answersFor(target, 0.9), NOW, updated).written).toBe(0);
+    writePriorityAnswers(db, answersFor(target, 0.9), NOW, read());
+    setPriorityContextSettings(db, { historyEnabled: false }, () => suppressDisallowedPriorityHistory(db, NOW));
+    expect(answerRows().filter((r) => r.record_id === target)).toEqual([]);
+  });
+
+  it('refreshes previous positive and negative answers and fences an earlier mode', () => {
+    const id = seedRecord(db, 'slack', 'grounded', {
+      edit(p) {
+        if (p.source === 'slack' && p.type === 'message') p.timestamp = NOW - DAY;
+      },
+    }).id;
+    addPriority(db, 1, 'Decide ownership', NOW);
+    addPriority(db, 2, 'Print PDFs', NOW);
+    const previous = preparePriorityInput(db, id, NOW, 4000);
+    if (previous.kind !== 'text' || !previous.evidence) throw new Error('missing Slack evidence');
+    const [positive, negative] = answersFor(id, 0);
+    writePriorityAnswers(db, [{ ...positive!, probability: 0.8 }, negative!], NOW, previous.evidence);
+    expect(missingPriorityWork(db, NOW, 10)).toEqual([]);
+    setPriorityContextSettings(db, { historyEnabled: true });
+    expect(missingPriorityWork(db, NOW, 10)[0]?.priorities).toHaveLength(2);
+    expect(countPriorityWork(db, NOW)).toEqual({ missing: 1, total: 1 });
+    expect(writePriorityAnswers(db, [negative!], NOW, previous.evidence).written).toBe(0);
+    const next = preparePriorityInput(db, id, NOW, 4000);
+    if (next.kind !== 'text') throw new Error('missing target');
+    expect(writePriorityAnswers(db, [negative!], NOW, next.evidence).written).toBe(1);
+    expect(missingPriorityWork(db, NOW, 10)[0]?.priorities.map((p) => p.id)).toEqual([positive!.priorityId]);
+    expect(answerRows().find((r) => r.priority_id === positive!.priorityId)?.probability).toBe(0.8);
   });
 });

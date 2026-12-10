@@ -100,7 +100,9 @@ function mailbox(value: unknown): boolean {
 export function validateOutlookMailPayload(value: PayloadFields): asserts value is PayloadFields & OutlookMailPayload {
   validateMailParticipants(value);
   validateMailFields(value);
-  requireSource(value.nativeKey === value.messageId, 'outlook-native-key-mismatch');
+  // The key is the id that the message was first imported under. On the Outlook web app path a move gives a message a
+  // new id (review 14.1, finding 4): `messageId` is its id now, and the record keeps its key.
+  key(value.messageId);
   nullableText(value.internetMessageId);
   object(value.folder);
   key(value.folder.id);

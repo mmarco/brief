@@ -11,7 +11,6 @@ test('reviews observed names, approves into Known inheritance, undoes and links 
   let app: Awaited<ReturnType<typeof launchServices>> | undefined;
   const env = {
     BRIEF_GMAIL_FIXTURE: '1',
-    BRIEF_NOTESTORE_PATH: join(dir, 'absent'),
     BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
   };
   try {
@@ -162,7 +161,6 @@ test('Reset after approval updates the approval result', async () => {
   let app: Awaited<ReturnType<typeof launchServices>> | undefined;
   const env = {
     BRIEF_GMAIL_FIXTURE: '1',
-    BRIEF_NOTESTORE_PATH: join(dir, 'absent'),
     BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
   };
   try {

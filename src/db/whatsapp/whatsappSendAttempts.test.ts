@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { open, type Db } from '../index';
-import { activateWhatsapp, createPairingStore, whatsappStoreFor } from './whatsappAccounts';
+import { activateWhatsapp, whatsappStoreFor } from './whatsappAccounts';
 import { acceptWhatsappSend, claimWhatsappOperation, settleWhatsappOperation } from './whatsappSendAttempts';
 import {
   getWhatsappOperationExecution,
@@ -12,15 +12,10 @@ import { getWhatsappBatch, getWhatsappOperation, listWhatsappBatches } from './w
 import { retryWhatsappOperation } from './whatsappSendSuccessors';
 import { chatReads } from '../chat/chatReads';
 import { publishWhatsappCreatedGroup } from './whatsappChatCatalog';
-import {
-  buildWhatsappHelperRequest,
-  mirrorWhatsappOperationReceipts,
-  runWhatsappSendWorker,
-} from '../../main/workers/whatsappSendWorker';
+import { buildWhatsappHelperRequest, runWhatsappSendWorker } from '../../main/workers/whatsappSendWorker';
 import { publishWhatsappSend } from '../../main/workers/whatsappSendPublication';
 import { setSourceEnabled } from '../source/sourceAccounts';
 import { saveWhatsappPreparation } from './whatsappSendPreparation';
-import { validateWhatsappGroupDraftProofs } from './whatsappPreparedDraft';
 import { prepareChatDraftRecipients } from '../chat/chatRecipients';
 import { mapWhatsappMessage } from '../../connectors/whatsapp/source-mapper';
 import { SourceIngestion } from '../../index/sourceIngestion';
@@ -76,15 +71,14 @@ const heldProof = (nativeId: string, revision: number) => {
 };
 beforeEach(() => {
   db = open(':memory:');
-  const store = createPairingStore(db, 1);
-  storeBinding = store.store_epoch;
   const account = activateWhatsapp(db, {
     e164: '+14155552699',
-    storeId: store.store_id,
+    rebind: true,
     ownJid: own,
     lowerBound: 0,
     now: 1,
   });
+  storeBinding = whatsappStoreFor(db, account.id)!.epoch;
   accountId = account.id;
   generation = account.generation;
   db.prepare(
@@ -810,61 +804,6 @@ it('recovers an ack after a lost execute response by exact read-only status', as
   expect(sends).toBe(1);
 });
 
-it('mirrors a post-crash helper receipt from the owned store without sending', async () => {
-  const accepted = acceptWhatsappSend(db, snapshot(), 3);
-  const id = accepted.operations[0]!.id;
-  const auth = getWhatsappOperationExecution(db, accountId, id)!.authorization!.id;
-  const context = {
-    accountId,
-    accountJid: own,
-    accountGeneration: generation,
-    storeBinding,
-    storeDir: '/unused',
-    binaryPath: '/unused',
-    draftFileRoot: '/unused',
-  };
-  let digest = '';
-  await runWhatsappSendWorker(db, { action: 'execute', operationId: id, authorizationId: auth }, context, {
-    client: {
-      executeOperation: async (request) => {
-        digest = request.requestDigest!;
-        throw Error('lost');
-      },
-      operationStatus: async () => {
-        throw Error('unexpected status');
-      },
-    },
-  });
-  const mirrored = await mirrorWhatsappOperationReceipts(db, context, {
-    reader: {
-      briefOperation: () => ({
-        operationId: id,
-        authorizationId: auth,
-        accountJid: own,
-        storeBinding,
-        requestDigest: digest,
-        kind: 'text',
-        state: 'acknowledged',
-        nativeId: 'native-mirror',
-        envelope: {
-          kind: 'text',
-          accountJid: own,
-          nativeId: 'native-mirror',
-          chatJid: peer,
-          senderJid: own,
-          serverTimestamp: '2026-10-16T20:00:00Z',
-          wireMessage: {},
-        },
-        uploadFact: null,
-        reason: null,
-      }),
-      close: () => {},
-    },
-  });
-  expect(mirrored).toBe(1);
-  expect(getWhatsappOperation(db, accountId, id)?.state).toBe('sent');
-});
-
 it('keeps an acknowledged created group in the catalog without inventing a message', () => {
   publishWhatsappCreatedGroup(db, {
     accountId,
@@ -1411,7 +1350,7 @@ it('publishes a verified native text only once and clears its private sync marke
 // can mark a conversation done", D7); fails_when=the published Sent record does not count as the user's turn, or the
 // send writes a mark; seam=publishWhatsappSend + listInboxSource.
 it('an acknowledged send moves the chat to Caught up through its held Sent record, with no Done mark', async () => {
-  setDefaultLevels(db, { unknown: 'usual' }, 0);
+  setDefaultLevels(db, { unknown: 'forward' }, 0);
   const incoming = mapWhatsappMessage(
     {
       rowid: 1,
@@ -1892,75 +1831,6 @@ it('caps private batch pages at fifty and rejects a cursor from another account 
   expect(listWhatsappBatches(db, { accountId, cursor: first.nextCursor!, limit: 500 }).rows).toHaveLength(3);
   expect(() => listWhatsappBatches(db, { accountId: 'other', cursor: first.nextCursor! })).toThrow();
 });
-
-it.each(['witness-gone', 'proof-stale'] as const)(
-  'invalid member at Create refuses before any request (%s)',
-  (condition) => {
-    // complete-uat-ws08 W02-c: a reviewed member that is no longer valid when the user chooses Create group stops
-    // creation before any batch, operation or authorization exists, so no helper request can follow.
-    const other = '14155552672@s.whatsapp.net';
-    db.prepare(
-      "INSERT INTO chat_drafts(id,account_id,source,conversation_id,parent_id,body,revision,created_at,updated_at) VALUES('invalid-member',?,'whatsapp',NULL,NULL,'',1,1,1)",
-    ).run(accountId);
-    const otherProof = heldProof(other, 2);
-    saveWhatsappPreparation(
-      db,
-      'invalid-member',
-      1,
-      {
-        version: 1,
-        recipientProofs: [heldProof(peer, 2), otherProof],
-        conversationJid: null,
-        group: { name: 'Family', members: [peer, other] },
-        quote: null,
-        mentions: [],
-      },
-      2,
-    );
-    const binding = { accountId, accountGeneration: generation, storeBinding };
-    // Reviewed and valid first: the same Create would pass.
-    expect(() => validateWhatsappGroupDraftProofs(db, 'invalid-member', 2, binding)).not.toThrow();
-    if (condition === 'witness-gone')
-      db.prepare('DELETE FROM whatsapp_chat_members WHERE account_id=? AND chat_jid=?').run(accountId, other);
-    else db.prepare('UPDATE source_connections SET generation=generation+1 WHERE account_id=?').run(accountId);
-    const live = condition === 'witness-gone' ? binding : { ...binding, accountGeneration: generation + 1 };
-    const group: WhatsappCreateGroupSnapshot = {
-      kind: 'create-group',
-      draftId: 'invalid-member',
-      revision: 2,
-      accountId,
-      accountJid: own,
-      accountGeneration: live.accountGeneration,
-      storeBinding,
-      name: 'Family',
-      members: [peer, other],
-    };
-    // The order main's Create group uses inside its one write (src/main/ipc/whatsappSend.ts `perform`).
-    const create = (): void => {
-      db.transaction(() => {
-        validateWhatsappGroupDraftProofs(db, 'invalid-member', 2, live);
-        acceptWhatsappSend(db, group, 3);
-      }).immediate();
-    };
-    expect(create).toThrow(condition === 'witness-gone' ? 'chat-recipient-unavailable' : 'whatsapp-recipient-stale');
-    expect(db.prepare("SELECT COUNT(*) n FROM whatsapp_send_batches WHERE draft_id='invalid-member'").get()).toEqual({
-      n: 0,
-    });
-    expect(db.prepare('SELECT COUNT(*) n FROM whatsapp_send_operations').get()).toEqual({ n: 0 });
-    expect(db.prepare('SELECT COUNT(*) n FROM whatsapp_send_authorizations').get()).toEqual({ n: 0 });
-    // The preparation stays for review with its reviewed title and members.
-    expect(
-      db.prepare("SELECT revision FROM chat_drafts WHERE id='invalid-member'").get() as { revision: number },
-    ).toEqual({ revision: 2 });
-    // Even without main's proof check the journal refuses: a member set the preparation does not hold
-    // (witness-gone: whatsapp-send-group-changed), or, first, a stale account generation (proof-stale:
-    // whatsapp-send-account-changed, the binding fence, not a member-set check).
-    expect(() => acceptWhatsappSend(db, { ...group, accountGeneration: generation, members: [peer] }, 3)).toThrow(
-      condition === 'witness-gone' ? 'whatsapp-send-group-changed' : 'whatsapp-send-account-changed',
-    );
-    expect(db.prepare('SELECT COUNT(*) n FROM whatsapp_send_batches').get()).toEqual({ n: 0 });
-  },
-);
 
 const draftRow = (id = 'draft') =>
   db.prepare('SELECT revision,body FROM chat_drafts WHERE id=?').get(id) as

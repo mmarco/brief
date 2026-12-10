@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { validatePayload } from '../../source/contract';
 import { bareJid, mapWhatsappMessage, partyIdentifier, rowKind, type WhatsappMapContext } from './source-mapper';
-import type { WacliMessageRow, WacliReaction } from './store-reader';
+import type { WhatsappMessageRow, WhatsappReactionRow } from './rows';
 
 const ME = '14155552699@s.whatsapp.net';
 const ANA = '14155552671@s.whatsapp.net';
@@ -9,7 +9,7 @@ const BEN = '14155552672@s.whatsapp.net';
 const GROUP = '120363000000000001@g.us';
 const NAMES: Record<string, string> = { [ANA]: 'Ana Silva', [BEN]: 'Ben' };
 
-function row(over: Partial<WacliMessageRow>): WacliMessageRow {
+function row(over: Partial<WhatsappMessageRow>): WhatsappMessageRow {
   return {
     rowid: 1,
     chat_jid: ANA,
@@ -54,7 +54,7 @@ function ctx(over: Partial<WhatsappMapContext> = {}): WhatsappMapContext {
     ...over,
   };
 }
-function map(r: WacliMessageRow, c: WhatsappMapContext = ctx()) {
+function map(r: WhatsappMessageRow, c: WhatsappMapContext = ctx()) {
   const p = mapWhatsappMessage(r, c);
   if (!p) throw new Error('not mapped');
   validatePayload(p, 'whatsapp');
@@ -128,6 +128,37 @@ describe('mapWhatsappMessage', () => {
       'to:+14155552672',
       'to:lid:99999',
     ]);
+  });
+
+  // Value: protects=a WhatsApp Web sender matches a Contact and reads by name or number in the Inbox;
+  // fails_when=a linked id whose number the page knows stays a `lid:` handle ("Hidden number"), the party loses the
+  // linked id that the page names it by, or 1 person shows twice in a group;
+  // why_new=owner report of 2026-12-08: every direct chat of a browser import read "Hidden number"; seam=none
+  it('a linked id whose number the source knows is that phone, and keeps the linked id as its JID', () => {
+    const LID = '777000111222333@lid';
+    const phone = (jid: string): string | null =>
+      jid === LID ? '14155552673@s.whatsapp.net' : jid === '555@lid' ? ANA : null;
+    const dm = map(row({ chat_jid: LID, sender_jid: LID, sender_name: 'Cy' }), ctx({ chatName: 'Cy', phone }));
+    expect(dm.chatKey).toBe(LID);
+    expect(dm.participants[0]).toMatchObject({
+      role: 'sender',
+      self: false,
+      party: { jid: LID, kind: 'phone', value: '+14155552673' },
+    });
+    expect(dm.chat.members.map((m) => m.value)).toEqual(['+14155552673']);
+    // A group: the known linked id is a phone, the unknown one stays a handle, and the same person is listed once.
+    const group = map(
+      row({ chat_jid: GROUP, chat_kind: 'group', chat_name: 'Family', sender_jid: LID }),
+      ctx({ chatName: 'Family', members: [LID, ANA, '555@lid', '99999@lid', ME], phone }),
+    );
+    expect(group.participants.map((x) => `${x.role}:${x.self ? 'me' : x.party.value}`)).toEqual([
+      'sender:+14155552673',
+      'to:me',
+      'to:+14155552671',
+      'to:lid:99999',
+    ]);
+    // Without the lookup nothing changes.
+    expect(map(row({ chat_jid: LID, sender_jid: LID })).participants[0]!.party.value).toBe('lid:777000111222333');
   });
 
   it('a media message keeps its caption as the body; a voice note without one is source-empty, never "[Audio]"', () => {
@@ -204,7 +235,7 @@ describe('mapWhatsappMessage', () => {
   });
 
   it("folds reactions: a sender's latest wins, an empty emoji removes, the user's own is self", () => {
-    const reactions: WacliReaction[] = [
+    const reactions: WhatsappReactionRow[] = [
       { msg_id: 'r1', reaction_to_id: 'm1', sender_jid: ANA, from_me: 0, emoji: '👍', ts: 10, rowid: 1 },
       { msg_id: 'r2', reaction_to_id: 'm1', sender_jid: BEN, from_me: 0, emoji: '😂', ts: 11, rowid: 2 },
       { msg_id: 'r3', reaction_to_id: 'm1', sender_jid: ANA, from_me: 0, emoji: '', ts: 12, rowid: 3 },

@@ -1,0 +1,8 @@
+<!doctype html><title>Outlook</title>
+<!-- The sign-in cache names the account, and its entry names no tenant. -->
+<script>
+  localStorage.clear();
+  const key = 'msal.3|11111111-2222-3333-4444-555555555555|login.windows.net|';
+  localStorage.setItem('msal.3.account.keys', JSON.stringify([key]));
+  localStorage.setItem(key, JSON.stringify({ homeAccountId: '11111111-2222-3333-4444-555555555555', username: 'ada@contoso.com', name: 'Ada Lovelace' }));
+</script>

@@ -3,20 +3,19 @@
  * in the journal, with one unresolved request for each message (`onePerRecord`), and calls `dispatch(row)` one time.
  * This writer:
  *
- * - checks the platform's helper, the account and the message before the queue: a Windows helper without the
- *   reaction kind, a disabled, busy or link-lost account, or a message Brief does not hold live settles the request
- *   `failed` at once, with no helper call;
+ * - checks the account and the message before the queue: a disabled, busy or signed-out account, or a message Brief
+ *   does not hold live settles the request `failed` at once, with no page call;
  * - hands the request to the backfill worker (`execute`). BackfillClient runs it in the account's `outbound` lane, so
- *   it waits for a running check; the worker claims it there, runs the helper one time, reads the message back from
- *   the helper store, ingests it and settles the journal;
+ *   it waits for a running check; the worker claims it there, reacts in the account's page one time, reads the
+ *   message back from the page, ingests it and settles the journal;
  * - settles a work that broke by what it left: a request never claimed was not sent (`not-dispatched`), a claimed
  *   one may have reached WhatsApp (`unconfirmed`);
  * - announces the record after each change (`onMessageReactionsChanged`), and the account's changed source data;
- * - at launch, settles requests that were never claimed and reads the helper ledger again for the others; after the
+ * - at launch, settles requests that were never claimed and reads the page again for the others; after the
  *   account's next completed check, settles its not-confirmed requests by the user's own folded reaction. Only reads
  *   repeat, never a write (D5).
  *
- * `canReact` runs for each live message of a reader page. It never throws, makes no helper call, and runs one indexed
+ * `canReact` runs for each live message of a reader page. It never throws, makes no page call, and runs one indexed
  * read for the message, which joins the account's connection and store facts.
  */
 import type { Db } from '../../../db/index.js';
@@ -28,7 +27,6 @@ import {
   type ReactionRequestRow,
 } from '../../../db/reactions/reactionRequests.js';
 import { prepareWhatsappReaction } from '../../../db/whatsapp/whatsappReplyTarget.js';
-import { wacliSupportsReactions } from '../../../connectors/whatsapp/wacli-client.js';
 import type { ReactionAvailability, ReactionReason } from '../../../shared/web/messageReactions.js';
 import type { ReactionWriter } from '../../reactions/reactionWriters.js';
 import type {
@@ -53,18 +51,14 @@ export interface WhatsappReactingDeps {
   announce(recordId: string): void;
   /** The account's source data changed: the read-back stored the message again. */
   published(accountId: string): void;
-  /** Whether the helper pinned for this platform has the reaction kind (Windows: no). */
-  supported?(): boolean;
 }
 
 export function createWhatsappReacting(deps: WhatsappReactingDeps) {
   const now = (): number => deps.now?.() ?? Date.now();
-  const supported = (): boolean => deps.supported?.() ?? wacliSupportsReactions();
   const runs = new Map<string, { accountId: string; abort: AbortController; promise: Promise<void> }>();
 
   function canReact(db: Db, recordId: string): ReactionAvailability {
     try {
-      if (!supported()) return { ok: false, reason: 'reactions-unsupported' };
       const target = prepareWhatsappReaction(db, recordId);
       return 'refused' in target ? { ok: false, reason: target.refused } : { ok: true };
     } catch {
@@ -80,7 +74,6 @@ export function createWhatsappReacting(deps: WhatsappReactingDeps) {
 
   /** Why main does not hand a new request to the worker, or null. */
   function refusal(db: Db, row: ReactionRequestRow): ReactionReason | null {
-    if (!supported()) return 'reactions-unsupported';
     const target = prepareWhatsappReaction(db, row.record_id);
     if ('refused' in target) return target.refused;
     return target.accountId === row.account_id ? null : 'target-unavailable';
@@ -145,7 +138,7 @@ export function createWhatsappReacting(deps: WhatsappReactingDeps) {
   /**
    * Launch recovery, for requests made before this launch (`cutoff`). A request never claimed was never sent: it
    * settles `failed: 'not-dispatched'` at once. A claimed one settles `unconfirmed` at once. A claimed or not-confirmed
-   * one may have reached WhatsApp: it only reads the helper's offline ledger again. The reads are started, not awaited,
+   * one may have reached WhatsApp: it only reads the page again. The reads are started, not awaited,
    * so scheduling does not wait on them.
    */
   async function recover(cutoff: number): Promise<void> {
@@ -158,7 +151,7 @@ export function createWhatsappReacting(deps: WhatsappReactingDeps) {
         deps.announce(row.record_id);
         continue;
       }
-      // A claimed request of an earlier launch may have reached WhatsApp: not confirmed, in main and with no helper
+      // A claimed request of an earlier launch may have reached WhatsApp: not confirmed, in main and with no page
       // call, so the user can dismiss it even when its read cannot run (no context, a changed store or generation).
       if (row.state === 'dispatching') {
         await settle(row.id, 'unconfirmed');

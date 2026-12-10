@@ -442,3 +442,64 @@ describe('obsidian payload', () => {
       expect(() => validatePayload({ ...note(), ...fields }, 'obsidian'), JSON.stringify(fields)).toThrow();
   });
 });
+
+// Value: protects=set-aside items travel with their page and only in a known form; fails_when=an unknown kind, an empty
+// key or a code of another scope passes, or an envelope without the fields stops passing;
+// why_new=make-source-imports-resilient 1.6 (D4); seam=none
+describe('the set-aside fields of a batch', () => {
+  const account = { id: 'a', source: 'gmail' as const };
+  const code = 'outlook-mail-conversation-unavailable';
+  const base = envelope(fixturePayload());
+  const failure = (value: unknown): string | undefined => {
+    try {
+      validateEnvelope(value, account);
+      return undefined;
+    } catch (error) {
+      return (error as Error).message;
+    }
+  };
+
+  it('accepts a batch with setAside and restored', () => {
+    const e = {
+      ...base,
+      setAside: [
+        { kind: 'message', key: 'm-1', code },
+        { kind: 'thread', key: 't-1', containerKey: 'inbox', code },
+      ],
+      restored: [{ kind: 'message', key: 'm-0' }],
+    };
+    expect(failure(structuredClone(e))).toBeUndefined();
+  });
+
+  it('accepts a batch without the fields, as before', () => {
+    expect(failure(structuredClone(base))).toBeUndefined();
+    expect(failure({ ...base, setAside: [], restored: [] })).toBeUndefined();
+  });
+
+  it('refuses an unknown kind, an empty key, an empty container or a code that is not of scope item', () => {
+    for (const bad of [
+      { ...base, setAside: [{ kind: 'page', key: 'm-1', code }] },
+      { ...base, setAside: [{ kind: 'message', key: '', code }] },
+      { ...base, setAside: [{ kind: 'message', key: 'm-1', containerKey: '', code }] },
+      { ...base, setAside: [{ kind: 'message', key: 'm-1', code: 'outlook-mail-unavailable' }] },
+      { ...base, setAside: [{ kind: 'message', key: 'm-1', code: 'sign-in-needed' }] },
+      { ...base, setAside: [{ kind: 'message', key: 'm-1', code: 'no-such-code' }] },
+      { ...base, setAside: [{ kind: 'message', key: 'm-1' }] },
+      { ...base, setAside: 'm-1' },
+      { ...base, restored: [{ kind: 'nope', key: 'm-1' }] },
+      { ...base, restored: [{ kind: 'message', key: '' }] },
+      { ...base, restored: [null] },
+    ])
+      expect(failure(bad)).toBe('invalid-mutation');
+  });
+
+  it('refuses the fields on an envelope that is not a batch', () => {
+    const page = {
+      ...base,
+      type: 'snapshot-page',
+      snapshotId: 'snap',
+      setAside: [{ kind: 'message', key: 'm', code }],
+    };
+    expect(failure(page)).toBe('invalid-mutation');
+  });
+});

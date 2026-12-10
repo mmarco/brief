@@ -2,6 +2,15 @@ import { Button } from '../ui/button';
 import { useState } from 'react';
 import { WhatsappGroupSelector } from './WhatsappGroupSelector';
 import type { WhatsappBatch, WhatsappOperation } from '../../../../shared/web/whatsappSend';
+import { isFailureCode } from '../../../../shared/web/sourceFailureCodes';
+import { failureWhat, GENERAL_FAILURE_WHAT } from '../../../../shared/web/sourceFailureCopy';
+
+/**
+ * What a send code means, in the catalog's plain words (review S12). A code that is not in the table gives the general
+ * text: a code never reaches the page.
+ */
+const sendFailureWhat = (code: string): string => (isFailureCode(code) ? failureWhat(code) : GENERAL_FAILURE_WHAT);
+const capital = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 
 const label = (part: WhatsappOperation): string => {
   const kind = part.kind === 'create-group' ? 'Create group' : part.kind === 'text' ? 'Text' : 'File';
@@ -48,14 +57,16 @@ export function WhatsappSendControls({
             {batch.operations.map((part) => (
               <li key={part.id}>
                 <span>{label(part)}</span>
-                {part.errorCode && <span> · {part.errorCode}</span>}
+                {part.errorCode && <span> · {capital(sendFailureWhat(part.errorCode))}</span>}
                 {part.state === 'sent' && part.synchronizationPending && <span> · Waiting for import</span>}
                 {part.groupResult && (
                   <ul aria-label="Group membership result">
                     {part.groupResult.members.map((member) => (
                       <li key={member.jid}>
                         {member.jid} ·{' '}
-                        {member.state === 'added' ? 'Added' : `Not added${member.code ? `: ${member.code}` : ''}`}
+                        {member.state === 'added'
+                          ? 'Added'
+                          : `Not added${member.code ? `: ${sendFailureWhat(member.code)}` : ''}`}
                       </li>
                     ))}
                   </ul>

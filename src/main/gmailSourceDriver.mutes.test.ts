@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { open, type Db } from '../db';
 import { activateGmail } from '../db/gmail/gmailAccounts';
-import { GogGmailClient, type GogRunResult } from '../connectors/gmail/gog-client';
-import { createGmailFixture, fixtureTokens, FIXTURE_SELF_EMAIL } from '../connectors/gmail/test-fixtures';
+import { GmailApiError } from '../connectors/gmail/errors';
+import type { MutedThreadPage } from '../connectors/gmail/source-client';
+import type { GmailSourceClient } from '../connectors/gmail/source-client';
+import { createGmailFixture, FIXTURE_SELF_EMAIL } from '../connectors/gmail/test-fixtures';
 import { runGmailSource } from './gmailSourceDriver';
 
 let db: Db;
@@ -18,50 +20,44 @@ function held(): string[] {
     .all() as string[];
 }
 
-function setup(read: (pageToken: string | undefined) => GogRunResult) {
-  const fixture = createGmailFixture();
-  const requests: Array<Record<string, unknown>> = [];
-  const client = new GogGmailClient({
-    binaryPath: '/unused',
-    gogHome: '/tmp/brief-gmail-mutes-test',
-    tokens: fixtureTokens(),
-    credentials: { clientId: 'c', clientSecret: 's' },
-    fetchImpl: fixture.fetchImpl,
-    spawnFn: (args, env, signal) => {
-      if (!args.includes('users.threads.list')) return fixture.spawnFn(args, env, signal);
-      const params = JSON.parse(args[args.indexOf('--params') + 1]!) as Record<string, unknown>;
-      requests.push(params);
-      return Promise.resolve(read(params.pageToken as string | undefined));
+/** The fixture mailbox, with muted thread pages that `read` answers for each page token. */
+function setup(read: (pageToken: string | null) => MutedThreadPage) {
+  const requests: Array<string | null> = [];
+  const client: GmailSourceClient = {
+    ...createGmailFixture().client(),
+    readMutedThreadPage: async (after) => {
+      requests.push(after);
+      return read(after);
     },
-  });
+  };
   return { client, account: activateGmail(db, FIXTURE_SELF_EMAIL, 0), requests };
 }
 
-const page = (body: unknown): GogRunResult => ({ code: 0, stderr: '', stdout: JSON.stringify(body) });
-const run = (client: GogGmailClient, account: ReturnType<typeof activateGmail>) =>
+const page = (threadIds: string[], nextPageToken: string | null = null): MutedThreadPage => ({
+  threadIds,
+  nextPageToken,
+  complete: nextPageToken === null,
+});
+const run = (client: GmailSourceClient, account: ReturnType<typeof activateGmail>) =>
   runGmailSource(db, client, account, { workDomains: [], signal: new AbortController().signal });
 
 describe('Gmail source mute acquisition', () => {
   it('publishes only a complete paginated is:muted thread set and replaces it on a later check', async () => {
     let phase = 0;
     const { client, account, requests } = setup((token) => {
-      if (phase === 0)
-        return token
-          ? page({ threads: [{ id: 'thread-b' }], resultSizeEstimate: 2 })
-          : page({ threads: [{ id: 'thread-a' }], nextPageToken: 'next', resultSizeEstimate: 2 });
-      return page({ resultSizeEstimate: 0 });
+      if (phase === 0) return token ? page(['thread-b']) : page(['thread-a'], 'next');
+      return page([]);
     });
     await run(client, account);
     expect(held()).toEqual(['thread-a', 'thread-b']);
-    expect(requests.map((request) => request.pageToken)).toEqual([undefined, 'next']);
-    expect(requests.every((request) => request.q === 'is:muted' && request.maxResults === 500)).toBe(true);
+    expect(requests).toEqual([null, 'next']);
     phase = 1;
     await run(client, account);
     expect(held()).toEqual([]);
   });
 
   it('publishes mutes before a later message walk fails and carries their change on the error', async () => {
-    const { client, account } = setup(() => page({ threads: [{ id: 'early-muted' }], resultSizeEstimate: 1 }));
+    const { client, account } = setup(() => page(['early-muted']));
     const stopped = new Error('message walk stopped');
     await expect(
       runGmailSource(db, client, account, {
@@ -77,7 +73,7 @@ describe('Gmail source mute acquisition', () => {
   });
 
   it('verifies the provider account before publishing early mute facts', async () => {
-    const { client, account, requests } = setup(() => page({ threads: [{ id: 'wrong-account' }] }));
+    const { client, account, requests } = setup(() => page(['wrong-account']));
     const getProfile = client.getProfile.bind(client);
     vi.spyOn(client, 'getProfile').mockImplementation(async () => ({
       ...(await getProfile()),
@@ -91,10 +87,11 @@ describe('Gmail source mute acquisition', () => {
   it('preserves prior mutes after a malformed, denied, or interrupted walk', async () => {
     let response: 'complete' | 'malformed' | 'denied' | 'cycle' = 'complete';
     const { client, account } = setup((token) => {
-      if (response === 'complete') return page({ threads: [{ id: 'held' }], resultSizeEstimate: 1 });
-      if (response === 'malformed') return page({ threads: [{ id: 'missing-id' }, {}] });
-      if (response === 'denied') return { code: 6, stderr: 'permission_denied', stdout: '' };
-      return page({ threads: [], nextPageToken: token ?? 'same', resultSizeEstimate: 0 });
+      if (response === 'complete') return page(['held']);
+      // The client refuses a page it cannot read, as the browser client does for an unknown answer.
+      if (response === 'malformed') throw new Error('invalid-gmail-muted-threads');
+      if (response === 'denied') throw new GmailApiError(403, null, 'source-read');
+      return page([], token ?? 'same');
     });
     await run(client, account);
     expect(held()).toEqual(['held']);
@@ -112,9 +109,9 @@ describe('Gmail source mute acquisition', () => {
     const { client, account } = setup((token) => {
       if (!token) {
         db.prepare('UPDATE source_connections SET generation=generation+1 WHERE account_id=?').run(account.id);
-        return page({ threads: [{ id: 'stale' }], nextPageToken: 'next', resultSizeEstimate: 2 });
+        return page(['stale'], 'next');
       }
-      return page({ threads: [{ id: 'late' }], resultSizeEstimate: 2 });
+      return page(['late']);
     });
     await expect(run(client, account)).rejects.toMatchObject({ code: 'stale-gmail-request' });
     expect(held()).toEqual([]);

@@ -17,12 +17,15 @@
 import { createHash } from 'node:crypto';
 import {
   requireSource,
+  SourceContractError,
   type ImessageAttachment,
   type ImessageHandle,
   type ImessageParticipant,
   type ImessageReaction,
+  type JsonValue,
   type SourcePayloads,
 } from '../../source/contract';
+import { canonical } from '../../source/fingerprint';
 import { normalizeHandleToE164 } from './normalize';
 
 export interface ImsgSourceChat {
@@ -111,79 +114,151 @@ export function imsgDate(value: unknown): number {
   return ms;
 }
 
+function chatRow(c: unknown): ImsgSourceChat {
+  row(c);
+  let lastMessageAt: number | null = null;
+  try {
+    lastMessageAt = imsgDate(c.last_message_at);
+  } catch {
+    lastMessageAt = null;
+  }
+  return {
+    id: int(c.id),
+    guid: key(c.guid),
+    identifier: str(c.identifier),
+    name: str(c.name),
+    service: str(c.service),
+    lastMessageAt,
+    participants: strings(c.participants),
+    isGroup: bool(c.is_group),
+  };
+}
+
 export function validateImsgChats(result: unknown): ImsgSourceChat[] {
   row(result);
   requireSource(Array.isArray(result.chats), 'imessage-invalid-row');
-  return result.chats.map((c: unknown): ImsgSourceChat => {
-    row(c);
-    let lastMessageAt: number | null = null;
-    try {
-      lastMessageAt = imsgDate(c.last_message_at);
-    } catch {
-      lastMessageAt = null;
-    }
-    return {
-      id: int(c.id),
-      guid: key(c.guid),
-      identifier: str(c.identifier),
-      name: str(c.name),
-      service: str(c.service),
-      lastMessageAt,
-      participants: strings(c.participants),
-      isGroup: bool(c.is_group),
-    };
-  });
+  return result.chats.map(chatRow);
 }
 
 export function validateImsgMessages(result: unknown, chatId: number): ImsgSourceMessage[] {
   row(result);
   requireSource(Array.isArray(result.messages), 'imessage-invalid-row');
-  return result.messages.map((m: unknown): ImsgSourceMessage => {
-    row(m);
-    requireSource(m.chat_id === chatId, 'imessage-wrong-chat');
-    requireSource(Array.isArray(m.attachments) && Array.isArray(m.reactions), 'imessage-invalid-row');
-    return {
-      id: int(m.id),
-      chatId,
-      guid: key(m.guid),
-      sender: str(m.sender),
-      isFromMe: bool(m.is_from_me),
-      text: str(m.text),
-      createdAt: imsgDate(m.created_at),
-      attachments: m.attachments.map((a: unknown): ImsgSourceAttachment => {
-        row(a);
-        return {
-          filename: str(a.filename),
-          transferName: str(a.transfer_name),
-          uti: str(a.uti),
-          mimeType: str(a.mime_type),
-          totalBytes: int(a.total_bytes),
-          isSticker: bool(a.is_sticker),
-          originalPath: str(a.original_path),
-          missing: bool(a.missing),
-        };
-      }),
-      reactions: m.reactions.map((r: unknown): ImsgSourceReaction => {
-        row(r);
-        return {
-          id: int(r.id),
-          type: str(r.type),
-          emoji: str(r.emoji),
-          sender: str(r.sender),
-          isFromMe: bool(r.is_from_me),
-          createdAt: imsgDate(r.created_at),
-        };
-      }),
-      destinationCallerId: optional(m.destination_caller_id),
-      replyToGuid: optional(m.reply_to_guid),
-      threadOriginatorGuid: optional(m.thread_originator_guid),
-      chatGuid: str(m.chat_guid),
-      chatIdentifier: str(m.chat_identifier),
-      chatName: str(m.chat_name),
-      participants: strings(m.participants),
-      isGroup: bool(m.is_group),
-    };
+  return result.messages.map((m: unknown) => messageRow(m, chatId));
+}
+
+/** 1 row of a helper answer, read on its own (make-source-imports-resilient 15.3). */
+export type ImsgRowRead<T> =
+  | { ok: true; value: T }
+  /**
+   * `key`: the row's own id when the row gives one. `code`: the item code of its fault. `digest`: a digest of the raw
+   * row, the same each time the helper gives that row (review S5).
+   */
+  | { ok: false; key: string | null; code: string; digest: string };
+
+/** The list of an answer, or `imessage-invalid-response` (a failure of the source) for an answer of another form. */
+function answerList(result: unknown, field: 'chats' | 'messages'): unknown[] {
+  const list =
+    result !== null && typeof result === 'object' && !Array.isArray(result)
+      ? (result as Record<string, unknown>)[field]
+      : undefined;
+  requireSource(Array.isArray(list), 'imessage-invalid-response');
+  return list;
+}
+
+/** Reads 1 row. A fault of the row's form gives its code; any other error is a fault of Brief and is thrown. */
+function readRow<T>(raw: unknown, read: (raw: unknown) => T, key: (raw: unknown) => string | null): ImsgRowRead<T> {
+  try {
+    return { ok: true, value: read(raw) };
+  } catch (error) {
+    if (!(error instanceof SourceContractError)) throw error;
+    const digest = createHash('sha256')
+      .update(canonical((raw ?? null) as JsonValue))
+      .digest('hex')
+      .slice(0, 16);
+    return { ok: false, key: key(raw), code: error.code, digest };
+  }
+}
+
+const field = (raw: unknown, name: string): unknown =>
+  raw !== null && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>)[name] : undefined;
+
+/**
+ * The chat list, entry by entry. An entry of another form is `imessage-chat-unreadable`, with the chat's row id as its
+ * key when the entry gives one. The list itself of another form fails the source.
+ */
+export function readImsgChats(result: unknown): Array<ImsgRowRead<ImsgSourceChat>> {
+  return answerList(result, 'chats').map((raw) => {
+    const read = readRow(raw, chatRow, (c) => {
+      const id = field(c, 'id');
+      return typeof id === 'number' && Number.isSafeInteger(id) && id >= 0 ? String(id) : null;
+    });
+    return read.ok ? read : { ...read, code: 'imessage-chat-unreadable' };
   });
+}
+
+/**
+ * The rows of 1 history page, row by row, in the helper's order (newest first). A row of another form gives its own
+ * item code (`imessage-invalid-row`, `imessage-invalid-date`, `imessage-wrong-chat`), with its guid as its key when the
+ * row gives one. The page itself of another form fails the source.
+ */
+export function readImsgMessages(result: unknown, chatId: number): Array<ImsgRowRead<ImsgSourceMessage>> {
+  return answerList(result, 'messages').map((raw) =>
+    readRow(
+      raw,
+      (m) => messageRow(m, chatId),
+      (m) => {
+        const guid = field(m, 'guid');
+        return typeof guid === 'string' && guid.length > 0 ? guid : null;
+      },
+    ),
+  );
+}
+
+function messageRow(m: unknown, chatId: number): ImsgSourceMessage {
+  row(m);
+  requireSource(m.chat_id === chatId, 'imessage-wrong-chat');
+  requireSource(Array.isArray(m.attachments) && Array.isArray(m.reactions), 'imessage-invalid-row');
+  return {
+    id: int(m.id),
+    chatId,
+    guid: key(m.guid),
+    sender: str(m.sender),
+    isFromMe: bool(m.is_from_me),
+    text: str(m.text),
+    createdAt: imsgDate(m.created_at),
+    attachments: m.attachments.map((a: unknown): ImsgSourceAttachment => {
+      row(a);
+      return {
+        filename: str(a.filename),
+        transferName: str(a.transfer_name),
+        uti: str(a.uti),
+        mimeType: str(a.mime_type),
+        totalBytes: int(a.total_bytes),
+        isSticker: bool(a.is_sticker),
+        originalPath: str(a.original_path),
+        missing: bool(a.missing),
+      };
+    }),
+    reactions: m.reactions.map((r: unknown): ImsgSourceReaction => {
+      row(r);
+      return {
+        id: int(r.id),
+        type: str(r.type),
+        emoji: str(r.emoji),
+        sender: str(r.sender),
+        isFromMe: bool(r.is_from_me),
+        createdAt: imsgDate(r.created_at),
+      };
+    }),
+    destinationCallerId: optional(m.destination_caller_id),
+    replyToGuid: optional(m.reply_to_guid),
+    threadOriginatorGuid: optional(m.thread_originator_guid),
+    chatGuid: str(m.chat_guid),
+    chatIdentifier: str(m.chat_identifier),
+    chatName: str(m.chat_name),
+    participants: strings(m.participants),
+    isGroup: bool(m.is_group),
+  };
 }
 
 /** The raw handle plus its identifier from the one phone formatter. */

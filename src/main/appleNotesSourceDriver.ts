@@ -3,177 +3,132 @@ import type { RunBackfillResult } from './workers/backfill-protocol.js';
 import {
   appleNotesRepository,
   completeAppleNotesCutover,
-  markAppleNotesCutoverError,
+  recordAppleNotesRunFailure,
   bindAppleNotesStore,
-  selectAppleNotesAccounts,
+  selectIcloudNotesAccount,
   appleNotesControlGeneration,
 } from '../db/apple/appleNotes';
-import { getSourceConnection, beginSourceOperation } from '../db/source/sourceAccounts';
+import { getSourceConnection } from '../db/source/sourceAccounts';
 import { sourceCheckpoint } from '../db/source/sourceSync';
-import { SourceIngestion } from '../index/sourceIngestion';
+import { setAsidePorts } from '../db/source/sourceSetAside';
 import { requireSource, type SourceEnvelope } from '../source/contract';
-import { defaultNoteStoreOpener } from '../connectors/apple-notes/notestore';
+import { budgetAndBarriers, runExclusive, runSourceStream } from '../index/sourceStream';
+import type { IcloudNotesReads } from '../connectors/apple-notes/source-client';
 import {
-  listNativeAccounts,
-  noteStoreBinding,
-  noteStoreStamp,
-  probeSourceSchema,
-  sameNoteStoreStamp,
-  type NoteStoreStamp,
-} from '../connectors/apple-notes/source-reader';
-import {
-  AppleNotesSourceConnector,
   APPLE_NOTES_BATCH_BYTES,
-  APPLE_NOTES_STREAM,
-  type NotesCheckpoint,
-} from '../connectors/apple-notes/source-connector';
-import { acceptPages, budgetAndBarriers, runExclusive, runStoreWideSources } from '../index/sourceStream';
+  ICLOUD_NOTES_STREAM,
+  IcloudNotesSourceConnector,
+} from '../connectors/apple-notes/browser/connector';
+import { readSourceRecords } from '../db/source/sourceRecords';
 
 export interface AppleNotesRunOptions {
   maxCommittedPages?: number;
-  path: string;
+  /**
+   * The acquisition seam (add-browser-session-sources D14, task 11.1): the iCloud web app's zone sync in the signed-in
+   * browser (task 11.4).
+   */
+  client: IcloudNotesReads;
   activate: boolean;
   controlGeneration: number;
   signal: AbortSignal;
-  /**
-   * Scheduled checks only (stop-unchanged-source-rewrites D3): skip the walk when every account's last walk completed
-   * and the store files are as they were when it began. Boot resume, Connect and Reimport never set it.
-   */
-  skipWhenUnchanged?: boolean;
   beforeAccept?: (e: SourceEnvelope) => Promise<void>;
   afterAccept?: (e: SourceEnvelope, committed: boolean) => Promise<void>;
+  /** The clock of the commit times and of the set-aside waits. Default `Date.now`; a test gives its own. */
+  now?: () => number;
 }
+
+/** The store binding of an Apple Account's iCloud Notes: 1 store for each account, named by its address. */
+export function icloudNotesBinding(address: string): { path: string; device: string; inode: string } {
+  return { path: `icloud:${address}`, device: 'icloud', inode: address };
+}
+
+/**
+ * The iCloud Notes run (task 11.4): 1 account, the Apple Account's, walked from its committed sync token. A lost session
+ * or a changed web app ends the run with its own error, so the account's browser state follows it (D7).
+ */
 export function runAppleNotesSource(db: Db, o: AppleNotesRunOptions): Promise<RunBackfillResult> {
+  const client = o.client;
   return runExclusive(db, 'apple-notes-store', 'note-import-already-running', async () => {
     const start = Date.now();
-    let batchesProcessed = 0,
-      contentSeen = 0;
     o.signal.throwIfAborted();
     const controlCurrent = (): void =>
       requireSource(appleNotesControlGeneration(db) === o.controlGeneration, 'stale-note-control');
     controlCurrent();
-    if (o.skipWhenUnchanged) {
-      const skipped = skipUnchangedStore(db, o.path, start);
-      if (skipped) return skipped;
-    }
-    const binding = noteStoreBinding(o.path);
-    const source = defaultNoteStoreOpener(binding.path);
-    let nativeAccounts;
-    try {
-      nativeAccounts = listNativeAccounts(source, probeSourceSchema(source));
-    } finally {
-      source.close();
-    }
-    const store = bindAppleNotesStore(db, binding, o.activate);
-    const accounts = selectAppleNotesAccounts(
-      db,
-      store,
-      nativeAccounts.map((a) => a.key),
-      o.activate,
-    );
-    const { accountOutcomes, yielded } = await runStoreWideSources({
-      accounts,
-      signal: o.signal,
-      fallbackCode: 'note-import-failed',
-      now: Date.now,
-      generation: (account) => getSourceConnection(db, account.id).generation,
-      failed: (account, code) => {
-        markAppleNotesCutoverError(db, account.id, code);
-      },
-      run: async (account) => {
+    const address = await client.account();
+    const store = bindAppleNotesStore(db, icloudNotesBinding(address), o.activate);
+    const accounts = selectIcloudNotesAccount(db, store, address, o.activate);
+    const accountOutcomes: NonNullable<RunBackfillResult['accountOutcomes']> = [];
+    let batchesProcessed = 0,
+      contentSeen = 0,
+      yielded = false;
+    for (const account of accounts) {
+      const generation = getSourceConnection(db, account.id).generation;
+      // The notes that earlier runs set aside, which the connector reads again first (make-source-imports-resilient D6).
+      const setAside = setAsidePorts(db, account.id, o.now ?? Date.now);
+      try {
         controlCurrent();
-        const native = nativeAccounts.find((a) => a.key === account.native_key);
-        requireSource(native, 'note-account-unavailable');
-        const ingest = new SourceIngestion(
+        const walk = await runSourceStream({
           db,
-          { 'apple-notes': appleNotesRepository },
-          { limits: { records: 200, bytes: APPLE_NOTES_BATCH_BYTES } },
-        );
-        ingest.recover(account.id);
-        let c = getSourceConnection(db, account.id);
-        let checkpoint = sourceCheckpoint(db, account.id, APPLE_NOTES_STREAM) as unknown as NotesCheckpoint | null;
-        let storeStamp: NoteStoreStamp | undefined;
-        if (c.ingestion_status !== 'active' || c.stream_id !== APPLE_NOTES_STREAM || checkpoint?.phase === 'done') {
-          // Taken before the walk reads the store, so an edit made during the walk forces the next one.
-          storeStamp = noteStoreStamp(binding.path);
-          c = beginSourceOperation(db, account.id, APPLE_NOTES_STREAM);
-          checkpoint = null;
-        }
-        const connector = new AppleNotesSourceConnector({
-          path: binding.path,
-          binding,
-          epoch: store.epoch,
-          account: native,
-          accountId: account.id,
-          generation: c.generation,
-          operationId: c.ingestion_operation_id!,
-          sequence: c.last_sequence,
-          checkpoint,
-          ...(storeStamp ? { storeStamp } : {}),
-          signal: o.signal,
-        });
-        await connector.initialize({ stateDir: '' });
-        const walk = await acceptPages(ingest, connector.backfill(), {
+          account: { id: account.id, generation },
+          stream: ICLOUD_NOTES_STREAM,
+          repositories: { 'apple-notes': appleNotesRepository },
+          limits: { records: 2000, bytes: APPLE_NOTES_BATCH_BYTES },
+          staleCode: 'stale-note-control',
           signal: o.signal,
           ...budgetAndBarriers(o),
-          guard: () => {
-            controlCurrent();
-            const current = noteStoreBinding(binding.path);
-            requireSource(
-              current.device === binding.device && current.inode === binding.inode,
-              'notestore-reimport-required',
-            );
-          },
+          // The first envelope only restates the checkpoint; it is not a provider page.
+          consumesBudget: (_envelope, index) => index > 1,
+          connector: (operationId) =>
+            new IcloudNotesSourceConnector({
+              client,
+              accountId: account.id,
+              generation,
+              operationId,
+              epoch: store.epoch,
+              accountKey: address,
+              signal: o.signal,
+              ports: {
+                progress: () => ({
+                  checkpoint: sourceCheckpoint(db, account.id, ICLOUD_NOTES_STREAM),
+                  sequence: getSourceConnection(db, account.id).last_sequence,
+                }),
+                held: (keys) =>
+                  new Set(
+                    [...readSourceRecords(db, account.id, [...keys]).values()]
+                      .filter((r) => r.state === 'live')
+                      .map((r) => r.native_key),
+                  ),
+                dueSetAside: setAside.dueSetAside,
+              },
+            }),
+          ...(o.now ? { now: o.now } : {}),
         });
         batchesProcessed += walk.batchesProcessed;
         contentSeen += walk.seen;
-        if (!walk.yielded) completeAppleNotesCutover(db, account.id, Date.now());
-        return { generation: c.generation, yielded: walk.yielded };
-      },
-    });
+        if (walk.yielded) {
+          yielded = true;
+          accountOutcomes.push({ accountId: account.id, generation, state: 'yielded' });
+          continue;
+        }
+        completeAppleNotesCutover(db, account.id, Date.now());
+        accountOutcomes.push({ accountId: account.id, generation, state: 'completed', checkedAt: Date.now() });
+      } catch (error) {
+        // The phase stays as it was: the row reads the failure from the sync status (make-source-imports-resilient D10).
+        if (!o.signal.aborted)
+          recordAppleNotesRunFailure(db, account.id, (error as { code?: string }).code ?? 'note-import-failed');
+        throw Object.assign(error as object, {
+          accountOutcomes: [
+            ...accountOutcomes,
+            {
+              accountId: account.id,
+              generation,
+              state: 'failed',
+              errorCode: (error as { code?: string }).code ?? 'note-import-failed',
+            },
+          ],
+        });
+      }
+    }
     return { batchesProcessed, contentSeen, contactsSeen: 0, durationMs: Date.now() - start, accountOutcomes, yielded };
   });
-}
-
-/**
- * A scheduled check of a store unchanged since every account's last complete walk began reads and commits no note
- * (stop-unchanged-source-rewrites D3). It reports each account completed, as a finished walk does, so the check counts
- * as a success. Any account without a done checkpoint stamped with the current store files means a walk (null).
- */
-function skipUnchangedStore(db: Db, path: string, start: number): RunBackfillResult | null {
-  const stamp = noteStoreStamp(path);
-  const store = bindAppleNotesStore(db, noteStoreBinding(path), false);
-  const accounts = selectAppleNotesAccounts(db, store, [], false);
-  if (accounts.length === 0) return null;
-  for (const account of accounts) {
-    const c = getSourceConnection(db, account.id);
-    const checkpoint = sourceCheckpoint(db, account.id, APPLE_NOTES_STREAM) as unknown as NotesCheckpoint | null;
-    if (
-      // The last operation reached its terminal batch; one begun and not finished walks.
-      c.ingestion_status !== 'completed' ||
-      c.stream_id !== APPLE_NOTES_STREAM ||
-      checkpoint?.phase !== 'done' ||
-      checkpoint.epoch !== store.epoch ||
-      checkpoint.accountKey !== account.native_key ||
-      !sameNoteStoreStamp(checkpoint.storeStamp, stamp)
-    )
-      return null;
-  }
-  const now = Date.now();
-  // One commit for the whole skipped check, not one per account.
-  const accountOutcomes = db.transaction(() =>
-    accounts.map((account) => {
-      completeAppleNotesCutover(db, account.id, now);
-      const generation = getSourceConnection(db, account.id).generation;
-      return { accountId: account.id, generation, state: 'completed' as const, checkedAt: now };
-    }),
-  )();
-  return {
-    batchesProcessed: 0,
-    contentSeen: 0,
-    contactsSeen: 0,
-    durationMs: Date.now() - start,
-    accountOutcomes,
-    yielded: false,
-  };
 }

@@ -3,13 +3,13 @@ import { join } from 'node:path';
 import { open } from '../../db';
 import { activateGmail } from '../../db/gmail/gmailAccounts';
 import { runGmailSource } from '../../main/gmailSourceDriver';
-import { GmailHistoryExpiredError } from '../../connectors/gmail/gog-client';
+import { GmailHistoryExpiredError } from '../../connectors/gmail/errors';
 import { createRun, removeRunDirectory } from './run';
 import { corpus, NOW } from './corpus';
 import { gmailFixtureClient } from './fixtures';
 import { gmailBaseline } from './baselines';
 it(
-  'converges actual Gmail storage across replay, arrival, metadata/move, deletion, narrow window and expired history',
+  'converges actual Gmail storage across replay, arrival, metadata/move, absence, narrow window and expired history',
   async () => {
     const run = createRun('a'.repeat(40));
     const first = corpus()[0]!,
@@ -17,7 +17,7 @@ it(
     const read = () => {
       const db = open(join(run.root, 'gmail', 'source.db'));
       try {
-        // Current messages: a verified deletion keeps its row, retained as Deleted at source.
+        // Current messages: a message the source no longer returns stays live, since absence proves no deletion.
         return db
           .prepare(
             "SELECT m.message_id,m.title,m.body FROM gmail_messages m JOIN source_records r ON r.id=m.record_id AND r.state='live' ORDER BY m.message_id",
@@ -53,7 +53,8 @@ it(
         'fixture-a@gmail.com',
         NOW,
       );
-      expect(read()).toHaveLength(1);
+      // The browser source reports fixture2 as absent, not deleted (add-browser-session-sources D5a).
+      expect(read()).toHaveLength(2);
       const db = open(join(run.root, 'gmail', 'source.db'));
       try {
         const account = activateGmail(db, 'fixture-a@gmail.com', 0);
@@ -66,7 +67,7 @@ it(
       } finally {
         db.close();
       }
-      expect(read()).toHaveLength(1);
+      expect(read()).toHaveLength(2);
       const client = gmailFixtureClient(run, [changed], 'a');
       const history = client.sourceHistory.bind(client);
       let firstHistory = true;
@@ -78,7 +79,7 @@ it(
         return history(...args);
       };
       await gmailBaseline(run, client, 'fixture-a@gmail.com', NOW);
-      expect(read()).toHaveLength(1);
+      expect(read()).toHaveLength(2);
     } finally {
       removeRunDirectory(run);
     }

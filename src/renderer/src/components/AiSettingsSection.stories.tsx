@@ -28,10 +28,12 @@ type Story = StoryObj<typeof meta>;
 const settingsOn = (
   backend: AskBackendId,
   decisionModels: Partial<LlmSettings['decisionModels']> = {},
+  matching: Partial<Pick<LlmSettings, 'priorityClassifier' | 'priorityMatchingConsent'>> = {},
 ): LlmSettings => ({
   ...DEFAULT_LLM_SETTINGS,
   ask: { ...DEFAULT_LLM_SETTINGS.ask, backend },
   decisionModels: { ...DEFAULT_LLM_SETTINGS.decisionModels, ...decisionModels },
+  ...matching,
 });
 const keys = (saved: Partial<Record<KeyedAskBackendId, AskKeyStatus>>): AskBackendReadiness => {
   const keyStatus: Record<KeyedAskBackendId, AskKeyStatus> = {
@@ -54,12 +56,12 @@ const models = (...ids: string[]): AskModelList => ({
   models: ids.map((id) => ({ id, name: id, family: id.split(/[-/]/)[0] ?? id, deprecated: false })),
 });
 
-/** Mock 1: OpenAI with its key saved, and matching on with gpt-6-luna. */
+/** Ask uses OpenAI while both matching stages use OpenRouter with consent. */
 export const OpenAiMatchingOn: Story = {
   parameters: {
     briefHandlers: {
-      getLlmSettings: () => settingsOn('openai', { openai: 'gpt-6-luna' }),
-      getAskBackendReadiness: () => keys({ openai: 'saved' }),
+      getLlmSettings: () => settingsOn('openai', {}, { priorityMatchingConsent: true }),
+      getAskBackendReadiness: () => keys({ openai: 'saved', openrouter: 'saved' }),
       getOpenAiModels: () => models('gpt-6-sol', 'gpt-6-luna'),
       getDecisionModels: () => models('gpt-6-luna'),
       getPriorityMatchingStatus: () => ({ state: 'idle' }),
@@ -67,13 +69,27 @@ export const OpenAiMatchingOn: Story = {
   },
 };
 
-/** Mock 2: Anthropic has no decision models, so the switch is disabled with the note. */
-export const AnthropicUnavailable: Story = {
+/** OpenAI matching with earlier Slack messages and sent replies enabled. */
+export const OpenAiSlackHistoryOn: Story = {
+  parameters: {
+    briefHandlers: {
+      getLlmSettings: () => settingsOn('openai', {}, { priorityMatchingConsent: true }),
+      getPriorityContextSettings: () => ({ historyEnabled: true, includeSentReplies: true, modeRevision: 2 }),
+      getAskBackendReadiness: () => keys({ openai: 'saved', openrouter: 'saved' }),
+      getOpenAiModels: () => models('gpt-6-sol', 'gpt-6-luna'),
+      getDecisionModels: () => models('gpt-6-luna'),
+      getPriorityMatchingStatus: () => ({ state: 'idle' }),
+    },
+  },
+};
+
+/** Ask uses Anthropic while matching waits for its OpenRouter key and consent. */
+export const AnthropicAskMatchingPaused: Story = {
   parameters: {
     briefHandlers: {
       getLlmSettings: () => settingsOn('anthropic'),
       getAskBackendReadiness: () => keys({ anthropic: 'saved' }),
-      getPriorityMatchingStatus: () => ({ state: 'unavailable', provider: 'anthropic' }),
+      getPriorityMatchingStatus: () => ({ state: 'no-key' }),
     },
   },
 };
@@ -87,6 +103,27 @@ export const OpenRouterNoKey: Story = {
       getOpenRouterModels: () => models('z-ai/glm-5.3', 'google/gemini-3.8-flash'),
       getDecisionModels: () => models('~typesafe/jev-latest', 'google/gemini-decision-1'),
       getPriorityMatchingStatus: () => ({ state: 'no-key' }),
+    },
+  },
+};
+
+/** OpenRouter reranks; Anthropic chat classifies after both keys and disclosure are accepted. */
+export const AnthropicChatClassifier: Story = {
+  parameters: {
+    briefHandlers: {
+      getLlmSettings: () =>
+        settingsOn(
+          'openai',
+          {},
+          {
+            priorityClassifier: { provider: 'anthropic', kind: 'chat', model: 'claude-sonnet-5' },
+            priorityMatchingConsent: true,
+          },
+        ),
+      getAskBackendReadiness: () => keys({ openai: 'saved', openrouter: 'saved', anthropic: 'saved' }),
+      getDecisionModels: () => models('~typesafe/jev-latest'),
+      getOpenRouterStructuredModels: () => models('z-ai/glm-5.3'),
+      getPriorityMatchingStatus: () => ({ state: 'idle' }),
     },
   },
 };

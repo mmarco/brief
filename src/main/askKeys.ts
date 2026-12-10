@@ -12,7 +12,7 @@
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { TokenCipher } from '../connectors/gmail/auth.js';
+import type { TokenCipher } from './tokenCipher.js';
 import { ASK_KEY_ENV_NAMES, askBackendKeyPresent, type RouterEnv } from '../llm/askRoute.js';
 import {
   ASK_KEY_REJECTED_CODES,

@@ -2,6 +2,7 @@
 import type { Db } from '../db';
 import { getSourceConnection } from '../db/source/sourceAccounts';
 import { sourceCheckpoint } from '../db/source/sourceSync';
+import { setAsidePageKeys, setAsidePorts } from '../db/source/sourceSetAside';
 import { readSourceRecords } from '../db/source/sourceRecords';
 import { googleContactsRepository } from '../db/google/googleContactsRepository';
 import { budgetAndBarriers, runExclusive, runSourceStream } from '../index/sourceStream';
@@ -10,8 +11,11 @@ import {
   GOOGLE_CONTACTS_STREAM,
   parseGoogleContactsCheckpoint,
 } from '../connectors/google-contacts/source-connector';
+import type { GoogleContactsSourceClient } from '../connectors/google-contacts/source-client';
 import type { SourceEnvelope } from '../source/contract';
-import type { GoogleContactsClient } from '../connectors/google-contacts/api-client';
+
+/** The reads of the driver: the browser client (add-browser-session-sources D14). */
+export type { GoogleContactsSourceClient };
 import type { RunBackfillResult } from './workers/backfill-protocol.js';
 import {
   recordGoogleContactsCoverage,
@@ -30,16 +34,21 @@ export interface GoogleContactsDriverOptions {
   forceFull?: boolean;
   beforeAccept?: (envelope: SourceEnvelope) => Promise<void>;
   afterAccept?: (envelope: SourceEnvelope, committed: boolean) => Promise<void>;
+  /** The clock of the set-aside items and the commit times. Default `Date.now`; a test gives its own. */
+  now?: () => number;
 }
 export function runGoogleContactsSource(
   db: Db,
-  client: Pick<GoogleContactsClient, 'listConnections' | 'readContactGroupsPage'>,
+  client: GoogleContactsSourceClient,
   account: GoogleContactsSourceAccount,
   opts: GoogleContactsDriverOptions,
 ): Promise<RunBackfillResult> {
   return runExclusive(db, account.id, 'google-contacts-import-already-running', async () => {
     const start = Date.now();
     try {
+      // The contacts that earlier runs set aside, which the connector checks against this run's read of the list
+      // (make-source-imports-resilient D6).
+      const setAside = setAsidePorts(db, account.id, opts.now ?? Date.now);
       const walk = await runSourceStream({
         db,
         account,
@@ -62,8 +71,11 @@ export function runGoogleContactsSource(
                 sequence: getSourceConnection(db, account.id).last_sequence,
               }),
               hasCard: (key) => readSourceRecords(db, account.id, [key]).get(key)?.state === 'live',
+              dueSetAside: setAside.dueSetAside,
+              setAsidePageKeys: (kind) => setAsidePageKeys(db, account.id, kind),
             },
           }),
+        ...(opts.now ? { now: opts.now } : {}),
         // Account coverage is a cache of the committed checkpoint; crash recovery
         // can derive it again without inventing a successful acquisition.
         onAccepted: (envelope) => recordCoverage(db, account.id, parseGoogleContactsCheckpoint(envelope.checkpoint)),
@@ -109,7 +121,7 @@ function incompleteGroups(account: GoogleContactsSourceAccount): ImportedGroupSn
 
 async function acquireGoogleGroups(
   db: Db,
-  client: Pick<GoogleContactsClient, 'readContactGroupsPage'>,
+  client: Pick<GoogleContactsSourceClient, 'readContactGroupsPage'>,
   account: GoogleContactsSourceAccount,
   signal: AbortSignal,
 ): Promise<void> {

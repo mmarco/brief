@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { createTestProfile } from './helpers/profileOwnership';
 import { settledInboxFixtures } from './helpers/inbox';
+import { connectGmailDefaultSix } from './helpers/fixtureMailSources';
 import { seedRetainedAppleFixtures } from './helpers/retainedAppleFixtures';
 
 test('dock citations show the shared pill and card, and open the cited record beside the dock', async () => {
@@ -20,7 +21,6 @@ test('dock citations show the shared pill and card, and open the cited record be
     BRIEF_GMAIL_FIXTURE: '1',
     BRIEF_IMESSAGE_FIXTURE: '1',
     IMSG_STUB_NOW: now,
-    BRIEF_NOTESTORE_PATH: join(profile, 'absent'),
   };
   let app: ElectronApplication | undefined;
   const launch = async (): Promise<Page> => {
@@ -36,7 +36,9 @@ test('dock citations show the shared pill and card, and open the cited record be
     if (process.platform === 'win32') await seedRetainedAppleFixtures(profile, { imessage: true, now: Number(now) });
     let page = await launch();
     const sources = process.platform === 'win32' ? (['gmail'] as const) : (['gmail', 'imessage'] as const);
-    for (const source of sources)
+    // Gmail signs in to the fixture Gmail web app over the removed gog fixture's default six (browser session).
+    await connectGmailDefaultSix(app!, page, profile);
+    for (const source of sources.filter((s) => s !== 'gmail'))
       expect((await page.evaluate((s) => window.brief.connectConnector(s), source)).status).toBe('connected');
     await settledInboxFixtures(page, sources);
     const live = new Database(join(profile, 'brief.db'), { readonly: true });

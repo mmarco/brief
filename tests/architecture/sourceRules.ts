@@ -71,27 +71,17 @@ function scannedRule(
 
 const anywhere = (): boolean => true;
 const renderer = (path: string): boolean => path.startsWith('src/renderer/');
-const gmail = (path: string): boolean => path.startsWith('src/connectors/gmail/');
-const slackSource = (path: string): boolean => path.startsWith('src/main/sources/slack/');
 
 // The one conversion owner defines and documents the Core Data epoch.
-const APPLE_TIME_OWNER = [{ path: 'src/shared/node/time.ts', reason: 'Owns Apple Core Data time conversion.' }];
 // The environment module defines the shared dev/build check.
 const DEV_BUILD_OWNER = [{ path: 'src/main/env.ts', reason: 'Owns isDevBuild for both dev launch shapes.' }];
 // Resource-path choices, not dev detection (CLAUDE.md "Dev bundle, launch and TCC": the
-// dev bundle embeds imsg and gog, so its packaged branch still works; a packaged Brief
-// ignores the Slack dev switches whatever its environment).
+// dev bundle embeds imsg, so its packaged branch still works).
 const PACKAGED_RESOURCE_OWNERS = [
-  { path: 'src/main/sources/google/group.ts', reason: 'Chooses the packaged gog resource path.' },
   { path: 'src/main/sources/imessage/module.ts', reason: 'Chooses the packaged imsg resource path.' },
-  { path: 'src/main/sources/slack/binary.ts', reason: 'Refuses the Slack dev switches in a packaged Brief.' },
 ];
 // The shared phone module owns libphonenumber-js parsing.
 const PHONE_OWNER = [{ path: 'src/shared/node/phone.ts', reason: 'Owns toE164 and storedPhone.' }];
-// The reader documents the forbidden session database while opening wacli.db only.
-const WHATSAPP_STORE_READER = [
-  { path: 'src/connectors/whatsapp/store-reader.ts', reason: 'Documents the excluded session.db beside wacli.db.' },
-];
 // The profile storage module owns reclaim facts and operations.
 const PROFILE_STORAGE_OWNER = [
   { path: 'src/db/profileStorage.ts', reason: 'Owns profile size facts, compaction and incremental reclaim.' },
@@ -109,13 +99,6 @@ export const SOURCE_RULES: readonly SourceRule[] = [
     'renderer must not use dangerouslySetInnerHTML',
     renderer,
     /\bdangerouslySetInnerHTML\b/,
-  ),
-  scannedRule(
-    'apple-time-owner',
-    'Apple Core Data epoch literal belongs to shared/node/time.ts',
-    anywhere,
-    /\b978307200000\b/,
-    APPLE_TIME_OWNER,
   ),
   scannedRule(
     'no-node-readline',
@@ -142,7 +125,6 @@ export const SOURCE_RULES: readonly SourceRule[] = [
     'production must not name the WhatsApp session database',
     anywhere,
     /\bsession\.db\b/,
-    WHATSAPP_STORE_READER,
   ),
   scannedRule(
     'stored-markdown-no-link-trim',
@@ -151,25 +133,12 @@ export const SOURCE_RULES: readonly SourceRule[] = [
     /\b(?:from\s*|import\s*\(|require\s*\(|import\s*)['"][^'"]*linkTrim(?:\.[cm]?[jt]s)?['"]/,
   ),
   scannedRule(
-    'gmail-no-gog-token-write',
-    'Gmail must not ask gog to add auth or write its token store',
-    gmail,
-    /\b(?:gog\s+)?auth\s+(?:add|(?:token|tokens|credentials?)\s+(?:add|set|write|store|import))\b|['"]auth['"]\s*,\s*['"](?:add|token|tokens|credentials?)['"]|\bauth\.(?:add|(?:token|tokens|credentials?)\.(?:add|set|write|store|import))\b/i,
-  ),
-  scannedRule(
     'profile-reclaim-owner',
     'SQLite reclaim commands belong to db/profileStorage.ts',
     anywhere,
     /\b(?:VACUUM|auto_vacuum|incremental_vacuum|freelist_count)\b/i,
     [...PROFILE_STORAGE_OWNER, ...PROFILE_OPEN_OWNER],
   ),
-  scannedRule(
-    'no-incremental-google-scopes',
-    'Google OAuth must not use include_granted_scopes',
-    anywhere,
-    /\binclude_granted_scopes\b/,
-  ),
-  scannedRule('slack-memory-session', 'Slack sign-in must not use a persist: partition', slackSource, /persist:/),
   {
     id: 'worker-unhandled-rejection',
     description: 'every main worker entry must install an unhandledRejection handler',

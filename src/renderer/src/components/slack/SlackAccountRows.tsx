@@ -8,9 +8,10 @@
  * `interrupted` with `slack.pausedUntil` and the pause in `message`.
  */
 import type { ConnectorState } from '../../../../shared/web/types.js';
+import { BROWSER_CHECK_AGAIN_LABEL } from '../../../../shared/web/browserSession.js';
 
 type Account = NonNullable<ConnectorState['accounts']>[number];
-export type SlackAccountAction = 'cancel' | 'sign-in' | 'conversations' | 'disconnect' | 'delete';
+export type SlackAccountAction = 'cancel' | 'sign-in' | 'conversations' | 'check-again' | 'disconnect' | 'delete';
 
 export const SLACK_ACCOUNT_STATE: Partial<Record<Account['state'], string>> = {
   connected: 'Signed in',
@@ -25,6 +26,7 @@ export const SLACK_ACTION_LABEL: Record<SlackAccountAction, string> = {
   cancel: 'Cancel',
   'sign-in': 'Sign in again',
   conversations: 'Choose conversations…',
+  'check-again': BROWSER_CHECK_AGAIN_LABEL,
   disconnect: 'Disconnect…',
   delete: 'Delete imported messages',
 };
@@ -44,6 +46,13 @@ export function slackAccountActions(account: Pick<Account, 'id' | 'state' | 'cou
       return ['conversations', 'disconnect'];
     case 'reconnect-needed':
       return ['sign-in', 'conversations', 'disconnect'];
+    // The browser session (add-browser-session-sources D7): a sign-in repairs a lost session, not a changed web app.
+    case 'sign-in-needed':
+    case 'sign-in-again':
+      return ['sign-in', 'disconnect'];
+    // Check again reads the page once more: the workspace returns to connected when the page parses again.
+    case 'needs-update':
+      return ['check-again', 'disconnect'];
     case 'disconnected-retained':
       return account.count > 0 ? ['sign-in', 'delete'] : ['sign-in'];
     default:

@@ -25,17 +25,17 @@ describe('devBuildFrom', () => {
   });
 });
 
-// Value: protects=gate-dev-switches-at-build-time decision 5 (BRIEF_GOG_BINARY and BRIEF_IMSG_BINARY had no gate);
+// Value: protects=gate-dev-switches-at-build-time decision 5 (the helper binary overrides had no gate);
 // fails_when=a helper override applies outside a development build, or a blank value selects an empty path.
 describe('helperBinaryOverride', () => {
   it('returns the override in a development build', () => {
-    expect(helperBinaryOverride('BRIEF_GOG_BINARY', { env: { BRIEF_GOG_BINARY: '/w/gog' }, devBuild: true })).toBe(
-      '/w/gog',
-    );
+    expect(
+      helperBinaryOverride('BRIEF_OLLAMA_BINARY', { env: { BRIEF_OLLAMA_BINARY: '/w/ollama' }, devBuild: true }),
+    ).toBe('/w/ollama');
   });
 
   it('returns nothing outside a development build', () => {
-    for (const name of ['BRIEF_GOG_BINARY', 'BRIEF_IMSG_BINARY', 'BRIEF_WACLI_BINARY', 'BRIEF_OLLAMA_BINARY'] as const)
+    for (const name of ['BRIEF_IMSG_BINARY', 'BRIEF_OLLAMA_BINARY'] as const)
       expect(helperBinaryOverride(name, { env: { [name]: '/evil' }, devBuild: false })).toBeUndefined();
   });
 

@@ -16,7 +16,7 @@ import { createSourcesIpc } from './sources';
 import { createSearchIpc } from './search';
 import { createEmbeddingsIpc } from './embeddings';
 import { createDebugIpc } from './debug';
-import { identityCipher } from '../../connectors/gmail/auth';
+import { identityCipher } from '../tokenCipher';
 import { createAskKeyStore } from '../askKeys';
 import type { LocalAskModelStatus } from '../../shared/web/localAskModels';
 import { DEFAULT_LLM_SETTINGS, type LlmSettings } from '../../shared/web/types';
@@ -92,6 +92,7 @@ it('settings: refuses a disallowed external URL without opening it, and saves on
       localAskModel: fakeLocalAskModel(),
       llmapiModels: async () => ({ status: 'unavailable' }),
       openRouterModels: async () => ({ status: 'unavailable' }),
+      openRouterStructuredModels: async () => ({ status: 'unavailable' }),
       decisionModels: async () => ({ status: 'unavailable' }),
       openAiModels: { askModels: async () => ({ status: 'unavailable' }), reset: () => {} },
       askKeys: askKeys(),
@@ -139,6 +140,19 @@ it('settings: refuses a disallowed external URL without opening it, and saves on
     decisionModels: { openrouter: 'google/gemini-decision-1' },
   });
   expect(() => invoke('setLlmSettings', { decisionModels: { anthropic: 'x' } })).toThrow(IpcArgumentError);
+  expect(() => invoke('setLlmSettings', { priorityReranker: { provider: 'llmapi', model: 'rerank' } })).toThrow(
+    IpcArgumentError,
+  );
+  expect(() =>
+    invoke('setLlmSettings', {
+      priorityClassifier: { provider: 'anthropic', kind: 'decision', model: 'claude-sonnet-5' },
+    }),
+  ).toThrow(IpcArgumentError);
+  expect(
+    invoke<LlmSettings>('setLlmSettings', {
+      priorityClassifier: { provider: 'anthropic', kind: 'chat', model: 'claude-sonnet-5' },
+    }).priorityClassifier,
+  ).toEqual({ provider: 'anthropic', kind: 'chat', model: 'claude-sonnet-5' });
   expect(await invoke('getDecisionModels', 'openrouter')).toEqual({ status: 'unavailable' });
   expect(() => invoke('getDecisionModels', 'anthropic')).toThrow(IpcArgumentError);
   expect(await invoke('getOpenAiModels')).toEqual({ status: 'unavailable' });
@@ -155,8 +169,9 @@ it('settings: refuses a disallowed external URL without opening it, and saves on
 it('settings: the Priority matching switch is validated, saved, read back and mirrored through priority matching', async () => {
   const keys = askKeys();
   keys.save('llmapi', 'lk-test');
+  keys.save('openrouter', 'or-test');
   const prefsPath = join(dir, 'preferences.json');
-  updatePrefs(prefsPath, { llm: { ask: { backend: 'llmapi' } } });
+  updatePrefs(prefsPath, { llm: { ask: { backend: 'llmapi' }, priorityMatchingConsent: true } });
   const fetchImpl = vi.fn();
   const llm = () => readPrefs(prefsPath).llm ?? DEFAULT_LLM_SETTINGS;
   const limiter = createLlmapiLimiter({ now: () => 0 });
@@ -183,6 +198,7 @@ it('settings: the Priority matching switch is validated, saved, read back and mi
       localAskModel: fakeLocalAskModel(),
       llmapiModels: async () => ({ status: 'unavailable' }),
       openRouterModels: async () => ({ status: 'unavailable' }),
+      openRouterStructuredModels: async () => ({ status: 'unavailable' }),
       decisionModels: async () => ({ status: 'unavailable' }),
       openAiModels: { askModels: async () => ({ status: 'unavailable' }), reset: () => {} },
       askKeys: keys,
@@ -208,12 +224,10 @@ it('settings: the Priority matching switch is validated, saved, read back and mi
   expect(() => invoke('setLlmSettings', { priorityMatching: 'off' })).toThrow(IpcArgumentError);
   expect(settingsChanged).toHaveBeenCalledTimes(2);
 
-  // unify-ai-provider D5: a provider without decision models turns matching off and names itself.
+  // Ask's provider is independent of both matching routes; an Ask edit does not restart the matcher.
   invoke('setLlmSettings', { ask: { backend: 'anthropic' } });
-  expect(settingsChanged).toHaveBeenCalledTimes(3);
-  await settingsChanged.mock.results[2]!.value;
-  expect(priorityState(db).matchingOn).toBe(false);
-  expect(runtime.status()).toEqual({ state: 'unavailable', provider: 'anthropic' });
+  expect(settingsChanged).toHaveBeenCalledTimes(2);
+  expect(priorityState(db).matchingOn).toBe(true);
   expect(invoke<LlmSettings>('getLlmSettings').priorityMatching).toBe(true);
   expect(fetchImpl).not.toHaveBeenCalled();
   await runtime.stop();
@@ -225,6 +239,7 @@ it('settings: the Priority matching switch is validated, saved, read back and mi
 // seam=the real registry over createPrioritiesIpc and an in-memory profile
 it('priorities: arguments are validated through the registry and valid writes reach the owners', async () => {
   const runtime = {
+    summaries: { summarize: vi.fn(async () => []) },
     matcher: { notifyChange: vi.fn() },
     status: () => ({ state: 'off' }) as const,
     onStatus: () => () => undefined,
@@ -272,7 +287,7 @@ it('fda: drains the boot banner once, starts one watcher and tells the window on
   const sent: string[] = [];
   const invoke = registered(
     createFdaIpc({
-      noteStorePath: () => join(dir, 'absent'),
+      chatDbPath: () => join(dir, 'absent'),
       prefsPath: () => join(dir, 'preferences.json'),
       takeBootBanner: () => {
         const v = banner;
@@ -333,6 +348,7 @@ it('sources: delegates each operation with its validated arguments', async () =>
       statuses: async () => [state],
       syncStatus: async () => [],
       whatsappHistory: async () => ({}),
+      setAside: () => [],
       retryRetention: async (...args) => {
         calls.push(['retry', ...args]);
         return 'complete';
@@ -374,7 +390,7 @@ it('sources: delegates each operation with its validated arguments', async () =>
     ['delete', 'apple-calendar', { accountId: 'a1' }],
     ['retry', 'operation-id'],
   ]);
-  expect(await invoke('listConnectorStatus')).toEqual([state]);
+  expect(await invoke('listConnectorStatus')).toEqual([{ id: 'gmail', status: 'connected' }]);
   expect(await invoke('getWhatsappHistory')).toEqual({});
   expect(() => invoke('getWhatsappHistory', 'gmail')).toThrow(IpcArgumentError);
 });
@@ -401,7 +417,7 @@ it('ask and chats: malformed requests are refused before any row is written; a l
       throw new Error('no backend in this test');
     },
     // The selected backend is configured, so the long question reaches the handler (REV-24 refuses an unset key).
-    env: () => ({ ANTHROPIC_API_KEY: 'test-key' }),
+    env: () => ({ OPENROUTER_API_KEY: 'test-key' }),
     announceChatsChanged: () => undefined,
   });
   const invoke = registered({ ...chats.handlers, ...ask.handlers });
@@ -433,7 +449,7 @@ it('fda: the grant reaches every window on its declared channel through the real
   const windows = [{ isDestroyed: () => false, webContents: { send: (channel: string) => channels.push(channel) } }];
   const invoke = registered(
     createFdaIpc({
-      noteStorePath: () => join(dir, 'absent'),
+      chatDbPath: () => join(dir, 'absent'),
       prefsPath: () => join(dir, 'preferences.json'),
       takeBootBanner: () => null,
       relaunch: () => undefined,
@@ -457,6 +473,7 @@ it('getAskBackendReadiness reports key presence only, never a key (complete-uat-
       localAskModel: fakeLocalAskModel(),
       llmapiModels: async () => ({ status: 'unavailable' }),
       openRouterModels: async () => ({ status: 'unavailable' }),
+      openRouterStructuredModels: async () => ({ status: 'unavailable' }),
       decisionModels: async () => ({ status: 'unavailable' }),
       openAiModels: { askModels: async () => ({ status: 'unavailable' }), reset: () => {} },
       askKeys: askKeys({ ANTHROPIC_API_KEY: anthropicKey, LLMAPI_API_KEY: '', OPENROUTER_API_KEY: openRouterKey }),
@@ -488,6 +505,7 @@ it('saveAskKey and removeAskKey return statuses only, and readiness follows them
       localAskModel: fakeLocalAskModel(),
       llmapiModels: async () => ({ status: 'unavailable' }),
       openRouterModels: async () => ({ status: 'unavailable' }),
+      openRouterStructuredModels: async () => ({ status: 'unavailable' }),
       decisionModels: async () => ({ status: 'unavailable' }),
       openAiModels: { askModels: async () => ({ status: 'unavailable' }), reset: () => {} },
       askKeys: askKeys(),
@@ -557,6 +575,7 @@ it('saveAskKey is refused with its reason when this Mac cannot encrypt, and noth
       localAskModel: fakeLocalAskModel(),
       llmapiModels: async () => ({ status: 'unavailable' }),
       openRouterModels: async () => ({ status: 'unavailable' }),
+      openRouterStructuredModels: async () => ({ status: 'unavailable' }),
       decisionModels: async () => ({ status: 'unavailable' }),
       openAiModels: { askModels: async () => ({ status: 'unavailable' }), reset: () => {} },
       askKeys: askKeys({}, false),
@@ -577,6 +596,7 @@ it('refuses no free text by length: a long link, search and title reach their ha
       localAskModel: fakeLocalAskModel(),
       llmapiModels: async () => ({ status: 'unavailable' }),
       openRouterModels: async () => ({ status: 'unavailable' }),
+      openRouterStructuredModels: async () => ({ status: 'unavailable' }),
       decisionModels: async () => ({ status: 'unavailable' }),
       openAiModels: { askModels: async () => ({ status: 'unavailable' }), reset: () => {} },
       askKeys: askKeys(),
@@ -628,8 +648,14 @@ it('search: counts sum source kinds into tabs, refuse an unknown tab, and are un
 it('every contract-declared reader forward reaches its read with its arguments, after the sender check', async () => {
   // A valid argument tuple per forward, to pass the zod check; a forward added later is still covered below without one.
   const samples: Partial<Record<ForwardRequestName, unknown[]>> = {
-    listInboxConversations: [{ limit: 50 }],
     listPriorityDoneCounts: [{ unread: true }],
+    getInboxPriorityRowOriginal: [
+      { mode: 'prioritized', bucket: 'attention', limit: 25 },
+      'stale',
+      'always',
+      'missing',
+      'v1',
+    ],
     listPriorityDoneConversations: [{ groupId: 'always', limit: 50 }],
     listInspectedContent: [{ source: 'gmail', limit: 50 }],
     listInboxSource: [{ source: 'gmail', limit: 50, unread: true }],
@@ -722,6 +748,7 @@ it('local model: actions return at once, take no arguments, and the selected bac
       localAskModel: model,
       llmapiModels: async () => ({ status: 'unavailable' }),
       openRouterModels: async () => ({ status: 'unavailable' }),
+      openRouterStructuredModels: async () => ({ status: 'unavailable' }),
       decisionModels: async () => ({ status: 'unavailable' }),
       openAiModels: { askModels: async () => ({ status: 'unavailable' }), reset: () => {} },
       askKeys: askKeys(),

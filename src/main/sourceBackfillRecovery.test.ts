@@ -24,6 +24,7 @@ import { SourceSyncScheduler } from './sourceSyncScheduler';
 import { sourceSyncPort } from './sourceSyncRuntime';
 import { runTrackedSourceSpec } from './sourceDispatch';
 import type { BackfillSpec } from './workers/backfill-protocol';
+import { PROVIDER_ORIGINS } from '../shared/node/browser-session/providerOrigins';
 
 afterEach(() => {
   vi.clearAllTimers();
@@ -54,17 +55,12 @@ function setup() {
     kind: 'gmail',
     step: 'metadata',
     sourceAccount: { id: account.id, key: account.account_key, generation: connection.generation },
-    credentials: { clientId: 'owned-client', clientSecret: 'owned-secret' },
-    tokens: {
-      accessToken: 'owned-access',
-      refreshToken: 'owned-refresh',
-      expiresAtMs: 9999999,
-      refreshTokenExpiresAtMs: null,
-      scope: 'gmail.readonly',
-    },
-    gogBinaryPath: '/unused',
-    gogHome: '/unused',
     workDomains: [],
+    browser: {
+      endpoint: 'ws://127.0.0.1:1/devtools/browser/none',
+      account: { provider: 'google', accountKey: account.account_key },
+      origins: PROVIDER_ORIGINS.google,
+    },
   };
   const owner = createSourceBackfill({ db: () => db, coordinator: new SourceSyncCoordinator() });
   return { db, account, connection, spec, owner };
@@ -126,7 +122,7 @@ it.each(['cancelled', 'files', 'stale', 'disabled', 'automatic'] as const)(
       if (mode === 'stale') setSourceEnabled(db, account.id, true);
       const before = db.prepare('SELECT * FROM source_sync_schedule').all();
       const error = Object.assign(new Error('private'), {
-        name: mode === 'cancelled' ? 'AbortError' : 'GmailTransientError',
+        name: mode === 'cancelled' ? 'AbortError' : 'GmailApiError',
       });
       vi.mocked(runTrackedSourceSpec).mockRejectedValue(error);
       await expect(
@@ -143,16 +139,21 @@ it.each(['cancelled', 'files', 'stale', 'disabled', 'automatic'] as const)(
   },
 );
 it.each([
-  ['GmailAuthRevokedError', undefined, 'reconnect-required'],
-  ['Error', 'permission-denied', 'permission-required'],
-] as const)('keeps %s blocked rather than retrying', async (name, code, reason) => {
+  ['Error', 'slack-invalid-auth'],
+  ['Error', 'permission-denied'],
+] as const)('records %s %s of an explicit run as a failure and never blocks the row (D10)', async (_name, code) => {
+  // make-source-imports-resilient D10: a failure of a Connect, a Reimport or the launch resume never blocks the row.
+  // The browser account state shows a lost sign-in; a scheduled check that fails the same way still blocks.
   const { db, spec, owner } = setup();
   try {
-    vi.mocked(runTrackedSourceSpec).mockRejectedValue(
-      Object.assign(new Error('private'), { name, ...(code ? { code } : {}) }),
-    );
+    vi.mocked(runTrackedSourceSpec).mockRejectedValue(Object.assign(new Error('private'), { name: 'Error', code }));
     await expect(owner.run(spec, undefined, 'boot')).rejects.toThrow();
-    expect(listSourceSyncHealth(db)[0]).toMatchObject({ blocked_reason: reason, last_success_at: 100 });
+    expect(listSourceSyncHealth(db)[0]).toMatchObject({
+      blocked_reason: null,
+      error_code: code,
+      failure_count: 1,
+      last_success_at: 100,
+    });
   } finally {
     db.close();
   }
@@ -165,7 +166,7 @@ it('a cancellation during an attempted check cannot clear the stale block', asyn
     const before = db.prepare('SELECT * FROM source_sync_schedule').all();
     vi.mocked(runTrackedSourceSpec).mockImplementation(async () => {
       abort.abort();
-      throw Object.assign(new Error('private'), { name: 'GmailTransientError' });
+      throw Object.assign(new Error('private'), { name: 'GmailApiError' });
     });
     await expect(owner.run(spec, abort.signal, 'boot')).rejects.toThrow();
     expect(db.prepare('SELECT * FROM source_sync_schedule').all()).toEqual(before);

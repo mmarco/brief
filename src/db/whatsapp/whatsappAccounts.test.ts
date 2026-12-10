@@ -1,16 +1,16 @@
+import type Database from 'better-sqlite3';
 import { describe, expect, it } from 'vitest';
 import { open } from '../index';
 import { getSourceConnection, setSourceEnabled } from '../source/sourceAccounts';
 import {
   activateWhatsapp,
   captureWhatsappOwnLid,
+  boundWhatsappAccountIds,
   chatCoverage,
-  createPairingStore,
   enabledWhatsappAccounts,
   finishWhatsappWalk,
-  markWhatsappLinkLost,
+  forgetWhatsappStore,
   setChatCoverage,
-  unboundWhatsappStores,
   whatsappAccountCoverage,
   whatsappAccountKey,
   whatsappAccounts,
@@ -19,19 +19,25 @@ import {
   HISTORY_BACKOFF_MS,
 } from './whatsappAccounts';
 
+/** A binding of an earlier version that WhatsApp logged out (the producer went with its helper; task 17.12 drops the state). */
+const markLoggedOut = (db: Database.Database, accountId: string, storeEpoch: string): void => {
+  db.prepare("UPDATE whatsapp_stores SET link_state='logged-out' WHERE account_id=? AND epoch=?").run(
+    accountId,
+    storeEpoch,
+  );
+};
+
 const NOW = 1_790_000_000_000;
-const pair = (db: ReturnType<typeof open>, e164: string) => {
-  const store = createPairingStore(db, NOW);
-  return {
-    store,
-    account: activateWhatsapp(db, {
-      e164,
-      storeId: store.store_id,
-      ownJid: `${e164.slice(1)}@s.whatsapp.net`,
-      lowerBound: NOW - 365 * 86_400_000,
-      now: NOW,
-    }),
-  };
+/** A sign-in that makes a new binding, as a first sign-in on the browser path does. */
+const pair = (db: ReturnType<typeof open>, e164: string, now = NOW) => {
+  const account = activateWhatsapp(db, {
+    e164,
+    rebind: true,
+    ownJid: `${e164.slice(1)}@s.whatsapp.net`,
+    lowerBound: NOW - 365 * 86_400_000,
+    now,
+  });
+  return { account, store: whatsappStoreFor(db, account.id)! };
 };
 
 describe('WhatsApp accounts', () => {
@@ -40,7 +46,7 @@ describe('WhatsApp accounts', () => {
     expect(() => whatsappAccountKey('14155552671')).toThrow('invalid-whatsapp-number');
   });
 
-  it('captures only an exact linked own LID for the current account, generation and store epoch', () => {
+  it('captures only an exact linked own LID for the current account, generation and binding epoch', () => {
     const db = open(':memory:');
     try {
       const { account, store } = pair(db, '+14155552671');
@@ -48,7 +54,7 @@ describe('WhatsApp accounts', () => {
       const input = {
         accountId: account.id,
         accountGeneration: account.generation,
-        storeBinding: store.store_epoch,
+        storeBinding: store.epoch,
         accountJid: ownJid,
       };
       expect(captureWhatsappOwnLid(db, { ...input, linkedLid: 'owned@lid' })).toBe(false);
@@ -73,10 +79,9 @@ describe('WhatsApp accounts', () => {
   it('rejects nonnumeric own LID metadata during initial activation', () => {
     const db = open(':memory:');
     try {
-      const store = createPairingStore(db, NOW);
       const input = {
         e164: '+14155552671',
-        storeId: store.store_id,
+        rebind: true,
         ownJid: '14155552671@s.whatsapp.net',
         lowerBound: NOW - 365 * 86_400_000,
         now: NOW,
@@ -105,23 +110,20 @@ describe('WhatsApp accounts', () => {
     }
   });
 
-  it('the same number reconnects its account; a new store gets a new epoch and replaces the old binding', () => {
+  it('the same number reconnects its account; a new binding gets a new epoch and replaces the old one', () => {
     const db = open(':memory:');
     try {
       const first = pair(db, '+14155552671');
       setSourceEnabled(db, first.account.id, false);
-      const second = pair(db, '+14155552671');
+      const second = pair(db, '+14155552671', NOW + 5);
       expect(second.account.id).toBe(first.account.id);
       expect(whatsappAccounts(db)).toHaveLength(1);
       const bound = whatsappStoreFor(db, first.account.id)!;
-      expect(bound.store_id).toBe(second.store.store_id);
-      expect(bound.store_epoch).not.toBe(first.store.store_epoch);
-      expect(bound.link_state).toBe('linked');
-      // The replaced store stays journaled until its directory is removed, so a crash cannot orphan its session keys.
-      expect(unboundWhatsappStores(db).map((r) => r.store_id)).toEqual([first.store.store_id]);
-      // A worker still reading the replaced store reports logout: the new link is untouched.
-      markWhatsappLinkLost(db, first.account.id, first.store.store_epoch);
-      expect(whatsappStoreFor(db, first.account.id)?.link_state).toBe('linked');
+      expect(bound).toEqual(second.store);
+      expect(bound.epoch).not.toBe(first.store.epoch);
+      expect(bound).toMatchObject({ link_state: 'linked', created_at: NOW + 5, linked_at: NOW + 5 });
+      // One binding per account: the replaced one leaves no row behind.
+      expect([...boundWhatsappAccountIds(db)]).toEqual([first.account.id]);
     } finally {
       db.close();
     }
@@ -135,7 +137,7 @@ describe('WhatsApp accounts', () => {
       const relink = (lowerBound: number) =>
         activateWhatsapp(db, {
           e164: '+14155552671',
-          storeId: createPairingStore(db, NOW).store_id,
+          rebind: true,
           ownJid: '14155552671@s.whatsapp.net',
           lowerBound,
           now: NOW + 1,
@@ -144,7 +146,7 @@ describe('WhatsApp accounts', () => {
       expect(chatCoverage(db, account.id, 'chat@s.whatsapp.net')?.state).toBe('reached');
       relink(NOW - 400 * 86_400_000);
       expect(chatCoverage(db, account.id, 'chat@s.whatsapp.net')?.state).toBe('pending');
-      // A new store walks again: the account is not complete until that walk finishes.
+      // A new binding walks again: the account is not complete until that walk finishes.
       finishWhatsappWalk(db, account.id, getSourceConnection(db, account.id).generation, NOW + 2);
       expect(whatsappAccountCoverage(db, account.id)?.walk_completed_at).toBe(NOW + 2);
       relink(NOW - 400 * 86_400_000);
@@ -154,7 +156,7 @@ describe('WhatsApp accounts', () => {
     }
   });
 
-  it('a new store for a connected number fences runs still reading the old one', () => {
+  it('a new binding for a connected number fences runs still reading the old one', () => {
     const db = open(':memory:');
     try {
       const first = pair(db, '+14155552671');
@@ -169,47 +171,46 @@ describe('WhatsApp accounts', () => {
     }
   });
 
-  it('re-pairing the same store keeps its epoch', () => {
+  it('signing in again on the same binding keeps its epoch and generation', () => {
     const db = open(':memory:');
     try {
       const { store, account } = pair(db, '+14155552671');
-      markWhatsappLinkLost(db, account.id, store.store_epoch);
+      markLoggedOut(db, account.id, store.epoch);
       expect(whatsappStoreFor(db, account.id)?.link_state).toBe('logged-out');
-      activateWhatsapp(db, {
+      const again = activateWhatsapp(db, {
         e164: '+14155552671',
-        storeId: store.store_id,
+        rebind: false,
         ownJid: '14155552671@s.whatsapp.net',
         lowerBound: 0,
         now: NOW + 1,
       });
+      expect(again.generation).toBe(account.generation);
       expect(whatsappStoreFor(db, account.id)).toMatchObject({
-        store_id: store.store_id,
-        store_epoch: store.store_epoch,
+        epoch: store.epoch,
+        created_at: store.created_at,
         link_state: 'linked',
+        linked_at: NOW + 1,
       });
     } finally {
       db.close();
     }
   });
 
-  it('a store bound to one number cannot be bound to another', () => {
+  it('a sign-in after the binding is forgotten makes a new epoch, and a binding needs its account', () => {
     const db = open(':memory:');
     try {
-      const { store } = pair(db, '+14155552671');
+      const { store, account } = pair(db, '+14155552671');
+      forgetWhatsappStore(db, account.id);
+      expect(boundWhatsappAccountIds(db).size).toBe(0);
+      const again = pair(db, '+14155552671');
+      expect(again.store.epoch).not.toBe(store.epoch);
       expect(() =>
-        activateWhatsapp(db, { e164: '+14155552672', storeId: store.store_id, ownJid: 'x', lowerBound: 0, now: NOW }),
-      ).toThrow('whatsapp-store-bound-elsewhere');
-    } finally {
-      db.close();
-    }
-  });
-
-  it('nothing is enabled by a pairing store alone, and unbound stores are listed for cleanup', () => {
-    const db = open(':memory:');
-    try {
-      createPairingStore(db, NOW);
-      expect(whatsappAccounts(db)).toEqual([]);
-      expect(unboundWhatsappStores(db)).toHaveLength(1);
+        db
+          .prepare(
+            "INSERT INTO whatsapp_stores(account_id,epoch,link_state,created_at) VALUES('missing','e','linked',1)",
+          )
+          .run(),
+      ).toThrow(/FOREIGN KEY/);
     } finally {
       db.close();
     }
@@ -247,12 +248,30 @@ describe('WhatsApp accounts', () => {
         next_attempt_at: NOW + HISTORY_BACKOFF_MS[1],
       });
       setChatCoverage(db, account.id, 'c@s.whatsapp.net', 'pending', { oldestAt: 3, now: NOW });
+      // A failed read and a chat that waits until it is read are not waits for the phone (10.5).
+      setChatCoverage(db, account.id, 'd@s.whatsapp.net', 'unanswered', {
+        oldestAt: 4,
+        now: NOW,
+        errorCode: 'whatsapp-history-unavailable',
+      });
+      setChatCoverage(db, account.id, 'e@s.whatsapp.net', 'unanswered', {
+        oldestAt: 5,
+        now: NOW,
+        errorCode: 'whatsapp-chat-unread',
+      });
+      setChatCoverage(db, account.id, 'f@s.whatsapp.net', 'unanswered', {
+        oldestAt: 6,
+        now: NOW,
+        errorCode: 'whatsapp-history-empty',
+      });
       expect(whatsappHistorySummary(db, account.id)).toEqual({
-        chats: 3,
+        chats: 6,
         reached: 1,
         exhausted: 0,
         pending: 1,
-        unanswered: 1,
+        unanswered: 2,
+        failed: 1,
+        unread: 1,
       });
     } finally {
       db.close();

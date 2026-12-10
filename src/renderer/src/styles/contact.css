@@ -511,7 +511,14 @@
 .brief-theme .contact-upcoming:has(.contact-upcoming__disclosure[aria-expanded='false']) {
   padding-block-end: 9px;
 }
-.brief-theme .contact-upcoming__disclosure {
+.brief-theme .contact-upcoming__disclosure,
+.brief-theme .contact-upcoming__disclosure:not(:disabled):hover {
+  background: transparent;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  align-items: center;
+  gap: var(--brief-space-2);
   display: flex;
   justify-content: space-between;
   width: 100%;
@@ -526,21 +533,25 @@
   outline: 2px solid var(--brief-focus);
   outline-offset: -2px;
 }
-.brief-theme .contact-upcoming .contact-upcoming__disclosure:not(:disabled):hover {
-  background: var(--brief-hover);
-  border-color: transparent;
-  color: var(--brief-ink);
-}
-.brief-theme .contact-upcoming__disclosure[aria-expanded='true'] {
+.brief-theme .contact-upcoming__label {
   color: var(--brief-muted);
+  font: var(--brief-type-label);
   text-transform: uppercase;
   letter-spacing: var(--brief-tracking-label);
 }
-.brief-theme .contact-upcoming__disclosure > span:not(.brief-icon) {
+.brief-theme .contact-upcoming__summary {
+  display: flex;
   flex: 1;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--brief-space-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.brief-theme .contact-upcoming__summary strong {
+  color: var(--brief-ink);
 }
 .brief-theme .contact-upcoming__time {
-  display: block;
   color: var(--brief-muted);
   font: var(--brief-type-small);
 }
@@ -558,9 +569,6 @@
   background: var(--brief-surface);
   color: var(--brief-ink);
   text-decoration: none;
-}
-.brief-theme .contact-upcoming__event:hover {
-  background: var(--brief-hover);
 }
 .brief-theme .contact-upcoming__event-copy {
   display: grid;
@@ -1449,4 +1457,55 @@
 }
 .brief-people__menu-label {
   min-width: 0;
+}
+
+[data-contact-profile-trigger][role='button'] {
+  cursor: pointer;
+}
+[data-contact-profile-trigger][role='button']:focus-visible {
+  outline: 2px solid var(--brief-focus);
+  outline-offset: 2px;
+}
+.contact-profile-card {
+  width: max-content;
+  max-width: min(320px, var(--radix-popover-content-available-width));
+  padding: var(--brief-space-3);
+}
+.contact-profile-card__person {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--brief-space-3);
+}
+.contact-profile-card__details {
+  display: grid;
+  min-width: 0;
+  gap: var(--brief-space-1);
+  overflow-wrap: anywhere;
+  text-align: start;
+  color: var(--brief-muted);
+  font: var(--brief-type-small);
+  line-height: 19px;
+}
+.contact-profile-card__details strong {
+  color: var(--brief-ink);
+  font: var(--brief-type-body-line);
+  line-height: 21px;
+  font-weight: 700;
+}
+a.contact-profile-card__person,
+.contact-profile-card__details a {
+  text-decoration: none;
+}
+.contact-profile-card__details a {
+  color: var(--brief-voice);
+}
+a.contact-profile-card__person:is(:hover, :focus-visible) strong,
+.contact-profile-card__details a:is(:hover, :focus-visible) {
+  text-decoration: underline;
+  text-underline-offset: 0.12em;
+}
+a.contact-profile-card__person:focus-visible,
+.contact-profile-card__details a:focus-visible {
+  outline: 2px solid var(--brief-focus);
+  outline-offset: 2px;
 }

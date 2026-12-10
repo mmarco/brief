@@ -1,6 +1,6 @@
 # Platform setup and connector access
 
-Start from a copy of the Brief source. Choose a setup based on the change you want to make. Documentation and some unit tests work with public npm packages. A fresh desktop setup also downloads the WhatsApp and Slack helpers from public GitHub releases, even if you plan to work on a different connector.
+Start from a copy of the Brief source. Choose a setup based on the change you want to make. Documentation and some unit tests work with public npm packages. A fresh desktop setup also downloads pinned helpers from public releases, even if you plan to work on a different connector.
 
 <DiagramFigure name="setup" title="Choose a checkout setup" :height="336" />
 
@@ -40,22 +40,20 @@ pwsh -NoProfile -File scripts/windows/worktree-action.ps1 -Action Doctor
 
 Once prepared, use [an isolated development profile](./isolated-profile) for the first launch. Fixture data removes the need for a provider login during that exercise. Desktop preparation still checks its platform resources before fixtures run.
 
-## Helper downloads and provider accounts
+## What each connector needs
 
-| Connector | GitHub dependency for the checkout | Access for a live connection |
+| Connector | Software required | Access for a live connection |
 | --- | --- | --- |
-| WhatsApp | The installer uses the public [mmarco/brief-wacli](https://github.com/mmarco/brief-wacli/releases) release pinned in `wacli.lock.json`. It downloads the matching macOS or Windows ARM64 binary over HTTPS. Packaging also verifies the corresponding source archive. | Pair the helper with a WhatsApp account. |
-| Slack | The installer uses the public [mmarco/brief-slacrawl](https://github.com/mmarco/brief-slacrawl/releases) release pinned in `slacrawl.lock.json`. It downloads the matching binary over HTTPS. | Sign in to the Slack workspace and choose conversations to import. |
-| Gmail, Google Calendar, Google Contacts, Google Drive | The pinned Google helper, **gog**, has public release assets. | Configure a Google desktop OAuth client for development and grant the requested account scopes. |
-| Outlook Mail | This connector uses Microsoft Graph directly. | Configure a Microsoft Entra desktop app registration and sign in. Tenant policy can require administrator approval. |
-| Apple Mail, Notes, Calendar, Contacts and iMessage | Live acquisition is macOS-only. The pinned **imsg** helper for iMessage has a public release asset. | Grant the macOS access required by the selected source. |
+| WhatsApp | Google Chrome. Brief reads and writes through WhatsApp Web in its own Chrome profile. | Scan WhatsApp Web's code with the phone in the Brief window. |
+| Slack | Google Chrome. Slack runs in Brief’s own Chrome profile. | Sign in to the Slack workspace in Brief's Chrome window and choose conversations to import. |
+| Gmail, Google Calendar, Google Contacts, Google Drive | Google Chrome. Brief reads and writes through the Google web apps in its own Chrome profile. | Sign in to the Google account in Brief's Chrome window. 1 sign-in connects the 4 Google apps. |
+| Outlook Mail | Google Chrome. Brief reads and writes through the Outlook web app in its own Chrome profile. | Sign in to the Microsoft account in Brief's Chrome window. |
+| iCloud Mail, Notes, Calendar and Contacts | Google Chrome on macOS for the supported live setup. | Sign in to an Apple Account on iCloud.com in Brief’s Chrome window. |
+| Messages on this Mac | macOS and the pinned **imsg** helper. The installer downloads its public release. | Grant Full Disk Access for Messages. |
 | Obsidian | The connector reads the local filesystem. It has no helper download of its own. | Select a local vault. The checked-in fixture also works in a prepared development app. |
 
-To install just the two public helpers, run these commands from the checkout root. No GitHub account, token, or GitHub CLI is required.
+**Browser-session path.** Gmail, Google Calendar, Google Contacts, Google Drive, Outlook Mail, Slack, WhatsApp and the four Apple sources use one Brief-owned Google Chrome profile. This path needs Google Chrome and a sign-in in its window. It needs no helper release, no OAuth client or app registration, and no macOS access. Reference: `docs/designs/browser-session-sources.md`.
 
-```sh
-npm run install:wacli
-npm run install:slacrawl
-```
+A fresh desktop install downloads pinned artifacts from public releases and verifies their checksums. You can install them without signing in to GitHub. See the [packaging guide](./contribute/packaging) for the checks on the packaged app.
 
-The installer verifies the downloaded bytes against the platform pins. The table describes the current checkout. The lock files and `docs/BUILD.md` are the references when a release location changes.
+For an older checkout that still pins a messaging helper, use its lock file and the corresponding release instructions for [Slack](https://github.com/mmarco/brief-slacrawl) or [WhatsApp](https://github.com/mmarco/brief-wacli). Current checkouts connect both services through Chrome.

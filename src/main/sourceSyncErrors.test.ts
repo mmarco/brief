@@ -1,19 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { composeErrorCode, describeSyncError, errorOrigin, safeSyncError } from './sourceSyncErrors';
-import { blockedReasonFor } from './sourceSyncRuntime';
-import { SlacrawlError, SlackSessionLostError } from '../connectors/slack/slacrawl-client';
-import { SlackStoreError } from '../connectors/slack/store-reader';
-import { OutlookGraphError, OutlookTokenExpiredError } from '../connectors/outlook-mail/graph-client';
-import { MicrosoftAuthError } from './microsoft/authPort';
-import {
-  GmailApiError,
-  GmailNotFoundError,
-  GmailRateLimitError,
-  GogBinaryMissingError,
-  GogProcessError,
-} from '../connectors/gmail/gog-process';
-import { GmailDraftInputError } from '../connectors/gmail/gog-writer';
-import { GmailAuthRevokedError } from '../connectors/gmail/auth';
+import { composeErrorCode, describeSyncError, drainEndLine, errorOrigin, safeSyncError } from './sourceSyncErrors';
+import { blockedReasonFor, syncRunFailure } from './sourceSyncRuntime';
+import { BrowserNeedsUpdateError, BrowserSignInNeededError } from '../shared/node/browser-session/errors';
+import { SlackError } from '../connectors/slack/errors';
+import { OutlookGraphError } from '../connectors/outlook-mail/types';
+import { GmailApiError, GmailRateLimitError } from '../connectors/gmail/errors';
 
 describe('worker sync error envelope', () => {
   it('keeps allowlisted categories and retry delays without carrying provider text or secrets', () => {
@@ -26,6 +17,7 @@ describe('worker sync error envelope', () => {
       }),
     ).toEqual({
       category: 'rate-limited',
+      scope: 'source',
       code: 'google-calendar-rate-limited',
       name: 'GoogleCalendarError',
       message: 'google-calendar-rate-limited',
@@ -69,16 +61,15 @@ describe('worker sync error categories', () => {
   it('maps cancellation, credential loss, rate limits, invalid data and unknown faults to distinct categories', () => {
     expect(safeSyncError({ name: 'AbortError' }).category).toBe('cancelled');
     expect(safeSyncError({ code: 'google-calendar-cancelled' }).category).toBe('cancelled');
-    expect(safeSyncError({ name: 'GmailAuthRevokedError', message: 'invalid_grant token=x' })).toMatchObject({
+    expect(safeSyncError({ code: 'slack-invalid-auth', message: 'token=x' })).toMatchObject({
       category: 'credential',
-      message: 'Reconnect needed',
+      message: 'slack-invalid-auth',
     });
     expect(safeSyncError({ name: 'GmailRateLimitError', retryAfterMs: 5000 })).toMatchObject({
       category: 'rate-limited',
       retryAfterMs: 5000,
     });
     expect(safeSyncError({ code: 'google-calendar-invalid-response' }).category).toBe('invalid-source');
-    expect(safeSyncError({ name: 'GogBinaryMissingError' }).category).toBe('unavailable');
     expect(safeSyncError({ code: 'mail-store-reimport-required' }).category).toBe('unavailable');
     expect(safeSyncError(null)).toMatchObject({
       category: 'transient',
@@ -113,7 +104,6 @@ describe('worker sync error classification for continuous checks', () => {
       'mail-store-reimport-required',
       'notestore-reimport-required',
       'google-calendar-api-disabled',
-      'apple-calendar-binding-unavailable',
     ])
       expect(safeSyncError({ code }).category, code).toBe('unavailable');
   });
@@ -136,12 +126,8 @@ describe('worker sync error classification for continuous checks', () => {
     expect(denied).toMatchObject({ category: 'permission', code: 'permission-denied', message: 'permission-denied' });
     expect(JSON.stringify(denied)).not.toContain('/Users/me');
   });
-  it('carries an EventKit status only as its fixed enum', () => {
-    expect(
-      safeSyncError({ name: 'AppleCalendarSourceError', code: 'apple-calendar-access-denied', detail: 'writeOnly' })
-        .detail,
-    ).toBe('writeOnly');
-    expect(safeSyncError({ code: 'apple-calendar-access-denied', detail: 'someone@example.test' })).not.toHaveProperty(
+  it('carries no detail field, whatever the error holds', () => {
+    expect(safeSyncError({ code: 'apple-calendar-read-failed', detail: 'someone@example.test' })).not.toHaveProperty(
       'detail',
     );
   });
@@ -150,12 +136,10 @@ describe('worker sync error classification for continuous checks', () => {
 describe('WhatsApp sync errors', () => {
   it('keep their codes and land in the right category', () => {
     expect(
-      safeSyncError(
-        Object.assign(new Error('whatsapp-link-lost'), { name: 'WhatsappLinkLostError', code: 'whatsapp-link-lost' }),
-      ),
-    ).toMatchObject({ code: 'whatsapp-link-lost', category: 'credential' });
+      safeSyncError(Object.assign(new Error('x'), { name: 'WhatsappError', code: 'whatsapp-not-linked' })),
+    ).toMatchObject({ code: 'whatsapp-not-linked', category: 'credential' });
     expect(
-      safeSyncError(Object.assign(new Error('x'), { name: 'WacliError', code: 'whatsapp-unreachable' })),
+      safeSyncError(Object.assign(new Error('x'), { name: 'WhatsappError', code: 'whatsapp-unreachable' })),
     ).toMatchObject({ code: 'whatsapp-unreachable', category: 'transient' });
     expect(
       safeSyncError(
@@ -236,37 +220,19 @@ describe('error origin for the log (log-failure-origins D1)', () => {
   });
 });
 describe('Slack check failures (add-slack-source)', () => {
-  // Value: protects=a lost Slack session, a missing credential and a session secure storage will not open block for Sign in again and a pinned-schema drift blocks as unavailable, while offline/stall/pause back off; fails_when=a Slack code leaves its branch (slack-invalid-auth reads invalid-source and is retried every 30 s; slack-session-unreadable is retried with backoff forever, asking secure storage each time); why_new=no test classified Slack codes (slack-session-unreadable moved to Sign in again in the 5f1584cb review); seam=none
-  it('blocks a lost session for sign-in and a drifted store as unavailable; offline, stalls and pauses only back off', () => {
-    expect(safeSyncError(new SlackSessionLostError())).toMatchObject({
-      name: 'SlackSessionLostError',
-      code: 'slack-invalid-auth',
-      category: 'credential',
-    });
-    expect(safeSyncError(new SlacrawlError('slack-rate-paused', 'xoxc-secret token'))).toMatchObject({
-      name: 'SlacrawlError',
+  // Value: protects=a lost Slack session and a missing session block for Sign in again, while offline and pause back off; fails_when=a Slack code leaves its branch (slack-invalid-auth reads invalid-source and is retried every 30 s); why_new=no test classified Slack codes; seam=none
+  it('blocks a lost session for sign-in; offline and pauses only back off', () => {
+    expect(safeSyncError(new SlackError('slack-rate-paused', 'xoxc-secret token'))).toMatchObject({
+      name: 'SlackError',
       code: 'slack-rate-paused',
       category: 'rate-limited',
     });
-    expect(JSON.stringify(safeSyncError(new SlacrawlError('slack-offline', 'd=secret-cookie')))).not.toContain(
-      'secret',
-    );
-    expect(safeSyncError(new SlackStoreError('slack-schema-drift'))).toMatchObject({
-      name: 'SlackStoreError',
-      code: 'slack-schema-drift',
-      category: 'unavailable',
-    });
+    expect(JSON.stringify(safeSyncError(new SlackError('slack-offline', 'd=secret-cookie')))).not.toContain('secret');
     const blocks: Record<string, string | null> = {
       'slack-invalid-auth': 'reconnect-required',
       'slack-session-missing': 'reconnect-required',
-      'slack-session-unreadable': 'reconnect-required',
-      'slack-schema-drift': 'unavailable',
-      'slack-helper-missing': 'unavailable',
-      'slack-store-missing': 'unavailable',
       'slack-offline': null,
-      'slack-helper-stalled': null,
       'slack-rate-paused': null,
-      'slack-helper-malformed': null,
     };
     for (const [code, reason] of Object.entries(blocks)) expect(blockedReasonFor(code), code).toBe(reason);
     expect(safeSyncError(new Error('stale-slack-request')).category).toBe('cancelled');
@@ -287,13 +253,10 @@ describe('Outlook Mail codes', () => {
       'invalid-source',
       'outlook-mail-invalid-response',
     ],
-    [new OutlookTokenExpiredError(), 'transient', 'outlook-mail-token-expired'],
     [new Error('stale-outlook-mail-request'), 'cancelled', 'stale-outlook-mail-request'],
   ] as const)('%s', (error, category, code) => expect(safeSyncError(error)).toMatchObject({ category, code }));
   it('keeps the Outlook class names', () => {
     expect(safeSyncError(new OutlookGraphError('outlook-mail-unavailable', 503, null)).name).toBe('OutlookGraphError');
-    expect(safeSyncError(new OutlookTokenExpiredError()).name).toBe('OutlookTokenExpiredError');
-    expect(safeSyncError(new MicrosoftAuthError('AADSTS90094')).name).toBe('MicrosoftAuthError');
   });
   // plan-contract.md "Error codes": every one is safe to log as itself.
   it.each([
@@ -315,30 +278,19 @@ describe('Outlook Mail codes', () => {
     'microsoft-sign-in-in-progress',
     'microsoft-consent-required',
   ])('allowlists %s', (code) => expect(safeSyncError(new Error(code)).code).toBe(code));
-  it('logs a code and an origin, never a message', () => {
-    const line = describeSyncError(new MicrosoftAuthError('AADSTS90094'));
-    expect(line).not.toContain('AADSTS');
-    expect(line).toMatch(/^source-check-failed \(MicrosoftAuthError at /);
-  });
 });
 
 describe('compose error codes (add-gmail-compose)', () => {
   const SECRET = 'ana@private.example Lunch on Friday /Users/ana/secret.pdf';
   const cases: [string, Error, string][] = [
-    ['a missing draft', new GmailNotFoundError(`drafts get ${SECRET}`, { error: { message: SECRET } }), 'draft-gone'],
     ['a bare 404', new GmailApiError(404, { error: { message: SECRET } }, SECRET), 'draft-gone'],
-    ['a 403', new GmailApiError(403, { error: { message: SECRET } }, SECRET), 'compose-not-allowed'],
+    // No compose grant exists on the browser path (removal review 17.13): a 403 is no compose refusal.
+    ['a 403', new GmailApiError(403, { error: { message: SECRET } }, SECRET), 'helper-unavailable'],
     ['a 429', new GmailApiError(429, { error: { message: SECRET } }, SECRET), 'rate-limited'],
     ['retries given up', new GmailRateLimitError(SECRET, SECRET), 'rate-limited'],
-    ['a missing helper', new GogBinaryMissingError(`/Users/ana/${SECRET}`), 'helper-unavailable'],
-    ['a helper exit', new GogProcessError(SECRET, 1, SECRET), 'helper-unavailable'],
-    // R16: a writer's single-spawn 401 adds no code; the service refreshes and offers Retry or Send again.
-    ['a writer 401', new GmailApiError(401, { error: { message: SECRET } }, SECRET), 'helper-unavailable'],
+    ['a 401', new GmailApiError(401, { error: { message: SECRET } }, SECRET), 'helper-unavailable'],
     ['a 500', new GmailApiError(500, { error: { message: SECRET } }, SECRET), 'helper-unavailable'],
-    ['a revoked grant', new GmailAuthRevokedError(`invalid_grant ${SECRET}`), 'reconnect-needed'],
-    ['a blank subject', new GmailDraftInputError('subject-required'), 'subject-required'],
-    ['a blank body', new GmailDraftInputError('body-required'), 'body-required'],
-    ['an uncarriable path', new GmailDraftInputError('attachments-invalid'), 'attachments-invalid'],
+    ['a carried compose code', Object.assign(new Error(SECRET), { code: 'body-required' }), 'body-required'],
     ['anything else', new Error(SECRET), 'helper-unavailable'],
   ];
 
@@ -353,12 +305,6 @@ describe('compose error codes (add-gmail-compose)', () => {
     expect(line).toMatch(new RegExp(`\\(${error.name} at `));
   });
 
-  it('logs a draft input refusal by its code', () => {
-    expect(describeSyncError(new GmailDraftInputError('body-required'))).toMatch(
-      /^body-required \(GmailDraftInputError at /,
-    );
-  });
-
   it('passes through a compose code an error already carries, and nothing else', () => {
     expect(composeErrorCode(Object.assign(new Error(SECRET), { code: 'account-removed' }))).toBe('account-removed');
     expect(composeErrorCode(Object.assign(new Error(SECRET), { code: 'gmail-paused' }))).toBe('helper-unavailable');
@@ -367,7 +313,6 @@ describe('compose error codes (add-gmail-compose)', () => {
   });
 
   it.each([
-    'compose-not-allowed',
     'draft-gone',
     'rate-limited',
     'helper-unavailable',
@@ -389,8 +334,7 @@ describe('compose error codes (add-gmail-compose)', () => {
   it('a Gmail 403 on the read path keeps its read-path code, never a compose code', () => {
     const line = describeSyncError(new GmailApiError(403, { error: { message: SECRET } }, SECRET));
     expect(line).toMatch(/^source-check-failed \(GmailApiError at /);
-    for (const code of ['compose-not-allowed', 'draft-gone', 'rate-limited', 'helper-unavailable'])
-      expect(line.startsWith(code)).toBe(false);
+    for (const code of ['draft-gone', 'rate-limited', 'helper-unavailable']) expect(line.startsWith(code)).toBe(false);
   });
 
   it('keeps a Drive rate limit under its own code', () => {
@@ -399,15 +343,6 @@ describe('compose error codes (add-gmail-compose)', () => {
 });
 
 describe('Gmail worker failures keep actionable safe codes', () => {
-  it('retains helper availability without leaking its path', () => {
-    const safe = safeSyncError(new GogBinaryMissingError('/private-token/helper'));
-    expect(safe).toMatchObject({
-      code: 'gmail-helper-missing',
-      message: 'gmail-helper-missing',
-      category: 'unavailable',
-    });
-    expect(JSON.stringify(safe)).not.toContain('private-token');
-  });
   it('retains rate limiting without leaking the provider response', () => {
     const safe = safeSyncError(new GmailRateLimitError('getProfile', 'Bearer private-token provider response'));
     expect(safe).toMatchObject({ code: 'gmail-rate-limited', message: 'gmail-rate-limited', category: 'rate-limited' });
@@ -417,7 +352,7 @@ describe('Gmail worker failures keep actionable safe codes', () => {
 
 it('retains validated Gmail facts through sanitization and excludes hostile fields', () => {
   const raw = Object.assign(new Error('PRIVATE_BODY_SENTINEL'), {
-    name: 'GmailTransientError',
+    name: 'GmailApiError',
     gmailDiagnostic: {
       status: 503,
       exitCode: 8,
@@ -432,7 +367,7 @@ it('retains validated Gmail facts through sanitization and excludes hostile fiel
   });
   const safe = safeSyncError(raw);
   expect(safe).toMatchObject({
-    code: 'gmail-unavailable',
+    code: 'source-check-failed',
     category: 'transient',
     gmailDiagnostic: { status: 503, operation: 'getProfile', attempts: 2, retryAfterMs: 60000 },
   });
@@ -454,4 +389,77 @@ it('drops malformed or identifier-bearing Gmail diagnostic operations', () => {
     },
   });
   expect(safeSyncError(bad)).not.toHaveProperty('gmailDiagnostic');
+});
+
+describe('the browser session failure kinds (add-browser-session-sources D7)', () => {
+  it('maps a lost session to sign-in-needed and a changed web app to needs-update', () => {
+    expect(safeSyncError(new BrowserSignInNeededError())).toMatchObject({
+      category: 'sign-in-needed',
+      code: 'sign-in-needed',
+      name: 'BrowserSignInNeededError',
+    });
+    expect(safeSyncError(new BrowserNeedsUpdateError('gmail.thread'))).toMatchObject({
+      category: 'needs-update',
+      code: 'needs-update',
+      name: 'BrowserNeedsUpdateError',
+    });
+  });
+
+  it('keeps both kinds when the error crosses from the worker as a plain object', () => {
+    expect(safeSyncError({ name: 'BrowserSignInNeededError', code: 'sign-in-needed' }).category).toBe('sign-in-needed');
+    expect(safeSyncError({ name: 'BrowserNeedsUpdateError', code: 'needs-update' }).category).toBe('needs-update');
+  });
+
+  it('describes both kinds by code and origin only', () => {
+    expect(describeSyncError(new BrowserSignInNeededError())).toMatch(/^sign-in-needed \(BrowserSignInNeededError at /);
+    expect(describeSyncError(new BrowserNeedsUpdateError('gmail.thread'))).toMatch(
+      /^needs-update \(BrowserNeedsUpdateError at /,
+    );
+  });
+
+  it('does not retry sign-in-needed: the run blocks until Reconnect', () => {
+    expect(syncRunFailure(new BrowserSignInNeededError())).toMatchObject({
+      state: 'blocked',
+      reason: 'reconnect-required',
+      errorCode: 'sign-in-needed',
+    });
+    expect(blockedReasonFor('sign-in-needed')).toBe('reconnect-required');
+  });
+
+  it('does not retry needs-update either: the source stops until Brief is updated', () => {
+    expect(syncRunFailure(new BrowserNeedsUpdateError('gmail.thread'))).toMatchObject({
+      state: 'blocked',
+      reason: 'unavailable',
+      errorCode: 'needs-update',
+    });
+    expect(blockedReasonFor('needs-update')).toBe('unavailable');
+  });
+});
+
+// Value: protects=every safe error says what it concerns, from the shared code table; fails_when=safeSyncError has no
+// scope or a scope that differs from the table; why_new=make-source-imports-resilient 1.1; seam=none
+describe('the scope of a safe error (make-source-imports-resilient D1)', () => {
+  it('reads the scope from the shared code table', () => {
+    expect(safeSyncError(new BrowserSignInNeededError()).scope).toBe('account');
+    expect(safeSyncError({ code: 'outlook-mail-unavailable' }).scope).toBe('source');
+    expect(safeSyncError({ code: 'outlook-mail-conversation-unavailable' }).scope).toBe('item');
+  });
+
+  it('gives an error with no allowlisted code the scope source', () => {
+    expect(safeSyncError(new Error('provider text'))).toMatchObject({ code: 'source-check-failed', scope: 'source' });
+  });
+});
+
+// Value: protects=a file drain that a quit or a Cancel ends is logged as cancelled, not as a failure; fails_when=an
+// abort logs "failed"; why_new=first real app import 2026-12-06; seam=none
+describe('drainEndLine', () => {
+  it('logs an aborted drain as cancelled, and any other end as a failure with its safe code', () => {
+    const quit = new AbortController();
+    quit.abort();
+    expect(drainEndLine('gmail', quit.signal.reason)).toEqual({ level: 'log', line: '[gmail] file drain cancelled' });
+    expect(drainEndLine('gmail', new BrowserNeedsUpdateError('gmail.raw'))).toMatchObject({
+      level: 'warn',
+      line: expect.stringMatching(/^\[gmail\] file drain failed needs-update/),
+    });
+  });
 });

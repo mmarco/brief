@@ -15,27 +15,23 @@ export function requireSourceOperation(platform: string, source: string, _operat
     throw new Error('source-platform-unsupported');
 }
 
-/** Do not even resolve Mac store paths, native bindings or permission facts on another host. */
+/** Do not even resolve Mac store paths or permission facts on another host. */
 export function nativeAppleBoot<T>(platform: string, work: () => T): T | undefined {
   return sourceCapabilities(platform).nativeApple ? work() : undefined;
 }
 
 const appleRequests = {
-  probeFda: ['apple-notes', 'permission'],
-  getAppBundlePath: ['apple-notes', 'permission'],
-  requestFdaRestart: ['apple-notes', 'permission'],
-  startFdaWatcher: ['apple-notes', 'permission'],
+  probeFda: ['imessage', 'permission'],
+  getAppBundlePath: ['imessage', 'permission'],
+  requestFdaRestart: ['imessage', 'permission'],
+  startFdaWatcher: ['imessage', 'permission'],
   imessageStartDraft: ['imessage', 'send'],
   imessageSendAction: ['imessage', 'send'],
   openImessageInMessages: ['imessage', 'native-open'],
 } as const satisfies Partial<Record<RequestName, readonly [SourceKind, SourceOperation]>>;
 
-/** Requests only macOS provides, for a source Windows also has (slack-sign-in-macos-sheet: macOS's sign-in sheet). */
-const macOnlyRequests: ReadonlySet<RequestName> = new Set<RequestName>(['slackSignInWithBrowser']);
-
 /** Called only after the existing trusted-sender and strict tuple checks. No renderer platform is accepted. */
 export function requireSourceRequest(platform: string, name: RequestName, args: readonly unknown[]): void {
-  if (macOnlyRequests.has(name) && platform !== 'darwin') throw new Error('source-platform-unsupported');
   if (name === 'connectConnector') requireSourceOperation(platform, String(args[0]), 'connect');
   const operation = (appleRequests as Partial<Record<RequestName, readonly [SourceKind, SourceOperation]>>)[name];
   if (operation) requireSourceOperation(platform, ...operation);
@@ -51,9 +47,7 @@ export function requireSourceExternalUrl(platform: string, url: unknown): void {
   } catch {
     return;
   }
-  if (protocol === 'x-apple.systempreferences:') requireSourceOperation(platform, 'apple-notes', 'permission');
-  if (protocol === 'message:') requireSourceOperation(platform, 'apple-mail', 'native-open');
-  if (protocol === 'applenotes:') requireSourceOperation(platform, 'apple-notes', 'native-open');
+  if (protocol === 'x-apple.systempreferences:') requireSourceOperation(platform, 'imessage', 'permission');
 }
 
 /** Keep local display/retention owners; unsupported acquisition never enters their native implementation. */

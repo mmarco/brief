@@ -22,7 +22,7 @@
  * mail between two of the user's accounts has no counterpart, and a work
  * account's domain is a work domain for every account. Callers: the Gmail,
  * Google Calendar, Apple Calendar and Apple Mail mappers (Apple Mail's own
- * account is null: the Envelope Index has no reliable "me" address).
+ * account is null: its Apple Account address is passed as a personal address).
  * `workDomains` comes from BRIEF_WORK_DOMAINS.
  *
  * Context is written once at ingest; `upsertContent`'s ON CONFLICT never

@@ -95,11 +95,11 @@ export class EmailSendCoordinator {
   /** Set by drainForQuit: no new Send starts, and each dispatch is bounded by this many ms. */
   private quitBound: number | null = null;
   private draining: Promise<void> | null = null;
-  /** Send requests between their arrival in main and their countdown (the provider flush and verify). */
+  /** Send requests between their arrival in main and their countdown (the provider flush). */
   private readonly preparing = new Set<Promise<unknown>>();
   constructor(private readonly deps: EmailSendDeps) {}
   /**
-   * An explicit Send request as main received it: `prepare` (the provider flush and verify) runs, then send(). A
+   * An explicit Send request as main received it: `prepare` (the provider flush) runs, then send(). A
    * request that reached main before a quit drain began is pending from its arrival, so the drain admits it: it
    * reaches its countdown and dispatches once like any pending send (REV-32, D4). One that arrives after the drain
    * began is refused and recorded Not sent (`email-compose-quitting`), shown now and when the draft next opens.

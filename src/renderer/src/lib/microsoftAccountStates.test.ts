@@ -19,16 +19,15 @@ describe('microsoftAccountActions', () => {
       connected: ['reimport'],
       importing: ['cancel', 'reimport'],
       interrupted: ['reimport'],
-      'admin-approval-needed': ['copy-approval', 'try-again'],
       'reconnect-needed': ['reconnect'],
-      'scope-missing': ['connect'],
+      'sign-in-needed': ['reconnect'],
+      'sign-in-again': ['reconnect'],
+      'needs-update': [],
       paused: ['connect'],
       'disconnected-retained': ['connect', 'delete'],
       'cleanup-pending': [],
-      available: [],
+      available: ['connect'],
       'permission-denied': [],
-      'account-missing': [],
-      'link-lost': [],
       unavailable: [],
       replaced: [],
     };
@@ -44,9 +43,21 @@ describe('microsoftAccountActions', () => {
   it('names every state and action', () => {
     for (const [state, words] of Object.entries(MICROSOFT_ACCOUNT_STATE))
       expect(words.length, state).toBeGreaterThan(0);
-    expect(MICROSOFT_ACCOUNT_STATE['admin-approval-needed']).toBe('Needs admin approval');
+    expect(MICROSOFT_ACCOUNT_STATE.available).toBe('Signed in, not imported');
     expect(microsoftActionLabel('cancel')).toBe('Cancel');
-    expect(microsoftActionLabel('copy-approval')).toBe('Copy approval link');
-    expect(microsoftActionLabel('try-again')).toBe('Try again');
+  });
+});
+
+// Value: protects=microsoft-accounts "Each Microsoft source reports one connection state" on the browser path; fails_when=a
+// connection state has no words of its own or an import action; why_new=add-browser-session-sources 7.4; seam=none
+describe('the 4 connection states of a Microsoft account (add-browser-session-sources 7.4)', () => {
+  it('names each state and offers only Reconnect, or no action for a changed page', () => {
+    expect(MICROSOFT_ACCOUNT_STATE.connected).toBe('Connected');
+    expect(MICROSOFT_ACCOUNT_STATE['sign-in-needed']).toBe('Sign-in needed');
+    expect(MICROSOFT_ACCOUNT_STATE['sign-in-again']).toBe('Sign in again');
+    expect(MICROSOFT_ACCOUNT_STATE['needs-update']).toBe('Brief needs an update');
+    expect(microsoftAccountActions(row('sign-in-needed'))).toEqual(['reconnect']);
+    expect(microsoftAccountActions(row('sign-in-again'))).toEqual(['reconnect']);
+    expect(microsoftAccountActions(row('needs-update'))).toEqual([]);
   });
 });

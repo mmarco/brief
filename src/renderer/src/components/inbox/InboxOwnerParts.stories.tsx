@@ -41,6 +41,7 @@ function PriorityDoneExample(): JSX.Element {
   return (
     <InboxPriorityGroupHeader
       group={{ id: 'atlas-review', text: 'Review the Atlas plan', today: true }}
+      unreadCount={2}
       trailing={
         <InboxPriorityDoneButton
           count={3}
@@ -53,7 +54,7 @@ function PriorityDoneExample(): JSX.Element {
   );
 }
 export const PriorityDoneCount: Story = {
-  name: 'Show and hide done items',
+  name: 'Unread count and Done on hover or focus',
   render: () => <PriorityDoneExample />,
 };
 

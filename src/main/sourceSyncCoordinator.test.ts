@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { PROVIDER_ORIGINS } from '../shared/node/browser-session/providerOrigins';
 import { SourceSyncCoordinator, backfillExecutionKey, storeExecutionKey } from './sourceSyncCoordinator';
 import { SOURCE_SYNC_LANE, laneQueue } from './sourceSyncScheduler';
 import { SOURCE_KINDS, type SourceKind } from '../source/contract';
@@ -68,9 +69,13 @@ describe('source run coordinator', () => {
     expect(
       backfillExecutionKey({
         kind: 'apple-mail',
-        mailIndexPath: '/Mail/Envelope Index',
         workDomains: [],
         sourceModel: { activate: false, controlGeneration: 1 },
+        browser: {
+          endpoint: '',
+          account: { provider: 'apple', accountKey: 'me@icloud.example' },
+          origins: PROVIDER_ORIGINS.apple,
+        },
       }),
     ).toEqual({
       key: storeExecutionKey('apple-mail'),
@@ -180,16 +185,20 @@ describe('source run coordinator', () => {
   });
   it('keys every source to its own exclusion and lane', () => {
     const account = { id: 'acct', key: 'k', generation: 1 };
-    const tokens = { accessToken: 'a', refreshToken: 'r', expiresAtMs: 1, refreshTokenExpiresAtMs: null, scope: 's' };
-    const credentials = { clientId: 'c', clientSecret: 's' };
-    expect(backfillExecutionKey({ kind: 'google-contacts', sourceAccount: account, credentials, tokens })).toEqual({
+    const browser = {
+      endpoint: 'ws://127.0.0.1:1/devtools/browser/none',
+      account: { provider: 'google' as const, accountKey: 'k' },
+      origins: PROVIDER_ORIGINS.google,
+    };
+    expect(backfillExecutionKey({ kind: 'google-contacts', sourceAccount: account, browser })).toEqual({
       key: 'google-contacts:acct',
       lane: 'google:acct',
     });
     expect(
       backfillExecutionKey({
         kind: 'apple-contacts',
-        sourceModel: { accountId: 'acct', generation: 1, fixture: false },
+        sourceModel: { accountId: 'acct', generation: 1 },
+        browser: { ...browser, account: { provider: 'apple', accountKey: 'k' }, origins: PROVIDER_ORIGINS.apple },
       }),
     ).toEqual({ key: 'apple-contacts:acct', lane: 'local' });
     expect(
@@ -203,41 +212,44 @@ describe('source run coordinator', () => {
     ).toEqual({ key: 'imessage:acct', lane: 'local' });
   });
   it("keys a Mail or Notes store run with the scheduler's one store key, so remove() drops it without a prefix", async () => {
-    const mail = (mailIndexPath: string) =>
+    const mail = (accountKey: string) =>
       backfillExecutionKey({
         kind: 'apple-mail',
-        mailIndexPath,
         workDomains: [],
         sourceModel: { activate: false, controlGeneration: 1, step: 'files' },
+        browser: { endpoint: '', account: { provider: 'apple', accountKey }, origins: PROVIDER_ORIGINS.apple },
       });
-    const notes = (noteStorePath: string) =>
-      backfillExecutionKey({
-        kind: 'apple-notes',
-        noteStorePath,
-        sourceModel: { activate: false, controlGeneration: 1 },
-      });
-    // Whatever index the run opens (the user's, an override or the fixture), it is the store's one key.
-    expect(mail('/Users/u/Library/Mail/V10/MailData/Envelope Index')).toEqual({
+    const notes = backfillExecutionKey({
+      kind: 'apple-notes',
+      sourceModel: { activate: false, controlGeneration: 1 },
+      browser: {
+        endpoint: '',
+        account: { provider: 'apple', accountKey: 'me@icloud.example' },
+        origins: PROVIDER_ORIGINS.apple,
+      },
+    });
+    // Whatever Apple Account the run reads, it is the store's one key.
+    expect(mail('me@icloud.example')).toEqual({
       key: storeExecutionKey('apple-mail'),
       lane: 'local',
     });
-    expect(mail('<apple-mail-fixture>').key).toBe(storeExecutionKey('apple-mail'));
-    expect(notes('/n/NoteStore.sqlite')).toEqual({ key: storeExecutionKey('apple-notes'), lane: 'local' });
+    expect(mail('other@icloud.example').key).toBe(storeExecutionKey('apple-mail'));
+    expect(notes).toEqual({ key: storeExecutionKey('apple-notes'), lane: 'local' });
     expect(storeExecutionKey('apple-mail')).not.toBe(storeExecutionKey('apple-notes'));
 
     const owner = new SourceSyncCoordinator(),
       first = deferred<void>();
-    const active = owner.run(mail('/m').key, 'local', { priority: 'boot' }, () => first.promise);
+    const active = owner.run(mail('me@icloud.example').key, 'local', { priority: 'boot' }, () => first.promise);
     let invoked = false;
     const queued = owner.run(
-      mail('<apple-mail-fixture>').key,
+      mail('other@icloud.example').key,
       'local',
       { priority: 'automatic', phase: 'files' },
       async () => {
         invoked = true;
       },
     );
-    const other = owner.run(notes('/n').key, 'local', { priority: 'manual' }, async () => 'notes');
+    const other = owner.run(notes.key, 'local', { priority: 'manual' }, async () => 'notes');
     owner.remove(storeExecutionKey('apple-mail'));
     await expect(queued).rejects.toThrow('source-disconnected');
     first.resolve();
@@ -252,7 +264,11 @@ describe('WhatsApp lanes (add-whatsapp-source)', () => {
   const spec = (step: 'messages' | 'history' | 'files') => ({
     kind: 'whatsapp' as const,
     sourceAccount: account,
-    binaryPath: 'x',
+    browser: {
+      endpoint: '',
+      account: { provider: 'whatsapp' as const, accountKey: account.key },
+      origins: PROVIDER_ORIGINS.whatsapp,
+    },
     storeDir: '/s',
     storeEpoch: 'e',
     ownJid: '14155552699@s.whatsapp.net',
@@ -331,15 +347,10 @@ describe('one lane owner (one-owner-for-sync-lanes)', () => {
     'google-calendar': { kind: 'google-calendar', sourceAccount } as BackfillSpec,
     'google-contacts': { kind: 'google-contacts', sourceAccount } as BackfillSpec,
     'google-drive': { kind: 'google-drive', sourceAccount } as BackfillSpec,
-    'apple-mail': {
-      kind: 'apple-mail',
-      mailIndexPath: '/m',
-      workDomains: [],
-      sourceModel: { activate: false, controlGeneration: 1 },
-    } as BackfillSpec,
-    'apple-notes': { kind: 'apple-notes', noteStorePath: '/n', sourceModel: { activate: false, controlGeneration: 1 } },
-    'apple-calendar': { kind: 'apple-calendar', sourceAccount: { ...sourceAccount, label: null } },
-    'apple-contacts': { kind: 'apple-contacts', sourceModel: { accountId: 'acct', generation: 1, fixture: false } },
+    'apple-mail': { kind: 'apple-mail', sourceModel: { activate: false, controlGeneration: 1 } } as BackfillSpec,
+    'apple-notes': { kind: 'apple-notes', sourceModel: { activate: false, controlGeneration: 1 } } as BackfillSpec,
+    'apple-calendar': { kind: 'apple-calendar', sourceAccount: { ...sourceAccount, label: null } } as BackfillSpec,
+    'apple-contacts': { kind: 'apple-contacts', sourceModel: { accountId: 'acct', generation: 1 } } as BackfillSpec,
     imessage: { kind: 'imessage', sourceAccount } as BackfillSpec,
     whatsapp: { kind: 'whatsapp', sourceAccount, step: 'messages' } as BackfillSpec,
     obsidian: { kind: 'obsidian', sourceAccount },
@@ -401,11 +412,7 @@ describe('one lane owner (one-owner-for-sync-lanes)', () => {
         lane: 'slack-emoji:acct',
       });
   });
-  it("keeps its own lane only for the two runs that are not a source kind's own", () => {
-    expect(backfillExecutionKey({ kind: 'apple-calendar-accounts' })).toEqual({
-      key: 'apple-calendar-discovery',
-      lane: 'local',
-    });
+  it("keeps its own lane for a run that is not a source kind's own", () => {
     expect(backfillExecutionKey({ ...minimal.whatsapp, step: 'files' } as BackfillSpec)).toEqual({
       key: 'whatsapp:files:acct',
       lane: 'whatsapp-files',
@@ -519,10 +526,13 @@ describe('Microsoft accounts share one lane (add-microsoft-outlook-mail)', () =>
     kind: 'outlook-mail',
     sourceAccount: { id, key: `tenant:${id}@outlook.com`, generation: 1 },
     address: `${id}@outlook.com`,
-    accessToken: 'at',
-    expiresAtMs: 0,
     workDomains: [],
     ...(step ? { step } : {}),
+    browser: {
+      endpoint: 'ws://127.0.0.1:9/devtools/browser/fixture',
+      account: { provider: 'microsoft', accountKey: `tenant:${id}@outlook.com` },
+      origins: { signIn: 'http://signin.microsoft.localhost:9', app: {}, siteDataDomains: [] },
+    },
   });
 
   it("puts every Outlook account's operations in the one 'microsoft' queue, never Google's", () => {

@@ -2,11 +2,12 @@
  * Slack reaction recovery (add-emoji-reactions-and-picker D3, D5): at launch a request that was never claimed was
  * never sent and settles `failed: 'not-dispatched'`; a request that may have reached Slack only reads Slack again;
  * after the account's next successful Slack work a not-confirmed request reads again. No `react` runs a second time.
- * The worker is the real reaction worker, run in process over the in-process slacrawl fake.
+ * The worker is the real reaction worker, run in process with a fake of the page's write client that changes the
+ * worker's held message as Slack does.
  */
 import { afterAll, afterEach, expect, it, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
-import { readFileSync, rmSync } from 'node:fs';
+import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 
 const userData = vi.hoisted(() => {
@@ -20,15 +21,18 @@ vi.mock('electron', () => ({
 }));
 
 import { getSourceConnection } from '../../../db/source/sourceAccounts';
-import { slackAccount } from '../../../db/slack/slackAccounts';
 import { acceptReactionRequest, dismissReactionRequest, reactionRequest } from '../../../db/reactions/reactionRequests';
-import { FIXTURE_CONVERSATIONS as C } from '../../../connectors/slack/fixture-core.mjs';
+import { heldSlackWorkspace } from '../../../connectors/slack/browser/workspaceSource';
+import type {
+  SlackReactionOutcome,
+  SlackReactionRequest,
+  SlackReactionStatus,
+} from '../../../connectors/slack/write-client';
 import { createReactionWriterRegistry } from '../../reactions/reactionWriters';
 import { runSlackReactionWorker } from '../../workers/slackReactionWorker';
 import type { SlackReactionWork } from '../../workers/backfill-protocol';
 import { createSlackSource } from './module';
-import { slackCredentialPath } from './credential';
-import { slackHarness, type SlackHarness } from './testing/moduleHarness';
+import { ACME_KEY, slackHarness, type SlackHarness } from './testing/moduleHarness';
 
 const NOW = Math.floor(Date.now() / 86_400_000) * 86_400_000;
 const harnesses: SlackHarness[] = [];
@@ -46,13 +50,35 @@ async function launched() {
   harnesses.push(h);
   await h.source.module.connect({});
   const accountId = h.events.find((e) => e.state === 'done')!.accountId!;
-  h.source.setSelection(accountId, [{ conversationId: C.dm, selected: true }]);
+  h.source.setSelection(accountId, []);
   await h.idle();
-  const recordId = (
-    h.db
-      .prepare('SELECT record_id FROM slack_messages WHERE account_id=? AND conversation_id=? ORDER BY ts LIMIT 1')
-      .get(accountId, C.dm) as { record_id: string }
-  ).record_id;
+  const { record_id: recordId, ts } = h.db
+    .prepare('SELECT record_id,ts FROM slack_messages WHERE account_id=? AND conversation_id=? ORDER BY ts LIMIT 1')
+    .get(accountId, 'D1001') as { record_id: string; ts: string };
+  // The worker's held workspace holds what the page's reads brought.
+  const generation = getSourceConnection(h.db, accountId).generation;
+  const held = heldSlackWorkspace(accountId, generation);
+  const row = h.sources.get(accountId)!.held.view().chatMentionMessage('D1001', ts, 'U0001')!;
+  held.putMessage(row);
+  /** How the fake writer answers: `react: 'lost'` writes and gives no answer; `status: 'unavailable'` fails the read. */
+  const knobs: { react?: 'lost'; status?: 'unavailable' } = {};
+  const counts = { reacts: 0, reads: 0 };
+  let slackReactions: Array<{ name: string; users: string[]; count: number }> = [];
+  const writer = {
+    react: async (r: SlackReactionRequest): Promise<SlackReactionOutcome> => {
+      counts.reacts++;
+      slackReactions = [
+        ...slackReactions.filter((x) => x.name !== r.name),
+        { name: r.name, users: [r.selfId], count: 1 },
+      ];
+      held.putMessage({ ...row, reactions: JSON.stringify(slackReactions) });
+      return knobs.react === 'lost' ? { state: 'uncertain' } : { state: 'confirmed', mirror: 'fresh' };
+    },
+    reactionStatus: async (): Promise<SlackReactionStatus> => {
+      counts.reads++;
+      return knobs.status === 'unavailable' ? { state: 'unavailable' } : { state: 'read', mirror: 'fresh' };
+    },
+  };
   const works: SlackReactionWork[] = [];
   const announce = vi.fn();
   const registry = createReactionWriterRegistry({ announce });
@@ -61,7 +87,7 @@ async function launched() {
     reactionWriters: registry,
     reactWork: (work, spec, signal) => {
       works.push(work);
-      return runSlackReactionWorker(h.db, work, spec, { signal, spawnFn: h.deps.spawnFn! });
+      return runSlackReactionWorker(h.db, work, spec, { signal, client: writer });
     },
   });
   const accept = (emoji: string, state: 'accepted' | 'dispatching' | 'unconfirmed', createdAt = NOW - 60_000) => {
@@ -81,12 +107,7 @@ async function launched() {
     h.db.prepare('UPDATE message_reaction_requests SET state=? WHERE id=?').run(state, result.row.id);
     return result.row;
   };
-  const counts = () => {
-    const store = join(h.storesRoot, slackAccount(h.db, accountId)!.store_id, '.fixture-state.json');
-    const state = JSON.parse(readFileSync(store, 'utf8'));
-    return { reacts: state.reacts ?? 0, reads: state.reactionReads ?? 0 };
-  };
-  return { h, accountId, recordId, source, registry, works, announce, accept, counts };
+  return { h, accountId, recordId, source, registry, works, announce, accept, counts: () => ({ ...counts }), knobs };
 }
 
 it('at launch settles a request that was never claimed as not dispatched, and only reads the others', async () => {
@@ -111,16 +132,16 @@ it('at launch settles a request that was never claimed as not dispatched, and on
 
 it('reads a not-confirmed request again after the next successful Slack check, and never writes again', async () => {
   const f = await launched();
-  f.h.env.SLACRAWL_STUB_REACT = 'lost';
-  f.h.env.SLACRAWL_STUB_REACTION_STATUS = 'unavailable';
+  f.knobs.react = 'lost';
+  f.knobs.status = 'unavailable';
   const row = f.accept('+1', 'accepted', NOW + 1);
   f.registry.writer('slack')!.dispatch(row);
   await f.source.reactions.quiesce();
   expect(reactionRequest(f.h.db, row.id)).toMatchObject({ state: 'unconfirmed' });
   expect(f.counts()).toEqual({ reacts: 1, reads: 1 });
   // Slack can be read again; a scheduled check of the account succeeds.
-  delete f.h.env.SLACRAWL_STUB_REACT;
-  delete f.h.env.SLACRAWL_STUB_REACTION_STATUS;
+  delete f.knobs.react;
+  delete f.knobs.status;
   const generation = getSourceConnection(f.h.db, f.accountId).generation;
   expect(await f.source.module.runScheduled!(f.accountId, generation, 'k')).toMatchObject({ state: 'completed' });
   await f.source.reactions.quiesce();
@@ -142,7 +163,7 @@ it('reads a not-confirmed request again after the next successful Slack check, a
 it('a failed read after a successful check leaves the request not confirmed for the next one', async () => {
   const f = await launched();
   const row = f.accept('+1', 'unconfirmed', NOW + 1);
-  f.h.env.SLACRAWL_STUB_REACTION_STATUS = 'unavailable';
+  f.knobs.status = 'unavailable';
   const generation = getSourceConnection(f.h.db, f.accountId).generation;
   await f.source.module.runScheduled!(f.accountId, generation, 'k');
   await f.source.reactions.quiesce();
@@ -160,13 +181,8 @@ it.each(['no session', 'a changed generation'] as const)(
   async (cause) => {
     const f = await launched();
     const claimed = f.accept('tada', 'dispatching');
-    if (cause === 'no session') {
-      const key = f.h.db
-        .prepare('SELECT account_key FROM source_accounts WHERE id=?')
-        .pluck()
-        .get(f.accountId) as string;
-      rmSync(slackCredentialPath(join(userData, 'connector-state'), key), { force: true });
-    } else f.h.db.prepare('UPDATE source_connections SET generation=generation+1 WHERE account_id=?').run(f.accountId);
+    if (cause === 'no session') f.h.browser.states.set(ACME_KEY, 'sign-in-needed');
+    else f.h.db.prepare('UPDATE source_connections SET generation=generation+1 WHERE account_id=?').run(f.accountId);
     await f.source.module.afterReplay!();
     await f.source.reactions.quiesce();
     expect(reactionRequest(f.h.db, claimed.id)).toMatchObject({ state: 'unconfirmed' });

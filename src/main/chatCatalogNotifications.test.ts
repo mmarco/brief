@@ -3,10 +3,16 @@ import { open, type Db } from '../db';
 import { setChatFollow } from '../db/chat/chatLocalState';
 import { slackHarness, catalogEntry, slackMessage, party } from '../db/testing/slack';
 import type { SlackSourceSpec } from './slackSourceDriver';
+import { PROVIDER_ORIGINS } from '../shared/node/browser-session/providerOrigins';
 import type { WhatsappSourceSpec } from './whatsappSourceDriver';
 const run = vi.hoisted(() => vi.fn());
 vi.mock('./slackSourceDriver.js', () => ({ runSlackSpec: run }));
 vi.mock('./whatsappSourceDriver.js', () => ({ runWhatsappSpec: run }));
+// A Slack run takes the workspace's page lease; here the run itself is the fake above.
+vi.mock('./workers/browserLeaseClient.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./workers/browserLeaseClient.js')>()),
+  withWorkerAccountPage: (_spec: unknown, work: (page: unknown) => Promise<unknown>) => work('fake-page'),
+}));
 import { runTrackedSourceSpec, type SourceDispatchEnv } from './sourceDispatch';
 let db: Db;
 beforeEach(() => {
@@ -22,7 +28,11 @@ it('reports committed catalog changes independently of records, including a late
     sourceAccount: { id: h.account, key: 'slack:T0FIXTURE:U0ME', generation: 1 },
     storeDir: 'unused',
     storeEpoch: 'unused',
-    binaryPath: 'unused',
+    browser: {
+      endpoint: '',
+      account: { provider: 'slack', accountKey: 'slack:T0FIXTURE:U0ME' },
+      origins: PROVIDER_ORIGINS.slack,
+    },
   } as SlackSourceSpec;
   const env = { signal: new AbortController().signal, phoneRegion: 'US' } as SourceDispatchEnv;
   const result = { batchesProcessed: 0, contentSeen: 0, contactsSeen: 0, durationMs: 0 };
@@ -59,7 +69,11 @@ it('reports membership-only publication without source mutations, and excludes r
     sourceAccount: { id: h.account, key: 'slack:T0FIXTURE:U0ME', generation: 1 },
     storeDir: 'unused',
     storeEpoch: 'unused',
-    binaryPath: 'unused',
+    browser: {
+      endpoint: '',
+      account: { provider: 'slack', accountKey: 'slack:T0FIXTURE:U0ME' },
+      origins: PROVIDER_ORIGINS.slack,
+    },
   } as SlackSourceSpec;
   const env = { signal: new AbortController().signal, phoneRegion: 'US' } as SourceDispatchEnv,
     result = { batchesProcessed: 0, contentSeen: 0, contactsSeen: 0, durationMs: 0 };
@@ -109,7 +123,11 @@ it('ignores subscription-only changes without affecting held relevance', async (
     sourceAccount: { id: h.account, key: 'slack:T0FIXTURE:U0ME', generation: 1 },
     storeDir: 'unused',
     storeEpoch: 'unused',
-    binaryPath: 'unused',
+    browser: {
+      endpoint: '',
+      account: { provider: 'slack', accountKey: 'slack:T0FIXTURE:U0ME' },
+      origins: PROVIDER_ORIGINS.slack,
+    },
   } as SlackSourceSpec;
   const env = { signal: new AbortController().signal, phoneRegion: 'US' } as SourceDispatchEnv,
     result = { batchesProcessed: 0, contentSeen: 0, contactsSeen: 0, durationMs: 0 };
@@ -169,7 +187,7 @@ it('publishes equal-total broadcast membership replacement and commits before la
     { slackAccount } = await import('../db/slack/slackAccounts'),
     { getSourceConnection } = await import('../db/source/sourceAccounts');
   const account = { id: h.account, key: 'unused', generation: getSourceConnection(db, h.account).generation },
-    epoch = slackAccount(db, h.account)!.store_epoch;
+    epoch = slackAccount(db, h.account)!.epoch;
   const facts = ['message:C1:1700000000.000001', 'message:C1:1700000001.000001'].map((key) => {
     const record = h.record(key);
     return { nativeKey: key, inputHash: record.input_hash, mask: 0 };
@@ -181,7 +199,11 @@ it('publishes equal-total broadcast membership replacement and commits before la
       sourceAccount: account,
       storeDir: 'unused',
       storeEpoch: epoch,
-      binaryPath: 'unused',
+      browser: {
+        endpoint: '',
+        account: { provider: 'slack', accountKey: account.key },
+        origins: PROVIDER_ORIGINS.slack,
+      },
     } as SlackSourceSpec,
     env = { signal: new AbortController().signal, phoneRegion: 'US' } as SourceDispatchEnv;
   run.mockImplementation(async () => {
@@ -194,25 +216,30 @@ it('publishes equal-total broadcast membership replacement and commits before la
 });
 
 it('announces a WhatsApp account whose only change is a newly starred message, and not an identical check', async () => {
-  const { activateWhatsapp, createPairingStore } = await import('../db/whatsapp/whatsappAccounts');
+  const { activateWhatsapp, whatsappStoreFor } = await import('../db/whatsapp/whatsappAccounts');
   const { publishWhatsappStarred } = await import('../db/whatsapp/whatsappStarred');
-  const store = createPairingStore(db, 1);
   const account = activateWhatsapp(db, {
     e164: '+14155552699',
-    storeId: store.store_id,
+    rebind: true,
     ownJid: '14155552699@s.whatsapp.net',
     lowerBound: 0,
     now: 1,
   });
+  const store = whatsappStoreFor(db, account.id)!;
   const spec = {
     kind: 'whatsapp',
     step: 'messages',
     sourceAccount: account,
-    binaryPath: 'unused',
     storeDir: 'unused',
-    storeEpoch: store.store_epoch,
+    storeEpoch: store.epoch,
     ownJid: '14155552699@s.whatsapp.net',
     backfillDays: 365,
+    // A WhatsApp run takes the account's page lease; the mocked lease hands the run a fake page.
+    browser: {
+      endpoint: '',
+      account: { provider: 'whatsapp', accountKey: account.key },
+      origins: PROVIDER_ORIGINS.whatsapp,
+    },
   } as WhatsappSourceSpec;
   const env = { signal: new AbortController().signal, phoneRegion: 'US' } as SourceDispatchEnv,
     result = { batchesProcessed: 0, contentSeen: 0, contactsSeen: 0, durationMs: 0 };
@@ -220,7 +247,7 @@ it('announces a WhatsApp account whose only change is a newly starred message, a
     publishWhatsappStarred(db, {
       accountId: account.id,
       generation: account.generation,
-      storeEpoch: store.store_epoch,
+      storeEpoch: store.epoch,
       rows: [{ chatJid: 'ana@s.whatsapp.net', msgId, starredAt: 1000 }],
       now: 1,
     });

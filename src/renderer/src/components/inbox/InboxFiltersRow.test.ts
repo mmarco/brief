@@ -29,7 +29,9 @@ const render = (choice: InboxSourceChoice, onClear = vi.fn()) =>
     ),
   );
 const clear = () =>
-  [...host.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === 'Clear filters') ?? null;
+  [...host.querySelectorAll<HTMLButtonElement>('button')].find(
+    (b) => b.getAttribute('aria-label') === 'Clear filters',
+  ) ?? null;
 
 // Value: protects=an unfiltered list shows no active treatment and no Clear filters; fails_when=All sources reads as a
 // filter; why_new=harmonize-inbox-view-controls 3.2
@@ -165,7 +167,7 @@ it('draws the Attachments toggle after People, pressed and active while on', asy
   const row = host.querySelector('[data-testid="inbox-filters-row"]')!;
   expect([...row.querySelectorAll('button')].map((b) => b.getAttribute('aria-label') ?? b.textContent)).toEqual([
     'People',
-    'Attachments',
+    'Attached',
   ]);
   expect(attachments()!.getAttribute('aria-pressed')).toBe('false');
   expect(attachments()!.classList.contains('brief-inbox__filter')).toBe(true);
@@ -175,7 +177,7 @@ it('draws the Attachments toggle after People, pressed and active while on', asy
   expect(onToggle).toHaveBeenCalledTimes(1);
   await renderAttachments(true, onToggle);
   expect(attachments()!.getAttribute('aria-pressed')).toBe('true');
-  expect(attachments()!.textContent).toContain('Attachments');
+  expect(attachments()!.textContent).toContain('Attached');
   expect(attachments()!.classList.contains('brief-inbox__filter--active')).toBe(true);
   expect(clear()).not.toBeNull();
   await act(async () => attachments()!.click());
@@ -189,7 +191,7 @@ it('draws the Attachments toggle after People, pressed and active while on', asy
 it('puts Clear filters last, at the end of the row, only while a filter is active', async () => {
   await renderAttachments(true);
   const row = host.querySelector('[data-testid="inbox-filters-row"]')!;
-  expect(row.lastElementChild).toBe(clear());
+  expect(row.querySelectorAll('button')[row.querySelectorAll('button').length - 1]).toBe(clear());
   expect(clear()!.classList.contains('brief-inbox__clear-filters')).toBe(true);
   await renderAttachments(false);
   expect(clear()).toBeNull();
@@ -237,7 +239,7 @@ const unreadToggle = () => host.querySelector<HTMLButtonElement>('[data-testid="
 const starredToggle = () => host.querySelector<HTMLButtonElement>('[data-testid="inbox-filter-starred"]');
 const rowNames = () =>
   [...host.querySelector('[data-testid="inbox-filters-row"]')!.querySelectorAll('button')].map(
-    (b) => b.getAttribute('data-testid') ?? b.textContent,
+    (b) => b.getAttribute('data-testid') ?? b.getAttribute('aria-label') ?? b.textContent,
   );
 
 // Value: protects=the Filters row order on All (inbox-filters "The Filters row holds the Inbox filters": Unread,

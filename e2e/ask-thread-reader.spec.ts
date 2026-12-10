@@ -4,12 +4,20 @@ import { launchServices } from './helpers/launchServices';
 import { test, expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
-import { openSettings } from './helpers/settings';
+import { connectAppleMailFixture, connectGmailDefaultSix } from './helpers/fixtureMailSources';
+import { SLACK_ACME, slackAccountId } from './helpers/slackBrowserFixture';
+import { addSlackCorpus, connectSlackFixtureWith, slackFirstImportDone } from './helpers/slackFixtureConversations';
+import {
+  chooseDefaultSlackCorpus,
+  defaultSlackCorpus,
+  SLACK_DEFAULT_CHOSEN,
+} from './helpers/slackFixtureDefaultCorpus';
+import { connectWhatsappFixtureWith } from './helpers/whatsappFixtureChats';
 import { settledInboxFixtures, emailActions } from './helpers/inbox';
 import type { InboxSource } from '../src/shared/web/inboxConversations';
 
 test('supported-source Ask threads share Inbox geometry and preserve the mounted answer', async ({}, testInfo) => {
-  test.setTimeout(240_000);
+  test.setTimeout(480_000);
   const owner = createTestProfile();
   const profile = owner.profileDir;
   const now = String(Math.floor(Date.now() / 86400000) * 86400000);
@@ -20,12 +28,7 @@ test('supported-source Ask threads share Inbox geometry and preserve the mounted
     BRIEF_IMESSAGE_FIXTURE: '1',
     BRIEF_SLACK_FIXTURE: '1',
     BRIEF_WHATSAPP_FIXTURE: '1',
-    SLACRAWL_STUB_NOW: now,
-    WACLI_STUB_NOW: now,
     IMSG_STUB_NOW: now,
-    WACLI_STUB_SCENARIO: 'chat-navigation',
-    WACLI_STUB_QR_MS: '100',
-    BRIEF_NOTESTORE_PATH: join(profile, 'absent'),
   };
   let app: ElectronApplication | Awaited<ReturnType<typeof launchServices>> | undefined;
   const launch = async (): Promise<Page> => {
@@ -48,23 +51,29 @@ test('supported-source Ask threads share Inbox geometry and preserve the mounted
   const measurements: { viewport: number; inbox: number; ask: number; primary: number }[] = [];
   try {
     let page = await launch();
-    for (const source of (process.platform === 'win32' ? ['gmail'] : ['gmail', 'apple-mail', 'imessage']) as Array<
-      'gmail' | 'apple-mail' | 'imessage'
-    >)
-      expect((await page.evaluate((s) => window.brief.connectConnector(s), source)).status).toBe('connected');
-    await openSettings(page, 'slack');
-    await page.getByTestId('add-slack-workspace').click();
-    await page.getByTestId('slack-sign-in-start').click();
-    // The picker opens when the user chooses it (show-import-progress D7).
-    await page.getByTestId('slack-sign-in-choose').click({ timeout: 30_000 });
-    await expect(page.getByTestId('slack-picker')).toBeVisible({ timeout: 30_000 });
-    await page.getByTestId('slack-picker-C3ENG').check();
-    await page.getByTestId('slack-picker-save').click();
-    await openSettings(page, 'whatsapp');
-    await page.getByTestId('add-whatsapp-account').click();
-    await expect(page.getByTestId('whatsapp-linked')).toBeVisible({ timeout: 30_000 });
-    await page.getByTestId('whatsapp-pair-close').click();
-    await settledInboxFixtures(page, sources);
+    // The fixture pages (add-browser-session-sources group 17): Gmail with the removed default six, Apple Mail through
+    // the fixture iCloud, Slack with the removed default corpus and #eng chosen, and the fixture WhatsApp Web.
+    const fixtureApp = app as ElectronApplication;
+    await connectGmailDefaultSix(fixtureApp, page, profile);
+    if (process.platform !== 'win32') {
+      expect((await page.evaluate(() => window.brief.connectConnector('imessage'))).status).toBe('connected');
+      await connectAppleMailFixture(fixtureApp, page, profile);
+    }
+    await connectWhatsappFixtureWith(fixtureApp, page, profile, []);
+    await connectSlackFixtureWith(fixtureApp, page, profile, () =>
+      addSlackCorpus(fixtureApp, SLACK_ACME.team, defaultSlackCorpus(Number(now))),
+    );
+    await chooseDefaultSlackCorpus(
+      page,
+      slackAccountId(profile, SLACK_ACME),
+      SLACK_DEFAULT_CHOSEN.filter((id) => id !== 'C2RANDOM'),
+    );
+    await slackFirstImportDone(profile);
+    // The fixture Apple Account never reaches the settled state this wait reads; its connect waited for its messages.
+    await settledInboxFixtures(
+      page,
+      sources.filter((source) => source !== 'apple-mail'),
+    );
     const live = new Database(join(profile, 'brief.db'), { readonly: true });
     try {
       for (const source of sources) {

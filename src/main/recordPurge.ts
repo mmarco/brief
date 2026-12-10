@@ -5,11 +5,8 @@
  * completion and resumes it at boot:
  *
  *   acceptance: media revoked at once (grants, streams, conversions, PDF windows) ─▶ evidence broadcast
- *   worker pages (records: typed rows, versions, relations, file and helper receipts)
+ *   worker pages (records: typed rows, versions, relations, file receipts)
  *     ─▶ main: the record's derived media outputs (its `media:<source>` receipt, added at acceptance)
- *     ─▶ main: the account's helper erases a WhatsApp or Slack message from its own store (`helperErase`, run on the
- *        backfill worker under the account's helper ownership); its `helper-store:<source>` receipt is done only
- *        on the helper's confirmed erase (erase-helper-cached-records)
  *     ─▶ main: the source's own file journal (its retention `cleanupFiles`, the existing owner of Brief's copies)
  *     ─▶ worker pages again (settle receipts) ─▶ complete | pending (named reason) | failed (Retry)
  *
@@ -24,13 +21,10 @@ import { clearLaunchLocationNaming } from '../db/launchLocation';
 import {
   acceptRecordDeletion,
   addRecordPurgeReceipt,
-  confirmHelperCacheErase,
   confirmRecordMediaCleanup,
-  helperEraseTarget,
   openRecordPurges,
   recordPurgeStatus,
   retryRecordPurge,
-  type HelperEraseTarget,
   type RecordPurgeOptions,
   type RecordPurgeStatus,
 } from '../db/source/sourceRecordPurge';
@@ -78,12 +72,6 @@ export interface RecordPurgePorts {
     revoke(recordId: string, epoch: number): void;
     cleanup(source: SourceKind, accountId: string, recordId: string): Promise<void>;
   };
-  /**
-   * Erase one message from the account's own helper store (wacli, slacrawl) and resolve only when the helper re-read
-   * its store and reported nothing of it left; throw otherwise. Without it a helper receipt waits for the store's
-   * release, as before.
-   */
-  helperErase?(target: HelperEraseTarget): Promise<void>;
 }
 
 /** Sources whose derived media outputs (conversions, stills) live in main's private cache. */
@@ -191,20 +179,6 @@ async function execute(
       // The media receipt stays pending (the job says file-cleanup-pending); Retry or the next launch runs it again.
     }
   }
-  const target = status.status !== 'complete' && ports.helperErase ? helperEraseTarget(db, jobId) : null;
-  if (target && ports.helperErase) {
-    try {
-      // The helper confirmed nothing of the message remains in its store, and its identity is suppressed there.
-      await ports.helperErase(target);
-      await writeWithoutHolding(db, () =>
-        confirmHelperCacheErase(db, jobId, target.storeId, (ports.now ?? Date.now)()),
-      );
-    } catch (error) {
-      // The receipt stays pending (helper-cache-retained) and the job is run again later; never waived.
-      console.warn(`[purge] ${target.source} helper erase pending: ${describeSyncError(error)}`);
-      rerun = true;
-    }
-  }
   if (status.status !== 'complete' && status.phase === 'files' && status.accountId) {
     try {
       await ports.cleanupFiles(status.source, status.accountId);
@@ -213,8 +187,7 @@ async function execute(
     }
     status = await ports.runPages(jobId, options);
   }
-  // Only a pending job is run again: a failed one waits for Retry, and one pending only on a helper store no erase can
-  // address (`helper-cache-retained` without a target) waits for the store's release.
+  // Only a pending job is run again: a failed one waits for Retry.
   const waiting = status.status === 'pending' && (rerun || status.errorCode === 'file-cleanup-pending');
   if (waiting) scheduleRerun(db, jobId, ports, options);
   else reruns.get(db)?.delete(jobId);

@@ -1,6 +1,4 @@
 import { Button, InlineAction } from './ui/button.js';
-import { rendererPlatform } from '../lib/platform';
-import type { PlatformId } from '../../../shared/web/platformCapabilities';
 /**
  * Disconnect for every source kind (RetentionSource = BrandSource): stopping a
  * source and deleting its imported data are separate choices. Each
@@ -14,7 +12,11 @@ import type { PlatformId } from '../../../shared/web/platformCapabilities';
 import { useEffect, useRef, useState } from 'react';
 import type { BrandSource } from '../../../shared/web/sourceBrands.js';
 import { assertNever } from '../../../shared/web/assertNever.js';
-import type { MicrosoftAccountType } from '../../../shared/web/microsoft.js';
+import {
+  BROWSER_DISCONNECT_NOTE,
+  BROWSER_SOURCE_PROVIDER,
+  type BrowserProvider,
+} from '../../../shared/web/browserSession.js';
 
 export type RetentionChoice = 'keep' | 'delete';
 export const SAVED_CHAT_NOTICE =
@@ -24,26 +26,50 @@ export const SAVED_CHAT_NOTICE =
 export type RetentionSource = BrandSource;
 const GOOGLE_GROUP_LABEL = 'Gmail, Google Calendar, Google Contacts and Google Drive';
 
-/** What each source says: the title, stopping, and what deletion removes. Pure, for tests. */
+/**
+ * A source on the browser session (add-browser-session-sources D11): Disconnect stops the account's sources and ends
+ * nothing at the provider, which can still list Brief's session or linked device.
+ */
+function browserStop(source: RetentionSource, label: string, who: string, provider: BrowserProvider): string {
+  const note = BROWSER_DISCONNECT_NOTE[provider].text;
+  if (source === 'gmail' || source === 'google-calendar' || source === 'google-contacts')
+    return `This Google account's ${GOOGLE_GROUP_LABEL} stop. Other Google accounts keep importing. ${note}`;
+  return `Brief stops importing ${label}${who}. Other accounts keep importing. ${note}`;
+}
+
+/** The provider whose browser session the source uses; iMessage and Obsidian use none. */
+export function browserProviderOf(source: RetentionSource): BrowserProvider | undefined {
+  return BROWSER_SOURCE_PROVIDER[source];
+}
+
+/**
+ * What each source says: the title, stopping, and what deletion removes. Pure, for tests. A browser-session source
+ * says only the browser copy when it stops (D11); iMessage and Obsidian keep their own.
+ */
 export function disconnectDialogCopy(
   source: RetentionSource,
   label: string,
   mode: 'disconnect' | 'delete' = 'disconnect',
   account?: string,
-  o: {
-    platform?: PlatformId;
-    slackSignsOut?: boolean | null | undefined;
-    microsoftAccountType?: MicrosoftAccountType | undefined;
-  } = {},
 ): { title: string; stop: string; removes: string } {
-  const device = o.platform === 'win32' ? 'device' : 'Mac';
+  const copy = sourceDisconnectCopy(source, label, mode, account);
+  const provider = browserProviderOf(source);
+  const stop = provider ? browserStop(source, label, account ? ` for ${account}` : '', provider) : (copy.stop ?? '');
+  return { title: copy.title, stop, removes: copy.removes };
+}
+
+function sourceDisconnectCopy(
+  source: RetentionSource,
+  label: string,
+  mode: 'disconnect' | 'delete',
+  account: string | undefined,
+): { title: string; stop?: string; removes: string } {
   const who = account ? ` for ${account}` : '';
   switch (source) {
     case 'apple-calendar':
       // Each calendar account is its own connection: `account` names the one going.
       return {
         title: mode === 'delete' ? `Delete imported events${who}?` : `Disconnect ${label}${who}?`,
-        stop: `Brief stops importing this calendar account. Your events in Calendar are not changed, other calendar accounts keep importing, and macOS Calendar access stays granted.`,
         removes: `Deleting removes this account's imported events from Brief.`,
       };
     case 'apple-mail':
@@ -54,7 +80,6 @@ export function disconnectDialogCopy(
       const original = source === 'apple-mail' ? 'Mail' : source === 'apple-notes' ? 'Notes' : 'Contacts';
       return {
         title: mode === 'delete' ? `Delete imported ${label}${who} data?` : `Disconnect ${label}${who}?`,
-        stop: `Brief stops importing ${label}${who}. Your originals in ${original} and macOS permissions stay unchanged.`,
         removes: `Deleting removes imported ${item}${who} from Brief. Your originals in ${original} stay unchanged.`,
       };
     }
@@ -66,43 +91,23 @@ export function disconnectDialogCopy(
         removes: `Deleting removes Brief's copy of this vault's notes. The vault itself stays exactly as it is.`,
       };
     case 'whatsapp':
-      // Each number is its own linked device; Disconnect unlinks it (D91).
+      // Each number is its own linked device in the Brief-owned browser.
       return {
         title: mode === 'delete' ? `Delete imported ${label} messages${who}?` : `Disconnect ${label}${who}?`,
-        stop: `Brief unlinks itself from ${account ?? 'this number'} (it leaves your phone's Linked devices) and deletes its WhatsApp helper store on this ${device}. Your chats in WhatsApp are not changed, and other numbers keep importing.`,
         removes: `Deleting removes this number's imported messages and downloaded media from Brief.`,
       };
-    case 'slack': {
-      // Each workspace is its own sign-in; Disconnect deletes the helper store and signs out only a
-      // session Brief's own window opened. A pasted session is the user's browser's, left signed in (D121).
-      const where = account ?? 'this workspace';
-      const release =
-        o.slackSignsOut === true
-          ? `Brief asks Slack to sign its own session out of ${where}, forgets the session and deletes its Slack helper store on this ${device}.`
-          : o.slackSignsOut === false
-            ? `Brief forgets the session you pasted for ${where} and deletes its Slack helper store on this ${device}. It does not sign that session out, so your browser stays signed in to Slack.`
-            : `Brief forgets the session for ${where} and deletes its Slack helper store on this ${device}. A session Brief opened in its own window is signed out; one you pasted from your browser stays signed in there.`;
+    case 'slack':
+      // Each workspace is its own sign-in in the Brief-owned browser.
       return {
         title: mode === 'delete' ? `Delete imported ${label} messages${who}?` : `Disconnect ${label}${who}?`,
-        stop: `${release} Nothing in Slack is changed, and other workspaces keep importing.`,
         removes: `Deleting removes this workspace's imported messages and downloaded files from Brief.`,
       };
-    }
-    case 'outlook-mail': {
-      // Each Microsoft account signs in on its own; Brief writes nothing at Microsoft (add-microsoft-outlook-mail).
-      // Where to remove its access depends on the account: a personal account's own page, a work account's My Apps.
-      const where =
-        o.microsoftAccountType === 'personal'
-          ? 'on your Microsoft account page'
-          : o.microsoftAccountType === 'work'
-            ? "on your organization's My Apps page"
-            : 'at Microsoft';
+    case 'outlook-mail':
+      // Each Microsoft account signs in on its own in the Brief-owned browser.
       return {
         title: mode === 'delete' ? `Delete imported ${label} data${who}?` : `Disconnect ${label}${who}?`,
-        stop: `Brief stops importing this Microsoft account's mail and forgets its sign-in on this ${device}. Other Microsoft accounts keep importing. Brief does not change anything at Microsoft; you can remove Brief's access ${where}.`,
         removes: `Deleting removes this account's imported messages and attachment copies from Brief.`,
       };
-    }
     case 'imessage':
       return {
         title: mode === 'delete' ? `Delete imported ${label} data?` : `Disconnect ${label}?`,
@@ -119,25 +124,21 @@ export function disconnectDialogCopy(
           case 'gmail':
             return {
               title: `Delete imported ${label} data${who}?`,
-              stop: '',
               removes: `Deleting removes ${whose} imported Gmail messages and downloaded attachments from Brief. Its Google Calendar events, Google Contacts cards, Google Drive file details and other Google accounts' data stay.`,
             };
           case 'google-calendar':
             return {
               title: `Delete imported ${label} data${who}?`,
-              stop: '',
               removes: `Deleting removes ${whose} imported Google Calendar events from Brief. Its Gmail messages, Google Contacts cards, Google Drive file details and other Google accounts' data stay.`,
             };
           case 'google-drive':
             return {
               title: `Delete imported ${label} data${who}?`,
-              stop: '',
               removes: `Deleting removes ${whose} imported Google Drive file names and details from Brief. Its Gmail messages, Google Calendar events, Google Contacts cards and other Google accounts' data stay. Your files at Google are not changed.`,
             };
           case 'google-contacts':
             return {
               title: `Delete imported ${label} data${who}?`,
-              stop: '',
               removes: `Deleting removes ${whose} Google Contacts source cards from Brief. Its Gmail messages, Google Calendar events, Google Drive file details and other Google accounts' data stay. Your contacts at Google are not changed.`,
             };
           default:
@@ -147,7 +148,6 @@ export function disconnectDialogCopy(
       // One sign-in per Google account: disconnecting any of its sources disconnects all four, for that account only.
       return {
         title: `Disconnect ${GOOGLE_GROUP_LABEL}${who}?`,
-        stop: `This Google account's ${GOOGLE_GROUP_LABEL} share its sign-in, so all four stop. Other Google accounts keep importing. Brief signs out of Google${who}, revoking its access token. Your mail, calendars, contacts and files at Google are not changed.`,
         removes: `Deleting removes ${account ? `${account}'s` : 'the'} imported Gmail messages, downloaded attachments, Google Calendar events, Google Contacts cards and Google Drive file details from Brief.`,
       };
     }
@@ -163,13 +163,10 @@ interface DisconnectDialogProps {
   account?: string | undefined;
   /** 'disconnect' offers the switch; 'delete' deletes data a disconnected source kept. */
   mode: 'disconnect' | 'delete';
-  /** Slack: whether Disconnect signs the workspace's session out (false for a pasted session; null when not known). */
-  slackSignsOut?: boolean | null | undefined;
-  /** Outlook Mail: a personal or work account, so the copy names where its access is removed. */
-  microsoftAccountType?: MicrosoftAccountType | undefined;
-  /** Outlook Mail: where the user removes Brief's access at Microsoft (the account type's page); Brief revokes nothing. */
-  revokeUrl?: string | undefined;
-  /** Opens `revokeUrl` outside Brief (main's openExternal), never in the window. */
+  /**
+   * Opens the provider's own page where the user removes Brief's browser session or linked device (D11), outside
+   * Brief (main's openExternal), never in the window.
+   */
   onRevoke?: ((url: string) => void) | undefined;
   pending: boolean;
   onConfirm: (choice: RetentionChoice) => void;
@@ -181,9 +178,6 @@ export function DisconnectDialog({
   label,
   account,
   mode,
-  slackSignsOut,
-  microsoftAccountType,
-  revokeUrl,
   onRevoke,
   pending,
   onConfirm,
@@ -191,11 +185,9 @@ export function DisconnectDialog({
 }: DisconnectDialogProps): JSX.Element {
   const [deleteData, setDeleteData] = useState(false);
   const cancelRef = useRef<HTMLButtonElement>(null);
-  const copy = disconnectDialogCopy(source, label, mode, account, {
-    platform: rendererPlatform(),
-    slackSignsOut,
-    microsoftAccountType,
-  });
+  const copy = disconnectDialogCopy(source, label, mode, account);
+  const provider = browserProviderOf(source);
+  const providerPage = provider ? BROWSER_DISCONNECT_NOTE[provider] : null;
   const deleting = mode === 'delete' || deleteData;
   const chatSource = source === 'slack' || source === 'whatsapp' || source === 'imessage';
   // A destructive dialog focuses Cancel; Esc cancels unless a request is running.
@@ -230,10 +222,10 @@ export function DisconnectDialog({
           {title}
         </h2>
         {mode === 'disconnect' ? <p className="explainer-modal__body">{copy.stop}</p> : null}
-        {mode === 'disconnect' && source === 'outlook-mail' && revokeUrl && onRevoke ? (
+        {mode === 'disconnect' && providerPage && onRevoke ? (
           <p className="explainer-modal__body">
-            <InlineAction onClick={() => onRevoke(revokeUrl)} data-testid="revoke-microsoft-access">
-              Remove Brief's access
+            <InlineAction onClick={() => onRevoke(providerPage.url)} data-testid="browser-provider-page">
+              {providerPage.link}
             </InlineAction>
           </p>
         ) : null}

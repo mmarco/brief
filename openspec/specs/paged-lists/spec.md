@@ -161,23 +161,28 @@ Chat source conversation and reply histories, and Inbox conversation, native rep
 - **THEN** Chat opens at the newest held messages, Inbox opens around its qualifying target, and both distinguish the start of held history from the start of the provider's history
 
 ### Requirement: Inbox and Unread open from a warm first page
-While the window is open, Brief SHALL keep these views ready in the window for Inbox All and Inbox Unread, both for the saved Inbox source choice (inbox-filters) and both in Newest first order: page 1 in Standard mode, page 1 of Needs your attention in Prioritized mode, and the conversation and message counts of Caught up and Muted by rule. It SHALL read them shortly after launch and read them again after committed source changes, local read choices, attention rule changes, Done marks, a change of the saved source choice and window focus, reading once after a burst of changes settles and, while changes keep arriving, no later than 3 s after the burst began. Brief SHALL run at most 1 round of these reads at a time: a change that arrives during a round SHALL cause 1 more round after that round ends. An ordinary committed change (an import page, a local read choice, a star, a Contact decision) SHALL NOT drop a prepared page or prepared counts: they stay ready until the next read replaces them, so a list opened during an import still opens from page 1 at once. While a Disconnect requested in Settings is in progress, Brief SHALL drop the prepared pages and counts and prepare none until it ends. Opening one of these lists with page 1 ready SHALL show that page without waiting for a read, then refresh page 1 quietly in place as page 1 already does. Opening Prioritized with counts ready SHALL show the Caught up and Muted by rule counts in their section headings without waiting for a read, then refresh them quietly in place. A ready page or count SHALL only be shown for the exact view it was read for, never for another source choice, account, mode, section, order or filter, and SHALL never replace the rows of a list already on screen. Prepared counts SHALL NOT be shown as rows, and opening a collapsed section SHALL load that section's page as before. The rows of Caught up and Muted by rule, Threads, Starred, Drafts and Sent SHALL NOT be prepared, and later pages SHALL NOT be prepared ahead. Prepared pages and counts SHALL be kept only in the window's memory, never in browser storage, and SHALL be dropped when a relaunch, account removal or account deletion makes them out of date: main SHALL mark the change announcements that retention makes when an account stops importing or its records are deleted, a prepared page holding a row of that account SHALL be dropped as soon as the announcement arrives, and all prepared counts SHALL be dropped at that announcement. Inbox under All sources, Email only or Messaging only SHALL request its conversations without first waiting for its source coverage, because main already hides deleting and disconnecting accounts; a single-source Inbox SHALL still wait for its source's coverage so an account being deleted is never shown.
+
+Brief SHALL prepare page 1 and its counts for Standard and Prioritized, for both All and Unread, using the saved source choice and each view's current date range and effective sort. For Prioritized, prepare the group headings and scoped counts, the first waiting page in priority order, and counts for both secondary sections. Read the other priority groups immediately. Read secondary section rows when the section opens. Reuse existing read coalescing and account fences. Open a ready page immediately and refresh it in place. A prepared result SHALL belong to its exact scope and SHALL NOT replace the rows already displayed.
+
+Prepare these pages shortly after launch, on window focus and after source, local read, rule, priority, Done, or selection changes. Coalesce a burst of changes within three seconds. Run at most one round at a time and repeat once if changes arrive during it. Keep a prepared page during ordinary imports and read actions until replaced. Invalidate prepared priority groupings after active priority changes. Keep the pages in window memory. Do not prepare later pages, Threads, Starred, Drafts or Sent.
+
+Drop prepared results and suspend preparation during Disconnect. On an account removal announcement, drop pages holding that account and drop prepared counts. General source choices SHALL read without first waiting for coverage. A single source SHALL still wait for coverage so deleting accounts never appear.
 
 #### Scenario: Open Inbox from the sidebar
 - **WHEN** Brief has been open for a few seconds and the user chooses Inbox in the sidebar
-- **THEN** Prioritized shows page 1 of Needs your attention and the counts of all 3 sections for the saved source choice without waiting for a reader read, and a quiet refresh then applies any newer rows and counts in place
+- **THEN** Prioritized shows page 1 of Needs your attention and its waiting counts for the saved source choice without waiting for a reader read, and a quiet refresh then applies any newer rows and counts in place
 
 #### Scenario: Open Unread from the sidebar
 - **WHEN** Brief has been open for a few seconds and the user chooses Unread in the sidebar
-- **THEN** Prioritized shows the unread page 1 of Needs your attention and the unread counts of Caught up and Muted by rule without waiting for a reader read
+- **THEN** Prioritized shows the unread page 1 of Needs your attention and its unread waiting counts without waiting for a reader read
 
 #### Scenario: Select Standard after the open
 - **WHEN** Brief has been open for a few seconds, Inbox is open in Prioritized and the user selects Standard
 - **THEN** page 1's Standard conversations appear without waiting for a reader read
 
-#### Scenario: Open a collapsed section
-- **WHEN** Prioritized opened with prepared counts and the user expands Muted by rule
-- **THEN** the section keeps its count, reports its loading state and shows its own page 1 when the read answers, never a prepared count as a row
+#### Scenario: Change active priorities before opening Inbox
+- **WHEN** the user changes an active priority and returns to Inbox
+- **THEN** the previous priority grouping is discarded and the current waiting rows appear as soon as they are available
 
 #### Scenario: A rule changes while Inbox is closed
 - **WHEN** the user changes an attention rule or marks a conversation Done, then opens Inbox after the next prepared read lands
@@ -196,7 +201,7 @@ While the window is open, Brief SHALL keep these views ready in the window for I
 - **THEN** no second round starts until the first round ends, and 1 more round then reads the newer state
 
 #### Scenario: A view that was not prepared
-- **WHEN** the user opens Inbox for one Gmail account that is not the saved source choice, opens Prioritized in Oldest first order, or opens Starred
+- **WHEN** the user opens Inbox for one Gmail account that is not the saved source choice, opens Prioritized with a filter outside the prepared scope, or opens Starred
 - **THEN** no prepared page or count is shown and the list loads and reports its loading state as before
 
 #### Scenario: Source choice changes
@@ -214,3 +219,7 @@ While the window is open, Brief SHALL keep these views ready in the window for I
 #### Scenario: Account deleted while Inbox is closed
 - **WHEN** the user deletes an account's data in Settings and then opens Inbox
 - **THEN** no conversation from that account appears, even briefly, and no section heading shows a count prepared before the deletion
+
+#### Scenario: Open a collapsed section
+- **WHEN** the user collapses and reopens Needs your attention
+- **THEN** its waiting rows and counts follow the current source, date and sort selection

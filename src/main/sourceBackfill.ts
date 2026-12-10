@@ -13,7 +13,7 @@
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Db } from '../db/index.js';
-import { getSourceConnection, sourceAccountIds } from '../db/source/sourceAccounts.js';
+import { enabledSourceAccountIds, getSourceConnection, sourceAccountIds } from '../db/source/sourceAccounts.js';
 import { accountImporting } from '../db/source/accountImporting.js';
 import { throttledReporter, withRunActivity } from '../shared/node/runActivity.js';
 import type { ImportProgressReport } from '../shared/web/importProgress.js';
@@ -21,23 +21,15 @@ import type { SourceKind } from '../source/kinds.js';
 import { ImportProgressStore } from './importProgressStore.js';
 import type { SourceDataChange } from '../shared/web/sourceDataChange.js';
 import { BackfillClient, defaultWorkerPath, type BackfillClientOptions } from './workers/backfill-client.js';
+import { createLocalLeasePort, setBrowserLeasePort, type BrowserLeaseSource } from './workers/browserLeaseClient.js';
 import { specWindowStartMs, type BackfillSpec, type RunBackfillResult } from './workers/backfill-protocol.js';
 import { connectorStateDir, dbPath, phoneRegion } from './env.js';
 import { sendToWindows } from './ipc/events.js';
-import {
-  refreshIsCurrent,
-  runSourceSpec,
-  runTrackedSourceSpec,
-  specChangesRecords,
-  specPhase,
-  type SourceDispatchEnv,
-} from './sourceDispatch.js';
+import { runTrackedSourceSpec, specChangesRecords, specPhase, type SourceDispatchEnv } from './sourceDispatch.js';
 import { backfillExecutionKey, type RunIntent, type SourceSyncCoordinator } from './sourceSyncCoordinator.js';
-import { recordExplicitGmailSyncFailure, recordExplicitSyncResult } from './sourceSyncRuntime.js';
+import { recordExplicitSyncFailure, recordExplicitSyncResult } from './sourceSyncRuntime.js';
 import { describeSyncError } from './sourceSyncErrors.js';
-import { googleConnection } from './sources/google/group.js';
-import { safeLoadNative } from './sources/apple-contacts/module.js';
-import { safeLoadCalendarNative, type CalendarDiscovery } from './sources/apple-calendar/module.js';
+import { browserAccountInCheck, withBrowserCheckPurpose } from './browser-session/checkRuns.js';
 
 export interface SourceBackfillDeps {
   /** The open database, or undefined before boot and after quit. */
@@ -54,6 +46,16 @@ export interface SourceBackfillDeps {
   importProgress?: ImportProgressStore;
   /** Tests: build the worker client. */
   createClient?: (options: BackfillClientOptions) => BackfillClient;
+  /**
+   * Main's browser session, for the page leases of browser-session sources (add-browser-session-sources D1). The
+   * worker asks for leases through the backfill protocol; the in-process arm takes them through the same lease port.
+   */
+  browserLeases?: () => BrowserLeaseSource | Promise<BrowserLeaseSource>;
+  /**
+   * A run of one account failed and was not cancelled (add-browser-session-sources D7, D17): main moves a browser
+   * account whose session ended to "Sign-in needed". It never opens a window.
+   */
+  onRunFailure?(source: SourceKind, accountId: string, error: unknown): void;
 }
 
 export interface SourceBackfill {
@@ -68,8 +70,6 @@ export interface SourceBackfill {
     priority?: RunIntent['priority'],
     maxCommittedPages?: number,
   ): Promise<RunBackfillResult>;
-  /** Apple Calendar's account discovery, on the same worker-or-in-process choice. */
-  listCalendarAccounts(): Promise<CalendarDiscovery>;
   /** Tell open views an account's data changed (debounced 150 ms). */
   announceSourceChange(accountId: string, options?: { removal?: boolean }): void;
   announceChatCatalog(kind: 'catalog' | 'names', accountIds?: string[]): void;
@@ -79,27 +79,36 @@ export interface SourceBackfill {
  * Should this backfill run in the worker, or in-process? In the worker,
  * fixtures included: every fixture is a file or a spawned stub the worker
  * opens itself. BRIEF_BACKFILL_IN_PROCESS=1 is the escape hatch that puts a
- * source back on main without a rebuild; Apple Contacts ignores it, because its
- * snapshot publication belongs to the worker.
+ * source back on main without a rebuild.
  */
-function useBackfillWorker(spec: BackfillSpec): boolean {
-  return spec.kind === 'apple-contacts' || process.env.BRIEF_BACKFILL_IN_PROCESS !== '1';
+function useBackfillWorker(): boolean {
+  return process.env.BRIEF_BACKFILL_IN_PROCESS !== '1';
 }
 
 /** The account a spec runs, or null for a store-wide run whose reports name their accounts. */
-function specAccountId(spec: Exclude<BackfillSpec, { kind: 'apple-calendar-accounts' }>): string | null {
+function specAccountId(spec: BackfillSpec): string | null {
   if (spec.kind === 'apple-mail' || spec.kind === 'apple-notes') return null;
   if (spec.kind === 'apple-contacts') return spec.sourceModel.accountId;
   return spec.sourceAccount.id;
 }
 
 /**
+ * The accounts that a failed run of `spec` reports to main. Apple Mail and Apple Notes run the one Apple Account (D2)
+ * and name no account, so main reads their enabled accounts: a changed page must reach that account (D7, task 17.13).
+ */
+function failedRunAccountIds(db: Db | undefined, spec: BackfillSpec): string[] {
+  const id = specAccountId(spec);
+  if (id !== null) return [id];
+  return db ? enabledSourceAccountIds(db, spec.kind) : [];
+}
+
+/**
  * The accounts whose import a dispatch may advance, with their generations.
- * None for a files batch, Apple Calendar's discovery, or Slack's sign-in
- * catalog and picker suggestions, which import no history.
+ * None for a files batch, or Slack's sign-in catalog and picker suggestions,
+ * which import no history.
  */
 function importAccounts(db: Db, spec: BackfillSpec): { source: SourceKind; id: string; generation: number }[] {
-  if (spec.kind === 'apple-calendar-accounts' || specPhase(spec) === 'files') return [];
+  if (specPhase(spec) === 'files') return [];
   if (spec.kind === 'slack' && (spec.step === 'catalog' || spec.step === 'suggest')) return [];
   const id = specAccountId(spec);
   const ids = id === null ? sourceAccountIds(db, spec.kind) : [id];
@@ -120,7 +129,11 @@ export function createSourceBackfill({
   onAnyChange,
   importProgress = new ImportProgressStore(),
   createClient = (options) => new BackfillClient(options),
+  browserLeases,
+  onRunFailure,
 }: SourceBackfillDeps): SourceBackfill {
+  // The in-process arm runs collectors in main: they take the page lease from main's leases directly.
+  if (browserLeases) setBrowserLeasePort(createLocalLeasePort(browserLeases, { checking: browserAccountInCheck }));
   /**
    * Lazily-forked backfill worker. Null until the first production backfill.
    */
@@ -178,7 +191,7 @@ export function createSourceBackfill({
    */
   function announceRunChanges(spec: BackfillSpec, changed: readonly string[] | undefined): void {
     const open = db();
-    if (!open || spec.kind === 'apple-calendar-accounts') return;
+    if (!open) return;
     const accounts = changed ?? sourceAccountIds(open, spec.kind);
     for (const accountId of accounts) announceSourceChange(accountId);
   }
@@ -189,25 +202,10 @@ export function createSourceBackfill({
         dbPath: dbPath(),
         stateDir: connectorStateDir(),
       },
-      onGoogleTokens: ({ source, tokens, basis, account }) => {
-        const open = db();
-        if (!open || !account) return;
-        // safeStorage lives here, and this is the only path by which a token
-        // refreshed inside the worker reaches disk: behind the refresh fence.
-        const stored = googleConnection().acceptRefresh({
-          key: account.key,
-          current: refreshIsCurrent(open, account),
-          basis,
-          tokens,
-        });
-        if (!stored)
-          console.warn(
-            `[google] refreshed credential from ${source} not stored (stale operation or replaced credential)`,
-          );
-      },
       onSourceProgress: ({ spec, imports }) => {
         if (imports) reportProgress(spec, imports);
       },
+      ...(browserLeases ? { browserLeases } : {}),
     });
     return backfillClientSingleton;
   }
@@ -220,11 +218,13 @@ export function createSourceBackfill({
    * dispatch, runSourceSpec (src/main/sourceDispatch.ts).
    */
   async function backfillConnector(
-    spec: BackfillSpec,
+    built: BackfillSpec,
     signal?: AbortSignal,
     priority: RunIntent['priority'] = 'manual',
     maxCommittedPages?: number,
   ): Promise<RunBackfillResult> {
+    // The run of a source whose account's recovery check runs now asks for check leases (D7).
+    const spec = withBrowserCheckPurpose(built);
     const { key, lane } = backfillExecutionKey(spec);
     const phase = specPhase(spec);
     let result: RunBackfillResult;
@@ -237,9 +237,10 @@ export function createSourceBackfill({
     } catch (err) {
       if (priority === 'automatic' && spec.kind === 'gmail' && spec.step === 'metadata' && !signal?.aborted)
         console.warn('[gmail] failure:', describeSyncError(err));
+      // Connect, Reimport and the launch resume record their failure as a scheduled check does (D10).
       const open = db();
       if (open && priority !== 'automatic' && attemptedAt !== undefined && !signal?.aborted)
-        recordExplicitGmailSyncFailure(open, spec, err, attemptedAt, Date.now());
+        recordExplicitSyncFailure(open, spec, err, attemptedAt, Date.now());
       const changed =
         err !== null && typeof err === 'object' && 'changedAccounts' in err && Array.isArray(err.changedAccounts)
           ? (err.changedAccounts as string[])
@@ -253,6 +254,8 @@ export function createSourceBackfill({
       )
         announceChatCatalog('catalog', err.chatCatalogAccounts);
       if (specChangesRecords(spec)) announceRunChanges(spec, changed);
+      if (!signal?.aborted)
+        for (const failed of failedRunAccountIds(db(), spec)) onRunFailure?.(spec.kind, failed, err);
       throw err;
     }
     if (result.chatCatalogAccounts?.length) announceChatCatalog('catalog', result.chatCatalogAccounts);
@@ -264,7 +267,7 @@ export function createSourceBackfill({
 
   /** A run's import reports reach the store; a files batch never changes an import's entry. */
   function reportProgress(spec: BackfillSpec, imports: ImportProgressReport[]): void {
-    if (spec.kind === 'apple-calendar-accounts' || specPhase(spec) === 'files') return;
+    if (specPhase(spec) === 'files') return;
     importProgress.report(spec.kind, specAccountId(spec), imports);
   }
 
@@ -281,13 +284,13 @@ export function createSourceBackfill({
     const open = db();
     if (!open) throw new Error('DB not open');
     const accounts = importAccounts(open, spec);
-    const windowStartMs = spec.kind === 'apple-calendar-accounts' ? null : specWindowStartMs(spec);
+    const windowStartMs = specWindowStartMs(spec);
     for (const a of accounts)
       importProgress.begin({
         source: a.source,
         accountId: a.id,
         generation: a.generation,
-        windowStartMs: windowStartMs ?? null,
+        windowStartMs,
         importing: accountImporting(open, a.source, a.id),
       });
     try {
@@ -325,7 +328,7 @@ export function createSourceBackfill({
   ): Promise<RunBackfillResult> {
     // ONE window for both arms, derived from the spec the user's config built.
     const windowStartMs = specWindowStartMs(spec);
-    if (useBackfillWorker(spec)) {
+    if (useBackfillWorker()) {
       return backfillClient().run(spec, {
         windowStartMs,
         phoneRegion: phoneRegion(),
@@ -346,7 +349,6 @@ export function createSourceBackfill({
           inProcessEnv(signal ?? new AbortController().signal, maxCommittedPages),
         ),
       );
-      if (outcome.type !== 'backfill') throw new Error(`${spec.kind} is not a backfill`);
       return outcome.result;
     } finally {
       report.flush();
@@ -359,49 +361,13 @@ export function createSourceBackfill({
       signal,
       phoneRegion: phoneRegion(),
       ...(maxCommittedPages ? { maxCommittedPages } : {}),
-      // The same refresh fence the worker's tokens-updated goes through, plus this run's own abort.
-      onTokens: (_source, account, basis, tokens) => {
-        const open = db();
-        if (!open) return;
-        googleConnection().acceptRefresh({
-          key: account.key,
-          current: refreshIsCurrent(open, account, signal.aborted),
-          basis,
-          tokens,
-        });
-      },
-      fetchFor: () => fetch,
-      loadCalendarNative: () => {
-        const native = safeLoadCalendarNative();
-        if (!native) throw new Error('apple-calendar native binding unavailable');
-        return native;
-      },
-      loadContactsNative: () => {
-        const native = safeLoadNative();
-        if (!native) throw new Error('apple-contacts native binding unavailable');
-        return native;
-      },
     };
-  }
-
-  async function listCalendarAccounts(): Promise<CalendarDiscovery> {
-    if (process.env.BRIEF_BACKFILL_IN_PROCESS !== '1')
-      return backfillClient().run({ kind: 'apple-calendar-accounts' }) as unknown as Promise<CalendarDiscovery>;
-    const outcome = await runSourceSpec(
-      db()!,
-      dbPath(),
-      { kind: 'apple-calendar-accounts' },
-      inProcessEnv(new AbortController().signal),
-    );
-    if (outcome.type !== 'calendar-accounts') throw new Error('apple-calendar-accounts is not a discovery');
-    return { status: outcome.status, accounts: outcome.accounts };
   }
 
   return {
     client: backfillClient,
     forked: () => backfillClientSingleton,
     run: backfillConnector,
-    listCalendarAccounts,
     announceSourceChange,
     announceChatCatalog,
   };

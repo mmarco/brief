@@ -1,4 +1,3 @@
-import { fixtureHelperOptions } from '../devFixturePort.js';
 import { join, dirname } from 'node:path';
 import { removeChatAccountState } from '../../db/chat/chatRetention';
 import { removeInboxAccountState } from '../../db/inbox/inboxRetention';
@@ -28,11 +27,15 @@ import { pauseInterruptedChatReadJobs, sweepChatReadJobs } from '../../db/chat/c
  */
 
 import { open as openDb, type Db } from '../../db/index.js';
-import type { BackfillPaths, BackfillSpec, MainToWorker, WorkerToMain } from './backfill-protocol.js';
+import type {
+  BackfillPaths,
+  BackfillSpec,
+  MainToWorker,
+  WorkerLeaseMessage,
+  WorkerToMain,
+} from './backfill-protocol.js';
+import { createMessageLeasePort, setBrowserLeasePort } from './browserLeaseClient.js';
 
-import type { NativeContacts } from '../../connectors/apple-contacts/native/index.js';
-import type { NativeCalendar } from '../../connectors/apple-calendar/native/index.js';
-import { countingFetch } from '../qaRequestLog.js';
 import { runTrackedSourceSpec } from '../sourceDispatch.js';
 import { removeSourceRecords, type MigratedSource } from '../../db/source/sourceRetention.js';
 import { runRecordPurgePages } from '../../db/source/sourceRecordPurge.js';
@@ -57,7 +60,6 @@ import { createDevFixtures } from '../devFixtures.js';
 import { installDevFixtures } from '../devFixturePort.js';
 import { noteRunActivity, throttledReporter, withRunActivity } from '../../shared/node/runActivity.js';
 import { holdGmailReads } from '../../shared/node/gmailReadHold.js';
-import { APPLE_NATIVE_BINDINGS, nativeBindingModule } from '../../shared/node/nativeBinding.js';
 
 // A spec asks for a fixture only when main runs its dev fixtures (src/main/devFixturePort.ts).
 installDevFixtures(createDevFixtures());
@@ -66,13 +68,17 @@ installDevFixtures(createDevFixtures());
 declare const process: NodeJS.Process & {
   parentPort: {
     on(event: 'message', cb: (e: { data: MainToWorker }) => void): void;
-    postMessage(msg: WorkerToMain): void;
+    postMessage(msg: WorkerToMain | WorkerLeaseMessage): void;
   };
 };
 
 const send = (msg: WorkerToMain): void => {
   process.parentPort.postMessage(msg);
 };
+
+/** The page leases of this worker (add-browser-session-sources D1): it asks main for each account's page. */
+const browserLeases = createMessageLeasePort((msg) => process.parentPort.postMessage(msg));
+setBrowserLeasePort(browserLeases.port);
 
 /** One DB connection reused across requests; opening per request would
  *  re-run the migration check on every Connect click. */
@@ -239,13 +245,7 @@ function runBackfill(
         phoneRegion,
         afterAccept,
         ...(maxCommittedPages ? { maxCommittedPages } : {}),
-        onTokens: (source, _account, basis, tokens) => send({ id, type: 'tokens-updated', source, basis, tokens }),
-        fetchFor: (source) => countingFetch(source),
-        loadCalendarNative,
-        loadContactsNative,
       });
-      if (outcome.type === 'calendar-accounts')
-        return { id, type: 'calendar-accounts', status: outcome.status, accounts: outcome.accounts };
       return doneMessage(id, spec, outcome.result);
     },
     flushProgress,
@@ -403,8 +403,11 @@ process.parentPort.on('message', (e) => {
       void withAbort(msg.id, async (signal) => {
         const { runWhatsappSendWorker } = await import('./whatsappSendWorker.js');
         const { publishWhatsappSend } = await import('./whatsappSendPublication.js');
+        const { withWorkerAccountPage } = await import('./browserLeaseClient.js');
         const result = await runWhatsappSendWorker(database(msg.paths.dbPath), msg.work, msg.context, {
           signal,
+          // The browser path (add-browser-session-sources task 9.5): the account's page under its lease.
+          withPage: (spec, run, abort) => withWorkerAccountPage(spec, run, abort),
           publish: (own, operation, context) =>
             publishWhatsappSend(
               own,
@@ -424,34 +427,15 @@ process.parentPort.on('message', (e) => {
         return { id: msg.id, type: 'whatsapp-react-done', result };
       });
       break;
-    case 'whatsapp-erase-message':
-      void withAbort(msg.id, async (signal) => {
-        const { eraseWhatsappMessage } = await import('./helperErase.js');
-        const result = await eraseWhatsappMessage(database(msg.paths.dbPath), msg.work, { signal });
-        return { id: msg.id, type: 'helper-erased', result };
-      });
-      break;
-    case 'slack-erase-message':
-      void withAbort(msg.id, async (signal) => {
-        const { eraseSlackMessage } = await import('./helperErase.js');
-        const result = await eraseSlackMessage(database(msg.paths.dbPath), msg.work, { signal });
-        return { id: msg.id, type: 'helper-erased', result };
-      });
-      break;
-    case 'whatsapp-send-mirror':
-      void withAbort(msg.id, async () => {
-        const { mirrorWhatsappOperationReceipts } = await import('./whatsappSendWorker.js');
-        const mirrored = await mirrorWhatsappOperationReceipts(database(msg.paths.dbPath), msg.context);
-        return { id: msg.id, type: 'whatsapp-send-mirrored', result: { mirrored } };
-      });
-      break;
     case 'whatsapp-send-recover':
       void withAbort(msg.id, async (signal) => {
-        const { recoverWhatsappLaunch } = await import('./whatsappSendWorker.js');
+        const { recoverWhatsappLaunch, runWhatsappSendWorker } = await import('./whatsappSendWorker.js');
         const { publishWhatsappSend } = await import('./whatsappSendPublication.js');
-        const result = await recoverWhatsappLaunch(database(msg.paths.dbPath), msg.context, msg.input, {
+        const { withWorkerAccountPage } = await import('./browserLeaseClient.js');
+        const db = database(msg.paths.dbPath);
+        const options = {
           signal,
-          publish: (own, operation, context) =>
+          publish: (own: typeof db, operation: { id: string }, context: typeof msg.context) =>
             publishWhatsappSend(
               own,
               operation.id,
@@ -459,41 +443,44 @@ process.parentPort.on('message', (e) => {
               join(dirname(msg.paths.dbPath), 'source-files', 'whatsapp'),
               signal,
             ),
+        };
+        const result = await recoverWhatsappLaunch(db, msg.context, msg.input, {
+          ...options,
+          // A status read in the account's page under its lease (add-browser-session-sources task 9.5).
+          check: (operationId) =>
+            runWhatsappSendWorker(db, { action: 'check', operationId }, msg.context, {
+              ...options,
+              withPage: (spec, run, abort) => withWorkerAccountPage(spec, run, abort),
+            }),
         });
         return { id: msg.id, type: 'whatsapp-send-recovered', result };
       });
       break;
-    case 'whatsapp-store-release':
-      void withAbort(msg.id, async () => {
-        const { releaseWhatsappStore } = await import('./whatsappStoreRelease.js');
-        const expectedRoot = join(dirname(msg.paths.dbPath), 'whatsapp', 'stores');
-        if (msg.input.storesRoot !== expectedRoot) throw new Error('whatsapp-store-release-root');
-        const result = await releaseWhatsappStore(database(msg.paths.dbPath), msg.input);
-        return { id: msg.id, type: 'whatsapp-store-released', result };
-      });
-      break;
     case 'whatsapp-recipient-check':
       void withAbort(msg.id, async (signal) => {
-        const { WacliClient } = await import('../../connectors/whatsapp/wacli-client.js');
-        const { whatsappStoreOwnership } = await import('./whatsappWorkOwnership.js');
-        const client = new WacliClient({
-          ...fixtureHelperOptions('wacli'),
-          binaryPath: msg.context.binaryPath,
-          storeDir: msg.context.storeDir,
-          ...(msg.context.fixtureEnv ? { fixtureEnv: msg.context.fixtureEnv } : {}),
-          ownership: whatsappStoreOwnership,
-        });
-        const result = await client.verifyRecipients(msg.request, { signal });
+        // The account's WhatsApp Web chat list under its lease (add-browser-session-sources task 9.5): it reads only.
+        const { createWhatsappBrowserPort } = await import('../../connectors/whatsapp/browser/port.js');
+        const { createPacer, PACING } = await import('../../shared/node/browser-session/pacing.js');
+        const { systemClock } = await import('../../shared/node/browser-session/clock.js');
+        const { withWorkerAccountPage } = await import('./browserLeaseClient.js');
+        const browser = msg.context.browser;
+        if (!browser) throw new Error('whatsapp-send-browser-unavailable');
+        const result = await withWorkerAccountPage(
+          browser,
+          (page) =>
+            createWhatsappBrowserPort(page, {
+              origins: browser.origins,
+              pacer: createPacer({ ...PACING.whatsapp, clock: systemClock }),
+              signal,
+              ownJid: msg.context.accountJid,
+            }).verifyRecipients(msg.request, { signal }),
+          signal,
+        );
         return { id: msg.id, type: 'whatsapp-recipient-checked', result };
       });
       break;
     case 'slack-send':
       void withAbort(msg.id, async (signal) => {
-        if (msg.request.action === 'mirror') {
-          const { mirrorSlackSendReceipts } = await import('./slackSendWorker.js');
-          const mirrored = await mirrorSlackSendReceipts(database(msg.paths.dbPath), msg.request);
-          return { id: msg.id, type: 'slack-send-mirrored', result: { mirrored } };
-        }
         const { runSlackSendWorker } = await import('./slackSendWorker.js');
         if (!msg.context) throw new Error('slack-send-context-required');
         const result = await runSlackSendWorker(database(msg.paths.dbPath), msg.request, msg.context, {
@@ -638,20 +625,10 @@ process.parentPort.on('message', (e) => {
     case 'gmail-read-hold':
       holdGmailReads(msg.accountKey, msg.untilMs);
       break;
+    case 'browser-lease-grant':
+    case 'browser-lease-denied':
+    case 'browser-lease-yield':
+      browserLeases.receive(msg);
+      break;
   }
 });
-
-// ─── native binding loaders ────────────────────────────────────────────────
-// Lazy and defensive: a missing or ABI-mismatched binding must surface as a
-// connector error on the status pill, not as a worker that dies at import
-// time and takes every queued backfill with it.
-
-function loadContactsNative(): NativeContacts {
-  // eslint-disable-next-line @typescript-eslint/no-var-requires
-  return require(nativeBindingModule(APPLE_NATIVE_BINDINGS.contacts)) as ReturnType<typeof loadContactsNative>;
-}
-
-function loadCalendarNative(): NativeCalendar {
-  // eslint-disable-next-line @typescript-eslint/no-var-requires
-  return require(nativeBindingModule(APPLE_NATIVE_BINDINGS.calendar)) as ReturnType<typeof loadCalendarNative>;
-}

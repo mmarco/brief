@@ -1,5 +1,7 @@
 # Apple Calendar source storage (master increment 6, Apple portion)
 
+> **Task 17.10 of `add-browser-session-sources` (2026-12) removed the local EventKit reader, its native binding and the Calendars permission that this document describes.** Apple Calendar reads iCloud Calendar in the Brief-owned Chrome now; see [Apple Calendar](../sources/apple-calendar.md). Migration 020's tables, the occurrence identity, the fixed window and keep-and-mark still apply.
+
 > Supersedes, for Apple Calendar, the target decisions in
 > [calendar-data.md](calendar-data.md): D26 B (`dec-939049f4`, Calendar as an
 > ordinary Content source with no calendar tables), D27 A (`dec-9c9addd2`,

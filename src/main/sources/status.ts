@@ -6,11 +6,8 @@
 
 /** Shown when a source's earlier deletion has not finished yet. */
 export const CLEANUP_PENDING_MSG = 'Imported data is still being deleted; Brief will retry.';
-export const NATIVE_BINDING_UNAVAILABLE = 'Native binding unavailable; rebuild required.';
-/** Apple Mail, Apple Notes and iMessage read their stores under Full Disk Access. */
+/** iMessage reads its store under Full Disk Access. */
 export const FULL_DISK_ACCESS_REQUIRED = 'Full Disk Access required';
-/** A store-wide Apple source (Mail, Notes) whose import the user cancelled. */
-export const STORE_IMPORT_CANCELLED = 'Import cancelled; automatic checks paused until Reimport; imported records kept';
 /** A Google Calendar or Google Contacts import the user cancelled mid-way. */
 export const IMPORT_PAUSED = 'Import paused — click Connect to resume';
 

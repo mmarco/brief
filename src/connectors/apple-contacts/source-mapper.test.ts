@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { mapAppleContactsCard } from './source-mapper';
 import { validatePayload } from '../../source/contract';
-import type { RawContact } from './native/index';
+import type { RawContact } from './rawContact';
 
 const card: RawContact = {
   identifier: 'CN-1',

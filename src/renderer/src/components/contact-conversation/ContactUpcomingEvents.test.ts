@@ -136,11 +136,12 @@ it('shows unavailable calendar access on an enabled account with a held event', 
 // surface that names a denied calendar on a held event, so every such account state is pinned here.
 it.each([
   ['apple-calendar', 'permission-denied'],
-  ['apple-calendar', 'account-missing'],
+  ['apple-calendar', 'sign-in-needed'],
   ['google-calendar', 'permission-denied'],
-  ['google-calendar', 'scope-missing'],
   ['google-calendar', 'reconnect-needed'],
-  ['google-calendar', 'account-missing'],
+  ['google-calendar', 'sign-in-needed'],
+  ['google-calendar', 'sign-in-again'],
+  ['google-calendar', 'needs-update'],
 ] as const)('marks a held %s event whose account is %s as calendar access unavailable', async (source, state) => {
   setBriefForTests({
     listContactUpcomingEvents: async () => ({

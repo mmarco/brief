@@ -9,7 +9,7 @@ import {
   slackTsMs,
   type SlackMapContext,
 } from './source-mapper';
-import type { SlackMessageRow, SlackUserRow } from './store-reader';
+import type { SlackMessageRow, SlackUserRow } from './rows';
 
 const T = 'T0ACME',
   ME = 'U0ME',

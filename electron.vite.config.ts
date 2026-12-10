@@ -48,21 +48,6 @@ import packageInfo from './package.json';
 // `electron-vite dev` and for an explicit `electron-vite build --mode
 // development` (the real-Slack QA spec's build), false for `npm run build`.
 // electron-vite's build otherwise fixes it to false whatever the mode.
-//
-// `__BRIEF_BUILT_IN_OAUTH__` (src/main/builtInConfig.ts) carries the OAuth
-// clients into a package build only: scripts/mac/package.cjs sets
-// BRIEF_PACKAGE_OAUTH=1 after loading the builder's `.env`. Every other build
-// gets null, so `npm run build`, dev and e2e bundles hold no client value.
-// Only these three public client values are read, never a key or token.
-export function builtInOAuthDefine(env: NodeJS.ProcessEnv): string {
-  if (env.BRIEF_PACKAGE_OAUTH !== '1') return 'null';
-  const value = (name: string): string | null => env[name]?.trim() || null;
-  return JSON.stringify({
-    googleClientId: value('BRIEF_GMAIL_OAUTH_CLIENT_ID'),
-    googleClientSecret: value('BRIEF_GMAIL_OAUTH_CLIENT_SECRET'),
-    microsoftClientId: value('BRIEF_MICROSOFT_CLIENT_ID'),
-  });
-}
 
 // `__BRIEF_DEV_SWITCHES__` (src/main/devSwitches.ts) says whether a main bundle
 // has development switches: fixtures, binary overrides, `--brief-env`, `.env`
@@ -78,7 +63,6 @@ export default defineConfig(({ command, mode }) => ({
   main: {
     define: {
       'import.meta.env.DEV': JSON.stringify(command === 'serve' || mode === 'development'),
-      __BRIEF_BUILT_IN_OAUTH__: builtInOAuthDefine(process.env),
       __BRIEF_DEV_SWITCHES__: devSwitchesDefine(command, process.env),
     },
     build: {

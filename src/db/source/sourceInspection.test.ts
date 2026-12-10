@@ -118,13 +118,7 @@ it.each([
   }
 });
 import { runGmailSource } from '../../main/gmailSourceDriver';
-import { GogGmailClient } from '../../connectors/gmail/gog-client';
-import {
-  createGmailFixture,
-  fixtureTokens,
-  FIXTURE_SELF_EMAIL,
-  defaultFixtureMessages,
-} from '../../connectors/gmail/test-fixtures';
+import { createGmailFixture, FIXTURE_SELF_EMAIL, defaultFixtureMessages } from '../../connectors/gmail/test-fixtures';
 it('inspects over 100 source records with stable cursor ties and retained offline reads', async () => {
   const db = open(':memory:');
   try {
@@ -137,13 +131,7 @@ it('inspects over 100 source records with stable cursor ties and retained offlin
       })),
       pageSize: 25,
     });
-    const client = new GogGmailClient({
-      binaryPath: '/unused',
-      gogHome: '/unused',
-      tokens: fixtureTokens(),
-      credentials: { clientId: 'c', clientSecret: 's' },
-      spawnFn: fixture.spawnFn,
-    });
+    const client = fixture.client();
     const account = activateGmail(db, FIXTURE_SELF_EMAIL, 0);
     await runGmailSource(db, client, account, { workDomains: [], signal: new AbortController().signal });
     const first = listInspectedContent(db, { source: 'gmail', accountId: account.id, limit: 100 });
@@ -295,13 +283,7 @@ it("lists a Gmail account until its deletion is pending, and refuses another sou
   const db = open(':memory:');
   try {
     const fixture = createGmailFixture({});
-    const client = new GogGmailClient({
-      binaryPath: '/unused',
-      gogHome: '/unused',
-      tokens: fixtureTokens(),
-      credentials: { clientId: 'c', clientSecret: 's' },
-      spawnFn: fixture.spawnFn,
-    });
+    const client = fixture.client();
     const account = activateGmail(db, FIXTURE_SELF_EMAIL, 0);
     await runGmailSource(db, client, account, { workDomains: [], signal: new AbortController().signal });
     const request = { source: 'gmail' as const, accountId: account.id, limit: 10 };

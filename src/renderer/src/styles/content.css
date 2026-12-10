@@ -177,11 +177,11 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 13px;
-  height: 13px;
+  width: 16px;
+  height: 16px;
   border: 1px solid currentColor;
   border-radius: 50%;
-  font: 700 9px/1 var(--brief-font-body);
+  font: var(--brief-type-label);
 }
 .brief-theme .content-scope__choice--active {
   border-color: var(--brief-brand-text);
@@ -189,7 +189,7 @@
   font-weight: 700;
 }
 .brief-theme .content-scope__choice:focus-visible,
-.brief-theme .content-scope__sources button:focus-visible {
+.brief-theme .content-scope__source:focus-visible {
   outline: 2px solid var(--brief-focus);
   outline-offset: 2px;
 }
@@ -199,7 +199,7 @@
   margin-top: 20px;
   border-bottom: 1px solid var(--brief-outline);
 }
-.brief-theme .content-scope__sources button {
+.brief-theme .content-scope__source {
   margin: 0 0 -1px;
   padding: 0 0 10px;
   border: 0;
@@ -210,7 +210,7 @@
   font-weight: 700;
   cursor: pointer;
 }
-.brief-theme .content-scope__sources button[aria-selected='true'] {
+.brief-theme .content-scope__source[aria-selected='true'] {
   border-bottom-color: var(--brief-ink);
 }
 .brief-theme .content-scope__list {

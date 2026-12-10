@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import type { BoardCard } from './attentionBoard';
 import { AddPerson, DeleteGroupDialog, GroupMembers, RenameGroup } from './groupParts';
+import { Button } from '../ui/button';
 
 const meta = { title: 'Components/People/RenameGroup', component: RenameGroup } satisfies Meta<typeof RenameGroup>;
 export default meta;
@@ -52,9 +53,9 @@ function DeleteExample(): JSX.Element {
   const [deleted, setDeleted] = useState(false);
   return (
     <>
-      <button type="button" onClick={() => setOpen(true)}>
+      <Button type="button" onClick={() => setOpen(true)}>
         Delete Design team
-      </button>
+      </Button>
       <DeleteGroupDialog
         name="Design team"
         count={3}

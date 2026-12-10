@@ -356,7 +356,6 @@ describe('import walk order and window (show-import-progress D4)', () => {
       'apple-notes': { reach: 'none', window: false },
       // Chats by id, newest first within a chat: not ordered across chats.
       imessage: { reach: 'none', window: true },
-      // The first import walks wacli's store by rowid (insertion order; older history arrives later), not by date.
       // Only the reconcile pass walks (ts, rowid).
       whatsapp: { reach: 'none', window: true },
       // Per conversation, ascending from the window start: not ordered across conversations.

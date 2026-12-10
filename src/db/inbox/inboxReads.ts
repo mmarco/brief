@@ -23,6 +23,14 @@ import { listInboxSource } from '../source/sourceInspection';
 import { inboxAccountCounts } from './inboxMembership';
 import { listInboxFeed } from './inboxFeed';
 import { listPriorityDoneConversations, listPriorityDoneCounts } from './priorityDone';
+import {
+  currentPriorityRowSummaryInputs,
+  getInboxPriorityRowOriginal,
+  priorityRowSummaryInputs,
+} from './priorityRowSummaryInput';
+import { readCachedPriorityRowSummaries } from './priorityRowSummaryCache';
+import { isPriorityRowSummaryPage } from '../../shared/web/priorityRowSummary';
+import type { InboxConversationRequest } from '../../shared/web/inboxConversations';
 import type { InspectionPage, InboxSource } from '../../shared/web/sourceInspection';
 import type { AttentionBucket } from '../../shared/web/attention';
 
@@ -52,7 +60,36 @@ function withGeneration(
 export const inboxReads = {
   inspectInboxContent: page(inspectInboxContent),
   inboxContextDetail: page(inboxContextDetail),
-  listInboxConversations: page(listInboxConversations),
+  listInboxConversations: page((db: Db, request: InboxConversationRequest, modelKey?: string) => {
+    const result = listInboxConversations(db, request);
+    if (!modelKey || !isPriorityRowSummaryPage(request)) return result;
+    const items = result.rows.flatMap((row) =>
+      row.priorityGroup && row.representative.id === row.targetId && row.summaryVersion
+        ? [{ id: row.targetId, version: row.summaryVersion }]
+        : [],
+    );
+    const cachedSummaries = readCachedPriorityRowSummaries(db, items, modelKey);
+    return cachedSummaries.length ? { ...result, cachedSummaries } : result;
+  }),
+  cachedPriorityRowSummaries: page(readCachedPriorityRowSummaries),
+  priorityRowSummaryInputs: page(
+    (db: Db, request: Parameters<typeof priorityRowSummaryInputs>[1], generation: string, priorityId: string) =>
+      priorityRowSummaryInputs(db, request, generation, priorityId),
+  ),
+  currentPriorityRowSummaryInputs: page(
+    (db: Db, request: Parameters<typeof currentPriorityRowSummaryInputs>[1], priorityId: string) =>
+      currentPriorityRowSummaryInputs(db, request, priorityId),
+  ),
+  getInboxPriorityRowOriginal: page(
+    (
+      db: Db,
+      request: Parameters<typeof getInboxPriorityRowOriginal>[1],
+      generation: string,
+      priorityId: string,
+      id: string,
+      version: string,
+    ) => getInboxPriorityRowOriginal(db, request, generation, priorityId, id, version),
+  ),
   resolveInboxConversationTarget: page(resolveInboxConversationTarget),
   readInboxEmailHistory: page(readInboxEmailHistory),
   readInboxChatHistory: page(readInboxChatHistory),

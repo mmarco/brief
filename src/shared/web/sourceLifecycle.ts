@@ -68,21 +68,14 @@ export type RecordPurgeJob = { id: string; recordId: string; epoch: number };
 
 /**
  * A Delete from Brief's cleanup as the window shows it (content-free): `complete` only once owned retained content is
- * gone; `failed` offers Retry; `helper-cache-retained` names the WhatsApp or Slack helper store that still holds the
- * record until Brief erases it there or the account's Disconnect releases it (access in Brief is already removed).
+ * gone; `failed` offers Retry.
  */
 export type RecordPurgeProgress = {
   jobId: string;
-  /** The record's source kind (names the helper cache that still holds it). */
+  /** The record's source kind. */
   source: string;
   status: 'pending' | 'running' | 'failed' | 'complete';
-  errorCode: 'file-cleanup-pending' | 'file-cleanup-failed' | 'helper-cache-retained' | null;
-  /**
-   * With `helper-cache-retained` (erase-helper-cached-records): `erasing` when Brief erases the message from the
-   * helper's store itself (and tries again until it can); `waiting-for-send` while Brief's own send of that WhatsApp
-   * message is unsettled; `at-disconnect` when only the account's Disconnect releases it (a Slack profile card).
-   */
-  helperCleanup?: 'erasing' | 'waiting-for-send' | 'at-disconnect';
+  errorCode: 'file-cleanup-pending' | 'file-cleanup-failed' | null;
 };
 
 export type PurgePageResult = { processed: number; done: boolean };

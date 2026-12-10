@@ -13,8 +13,7 @@
  *   • Mail mounts `MailComposer` inline on the user's action only: "Continue your draft to …" resumes the kept
  *     `draftRef`, else "Write to …" opens a New message to the Contact's address. A page view opens neither, so it
  *     writes no draft and holds none of the account's mail checks (an open compose session holds its Gmail reads). A
- *     resumed draft that is gone or was sent drops the `draftRef` and a New message opens in its place. A missing
- *     grant is the composer's own Enable sending dialog.
+ *     resumed draft that is gone or was sent drops the `draftRef` and a New message opens in its place.
  *   • A channel that needs a step says so and links to it (Slack session lost or disconnected: Reconnect in Settings;
  *     WhatsApp unlinked: Link in Settings), from the step the reply-channel read carries; its draft stays editable with no
  *     Send.
@@ -72,8 +71,6 @@ export function replyStepOf(step: ContactReplyStep | null | undefined): ReplySte
       link: 'Reconnect in Settings',
       href: '/settings/slack',
     };
-  if (step === 'whatsapp-link-lost')
-    return { text: 'WhatsApp removed Brief as a linked device.', link: 'Link in Settings', href: '/settings/whatsapp' };
   return null;
 }
 
@@ -516,7 +513,7 @@ function ChatDraftReply({
 
 /**
  * Gmail, Apple Mail or Outlook: a New message to the Contact's address, or the kept draft resumed, each on the user's
- * click. Every opening is the user's own action, so the composer may show the Enable sending dialog.
+ * click.
  */
 function MailReply({
   channel,

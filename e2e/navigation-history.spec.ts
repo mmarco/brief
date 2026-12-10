@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { settledInboxFixtures } from './helpers/inbox';
+import { connectGmailDefaultSix } from './helpers/fixtureMailSources';
 import { expectTopBarLead } from './helpers/topBarGeometry';
 
 test('drill-down history restores Ask and names destinations across readers and people', async ({}, testInfo) => {
@@ -18,7 +19,6 @@ test('drill-down history restores Ask and names destinations across readers and 
         ...process.env,
         BRIEF_GMAIL_FIXTURE: '1',
         BRIEF_CONTACTS_FIXTURE: '1',
-        BRIEF_NOTESTORE_PATH: join(profile, 'absent-notes'),
       },
     });
     const page = await app.firstWindow();
@@ -29,7 +29,12 @@ test('drill-down history restores Ask and names destinations across readers and 
   };
   try {
     let page = await launch();
-    expect((await page.evaluate(() => window.brief.connectConnector('gmail'))).status).toBe('connected');
+    // Gmail signs in to the fixture Gmail web app over the removed gog fixture's default six (browser session).
+    await connectGmailDefaultSix(app!, page, profile);
+    expect(
+      (await page.evaluate(() => window.brief.listConnectorStatus())).find((s) => s.id === 'gmail')?.accounts?.[0]
+        ?.state,
+    ).toMatch(/^(connected|importing)$/);
     await settledInboxFixtures(page, ['gmail']);
     await app!.close();
     app = undefined;

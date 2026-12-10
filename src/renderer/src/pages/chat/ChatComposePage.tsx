@@ -488,7 +488,6 @@ function MessageComposer(): JSX.Element {
       source.accountId &&
       isChatSource(source.source) &&
       source.enabled &&
-      !source.linkLost &&
       source.phase !== 'cleanup-pending' &&
       (source.source !== 'imessage' || rendererPlatform() === 'darwin'),
   );
@@ -668,15 +667,13 @@ function NewChat({ message }: { message?: MessagePreparation } = {}): JSX.Elemen
     [whatsappPhone, setWhatsappPhone] = useState(''),
     [imessageAddress, setImessageAddress] = useState(''),
     [imessageService, setImessageService] = useState<'' | 'imessage' | 'sms'>(''),
-    [whatsappGroup, setWhatsappGroup] = useState(false),
-    [whatsappGroupName, setWhatsappGroupName] = useState(''),
     [replacement, setReplacement] = useState<string | null>(null),
     [error, setError] = useState(''),
     [notice, setNotice] = useState(''),
     [busy, setBusy] = useState(false),
     [body, setBody] = useState('');
   const stagedInput = useRef<HTMLTextAreaElement>(null);
-  const dirty = Boolean(body || recipients.length || whatsappPhone || whatsappGroupName || imessageAddress);
+  const dirty = Boolean(body || recipients.length || whatsappPhone || imessageAddress);
   const live = useRef(true);
   const staged = useRef({ dirty, busy });
   staged.current = { dirty, busy };
@@ -774,26 +771,14 @@ function NewChat({ message }: { message?: MessagePreparation } = {}): JSX.Elemen
         return;
       }
       if (source === 'whatsapp') {
-        const draft = whatsappGroup
+        const draft = whatsappPhone.trim()
           ? await brief().whatsappStartDraft({
-              mode: 'selected',
+              mode: 'phone',
               accountId: selected.accountId,
-              recipients,
-              groupName: whatsappGroupName.trim(),
+              phone: whatsappPhone.trim(),
+              selectedIdentity: whatsappPhone.trim(),
             })
-          : whatsappPhone.trim()
-            ? await brief().whatsappStartDraft({
-                mode: 'phone',
-                accountId: selected.accountId,
-                phone: whatsappPhone.trim(),
-                selectedIdentity: whatsappPhone.trim(),
-              })
-            : await brief().whatsappStartDraft({
-                mode: 'selected',
-                accountId: selected.accountId,
-                recipients,
-                groupName: null,
-              });
+          : await brief().whatsappStartDraft({ mode: 'selected', accountId: selected.accountId, recipients });
         await openPrepared(
           draft,
           draft.nativeConversationId
@@ -828,9 +813,7 @@ function NewChat({ message }: { message?: MessagePreparation } = {}): JSX.Elemen
   };
   const canPrepare =
     source === 'whatsapp'
-      ? whatsappGroup
-        ? recipients.length >= 2 && Boolean(whatsappGroupName.trim())
-        : Boolean(whatsappPhone.trim()) || recipients.length === 1
+      ? Boolean(whatsappPhone.trim()) || recipients.length === 1
       : source === 'imessage'
         ? recipients.length > 1 ||
           ((Boolean(imessageAddress.trim()) || recipients.length === 1) &&
@@ -876,8 +859,6 @@ function NewChat({ message }: { message?: MessagePreparation } = {}): JSX.Elemen
                   setWhatsappPhone('');
                   setImessageAddress('');
                   setImessageService('');
-                  setWhatsappGroup(false);
-                  setWhatsappGroupName('');
                   setAccount(replacement);
                   setReplacement(null);
                 }}
@@ -975,31 +956,11 @@ function NewChat({ message }: { message?: MessagePreparation } = {}): JSX.Elemen
                         inputMode="tel"
                         autoComplete="off"
                         value={whatsappPhone}
-                        disabled={busy || whatsappGroup || recipients.length > 0}
+                        disabled={busy || recipients.length > 0}
                         placeholder="+14155550101"
                         onChange={(event) => setWhatsappPhone(event.target.value)}
                       />
                     </label>
-                    <label className="chat-account-select">
-                      <input
-                        type="checkbox"
-                        checked={whatsappGroup}
-                        disabled={busy || !!whatsappPhone}
-                        onChange={(event) => setWhatsappGroup(event.target.checked)}
-                      />{' '}
-                      Create a WhatsApp group
-                    </label>
-                    {whatsappGroup && (
-                      <label className="chat-account-select">
-                        Group name
-                        <input
-                          value={whatsappGroupName}
-                          maxLength={100}
-                          disabled={busy}
-                          onChange={(event) => setWhatsappGroupName(event.target.value)}
-                        />
-                      </label>
-                    )}
                   </WhatsappOptions>
                 )}
                 <Button
@@ -1023,7 +984,7 @@ function NewChat({ message }: { message?: MessagePreparation } = {}): JSX.Elemen
               {!message && (
                 <p className="muted">
                   {source === 'whatsapp'
-                    ? `A verified number or selected local identity prepares a private draft. ${CHAT_CAPABILITIES.whatsapp.sending ? 'Creating a group and sending its first message are separate choices.' : 'WhatsApp sending is currently unavailable.'}`
+                    ? `A verified number or selected local identity prepares a private draft. ${!CHAT_CAPABILITIES.whatsapp.sending ? 'WhatsApp sending is currently unavailable.' : 'Brief does not create WhatsApp groups.'}`
                     : source === 'imessage'
                       ? 'Review the normalized destination, service and separate message parts before sending. Email works with iMessage only.'
                       : 'An exact, unambiguous participant match opens imported history. Other selections stay a pending local conversation. Sending is unavailable.'}

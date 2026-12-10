@@ -1,5 +1,5 @@
 import type { Db } from '../db';
-import { getSourceAccount, getSourceConnection } from '../db/source/sourceAccounts';
+import { enabledSourceAccountIds, getSourceAccount, getSourceConnection } from '../db/source/sourceAccounts';
 import {
   initializeSourceSyncSchedule,
   listSourceSyncHealth,
@@ -19,7 +19,7 @@ import {
 } from './sourceSyncScheduler';
 import type { BackfillSpec } from './workers/backfill-protocol';
 import type { AccountSyncOutcome, RunBackfillResult } from './workers/backfill-protocol.js';
-import { safeSyncError } from './sourceSyncErrors';
+import { safeSyncError, type SyncErrorCategory } from './sourceSyncErrors';
 import type { SyncBlockedReason } from '../db/source/sourceSyncSchedule';
 import { sourceCapabilities } from './platform/capabilities';
 import { assertNever } from '../shared/web/assertNever';
@@ -49,14 +49,18 @@ function reconciliationSchedule(source: SourceKind, now: number): { reconciliati
 
 /** The block an account's own error code calls for, or null when it should back off and retry. */
 export function blockedReasonFor(code: string): SyncBlockedReason | null {
-  const { category } = safeSyncError({ code });
-  return category === 'permission'
-    ? 'permission-required'
-    : category === 'credential'
-      ? 'reconnect-required'
-      : category === 'unavailable'
-        ? 'unavailable'
-        : null;
+  return blockedReasonOf(safeSyncError({ code }).category);
+}
+
+/**
+ * The block a failure category calls for, or null when it backs off and retries. A lost browser session waits for
+ * Reconnect and a changed web app waits for an update (add-browser-session-sources D7): neither retries by itself.
+ */
+function blockedReasonOf(category: SyncErrorCategory): SyncBlockedReason | null {
+  if (category === 'permission') return 'permission-required';
+  if (category === 'credential' || category === 'sign-in-needed') return 'reconnect-required';
+  if (category === 'unavailable' || category === 'needs-update') return 'unavailable';
+  return null;
 }
 
 /**
@@ -71,15 +75,11 @@ export function syncRunFailure(error: unknown): SyncRunResult {
     error !== null && typeof error === 'object' && 'accountOutcomes' in error ? error.accountOutcomes : undefined;
   const accountOutcomes = Array.isArray(raw) ? (raw as AccountSyncOutcome[]) : undefined;
   if (safe.category === 'cancelled') return { state: 'yielded', ...(accountOutcomes ? { accountOutcomes } : {}) };
-  if (safe.category === 'permission' || safe.category === 'credential' || safe.category === 'unavailable')
+  const reason = blockedReasonOf(safe.category);
+  if (reason)
     return {
       state: 'blocked',
-      reason:
-        safe.category === 'permission'
-          ? 'permission-required'
-          : safe.category === 'credential'
-            ? 'reconnect-required'
-            : 'unavailable',
+      reason,
       errorCode: safe.code,
       ...(accountOutcomes ? { accountOutcomes } : {}),
     };
@@ -91,70 +91,66 @@ export function syncRunFailure(error: unknown): SyncRunResult {
   };
 }
 
-/** A failed explicit Gmail metadata check must not leave an older unavailable block in place. */
-export function recordExplicitGmailSyncFailure(
-  db: Db,
-  spec: BackfillSpec,
-  error: unknown,
-  attemptedAt: number,
-  now: number,
-  random: () => number = Math.random,
-): boolean {
-  if (spec.kind !== 'gmail' || spec.step !== 'metadata') return false;
-  const account = spec.sourceAccount;
-  let current;
-  try {
-    current = getSourceConnection(db, account.id);
-  } catch {
-    return false;
-  }
-  if (!current.enabled || current.phase !== 'idle' || current.generation !== account.generation) return false;
-  const failure = syncRunFailure(error);
-  // Cancellation and superseded requests must never reopen automatic acquisition.
-  if (failure.state !== 'failed' && failure.state !== 'blocked') return false;
-  initializeSourceSyncSchedule(db);
-  const previous = listSourceSyncHealth(db).find(
-    (row) => row.account_id === account.id && row.generation === account.generation,
-  );
-  if (!previous || !recordSourceSyncAttempt(db, account.id, account.generation, attemptedAt)) return false;
-  if (failure.state === 'blocked')
-    return recordSourceSyncOutcome(db, account.id, account.generation, {
-      state: 'blocked',
-      reason: failure.reason,
-      errorCode: failure.errorCode ?? 'source-check-failed',
-    });
-  const failureCount = previous.failure_count + 1;
-  return recordSourceSyncOutcome(db, account.id, account.generation, {
-    state: 'failed',
-    failureCount,
-    errorCode: failure.errorCode ?? 'source-check-failed',
-    nextEligibleAt: now + Math.max(retryDelayMs(failureCount, random()), failure.retryAfterMs ?? 0),
-  });
-}
-
-/** Boot/manual terminal outcomes use the same durable health fence as automatic checks. */
-export function recordExplicitSyncResult(db: Db, spec: BackfillSpec, result: RunBackfillResult, now: number): void {
-  if (
+/**
+ * Whether an explicit run of `spec` records its outcome on the schedule row. A files batch and a step that imports no
+ * history (WhatsApp history and files, the Slack steps other than its check) do not.
+ */
+function recordsSyncOutcome(spec: BackfillSpec): boolean {
+  return !(
     ((spec.kind === 'gmail' || spec.kind === 'outlook-mail') && spec.step === 'files') ||
     (spec.kind === 'apple-mail' && spec.sourceModel?.step === 'files') ||
     (spec.kind === 'imessage' && spec.step === 'files') ||
     (spec.kind === 'whatsapp' && spec.step !== 'messages') ||
     (spec.kind === 'slack' && spec.step !== 'check')
-  )
-    return;
+  );
+}
+
+/**
+ * The accounts that `spec` runs. Apple Mail and Apple Notes run the one Apple Account (D2) and name no account, so the
+ * enabled accounts of the source are read.
+ */
+function specAccounts(db: Db, spec: BackfillSpec): Array<{ accountId: string; generation: number }> {
+  if (spec.kind === 'apple-contacts')
+    return [{ accountId: spec.sourceModel.accountId, generation: spec.sourceModel.generation }];
+  if ('sourceAccount' in spec && spec.sourceAccount)
+    return [{ accountId: spec.sourceAccount.id, generation: spec.sourceAccount.generation }];
+  return enabledSourceAccountIds(db, spec.kind).map((accountId) => ({
+    accountId,
+    generation: getSourceConnection(db, accountId).generation,
+  }));
+}
+
+type ExplicitOutcome = { accountId: string; generation: number } & (
+  | { state: 'completed'; checkedAt?: number }
+  | { state: 'yielded' }
+  | { state: 'failed'; errorCode: string; retryAfterMs?: number }
+);
+
+/**
+ * Write the outcomes of an explicit run (Connect, Reimport, the launch resume) on the schedule rows, as a scheduled
+ * check writes them (make-source-imports-resilient D10). The rows are created first. A failure stores its code and its
+ * time and backs off as a scheduled failure does, but never blocks the row: the browser account state shows a lost
+ * sign-in or a changed page. The generation fence of the schedule owner drops the outcome of a stale run.
+ */
+function recordExplicitOutcomes(
+  db: Db,
+  outcomes: readonly ExplicitOutcome[],
+  attemptedAt: number | undefined,
+  now: number,
+  random: () => number,
+): void {
+  // A run of an older generation, or of an account that is off or busy, changes no row (and seeds none).
+  const current = outcomes.filter((o) => {
+    try {
+      const connection = getSourceConnection(db, o.accountId);
+      return connection.enabled === 1 && connection.phase === 'idle' && connection.generation === o.generation;
+    } catch {
+      return false;
+    }
+  });
+  if (!current.length) return;
   initializeSourceSyncSchedule(db);
-  const fallback =
-    spec.kind === 'apple-contacts'
-      ? { accountId: spec.sourceModel.accountId, generation: spec.sourceModel.generation }
-      : 'sourceAccount' in spec && spec.sourceAccount
-        ? { accountId: spec.sourceAccount.id, generation: spec.sourceAccount.generation }
-        : undefined;
-  const outcomes =
-    result.accountOutcomes ??
-    (fallback
-      ? [{ ...fallback, state: result.yielded ? ('yielded' as const) : ('completed' as const), checkedAt: now }]
-      : []);
-  for (const account of outcomes) {
+  for (const account of current) {
     if (account.state === 'completed') {
       const source = getSourceAccount(db, account.accountId).source;
       recordSourceSyncOutcome(db, account.accountId, account.generation, {
@@ -163,9 +159,97 @@ export function recordExplicitSyncResult(db: Db, spec: BackfillSpec, result: Run
         nextEligibleAt: now + SOURCE_SYNC_CADENCE_MS[source],
         ...reconciliationSchedule(source, now),
       });
-    } else if (account.state === 'yielded')
+      continue;
+    }
+    if (account.state === 'yielded') {
       recordSourceSyncOutcome(db, account.accountId, account.generation, { state: 'yielded', nextEligibleAt: now });
+      continue;
+    }
+    const previous = listSourceSyncHealth(db).find(
+      (row) => row.account_id === account.accountId && row.generation === account.generation,
+    );
+    if (!previous) continue;
+    if (attemptedAt !== undefined && !recordSourceSyncAttempt(db, account.accountId, account.generation, attemptedAt))
+      continue;
+    const failureCount = previous.failure_count + 1;
+    recordSourceSyncOutcome(db, account.accountId, account.generation, {
+      state: 'failed',
+      failureCount,
+      errorCode: account.errorCode,
+      failedAt: now,
+      nextEligibleAt: now + Math.max(retryDelayMs(failureCount, random()), account.retryAfterMs ?? 0),
+    });
   }
+}
+
+/** The outcomes that a run's per-account report gives, without the accounts that only committed a page. */
+function explicitOutcomesOf(
+  outcomes: readonly AccountSyncOutcome[],
+  fallbackCode: string,
+  retryAfterMs?: number,
+): ExplicitOutcome[] {
+  const out: ExplicitOutcome[] = [];
+  for (const o of outcomes) {
+    const account = { accountId: o.accountId, generation: o.generation };
+    if (o.state === 'completed')
+      out.push({ ...account, state: 'completed', ...(o.checkedAt !== undefined ? { checkedAt: o.checkedAt } : {}) });
+    else if (o.state === 'yielded') out.push({ ...account, state: 'yielded' });
+    else if (o.state === 'failed')
+      out.push({
+        ...account,
+        state: 'failed',
+        errorCode: o.errorCode !== undefined ? safeSyncError({ code: o.errorCode }).code : fallbackCode,
+        ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
+      });
+  }
+  return out;
+}
+
+/**
+ * A failed explicit run of any source records its failure on the schedule row, as a scheduled check does (D10). A
+ * cancellation or a superseded request records nothing. True when the run's failure was recorded.
+ */
+export function recordExplicitSyncFailure(
+  db: Db,
+  spec: BackfillSpec,
+  error: unknown,
+  attemptedAt: number,
+  now: number,
+  random: () => number = Math.random,
+): boolean {
+  if (!recordsSyncOutcome(spec)) return false;
+  const failure = syncRunFailure(error);
+  if (failure.state !== 'failed' && failure.state !== 'blocked') return false;
+  const errorCode = failure.errorCode ?? 'source-check-failed';
+  const retryAfterMs = failure.state === 'failed' ? failure.retryAfterMs : undefined;
+  const outcomes = failure.accountOutcomes
+    ? explicitOutcomesOf(failure.accountOutcomes, errorCode, retryAfterMs)
+    : specAccounts(db, spec).map((account) => ({
+        ...account,
+        state: 'failed' as const,
+        errorCode,
+        ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
+      }));
+  recordExplicitOutcomes(db, outcomes, attemptedAt, now, random);
+  return outcomes.some((o) => o.state === 'failed');
+}
+
+/** Boot/manual terminal outcomes use the same durable health fence as automatic checks. */
+export function recordExplicitSyncResult(
+  db: Db,
+  spec: BackfillSpec,
+  result: RunBackfillResult,
+  now: number,
+  random: () => number = Math.random,
+): void {
+  if (!recordsSyncOutcome(spec)) return;
+  const outcomes = result.accountOutcomes
+    ? explicitOutcomesOf(result.accountOutcomes, 'source-check-failed')
+    : specAccounts(db, spec).map((account) => ({
+        ...account,
+        ...(result.yielded ? { state: 'yielded' as const } : { state: 'completed' as const, checkedAt: now }),
+      }));
+  recordExplicitOutcomes(db, outcomes, undefined, now, random);
 }
 
 export interface SyncAdapter {
@@ -241,6 +325,7 @@ export function sourceSyncPort(
               state: 'blocked',
               reason: blocked,
               errorCode: account.errorCode ?? (result.state === 'blocked' ? result.errorCode : undefined) ?? blocked,
+              failedAt: now,
             });
             continue;
           }
@@ -270,6 +355,7 @@ export function sourceSyncPort(
                     nextEligibleAt: failedNext,
                     errorCode: account.errorCode ?? 'source-check-failed',
                     failureCount: accountFailures,
+                    failedAt: now,
                   };
           recordSourceSyncOutcome(db, account.accountId, account.generation, outcome);
         }
@@ -292,12 +378,18 @@ export function sourceSyncPort(
                   : {}),
               }
             : result.state === 'blocked'
-              ? { state: 'blocked' as const, reason: result.reason, errorCode: result.errorCode ?? result.reason }
+              ? {
+                  state: 'blocked' as const,
+                  reason: result.reason,
+                  errorCode: result.errorCode ?? result.reason,
+                  failedAt: now,
+                }
               : {
                   state: 'failed' as const,
                   nextEligibleAt,
                   errorCode: result.errorCode ?? 'source-check-failed',
                   failureCount: failures(key.accountId) + 1,
+                  failedAt: now,
                 };
       recordSourceSyncOutcome(db, key.accountId, key.generation, outcome);
     },

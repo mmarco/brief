@@ -53,6 +53,7 @@ interface PartyRow {
   match_count: number;
   this_contact: number;
   contact_name: string | null;
+  contact_id: string | null;
 }
 
 /**
@@ -486,6 +487,8 @@ export function listContactInteractions(
       WHERE i.identity_kind=p.identity_kind AND i.identity_value=p.identity_value) match_count,
     (SELECT COUNT(*) FROM ${HOLDERS} i
       WHERE i.identity_kind=p.identity_kind AND i.identity_value=p.identity_value AND i.contact_id=?) this_contact,
+    (SELECT i.contact_id FROM ${HOLDERS} i
+      WHERE i.identity_kind=p.identity_kind AND i.identity_value=p.identity_value LIMIT 1) contact_id,
     (SELECT c.display_name FROM ${HOLDERS} i JOIN contacts c ON c.id=i.contact_id
       WHERE i.identity_kind=p.identity_kind AND i.identity_value=p.identity_value LIMIT 1) contact_name
     FROM source_participant_identifiers p WHERE p.record_id=? AND p.source_revision=? ORDER BY p.ordinal`,
@@ -505,6 +508,7 @@ export function listContactInteractions(
         matchCount: p.match_count,
         matchedHere: p.this_contact > 0,
         name: !person ? null : shared ? (shared.label ?? p.value) : p.contact_name,
+        contactId: person && p.match_count === 1 ? p.contact_id : null,
         ...(shared ? { shared } : {}),
       };
     });

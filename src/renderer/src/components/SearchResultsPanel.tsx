@@ -44,7 +44,8 @@ import { Button } from './ui/button';
 import { SourceStatusBadge } from './SourceStatus.js';
 import { brief } from '../lib/brief.js';
 import { DrilldownLink as Link, RootLink } from './NavigationLink.js';
-import type { SearchResults, SearchContentStatus, ContactSummary } from '../../../shared/web/types.js';
+import type { SearchResults, SearchContentStatus, ContactSummary, SearchHitPlace } from '../../../shared/web/types.js';
+import { ContactProfileHover } from './ContactProfileHover.js';
 import type { DriveOnlineHit, DriveOnlineSearchResult } from '../../../shared/web/googleDriveSearch.js';
 import { Avatar } from './Avatar.js';
 import { SOURCE_STYLES, UNKNOWN_SOURCE_STYLE } from './contentSourceStyles.js';
@@ -297,6 +298,71 @@ interface RowProps {
   now: number;
 }
 
+function ProfileText({
+  text,
+  contacts,
+}: {
+  text: string;
+  contacts?: readonly { id: string; displayName: string }[] | undefined;
+}): JSX.Element {
+  return contacts?.length ? (
+    <ContactProfileHover contacts={contacts} interactiveChild>
+      {text}
+    </ContactProfileHover>
+  ) : (
+    <>{text}</>
+  );
+}
+
+function SearchWhere({ place }: { place: SearchHitPlace | null | undefined }): JSX.Element | string | null {
+  const where = place?.where;
+  if (where?.kind === 'dm' && where.with && where.contacts?.length)
+    return (
+      <>
+        DM with <ProfileText text={where.with} contacts={where.contacts} />
+      </>
+    );
+  if (where?.kind === 'group' && !where.name && where.contacts?.some((contacts) => contacts.length)) {
+    const rest = where.members - 1 - where.firstNames.length;
+    return (
+      <>
+        {where.firstNames.map((name, index) => (
+          <span key={index}>
+            {index ? ', ' : null}
+            <ProfileText text={name} contacts={where.contacts?.[index]} />
+          </span>
+        ))}
+        {rest > 0 ? ` +${rest}` : ''}
+      </>
+    );
+  }
+  return rowWhere(place);
+}
+
+function SearchPeople({
+  place,
+  maxNames,
+}: {
+  place: SearchHitPlace | null | undefined;
+  maxNames: number;
+}): JSX.Element | string | null {
+  const people = place?.people;
+  if (!people?.contacts?.some((contacts) => contacts.length)) return rowPeople(place, maxNames);
+  const shown = people.names.slice(0, Math.max(1, maxNames));
+  const rest = people.total - shown.length;
+  return (
+    <>
+      {shown.map((name, index) => (
+        <span key={index}>
+          {index ? ', ' : null}
+          <ProfileText text={name} contacts={people.contacts?.[index]} />
+        </span>
+      ))}
+      {rest > 0 ? ` +${rest}` : ''}
+    </>
+  );
+}
+
 function LocalResultRow({
   row,
   query,
@@ -314,7 +380,19 @@ function LocalResultRow({
   const style = SOURCE_STYLES[hit.source as keyof typeof SOURCE_STYLES] ?? UNKNOWN_SOURCE_STYLE;
   const { lead, separator } = rowLead(hit);
   const excerpt = hit.excerpt ?? hit.snippet;
-  return (
+  const place = hit.place;
+  const contacts = [
+    ...new Map(
+      [
+        ...(place?.sender?.contacts ?? []),
+        ...(place?.where?.kind === 'dm' ? (place.where.contacts ?? []) : []),
+        ...(place?.where?.kind === 'group' && !place.where.name ? (place.where.contacts ?? []).flat() : []),
+        ...(place?.people?.contacts ?? []).slice(0, Math.max(1, dense ? 2 : 3)).flat(),
+        ...(hit.via ?? []).map((person) => ({ id: person.contactId, displayName: person.name })),
+      ].map((contact) => [contact.id, contact]),
+    ).values(),
+  ];
+  const result = (
     <Link
       to={rowHref(row) ?? '#'}
       id={id}
@@ -327,7 +405,13 @@ function LocalResultRow({
       <RecordRowContent
         source={hit.source}
         dense={dense}
-        lead={lead}
+        lead={
+          hit.place?.sender && !hit.place.sender.self && hit.place.sender.contacts?.length ? (
+            <ProfileText text={lead} contacts={hit.place.sender.contacts} />
+          ) : (
+            lead
+          )
+        }
         separator={separator}
         excerpt={
           excerpt
@@ -337,13 +421,21 @@ function LocalResultRow({
             : null
         }
         label={style.label}
-        where={rowWhere(hit.place)}
-        people={rowPeople(hit.place, dense ? 2 : 3)}
+        where={rowWhere(hit.place) ? <SearchWhere place={hit.place} /> : null}
+        people={
+          rowPeople(hit.place, dense ? 2 : 3) ? <SearchPeople place={hit.place} maxNames={dense ? 2 : 3} /> : null
+        }
         date={hit.timestamp === null ? '' : formatListDate(hit.timestamp, hit.allDay, now)}
       >
         {hit.via?.length ? (
           <span className="search-row__badge" data-testid="search-via">
-            with {hit.via.map((v) => v.name).join(', ')}
+            with{' '}
+            {hit.via.map((person, index) => (
+              <span key={person.contactId}>
+                {index ? ', ' : null}
+                <ProfileText text={person.name} contacts={[{ id: person.contactId, displayName: person.name }]} />
+              </span>
+            ))}
           </span>
         ) : null}
         {row.alsoInFile ? (
@@ -355,6 +447,21 @@ function LocalResultRow({
         <SourceStatusBadge status={hit.sourceStatus} />
       </RecordRowContent>
     </Link>
+  );
+  return contacts.length ? (
+    <div className="search-row__with-action">
+      {result}
+      <ContactProfileHover
+        contacts={contacts}
+        identity={contacts.length > 1 ? 'Message participants' : undefined}
+        className="search-row__profile-action"
+        label="View people profiles"
+      >
+        Profiles
+      </ContactProfileHover>
+    </div>
+  ) : (
+    result
   );
 }
 

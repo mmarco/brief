@@ -71,7 +71,7 @@ it('shows the window, the calendars and what is kept rather than deleted', async
     /1 canceled occurrences kept · 2 no longer on the calendar/,
   );
   expect(testid('apple-calendar-list')?.textContent).toMatch(/Work/);
-  expect(testid('apple-calendar-list')?.textContent).toMatch(/Holidays · no longer on this Mac, kept/);
+  expect(testid('apple-calendar-list')?.textContent).toMatch(/Holidays · no longer in iCloud, kept/);
   // No attachment actions: Apple Calendar stores no files.
   expect(container.textContent).not.toMatch(/attachments/i);
 });
@@ -105,4 +105,22 @@ it('says an import is unfinished, and that a deletion is hiding rows', async () 
 
   await render([summary({ phase: 'cleanup-pending', enabled: false, count: 0 })]);
   expect(container.textContent).toMatch(/being deleted; they are hidden/);
+});
+
+// Value: protects=the last import's failure reads in plain words; fails_when=Content prints a code or a class name
+// ("Last import: BrowserNeedsUpdateError"); why_new=make-source-imports-resilient 13.3; seam=ContentBrowserPage
+it('says the failure of the last import in the words of the catalog, never its code', async () => {
+  for (const [code, text] of [
+    ['needs-update', 'The Apple Account stopped: its web page changed, and Brief needs an update.'],
+    ['icloud-unavailable', 'Importing Apple Calendar stopped: iCloud did not answer.'],
+    ['BrowserNeedsUpdateError', 'Importing Apple Calendar stopped: something went wrong.'],
+  ] as const) {
+    await render([summary({ cleanupError: code })]);
+    const line = testid('apple-calendar-error')?.textContent ?? '';
+    expect(line).toContain(text);
+    expect(line).not.toContain(code);
+    act(() => root!.unmount());
+    root = undefined;
+    container.remove();
+  }
 });

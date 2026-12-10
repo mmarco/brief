@@ -2,7 +2,7 @@
 /**
  * Settings with two Microsoft accounts (add-microsoft-outlook-mail): each
  * account's Disconnect names that account, reaches main with its id, and the
- * dialog's "Remove Brief's access" opens that account type's Microsoft page
+ * dialog's link opens Microsoft's sign-in list (browser-session-sources D11)
  * through brief().openExternal, never by navigating the window.
  */
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -42,7 +42,6 @@ const outlook: ConnectorState = {
       count: 12,
       state: 'connected',
       microsoft: { accountType: 'personal', tenantDomain: null },
-      settingsUrl: 'https://account.live.com/consent/Manage',
     },
     {
       id: 'o2',
@@ -51,7 +50,6 @@ const outlook: ConnectorState = {
       count: 3,
       state: 'connected',
       microsoft: { accountType: 'work', tenantDomain: 'contoso.com' },
-      settingsUrl: 'https://myapps.microsoft.com',
     },
   ],
 };
@@ -59,9 +57,11 @@ const outlook: ConnectorState = {
 async function render() {
   const api = {
     getPreferences: vi.fn(async () => ({
-      permissions: { contacts: 'granted', calendars: 'granted', full_disk_access: 'granted', automation: 'granted' },
+      permissions: { full_disk_access: 'granted', automation: 'granted' },
     })),
     listConnectorStatus: vi.fn(async () => [outlook]),
+    // The browser-session brands read the signed-in choices on mount (SignedInChooser).
+    browserSignedInChoices: async () => [],
     disconnectConnector: vi.fn(async (id: string) => ({ id, status: 'connected' })),
     openExternal: vi.fn(async () => {}),
   };
@@ -99,20 +99,22 @@ const click = async (testId: string) => {
   });
 };
 
-// Value: protects=the Disconnect dialog's Microsoft access link reaches main as an external open for the account's
-// own type (specs/microsoft-accounts "Disconnect"); fails_when=the page passes no address, the wrong account's, or
-// opens it any other way; why_new=add-microsoft-outlook-mail 9.3; seam=brief()
+// Value: protects=the Disconnect dialog's Microsoft sign-in list link reaches main as an external open, for every
+// account type (browser-session-sources D11); fails_when=the page passes no address or opens it any other way;
+// why_new=add-microsoft-outlook-mail 9.3, browser path since add-browser-session-sources 17.12; seam=brief()
 it.each([
-  [PERSONAL, 'o1', 'me@outlook.com', 'https://account.live.com/consent/Manage', 'on your Microsoft account page'],
-  [WORK, 'o2', 'me@contoso.com', 'https://myapps.microsoft.com', "on your organization's My Apps page"],
-])('Disconnect for %s links its Microsoft access page through openExternal', async (key, id, label, url, where) => {
+  [PERSONAL, 'o1', 'me@outlook.com'],
+  [WORK, 'o2', 'me@contoso.com'],
+])('Disconnect for %s links Microsoft’s sign-in list through openExternal', async (key, id, label) => {
   const api = await render();
   await click(`disconnect-microsoft-${key}`);
   expect(host.querySelector('h2#disconnect-title')!.textContent).toBe(`Disconnect Outlook Mail for ${label}?`);
   expect(host.querySelector<HTMLInputElement>('[data-testid="delete-imported-data"]')!.checked).toBe(false);
-  expect(host.querySelector('[data-testid="disconnect-dialog-outlook-mail"]')!.textContent).toContain(where);
-  await click('revoke-microsoft-access');
-  expect(api.openExternal).toHaveBeenCalledWith(url);
+  expect(host.querySelector('[data-testid="disconnect-dialog-outlook-mail"]')!.textContent).toContain(
+    'Microsoft can still list Brief’s Chrome session.',
+  );
+  await click('browser-provider-page');
+  expect(api.openExternal).toHaveBeenCalledWith('https://mysignins.microsoft.com/');
   await click('confirm-disconnect');
   expect(api.disconnectConnector).toHaveBeenLastCalledWith('outlook-mail', { retention: 'keep', accountId: id });
 });

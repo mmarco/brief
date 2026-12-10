@@ -4,13 +4,13 @@ import { join } from 'node:path';
 import { open } from '../../db';
 import { createRun, removeRunDirectory } from './run';
 import { corpus, NOW, attachmentDigests, type MailCase } from './corpus';
-import { gmailFixtureClient, appleFixture } from './fixtures';
-import { gmailBaseline, appleBaseline } from './baselines';
+import { gmailFixtureClient } from './fixtures';
+import { gmailBaseline } from './baselines';
 import { NORMALIZATION_VERSION } from '../../shared/node/contentNormalization';
 
 type Field = { caseId: string; lane: string; field: string; status: 'pass' | 'fail' | 'unsupported'; reason: string };
-function evaluate(root: string, cases: MailCase[], lane: 'gmail' | 'apple-mail'): Field[] {
-  const prefix = lane === 'gmail' ? 'gmail' : 'apple_mail',
+function evaluate(root: string, cases: MailCase[], lane: 'gmail'): Field[] {
+  const prefix = lane,
     db = open(join(root, lane, 'source.db'));
   const results: Field[] = [];
   try {
@@ -31,9 +31,7 @@ function evaluate(root: string, cases: MailCase[], lane: 'gmail' | 'apple-mail')
             title: string | null;
           }
         | undefined;
-      const excluded =
-        (lane === 'gmail' && (c.labels.includes('SPAM') || c.labels.includes('TRASH') || c.local === 'local-only')) ||
-        (lane === 'apple-mail' && (c.folder === 'Junk' || c.received === null));
+      const excluded = c.labels.includes('SPAM') || c.labels.includes('TRASH') || c.local === 'local-only';
       const check = (field: string, match: boolean) =>
         results.push({
           caseId: c.id,
@@ -42,19 +40,6 @@ function evaluate(root: string, cases: MailCase[], lane: 'gmail' | 'apple-mail')
           status: match ? 'pass' : 'fail',
           reason: match ? 'equal' : 'different',
         });
-      if (lane === 'apple-mail' && c.local === 'missing') {
-        // Missing MIME cannot contain X-Brief-Case; query the preserved title from Envelope Index.
-        const missing = db.prepare(`SELECT body_status FROM ${prefix}_messages WHERE title=?`).get(c.id) as
-          { body_status: string } | undefined;
-        check('availability', missing?.body_status === 'not-downloaded');
-        continue;
-      }
-      if (c.id === 'case-48' && lane === 'apple-mail') {
-        const malformed = db.prepare(`SELECT body_status FROM ${prefix}_messages WHERE title=?`).get(c.id) as
-          { body_status: string } | undefined;
-        check('malformed-availability', Boolean(malformed) && malformed?.body_status !== 'ok');
-        continue;
-      }
       check('presence', Boolean(record) !== excluded);
       if (!record) continue;
       check('received-date', record.received_at === c.received);
@@ -114,9 +99,9 @@ it('records field-level baseline findings without redefining the independent ora
     const cases = all.filter((c) => c.id !== 'case-17');
     await gmailBaseline(run, gmailFixtureClient(run, cases, 'a'), 'fixture-a@gmail.com', NOW);
     await gmailBaseline(run, gmailFixtureClient(run, cases, 'b'), 'fixture-b@gmail.com', NOW);
-    await appleBaseline(run, await appleFixture(run, all), NOW);
-    const results = [...evaluate(run.root, cases, 'gmail'), ...evaluate(run.root, all, 'apple-mail')];
-    expect(results.length).toBeGreaterThan(400);
+    const results = evaluate(run.root, cases, 'gmail');
+    // The Gmail lane alone (the Apple Mail local lane is removed): 354 field checks on this corpus.
+    expect(results.length).toBeGreaterThan(300);
     // Harness execution succeeding is distinct from field parity. Do not assert all-pass.
     const artifact = process.env.BRIEF_MAIL_COMPARISON_RESULTS;
     if (artifact) {

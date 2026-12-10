@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { open, type Db } from '../index';
+import { seedRecord } from '../rag/testing';
 import { setSourceEnabled } from '../source/sourceAccounts';
-import { activateWhatsapp, createPairingStore } from './whatsappAccounts';
+import { activateWhatsapp, whatsappStoreFor } from './whatsappAccounts';
 import {
+  observeWhatsappStars,
   publishWhatsappStarred,
   whatsappStarredFact,
   whatsappStarredKnown,
@@ -15,15 +17,15 @@ let epoch: string;
 
 beforeEach(() => {
   db = open(':memory:');
-  const store = createPairingStore(db, 1);
   account = activateWhatsapp(db, {
     e164: '+14155552699',
-    storeId: store.store_id,
+    rebind: true,
     ownJid: '14155552699@s.whatsapp.net',
     lowerBound: 0,
     now: 1,
   });
-  epoch = store.store_epoch;
+  const store = whatsappStoreFor(db, account.id)!;
+  epoch = store.epoch;
 });
 afterEach(() => db.close());
 
@@ -123,14 +125,14 @@ it('refuses a stale generation, another store epoch, an aborted walk and a disab
   expect(whatsappStarredKnown(db, account.id)).toBe(true);
 });
 
-// wacli stores starred_at in Unix seconds, like messages.ts; Brief keeps milliseconds.
-it('converts a wacli starred row to a fact in milliseconds', () => {
+// The source gives starred_at in Unix seconds, like messages.ts; Brief keeps milliseconds.
+it('converts a starred row to a fact in milliseconds', () => {
   const fact = whatsappStarredFact({ chat_jid: 'c1', msg_id: 'm1', starred_at: 1_791_000_000 });
   expect(fact).toEqual({ chatJid: 'c1', msgId: 'm1', starredAt: 1_791_000_000_000 });
   expect(new Date(fact!.starredAt).toISOString()).toBe('2026-10-03T04:00:00.000Z');
 });
 
-it('refuses a malformed wacli starred row instead of guessing', () => {
+it('refuses a malformed starred row instead of guessing', () => {
   for (const starred_at of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY])
     expect(whatsappStarredFact({ chat_jid: 'c1', msg_id: 'm1', starred_at })).toBeNull();
   expect(whatsappStarredFact({ chat_jid: '', msg_id: 'm1', starred_at: 1 })).toBeNull();
@@ -142,4 +144,85 @@ it('cascades with the account', () => {
   db.prepare('DELETE FROM source_accounts WHERE id=?').run(account.id);
   expect(rows()).toEqual([]);
   expect(db.prepare('SELECT count(*) FROM whatsapp_starred_state').pluck().get()).toBe(0);
+});
+
+const observe = (
+  observed: Array<[string, string, boolean]>,
+  over: Partial<Parameters<typeof observeWhatsappStars>[1]> = {},
+) =>
+  observeWhatsappStars(db, {
+    accountId: account.id,
+    generation: account.generation,
+    storeEpoch: epoch,
+    observed: observed.map(([chatJid, msgId, starred]) => ({ chatJid, msgId, starred })),
+    now: 20,
+    ...over,
+  });
+
+// Value: protects=the browser path's stars (WhatsApp Web shows a star only on a message that a read brought);
+// fails_when=an observation of some messages deletes the stars of messages it did not read, or rewrites an unchanged
+// star; why_new=owner decision 2026-12-07 (stars on the browser path); seam=none
+it('an observation changes only the messages it read, keeps the first star time and marks stars known', () => {
+  publish([['c2', 'm9', 1000]]);
+  db.prepare('DELETE FROM whatsapp_starred_state').run();
+  expect(whatsappStarredKnown(db, account.id)).toBe(false);
+  expect(
+    observe([
+      ['c1', 'm1', true],
+      ['c1', 'm2', false],
+    ]),
+  ).toBe('published');
+  expect(whatsappStarredKnown(db, account.id)).toBe(true);
+  expect(rows()).toEqual([
+    { chat_jid: 'c1', msg_id: 'm1', starred_at: 20 },
+    { chat_jid: 'c2', msg_id: 'm9', starred_at: 1000 },
+  ]);
+  const before = totalChanges();
+  const rev = revision();
+  expect(observe([['c1', 'm1', true]], { now: 30 })).toBe('published');
+  expect(totalChanges()).toBe(before);
+  expect(revision()).toBe(rev);
+  expect(
+    observe([
+      ['c1', 'm1', false],
+      ['c2', 'm9', false],
+      ['c1', 'm2', true],
+    ]),
+  ).toBe('published');
+  expect(rows()).toEqual([{ chat_jid: 'c1', msg_id: 'm2', starred_at: 20 }]);
+});
+
+it('an observation of no message writes nothing, and a stale one is refused', () => {
+  expect(observe([])).toBe('published');
+  expect(whatsappStarredKnown(db, account.id)).toBe(false);
+  expect(observe([['c1', 'm1', true]], { generation: account.generation + 1 })).toBe('stale-whatsapp-request');
+  expect(observe([['c1', 'm1', true]], { aborted: true })).toBe('stale-whatsapp-request');
+  setSourceEnabled(db, account.id, false);
+  expect(observe([['c1', 'm1', true]])).toBe('stale-whatsapp-request');
+  expect(rows()).toEqual([]);
+});
+
+// Value: protects=stars read from the chat list's loaded messages touch only messages that Brief holds;
+// fails_when=a list star inserts a star for a message that Brief never imported; why_new=coordinator 2026-12-07
+// (quiet-chat stars); seam=none
+it('a held-only observation changes the stars of held messages only', () => {
+  seedRecord(db, 'whatsapp', 'held-1', { accountId: account.id });
+  const chatJid = '14155552671@s.whatsapp.net';
+  const listed = (msgId: string, starred: boolean) => ({ chatJid, msgId, starred, heldOnly: true });
+  const apply = (observed: Array<ReturnType<typeof listed>>) =>
+    observeWhatsappStars(db, {
+      accountId: account.id,
+      generation: account.generation,
+      storeEpoch: epoch,
+      observed,
+      now: 20,
+    });
+  expect(apply([listed('held-1', true), listed('never-held', true)])).toBe('published');
+  expect(rows()).toEqual([{ chat_jid: chatJid, msg_id: 'held-1', starred_at: 20 }]);
+  expect(apply([listed('held-1', false)])).toBe('published');
+  expect(rows()).toEqual([]);
+  // An observation of no held message marks nothing known.
+  db.prepare('DELETE FROM whatsapp_starred_state').run();
+  expect(apply([listed('never-held', true)])).toBe('published');
+  expect(whatsappStarredKnown(db, account.id)).toBe(false);
 });

@@ -2,8 +2,6 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { safeLoadNative } from '../sources/apple-contacts/module';
-import { safeLoadCalendarNative } from '../sources/apple-calendar/module';
 import { createEmailComposeBindings } from '../emailComposeBindings';
 import { createContentIpc } from '../ipc/content';
 import { open } from '../../db';
@@ -14,28 +12,9 @@ import { seedRecord } from '../../db/rag/testing';
 import { registered } from '../ipc/testing/registered';
 import { inProcessReader } from '../ipc/testing/reader';
 
-const loaders = vi.hoisted(() => ({
-  contacts: vi.fn(() => {
-    throw new Error('native loader entered');
-  }),
-  calendar: vi.fn(() => {
-    throw new Error('native loader entered');
-  }),
-}));
-vi.mock('../../connectors/apple-contacts/native/index.js', () => ({ loadNative: loaders.contacts }));
-vi.mock('../../connectors/apple-calendar/native/index.js', () => ({ loadNative: loaders.calendar }));
 afterEach(() => vi.restoreAllMocks());
 
-it('never enters raw native loaders on Windows, including optional caches and fixture switches', () => {
-  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-  expect(safeLoadNative('win32')).toBeNull();
-  expect(safeLoadCalendarNative('win32')).toBeNull();
-  expect(loaders.contacts).not.toHaveBeenCalled();
-  expect(loaders.calendar).not.toHaveBeenCalled();
-  warn.mockRestore();
-});
-
-it('rejects an Apple Mail provider before QA authorization, account lookup or native automation', async () => {
+it('rejects an Apple Mail provider on an unsupported platform before any account lookup', async () => {
   const root = mkdtempSync(join(tmpdir(), 'brief-platform-compose-'));
   const database = open(':memory:');
   try {
@@ -54,8 +33,6 @@ it('rejects an Apple Mail provider before QA authorization, account lookup or na
       db,
       profileRoot: root,
       markup: { import: vi.fn(), render: vi.fn() },
-      outlookWrite: { ensureMailWrite: vi.fn(), mailWriteStatus: vi.fn() },
-      googleConsent: vi.fn(),
       changed: vi.fn(),
     });
     const ports = bindings.providers({

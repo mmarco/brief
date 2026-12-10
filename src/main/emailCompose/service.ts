@@ -560,12 +560,14 @@ export class EmailComposeService {
     await this.flush(id);
     await session.queue.pause();
     if (session.preparingFiles) throw new Error('email-compose-preparation-held');
-    if (
-      session.draft.revision !== expectedRevision ||
-      session.state.state !== 'saved' ||
-      session.importBlocked ||
-      !(await this.verifyCurrent(session, this.deps.provider(session.account, session.draft)))
-    )
+    // A save the provider refused because the account needs a sign-in sends nothing and offers Reconnect
+    // (add-browser-session-sources, scenario "Send while sign-in is needed").
+    if (session.state.state === 'save-failed' && session.state.code === 'reconnect-needed')
+      throw new Error('reconnect-needed');
+    // No provider read here: the Undo countdown starts at once, also while another write holds the account's page.
+    // The dispatch reads the provider draft and compares it with the bound revision before it sends (owner decision
+    // of 2026-12-08, add-browser-session-sources).
+    if (session.draft.revision !== expectedRevision || session.state.state !== 'saved' || session.importBlocked)
       throw new Error('email-compose-not-provider-saved');
     this.authorize(session);
     if (session.draft.revision !== expectedRevision) throw new Error('email-compose-stale-draft');

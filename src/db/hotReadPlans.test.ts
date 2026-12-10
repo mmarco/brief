@@ -505,16 +505,16 @@ it('counts Settings’ waiting and failed files by seeks, the retired filter a k
   expect(seen).toHaveLength(1);
   const lines = plan(seen[0]!).map((p) => p.detail);
   expect(lines.filter((l) => /^SCAN /.test(l))).toEqual(['SCAN CONSTANT ROW']);
-  // Five job tables, each counted twice (waiting, failed): the account's state index, then two key lookups per job.
+  // Six job tables, each counted twice (waiting, failed): the account's state index, then two key lookups per job.
   expect(
     lines.filter((l) => /^SEARCH j USING (?:COVERING )?INDEX \w+_queue \(account_id=\? AND state=\?\)$/.test(l)),
-  ).toHaveLength(10);
+  ).toHaveLength(12);
   expect(
     lines.filter((l) => /^SEARCH ra USING INDEX sqlite_autoindex_\w+_attachments_1 \(id=\?\)$/.test(l)),
-  ).toHaveLength(10);
+  ).toHaveLength(12);
   expect(
     lines.filter((l) => l === 'SEARCH rl USING INDEX sqlite_autoindex_source_record_lifecycle_1 (record_id=?)'),
-  ).toHaveLength(10);
+  ).toHaveLength(12);
 });
 
 // Value: protects=the launch estimate (main, before any window) counts the kept receipts from the few connections outward, never a lookup per receipt over 1.3M rows; fails_when=the CROSS JOIN is dropped and SQLite scans receipts again; why_new=the estimate rule is new; seam=EXPLAIN QUERY PLAN over the statement it runs
@@ -758,7 +758,8 @@ it('resolves Prioritized senders per account from its index, never per row, in t
   // Step 1's second statement seeks the rows an exact-message star can promote (complete-uat-ws03 D10).
   const starArm = (sql: string) => step1(sql) && sql.includes('AND +m.account_id=@account');
   const counted = (sql: string) => sql.startsWith('WITH counted AS MATERIALIZED');
-  const grouped = (sql: string) => sql.includes('WITH groups AS MATERIALIZED');
+  const grouped = (sql: string) =>
+    sql.includes('WITH groups AS MATERIALIZED') || sql.includes('WITH waiting AS MATERIALIZED');
   const seen = statements(
     (sql) => step1(sql) || counted(sql) || grouped(sql),
     () => {

@@ -8,30 +8,38 @@
  * different Anna Lopez at anna@example.com, a Contact of her own).
  */
 import { test, expect, type Page } from '@playwright/test';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { launchServices } from './helpers/launchServices';
+import { resolve } from 'node:path';
+import { createTestProfile } from './helpers/profileOwnership';
+import { seedRetainedAppleFixtures } from './helpers/retainedAppleFixtures';
+import { connectGoogleFixture } from './helpers/googleBrowserFixture';
+import { addGmailMessages, defaultSixGmailMessages } from './helpers/gmailFixtureMail';
+import { launchStockElectron } from './helpers/stockElectronLaunch';
 
 const search = (page: Page, query: string) => page.evaluate((q) => window.brief.search(q), query);
 
 test('Search lists each person once, however they are typed, with their messages', async () => {
-  test.skip(process.platform !== 'darwin', 'Apple Contacts is macOS-only');
+  test.skip(process.platform !== 'darwin', 'The Messages stub runs on macOS');
   test.setTimeout(180_000);
-  const dir = mkdtempSync(join(tmpdir(), 'brief-search-people-'));
-  let app: Awaited<ReturnType<typeof launchServices>> | undefined;
+  const owned = createTestProfile();
+  const dir = owned.profileDir;
+  // The earlier local Contacts cards (Anna's among them) as retained records (add-browser-session-sources 17.10).
+  await seedRetainedAppleFixtures(dir, { contacts: true });
+  let app: Awaited<ReturnType<typeof launchStockElectron>> | undefined;
   try {
-    app = await launchServices(dir, {
-      BRIEF_CONTACTS_FIXTURE: '1',
+    app = await launchStockElectron(dir, {
       BRIEF_GMAIL_FIXTURE: '1',
       BRIEF_IMESSAGE_FIXTURE: '1',
       BRIEF_IMSG_BINARY: resolve('seeds/imsg-fixture/imsg-stub.sh'),
-      BRIEF_NOTESTORE_PATH: join(dir, 'absent'),
       BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
     });
     const page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief);
-    for (const source of ['apple-contacts', 'imessage', 'gmail'] as const) {
+    // Gmail: the removed gog fixture's default six (Anna Lopez at anna@example.com).
+    const running = app;
+    await connectGoogleFixture(running, page, dir, undefined, {
+      beforeSignIn: () => addGmailMessages(running, defaultSixGmailMessages()),
+    });
+    for (const source of ['imessage'] as const) {
       const result = await page.evaluate((source) => window.brief.connectConnector(source), source);
       expect(result.status, `${source}: ${result.error ?? ''}`).toBe('connected');
     }
@@ -69,7 +77,11 @@ test('Search lists each person once, however they are typed, with their messages
         query,
       ).toBe(false);
     }
-    // A different Anna Lopez from Gmail is a Contact of her own: two results, each once.
+    // A different Anna Lopez from Gmail is a Contact of her own: two results, each once. The Contact projection of the
+    // Gmail import runs on its own cadence.
+    await expect
+      .poll(async () => (await search(page, 'anna lopez')).contacts.length, { timeout: 60_000 })
+      .toBeGreaterThanOrEqual(2);
     const byName = await search(page, 'anna lopez');
     expect(new Set(byName.contacts.map((c) => c.id)).size).toBe(byName.contacts.length);
     expect(byName.contacts.map((c) => c.id)).toContain(anna.id);
@@ -104,6 +116,6 @@ test('Search lists each person once, however they are typed, with their messages
     expect((await search(page, 'anna@acme')).contacts.map((c) => c.id)).toEqual([anna.id]);
   } finally {
     await app?.close();
-    rmSync(dir, { recursive: true, force: true });
+    owned.cleanup();
   }
 });

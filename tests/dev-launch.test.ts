@@ -32,28 +32,12 @@ function launchWith(env: Record<string, string>): { program: string; args: strin
   return JSON.parse(result.stdout) as { program: string; args: string[] };
 }
 
-it('passes only the native Mail QA manifest path through the real dev launcher argv', () => {
-  const manifest = '/private/tmp/brief-native-mail-compose-qa-owned/native-compose-qa.json';
-  const invocation = launchWith({
-    BRIEF_APPLE_MAIL_COMPOSE_QA_MANIFEST: manifest,
-    BRIEF_APPLE_MAIL_COMPOSE_QA_SCRIPT: '/private/tmp/unsafe.js',
-  });
-  expect(invocation.program).toBe('/usr/bin/open');
-  expect(invocation.args).toContain(`--brief-env=BRIEF_APPLE_MAIL_COMPOSE_QA_MANIFEST=${manifest}`);
-  expect(invocation.args.some((arg) => arg.includes('BRIEF_APPLE_MAIL_COMPOSE_QA_SCRIPT'))).toBe(false);
-});
-
 // Value: protects=the WS-02 UAT controls reach a `npm run dev` app (env does not cross `open`; only FORWARD does);
-// fails_when=IMSG_STUB_NOW or BRIEF_GMAIL_FIXTURE_CORPUS is missing from FORWARD; why_new=complete-uat-ws02 D9
-it('IMSG_STUB_NOW and BRIEF_GMAIL_FIXTURE_CORPUS are forwarded', () => {
-  const { args } = launchWith({
-    IMSG_STUB_NOW: '1790000000000',
-    IMSG_STUB_SCENARIO: 'later-arrival',
-    BRIEF_GMAIL_FIXTURE_CORPUS: 'filing',
-  });
+// fails_when=IMSG_STUB_NOW is missing from FORWARD; why_new=complete-uat-ws02 D9
+it('IMSG_STUB_NOW is forwarded', () => {
+  const { args } = launchWith({ IMSG_STUB_NOW: '1790000000000', IMSG_STUB_SCENARIO: 'later-arrival' });
   expect(args).toContain('--brief-env=IMSG_STUB_NOW=1790000000000');
   expect(args).toContain('--brief-env=IMSG_STUB_SCENARIO=later-arrival');
-  expect(args).toContain('--brief-env=BRIEF_GMAIL_FIXTURE_CORPUS=filing');
 });
 
 // Value: protects=the WS-08 M02-a computer-UAT control reaches a `npm run dev` app: the sequence and the state file that
@@ -66,30 +50,11 @@ it('IMSG_STUB_SEND_SEQUENCE and IMSG_STUB_SEND_STATE are forwarded', () => {
   expect(args).toContain(`--brief-env=IMSG_STUB_SEND_STATE=${state}`);
 });
 
-// Value: protects=the WS-08 W03-a/b and L02 computer-UAT send controls reach a `npm run dev` app (env does not cross
-// `open`; only FORWARD does); fails_when=any of the six stub knobs is missing from FORWARD;
-// why_new=complete-uat-ws08-compose-sending D8
-it('the wacli and slacrawl send knobs are forwarded', () => {
-  const knobs = {
-    WACLI_STUB_BARRIER: 'after-ack',
-    WACLI_STUB_WAIT_UPLOAD: '1',
-    WACLI_STUB_WAIT_ACK: '1',
-    WACLI_STUB_LOG: '/private/tmp/brief-uat-owned/wacli-argv.log',
-    SLACRAWL_STUB_SEND_STOP: 'after-acceptance',
-    SLACRAWL_STUB_SEND_RESULT: 'uncertain',
-  };
-  const { args } = launchWith(knobs);
-  for (const [key, value] of Object.entries(knobs)) expect(args).toContain(`--brief-env=${key}=${value}`);
-});
-
-// Value: protects=the WS-07 UAT launch table reaches a `npm run dev` app (R03-b's pending download needs the hang
-// knob; L1/L2 need the media scenarios); fails_when=any of them is missing from FORWARD; why_new=complete-uat-ws07 D2/D5
+// Value: protects=the WS-07 UAT launch table reaches a `npm run dev` app (L1/L2 need the media scenarios);
+// fails_when=any of them is missing from FORWARD; why_new=complete-uat-ws07 D2/D5
 it('the WS-07 media controls are forwarded', () => {
   const controls = {
-    BRIEF_GMAIL_FIXTURE_CORPUS: 'media',
     IMSG_STUB_SCENARIO: 'media',
-    WACLI_STUB_SCENARIO: 'media',
-    WACLI_STUB_MEDIA_HANG: '1',
     // Brief copies only originals inside the stub's attachments root, so the iMessage media scenario points it at the
     // corpus folder.
     IMSG_STUB_ATTACHMENTS_ROOT: '/private/tmp/brief-checkout/src/connectors/testing/media',

@@ -120,6 +120,7 @@ export interface ContactDetail extends ContactSummary {
   identifiers: ContactIdentifierRow[];
   /** The organization the Contact's own Apple or Google cards name, for the header's meta line. */
   organization?: string | null;
+  jobTitle?: string | null;
   metadataJson: string | null;
   /** The user's own details (add-contact-management); null until the user gives the Contact one. */
   profile: ContactProfileView | null;
@@ -212,6 +213,8 @@ export interface ConversationParty {
   matchCount: number;
   matchedHere: boolean;
   name: string | null;
+  /** The one Contact holding this identity; absent for a shared or unresolved identity. */
+  contactId?: string | null;
   /** Present when several Contacts hold this party's identity; `name` is then its label, else its value. */
   shared?: SharedIdentity;
 }
@@ -353,7 +356,7 @@ export interface ContactReplyChannel {
 }
 
 /** Slack ended Brief's session for the workspace; the phone removed Brief as a WhatsApp linked device. */
-export type ContactReplyStep = 'slack-session-lost' | 'whatsapp-link-lost';
+export type ContactReplyStep = 'slack-session-lost';
 
 // ─── People › Favorites (refresh-people-and-suggest-groups D2) ───────────────
 // Here, not in contactManagement.ts: a Contact summary there would close an import cycle through attention.ts.

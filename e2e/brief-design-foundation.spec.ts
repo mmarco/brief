@@ -11,7 +11,6 @@ test('shared shell keeps existing routes accessible with local assets and compac
   let app: Awaited<ReturnType<typeof launchServices>> | undefined;
   try {
     app = await launchServices(profile, {
-      BRIEF_NOTESTORE_PATH: join(profile, 'absent-notes'),
       BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
     });
     const page = await app.firstWindow();
@@ -224,7 +223,6 @@ test('native 200 percent zoom keeps navigation and the composer reachable', asyn
     args: ['.', `--user-data-dir=${profile}`],
     env: {
       ...process.env,
-      BRIEF_NOTESTORE_PATH: join(profile, 'absent-notes'),
       BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
     },
   });
@@ -243,11 +241,14 @@ test('native 200 percent zoom keeps navigation and the composer reachable', asyn
     // Content is below the fold at this zoom. Focus brings it into view, and Enter opens it.
     const content = page.getByTestId('settings-section-content');
     await content.focus();
+    // A display's work area can cap the 900-pixel content height (859 on a 891-pixel work area), so the zoomed viewport
+    // is fractional (429.5) and innerHeight rounds it down. Compare with the exact visual viewport.
     await expect
       .poll(() =>
         content.evaluate((node) => {
           const box = node.getBoundingClientRect();
-          return box.top >= 0 && box.bottom <= innerHeight && box.left >= 0 && box.right <= innerWidth;
+          const view = window.visualViewport!;
+          return box.top >= 0 && box.bottom <= view.height && box.left >= 0 && box.right <= view.width;
         }),
       )
       .toBe(true);

@@ -1,27 +1,24 @@
 import { gmailWindowDays } from '../../../connectors/gmail/config.js';
-import { hasGoogleScope } from '../../../connectors/gmail/auth.js';
 import { activateGmail, finishGmailImport } from '../../../db/gmail/gmailAccounts.js';
 import { downloadedGmailBodies, gmailCleanupPage, pendingGmailFile } from '../../../db/gmail/gmailFiles.js';
 import { getSourceAccount, getSourceConnection } from '../../../db/source/sourceAccounts.js';
 import { cleanupGmailFiles } from '../../storage/gmailFileStore.js';
 import { connectorStateDir, sourceFilesRoot, workDomainsFromEnv } from '../../env.js';
-import { describeSyncError } from '../../sourceSyncErrors.js';
+import { describeSyncError, logDrainEnd } from '../../sourceSyncErrors.js';
 import { drainFiles } from '../drainFiles.js';
 import { gmailReadsHeld } from '../../../shared/node/gmailReadHold.js';
-import { gmailFailure } from './status.js';
-import { gmailCredentials, gmailFixtureMode, gogHomeDir, googleConnection, resolveGogBinaryPath } from './group.js';
 import type { SourceModule } from '../module.js';
 import type { GoogleShared, GoogleSourceBehavior, RunAccount } from './shared.js';
 import { filesSlot, type GoogleBehaviorContext } from './model.js';
+import { browserRunStopped, gmailBrowserState } from './browserGmail.js';
 
-/** The file drain checks this account's current credential before every worker batch. */
+/**
+ * The file drain (add-browser-session-sources task 4.4, 4.5): each batch reads the raw messages in the account's page.
+ * It runs only while the account's browser state is `connected`.
+ */
 function runGmailFileBatches(shared: GoogleBehaviorContext, account: RunAccount): Promise<void> {
   const ctx = shared.ctx;
-  const credential = () => {
-    const tokens = googleConnection().load(account.key),
-      credentials = gmailCredentials();
-    return tokens && credentials && hasGoogleScope(tokens, 'gmail') ? { tokens, credentials } : null;
-  };
+  const connected = (): boolean => !!ctx.db && gmailBrowserState(ctx.db, account.key) === 'connected';
   return drainFiles(ctx, {
     key: filesSlot(account.id),
     label: 'gmail',
@@ -33,22 +30,17 @@ function runGmailFileBatches(shared: GoogleBehaviorContext, account: RunAccount)
         body = downloadedGmailBodies(db, account.id)[Symbol.iterator]().next().value ?? '';
       return file || body ? `${file}:${body}` : '';
     },
-    // D10: no file batch starts while compose holds the account; the next scheduled check drains them.
-    ready: () => credential() !== null && !gmailReadsHeld(account.id),
+    ready: () => connected() && !!shared.browser && !gmailReadsHeld(account.id),
     batch: async (signal) => {
-      const c = credential();
-      if (!c) return;
+      if (!connected() || !shared.browser) return;
+      const browser = await shared.browser.spec(account.key);
       await ctx.backfill(
         {
           kind: 'gmail',
           step: 'files',
           maxFileJobs: 1,
           sourceAccount: account,
-          fixture: !!gmailFixtureMode(),
-          credentials: c.credentials,
-          tokens: c.tokens,
-          gogBinaryPath: resolveGogBinaryPath(),
-          gogHome: gogHomeDir(),
+          browser,
           workDomains: workDomainsFromEnv(),
         },
         signal,
@@ -71,51 +63,44 @@ function gmailBehavior(): GoogleSourceBehavior {
   return {
     activate: (_db, key) =>
       activateGmail(_db, key, Date.now() - gmailWindowDays(connectorStateDir(), key) * 86_400_000),
-    run: (ctx, account, credentials, tokens, signal) =>
+    run: (ctx, account, browser, signal) =>
       ctx.backfill(
         {
           kind: 'gmail',
           step: 'metadata',
           sourceAccount: account,
-          fixture: !!gmailFixtureMode(),
-          credentials,
-          tokens,
-          gogBinaryPath: resolveGogBinaryPath(),
-          gogHome: gogHomeDir(),
+          browser,
           workDomains: workDomainsFromEnv(),
           backfillDays: gmailWindowDays(connectorStateDir(), account.key),
         },
         signal,
       ),
     completed: (coordinator, db, account, result) => {
-      void runGmailFileBatches(coordinator, account).catch((error) =>
-        console.warn('[gmail] file drain failed', describeSyncError(error)),
-      );
+      void runGmailFileBatches(coordinator, account).catch((error) => logDrainEnd('gmail', error));
       if (!result.yielded) finishGmailImport(db, account.id);
     },
     scheduled: (coordinator, db, account, result) => {
       if (result.state !== 'completed' && result.state !== 'yielded') return;
-      void runGmailFileBatches(coordinator, account).catch((error) =>
-        console.warn('[gmail] file drain failed', describeSyncError(error)),
-      );
+      void runGmailFileBatches(coordinator, account).catch((error) => logDrainEnd('gmail', error));
       // A Disconnect/Reimport during the run must not finish or retire it.
       const current = getSourceConnection(db, account.id);
       if (result.state === 'completed' && current.enabled && current.generation === account.generation)
         finishGmailImport(db, account.id);
     },
     failure: (coordinator, key, err) => {
-      const failed = gmailFailure(err);
-      if (failed.kind === 'revoked') {
-        coordinator.credentialRevoked(key, failed.message);
-        return;
-      }
-      if (failed.log) console.error('[gmail] failure:', describeSyncError(err));
-      coordinator.mark('gmail', key, { state: 'interrupted', ...(failed.message ? { message: failed.message } : {}) });
+      // The run is over: the row keeps no note of its own (make-source-imports-resilient 4.4, D10). A lost session or
+      // a changed web app (D7) shows as the account's browser state with Reconnect. Any other failure shows from the
+      // outcome that the run recorded on the schedule row, until a later page commits. Only the safe code is logged.
+      if (
+        !browserRunStopped('gmail', err, () => (coordinator.ctx.db ? gmailBrowserState(coordinator.ctx.db, key) : null))
+      )
+        console.error('[gmail] failure:', describeSyncError(err));
+      coordinator.mark('gmail', key, null);
     },
   };
 }
 
-/** Gmail owns credential release for every member of one Google account group. */
+/** Gmail owns the live row release for every member of one Google account group. */
 export function createGmailSource(shared: GoogleShared): SourceModule {
   shared.register('gmail', gmailBehavior());
   return {

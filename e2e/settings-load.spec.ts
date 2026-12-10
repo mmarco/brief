@@ -2,7 +2,7 @@
 import { test, expect, _electron as electron, type ElectronApplication } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { rmSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import { platform, arch, cpus } from 'node:os';
 
 /** The Priorities quadrant grid: it renders only after the page's first read. */
@@ -23,7 +23,7 @@ test('Settings stays usable with pending status and large mail; focused history 
   try {
     app = await electron.launch({
       args: ['.', `--user-data-dir=${dir}`],
-      env: { ...process.env, BRIEF_WHATSAPP_FIXTURE: '1', BRIEF_NOTESTORE_PATH: join(dir, 'absent') },
+      env: { ...process.env, BRIEF_WHATSAPP_FIXTURE: '1' },
     });
     const page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief);

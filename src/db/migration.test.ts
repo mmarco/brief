@@ -12,7 +12,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { open, type Db } from './index.js';
+import { open, readProfileVersion, type Db } from './index.js';
 import { openAt } from './testing/openAt.js';
 
 /**
@@ -83,7 +83,7 @@ describe('migration runner', () => {
       1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31,
       32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59,
       60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87,
-      88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102,
+      88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109,
     ]);
     // 035 (the legacy tables dropped) and 036 (the rag repair's own cursor) by refactor-reliability-foundation.
     // 038 (memory policy, journal and the always-registered memory target) by integrate-hindsight-memory,
@@ -831,5 +831,58 @@ describe('open() migration reporting', () => {
     expect(fired).toBe(false);
 
     rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+// Value: protects=a profile at 108 gains the set-aside table and the 2 status columns, and an older build refuses it;
+// fails_when=109 is not registered, a column is missing, or the stamp is missing; why_new=make-source-imports-resilient
+// 1.4 (D5); seam=none
+describe('109_source_set_aside migration', () => {
+  let dataDir: string;
+  beforeEach(() => {
+    dataDir = mkdtempSync(join(tmpdir(), 'brief-migration-109-'));
+  });
+  afterEach(() => {
+    rmSync(dataDir, { recursive: true, force: true });
+  });
+
+  const columns = (db: Db, table: string): string[] =>
+    (db.prepare(`PRAGMA table_info('${table}')`).all() as { name: string }[]).map((c) => c.name);
+
+  test('moves a profile at 108 to 109 with the table and the 2 columns', () => {
+    const path = join(dataDir, 'brief.db');
+    openAt(path, 108).close();
+    const applied: number[] = [];
+    const db = open(path, { onMigrated: (versions) => applied.push(...versions) });
+    try {
+      expect(applied).toEqual([109]);
+      expect(columns(db, 'source_set_aside_items')).toEqual([
+        'account_id',
+        'kind',
+        'item_key',
+        'container_key',
+        'reason_code',
+        'first_failed_at',
+        'last_tried_at',
+        'tries',
+        'next_try_at',
+      ]);
+      expect(columns(db, 'source_sync_schedule')).toContain('failed_at');
+      expect(columns(db, 'source_connections')).toContain('last_committed_at');
+      const indexes = (db.prepare(`PRAGMA index_list('source_set_aside_items')`).all() as { name: string }[]).map(
+        (r) => r.name,
+      );
+      expect(indexes).toContain('source_set_aside_due');
+    } finally {
+      db.close();
+    }
+  });
+
+  test('stamps 109, so a build that knows only 108 sees a newer profile and refuses it', () => {
+    const path = join(dataDir, 'brief.db');
+    open(path).close();
+    // open() refuses every profile whose version is above the build's latest (migrationGuards.test.ts).
+    expect(readProfileVersion(path)).toBe(109);
+    expect(readProfileVersion(path)).toBeGreaterThan(108);
   });
 });

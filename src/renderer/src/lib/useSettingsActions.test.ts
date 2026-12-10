@@ -3,11 +3,11 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Preferences } from '../../../shared/web/types.js';
+import type { SlackSignInEvent } from '../../../shared/web/slack';
 import { brief, setBriefForTests } from './brief.js';
 import { useSettingsActions, type SettingsActions } from './useSettingsActions.js';
 import { inboxWarmKey, warmPages } from './warmPages.js';
 import { inboxFilterCounts } from './useInboxFilterCounts.js';
-import { MICROSOFT_SIGN_IN_ADMIN_TEXT, MICROSOFT_UNAVAILABLE } from '../../../shared/web/microsoft.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let host: HTMLDivElement;
@@ -18,14 +18,9 @@ const cancelConnect = vi.fn(async (_id: string, _options?: object) => undefined)
 const disconnectConnector = vi.fn(async (_id: string, _options?: object) => ({}));
 const deleteSourceData = vi.fn(async (_id: string, _options?: object) => ({}));
 const retrySourceRetention = vi.fn(async (_id: string) => 'completed');
-const slackSignInWithBrowser = vi.fn(async (_target: object) => ({ id: 'slack', status: 'connected' as const }));
+/** The renderer's Slack sign-in listener, as main's `onSlackSignIn` events reach it. */
+let slackSignIn: (event: SlackSignInEvent) => void = () => undefined;
 const setSlackWindow = vi.fn(async () => ({ id: 'slack', status: 'connected' as const }));
-const enableMailSending = vi.fn(async (_accountId: string): Promise<{ allowed: boolean; busy?: true }> => ({
-  allowed: true,
-}));
-const allowStarSync = vi.fn(async (_target: object): Promise<{ allowed: boolean; busy?: true }> => ({
-  allowed: true,
-}));
 const listConnectorStatus = vi.fn(async () => []);
 
 function Probe(): null {
@@ -51,9 +46,11 @@ beforeEach(async () => {
     deleteSourceData,
     retrySourceRetention,
     setSlackWindow,
-    slackSignInWithBrowser,
-    enableMailSending,
-    allowStarSync,
+    onSlackSignIn: (cb: (event: SlackSignInEvent) => void) => {
+      slackSignIn = cb;
+      return () => undefined;
+    },
+    browserSignedInChoices: async () => [],
   });
   await act(async () => root.render(React.createElement(Probe)));
 });
@@ -80,80 +77,15 @@ describe('Settings action requests', () => {
     expect(cancelConnect).toHaveBeenCalledWith('gmail', { accountId: 'account-1' });
   });
 
-  // Value: protects=Enable sending asks main for that account's compose grant, re-reads status after a grant so the
-  // entry shows Sending allowed, and leaves a refusal or a busy sign-in on that entry only; fails_when=the request names
-  // another account, status is not re-read, or a notice lands on the wrong entry or outlives a grant;
-  // why_new=add-gmail-compose 6.6; seam=brief()
-  // Value: protects=Allow star sync asks main for that account's star-sync grant and keeps its answer on that entry;
-  // fails_when=it asks by record, for another account, or a notice outlives a grant; why_new=complete-uat-ws03 4.4
-  it('allows Gmail star sync for one account and keeps its answer on that entry', async () => {
-    allowStarSync.mockResolvedValueOnce({ allowed: false });
-    await act(async () => actions.onAllowGmailStarSync('acct-1', 'me@gmail.com'));
-    expect(allowStarSync).toHaveBeenLastCalledWith({ accountId: 'acct-1' });
-    expect(actions.gmailStarSyncNotices).toEqual({ 'acct-1': 'Star sync is not allowed for me@gmail.com.' });
-    expect(enableMailSending).not.toHaveBeenCalled();
-    const reads = listConnectorStatus.mock.calls.length;
-    await act(async () => actions.onAllowGmailStarSync('acct-1', 'me@gmail.com'));
-    expect(listConnectorStatus.mock.calls.length).toBeGreaterThan(reads);
-    expect(actions.gmailStarSyncNotices).toEqual({});
-    expect(actions.busy).toBe(false);
-  });
-
-  // Value: protects=Outlook's Allow star sync asks main for that account and keeps its answer, admin approval included,
-  // on that entry; fails_when=it asks by record or for another account, or a notice outlives a grant;
-  // why_new=complete-uat-ws03-chat-threads-stars 5.3
-  it('allows Outlook star sync for one account and keeps its answer on that entry', async () => {
-    allowStarSync.mockResolvedValueOnce({ allowed: false, needsAdminApproval: true } as { allowed: boolean });
-    await act(async () => actions.onAllowOutlookStarSync('acct-2', 'me@contoso.com'));
-    expect(allowStarSync).toHaveBeenLastCalledWith({ accountId: 'acct-2' });
-    expect(actions.outlookStarSyncNotices).toEqual({
-      'acct-2': 'An administrator must approve star sync for me@contoso.com.',
-    });
-    expect(actions.gmailStarSyncNotices).toEqual({});
-    const reads = listConnectorStatus.mock.calls.length;
-    await act(async () => actions.onAllowOutlookStarSync('acct-2', 'me@contoso.com'));
-    expect(listConnectorStatus.mock.calls.length).toBeGreaterThan(reads);
-    expect(actions.outlookStarSyncNotices).toEqual({});
-    expect(actions.busy).toBe(false);
-  });
-
-  it('enables Gmail sending for one account and keeps its answer on that entry', async () => {
-    enableMailSending.mockResolvedValueOnce({ allowed: false, busy: true });
-    await act(async () => actions.onEnableGmailSending('acct-1', 'me@gmail.com'));
-    expect(enableMailSending).toHaveBeenLastCalledWith('acct-1');
-    expect(actions.gmailSendingNotices).toEqual({
-      'acct-1': 'Another Google sign-in is in progress. Try again when it finishes.',
-    });
-    enableMailSending.mockResolvedValueOnce({ allowed: false });
-    await act(async () => actions.onEnableGmailSending('acct-2', 'me@work.com'));
-    expect(actions.gmailSendingNotices['acct-2']).toBe('Sending is not allowed for me@work.com.');
-    enableMailSending.mockRejectedValueOnce(new Error('ipc'));
-    await act(async () => actions.onEnableGmailSending('acct-2', 'me@work.com'));
-    expect(actions.gmailSendingNotices['acct-2']).toBe('Sending is not allowed for me@work.com.');
-    expect(actions.error).toBeNull();
-    const reads = listConnectorStatus.mock.calls.length;
-    await act(async () => actions.onEnableGmailSending('acct-1', 'me@gmail.com'));
-    expect(listConnectorStatus.mock.calls.length).toBeGreaterThan(reads);
-    expect(actions.gmailSendingNotices).toEqual({ 'acct-2': 'Sending is not allowed for me@work.com.' });
-    expect(actions.busy).toBe(false);
-    expect(actions.connectingId).toBeNull();
-  });
-
   // Value: protects=Outlook Mail's Settings requests: an account's action carries its key, Add carries the chosen window,
-  // and a blocked or unavailable sign-in is left to the Microsoft page rather than repeated as a page error;
-  // fails_when=connectOutlook drops the key or window, or the page shows the same words twice; why_new=add-microsoft-outlook-mail
-  // 9.2 review; seam=brief()
-  it('connects Outlook Mail with the chosen account or new window, and leaves sign-in refusals to the Microsoft page', async () => {
+  // and a refused sign-in shows as a page error; fails_when=connectOutlook drops the key or window, or hides a refusal;
+  // why_new=add-microsoft-outlook-mail 9.2 review; seam=brief()
+  it('connects Outlook Mail with the chosen account or new window, and shows a refused sign-in', async () => {
     await act(async () => actions.onConnect('outlook-mail', 'tenant:me@contoso.com'));
     expect(connectConnector).toHaveBeenLastCalledWith('outlook-mail', { accountKey: 'tenant:me@contoso.com' });
     await act(async () => actions.setOutlookBackfillDays(180));
     await act(async () => actions.onConnect('outlook-mail'));
     expect(connectConnector).toHaveBeenLastCalledWith('outlook-mail', { backfillDays: 180 });
-    for (const error of [MICROSOFT_SIGN_IN_ADMIN_TEXT, MICROSOFT_UNAVAILABLE]) {
-      connectConnector.mockResolvedValueOnce({ id: 'outlook-mail', status: 'not-connected', error } as never);
-      await act(async () => actions.onConnect('outlook-mail'));
-      expect(actions.error, error).toBeNull();
-    }
     connectConnector.mockResolvedValueOnce({
       id: 'outlook-mail',
       status: 'not-connected',
@@ -163,12 +95,15 @@ describe('Settings action requests', () => {
     expect(actions.error).toBe('Other failure');
   });
 
-  it('connects each Apple path only after its consent choice', async () => {
+  // Value: protects=the Apple sources sign in the 1 Apple Account in Chrome with no macOS step, and Messages connects with
+  // its window (add-browser-session-sources D12, task 12.1); fails_when=Connect of an iCloud source waits for a macOS
+  // step, or a source loses its window or account; seam=brief()
+  it('connects the Apple sources with no macOS step, and Messages with its window', async () => {
     await act(async () => actions.onConnect('apple-calendar', 'calendar-account:work'));
     expect(connectConnector).toHaveBeenCalledWith('apple-calendar', { accountKey: 'calendar-account:work' });
+    await act(async () => actions.onConnect('apple-calendar'));
+    expect(connectConnector).toHaveBeenCalledWith('apple-calendar');
     await act(async () => actions.onConnect('apple-contacts'));
-    expect(connectConnector).not.toHaveBeenCalledWith('apple-contacts');
-    await act(async () => actions.onContinueExplainer());
     expect(connectConnector).toHaveBeenCalledWith('apple-contacts');
     await act(async () => actions.onConnect('apple-notes'));
     expect(connectConnector).toHaveBeenCalledWith('apple-notes');
@@ -178,22 +113,31 @@ describe('Settings action requests', () => {
     expect(connectConnector).toHaveBeenCalledWith('imessage', { backfillDays: actions.imessageBackfillDays });
   });
 
-  it('waits for Full Disk Access before connecting Apple Mail, Notes or Messages', async () => {
+  // Value: protects=only Messages waits for Full Disk Access (first-run-setup "Full Disk Access is guided");
+  // fails_when=an iCloud source waits for Full Disk Access, or Messages connects without it; seam=brief()
+  it('waits for Full Disk Access before connecting Messages only', async () => {
     Object.assign(brief(), {
       getPreferences: async () => ({ permissions: { full_disk_access: 'denied' } }) as Preferences,
     });
     await act(async () => root.render(null));
     await act(async () => root.render(React.createElement(Probe)));
-    for (const source of ['apple-mail', 'apple-notes', 'imessage'] as const) {
+    await act(async () => actions.onConnect('imessage'));
+    expect(actions.pendingFdaConnect).toBe(true);
+    expect(connectConnector).not.toHaveBeenCalled();
+    await act(async () => actions.onCancelFda());
+    expect(actions.pendingFdaConnect).toBe(false);
+    for (const source of ['apple-mail', 'apple-notes'] as const) {
       await act(async () => actions.onConnect(source));
-      expect(actions.pendingFdaConnect).toBe(source);
-      expect(connectConnector).not.toHaveBeenCalled();
+      expect(actions.pendingFdaConnect).toBe(false);
+      expect(connectConnector).toHaveBeenLastCalledWith(
+        source,
+        ...(source === 'apple-mail' ? [{ backfillDays: actions.mailBackfillDays }] : []),
+      );
     }
   });
 
   it('starts WhatsApp pairing and delegates vault picking with its context', async () => {
     await act(async () => actions.onConnect('whatsapp', 'whatsapp:+14155551234'));
-    expect(actions.whatsappPairing).toEqual({ relink: '+14155551234' });
     expect(connectConnector).toHaveBeenCalledWith('whatsapp', { accountKey: 'whatsapp:+14155551234' });
     await act(async () =>
       actions.onObsidian(async () => {
@@ -203,41 +147,29 @@ describe('Settings action requests', () => {
     expect(connectConnector).toHaveBeenCalledWith('obsidian', { context: 'work' });
   });
 
-  it('opens Slack sign-in, starts the selected account and saves its import window', async () => {
+  it('signs in to a new Slack workspace in the browser, opens its picker on done and saves its import window', async () => {
     await act(async () => actions.onConnect('slack'));
-    expect(actions.slackSignIn).toEqual({});
-    expect(connectConnector).not.toHaveBeenCalledWith('slack', expect.anything());
-    await act(async () => actions.startSlackSignIn('attempt-1'));
-    expect(connectConnector).toHaveBeenCalledWith('slack', {
-      backfillDays: actions.slackBackfillDays,
-      signInId: 'attempt-1',
-    });
+    expect(connectConnector).toHaveBeenCalledWith('slack', { backfillDays: actions.slackBackfillDays });
+    expect(actions.slackPicker).toBeNull();
+    // The picker opens when main says the sign-in is done, before any history is read.
+    act(() => slackSignIn({ state: 'done', workspace: 'Acme', accountId: 'account-1' }));
+    expect(actions.slackPicker).toEqual({ accountId: 'account-1', workspace: 'Acme' });
     await act(async () => actions.onSlackWindow('account-1', 90));
     expect(setSlackWindow).toHaveBeenCalledWith('account-1', 90);
   });
 
-  it('starts a browser Slack sign-in for a new workspace and for Sign in again', async () => {
-    await act(async () => actions.onConnect('slack'));
-    await act(async () => actions.startSlackSignIn('attempt-1', 'browser'));
-    expect(slackSignInWithBrowser).toHaveBeenCalledWith({
-      backfillDays: actions.slackBackfillDays,
-      signInId: 'attempt-1',
-    });
+  it('says why a Slack sign-in failed', async () => {
     await act(async () => actions.onConnect('slack', 'slack:T1:U1'));
-    await act(async () => actions.startSlackSignIn('attempt-2', 'browser'));
-    expect(slackSignInWithBrowser).toHaveBeenLastCalledWith({ accountKey: 'slack:T1:U1', signInId: 'attempt-2' });
-    expect(connectConnector).not.toHaveBeenCalledWith('slack', expect.anything());
+    act(() => slackSignIn({ state: 'failed', error: 'cleanup-pending' }));
+    expect(actions.error).toBe(
+      'This workspace’s earlier Disconnect or deletion has not finished yet. Retry it in Settings, then sign in again.',
+    );
+    expect(actions.slackPicker).toBeNull();
   });
 
   it('reconnects one Slack identity and cancels the chosen brand request', async () => {
     await act(async () => actions.onConnect('slack', 'slack:T1:U1'));
-    expect(actions.slackSignIn).toEqual({
-      accountKey: 'slack:T1:U1',
-      workspace: 'slack:T1:U1',
-      user: 'U1',
-    });
-    await act(async () => actions.startSlackSignIn('attempt-2'));
-    expect(connectConnector).toHaveBeenCalledWith('slack', { accountKey: 'slack:T1:U1', signInId: 'attempt-2' });
+    expect(connectConnector).toHaveBeenCalledWith('slack', { accountKey: 'slack:T1:U1' });
     for (const source of ['slack', 'whatsapp', 'obsidian', 'apple-mail']) {
       await act(async () => actions.onCancelConnect(source, `${source}-account`));
       expect(cancelConnect).toHaveBeenCalledWith(source, { accountId: `${source}-account` });
@@ -363,5 +295,18 @@ describe('Settings action requests', () => {
     expect(warmPages.isPaused()).toBe(false);
     expect(inboxFilterCounts.isPaused()).toBe(false);
     warmPages.clear();
+  });
+
+  // Value: protects=source-item-resilience "A row reports each failure by its kind" on the Settings banner;
+  // fails_when=the banner shows "Error invoking remote method …", the class name or the code; seen=the Slack Electron spec.
+  it('shows a refused Delete as a plain sentence on the banner', async () => {
+    deleteSourceData.mockImplementationOnce(async () => {
+      throw new Error(
+        "Error invoking remote method 'brief:deleteSourceData': SourceContractError: disconnect-pending: Retry the unfinished disconnection in Settings first",
+      );
+    });
+    await act(async () => actions.setRetention({ source: 'slack', mode: 'delete', key: 5, accountId: 'a' }));
+    await act(async () => actions.onRetentionConfirm('delete'));
+    expect(actions.error).toBe('Brief has not finished a disconnection of this account. Select Retry on it first.');
   });
 });

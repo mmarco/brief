@@ -50,7 +50,12 @@ export default defineConfig(
         projectService: {
           allowDefaultProject: [
             'vitest.config.ts',
-            'scripts/!(probe-gmail-compose|probe-hot-reads|probe-outlook-mail|probe-native-mail-mime|native-mail-probe-identity|component-census).ts',
+            'scripts/!(probe-hot-reads|probe-outlook-mail|component-census|browser-session-check).ts',
+            'tools/browser-sandbox/*.test.ts',
+            'tools/browser-sandbox/*.spec.ts',
+            'tools/browser-sandbox/playwright.config.ts',
+            'website/pages/.vitepress/config.mts',
+            'website/pages/.vitepress/theme/index.ts',
           ],
           defaultProject: 'tsconfig.node.json',
           maximumDefaultProjectFileMatchCount_THIS_WILL_SLOW_DOWN_LINTING: 256,

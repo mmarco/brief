@@ -1006,16 +1006,19 @@ it('prepares the exact provider-saved revision for Send and cancels Undo before 
   service.setSendState(opened.composeId, 2, { state: 'accepted' });
   expect(service.session(opened.composeId)?.status.state).toBe('local');
 });
-it('rejects editing once dispatch starts and preflights detected provider changes for Send', async () => {
+it('rejects editing once dispatch starts, and leaves the provider check of a Send to its dispatch', async () => {
   const opened = await service.open({ kind: 'new', accountId: account.accountId });
   await service.save(opened.composeId, 1, fields);
   await service.prepareSend(opened.composeId, 2);
   service.setSendState(opened.composeId, 2, { state: 'sending' });
   await expect(service.save(opened.composeId, 2, { ...fields, markdown: 'Too late' })).rejects.toThrow('send-held');
   service.setSendState(opened.composeId, 2, { state: 'saved' });
+  // The Undo countdown must not wait for the account's page: the dispatch revalidates (send.test.ts, external edit).
   current = { ...current!, revision: { ...current!.revision, token: 'external' } };
-  await expect(service.prepareSend(opened.composeId, 2)).rejects.toThrow('not-provider-saved');
-  expect(service.session(opened.composeId)?.status.state).toBe('conflict');
+  const read = vi.spyOn(provider, 'readDraft');
+  await expect(service.prepareSend(opened.composeId, 2)).resolves.toBeUndefined();
+  expect(read).not.toHaveBeenCalled();
+  expect(service.session(opened.composeId)?.status.state).toBe('saved');
 });
 it('lets an authored unsupported document recover after a source correction', async () => {
   const opened = await service.open({ kind: 'new', accountId: account.accountId });
@@ -1217,4 +1220,14 @@ it('invalid To is refused before any draft', async () => {
       'compose-invalid-recipient',
     );
   expect(db.prepare('SELECT count(*) FROM email_compose_drafts').pluck().get()).toBe(0);
+});
+// add-browser-session-sources task 5.5: "Send while sign-in is needed" sends nothing and offers Reconnect.
+it('refuses Send with reconnect-needed after a save that needed a sign-in, and dispatches nothing', async () => {
+  saveResult = async () => ({ kind: 'unavailable', code: 'reconnect-needed' });
+  const opened = await service.open({ kind: 'new', accountId: account.accountId });
+  const edited = await service.save(opened.composeId, opened.revision, fields);
+  await service.flush(edited.composeId);
+  expect(service.session(edited.composeId)?.status).toMatchObject({ state: 'save-failed', code: 'reconnect-needed' });
+  await expect(service.prepareSend(edited.composeId, edited.revision)).rejects.toThrow('reconnect-needed');
+  expect(readEmailDraft(db, edited.composeId)?.fields.markdown).toBe(fields.markdown);
 });

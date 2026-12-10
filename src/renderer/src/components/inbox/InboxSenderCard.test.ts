@@ -3,6 +3,7 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { MemoryRouter } from 'react-router-dom';
 import {
   ATTENTION_LABELS,
   type ContactAttention,
@@ -39,7 +40,7 @@ function show(extra: Partial<Props> = {}): Props {
     onReset: vi.fn(async () => undefined),
     ...extra,
   };
-  act(() => root.render(React.createElement(InboxSenderCard, props)));
+  act(() => root.render(React.createElement(MemoryRouter, null, React.createElement(InboxSenderCard, props))));
   return props;
 }
 /** An element's visible words, without the decorative icons' ligature text (Icon is aria-hidden). */
@@ -53,22 +54,61 @@ const help = () => [...host.querySelectorAll('button')].find((b) => words(b) ===
 const pressed = () =>
   [...host.querySelectorAll('[role="group"] button')].filter((b) => b.getAttribute('aria-pressed') === 'true');
 
-// Value: protects=the card's header, its one setting in the mock order and the closed help (D4); fails_when=the header
-// loses the source or the place, the order changes, or the help starts open; why_new=compact-inbox-density 5.1
-it('shows the source and place, then the setting for the one Contact, then the closed help', () => {
-  show();
+// Value: protects=the contact-first card: identity before source, rules below the divider, accessible choice label,
+// and closed help; fails_when=the old title returns or rules move above the profile; why_new=contact-first-inbox-card.
+it('shows the Contact before the source, then attention rules and closed help', () => {
+  show({
+    contacts: [{ id: 'anna', displayName: 'Anna Lindqvist' }],
+    identity: 'anna@example.test',
+    loadedProfile: {
+      detail: {
+        id: 'anna',
+        displayName: 'Anna Lindqvist',
+        avatarUri: null,
+        lastInteractionAt: null,
+        contentCount: 0,
+        identifiers: [],
+        metadataJson: null,
+        profile: null,
+        detailsRevision: '0'.repeat(64),
+      },
+    },
+  });
   expect(words(host.querySelector('[data-testid="inbox-sender-card-head"]')!)).toBe('Gmail · Work');
   expect(
     host.querySelector('[data-testid="inbox-sender-card-head"] .brief-source-logo img')?.getAttribute('width'),
   ).toBe('14');
-  const body = host.querySelector('[data-testid="inbox-sender-card-body"]')!;
-  const order = [...body.children].map((el) => (el.querySelector('[role="group"]') ? 'setting' : words(el)));
-  expect(order[0]).toBe('Show messages from Anna Lindqvist…');
-  expect(order[1]).toBe('setting');
-  expect(order[2]).toBe('What do these do?');
+  const markup = card().textContent!;
+  expect(markup.indexOf('Anna Lindqvist')).toBeLessThan(markup.indexOf('Gmail · Work'));
+  expect(markup.indexOf('Gmail · Work')).toBeLessThan(markup.indexOf('Attention rules'));
+  expect(markup.indexOf('Attention rules')).toBeLessThan(markup.indexOf('Always'));
+  expect(markup).toContain('anna@example.test');
+  expect(markup).not.toContain('Show messages from Anna Lindqvist…');
+  expect(card().querySelector('[role="group"]')?.getAttribute('aria-label')).toBe('Show messages from Anna Lindqvist');
   expect(pressed().map((b) => b.textContent)).toEqual(['Always']);
+  expect([...card().querySelectorAll('button')].some((button) => button.textContent === 'Reset')).toBe(false);
   expect(help()?.getAttribute('aria-expanded')).toBe('false');
   expect(host.querySelector('[data-testid="inbox-sender-card-help"]')).toBeNull();
+});
+it('links every trusted sender holder from the existing attention card', () => {
+  show({
+    contact: null,
+    identity: 'shared@example.test',
+    priorities: [today],
+    contacts: [
+      { id: 'ana', displayName: 'Ana' },
+      { id: 'ben', displayName: 'Ben' },
+    ],
+  });
+  expect([...card().querySelectorAll('a[href^="/contact/"]')].map((link) => link.getAttribute('href'))).toEqual([
+    '/contact/ana',
+    '/contact/ben',
+  ]);
+  const markup = card().textContent!;
+  expect(markup.indexOf('shared@example.test')).toBeLessThan(markup.indexOf('Gmail · Work'));
+  expect(markup).toContain('Matched priority');
+  expect(markup).toContain('Today: Land the Q3 pricing decision before Berlin.');
+  expect(card().querySelector('[role="group"]')).toBeNull();
 });
 
 // Value: protects=What do these do? (spec scenario): three entries in order, each with its level mark and the existing
@@ -109,7 +149,7 @@ it('opens and closes the three help entries with their marks and texts', () => {
 // Value: protects=a shared, absent or ambiguous sender gets the header only, and the card never shows a reason,
 // provenance or group label (D3, D4); fails_when=a setting shows without one Contact, or removed texts return;
 // why_new=compact-inbox-density 5.1
-it('shows the header only without one Contact, and no reason, provenance or group label', () => {
+it('shows the source only without one Contact, and no reason, provenance or group label', () => {
   show({ contact: null, contactName: null, place: null });
   expect(words(host.querySelector('[data-testid="inbox-sender-card-head"]')!)).toBe('Gmail');
   expect(host.querySelector('[data-testid="inbox-sender-card-body"]')).toBeNull();
@@ -118,8 +158,10 @@ it('shows the header only without one Contact, and no reason, provenance or grou
   act(() => help()!.click());
   for (const removed of ['This person, on every source', 'wrote last', 'Your choice', 'overrides it'])
     expect(card().textContent).not.toContain(removed);
-  // An override offers Reset, as AttentionSetting does everywhere.
-  expect([...host.querySelectorAll('button')].some((b) => b.textContent === 'Reset')).toBe(true);
+  // An override offers Reset beside Attention rules.
+  const reset = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Reset')!;
+  expect(reset).toBeDefined();
+  expect(reset.closest('[data-testid="inbox-sender-card-body"]')?.textContent).toContain('Attention rules');
 });
 
 // Value: protects=a failed save keeps the committed value and shows the setting's alert in the card (spec "Failed
@@ -159,10 +201,10 @@ it('Two matches: lists the matching priorities under the setting, Today first, a
   ]);
   expect(words(list!.querySelector('li')!).startsWith('Today:')).toBe(true);
   const body = host.querySelector('[data-testid="inbox-sender-card-body"]')!;
-  const order = [...body.children].map((el) =>
-    el.querySelector('[role="group"]') ? 'setting' : el === list ? 'priorities' : words(el),
-  );
-  expect(order).toEqual(['Show messages from Anna Lindqvist…', 'setting', 'priorities', 'What do these do?']);
+  expect(body.textContent).toContain('Attention rules');
+  expect(body.textContent).toContain('Matched priorities');
+  expect(body.textContent).not.toContain('Show messages from Anna Lindqvist…');
+  expect(body.textContent!.indexOf('Matched priorities')).toBeLessThan(body.textContent!.indexOf('Today:'));
   expect(pressed().map((b) => b.textContent)).toEqual(['By priority']);
   const never = [...host.querySelectorAll('[role="group"] button')].find((b) => b.textContent === 'Never')!;
   await act(async () => (never as HTMLButtonElement).click());
@@ -186,6 +228,8 @@ it('offers no control in the list and keeps a match with a priority that is not 
   expect([...matches()!.querySelectorAll('li')].map(words)).toEqual([
     'Today: Land the Q3 pricing decision before Berlin.',
   ]);
+  expect(card().textContent).toContain('Matched priority');
+  expect(card().textContent).not.toContain('Attention rules');
 });
 
 // Value: protects=inbox-priorities "No match": with no match, or with matching off (an empty list), the card shows the
@@ -197,13 +241,12 @@ it('No match: shows the header and the setting only', () => {
     expect(matches()).toBeNull();
     expect(host.querySelector('[data-testid="inbox-sender-card"] ul')).toBeNull();
     const body = host.querySelector('[data-testid="inbox-sender-card-body"]')!;
-    expect([...body.children].map((el) => (el.querySelector('[role="group"]') ? 'setting' : words(el)))).toEqual([
-      'Show messages from Anna Lindqvist…',
-      'setting',
-      'What do these do?',
-    ]);
+    expect(body.textContent).toContain('Attention rules');
+    expect(body.textContent).toContain('What do these do?');
+    expect(body.textContent).not.toContain('Show messages from Anna Lindqvist…');
     expect(card().textContent).not.toContain('Today:');
     expect(card().textContent).not.toContain('Matching');
+    expect(card().textContent).not.toContain('Matched priority');
   }
 });
 

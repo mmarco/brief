@@ -81,3 +81,9 @@ it('keeps the saved sort and Filters row when the choice falls back to All sourc
   db.prepare("UPDATE source_connections SET phase='deleting' WHERE account_id=?").run(slack);
   expect(getInboxNavigation(db)).toEqual({ ...shown, filtersRowShown: false, sort: 'unread' });
 });
+
+it('remembers an explicit Newest choice independently of the legacy default', () => {
+  expect(getInboxNavigation(db).explicitSort).toBeUndefined();
+  expect(setInboxNavigation(db, { ...shown, explicitSort: true }).explicitSort).toBe(true);
+  expect(getInboxNavigation(db).explicitSort).toBe(true);
+});

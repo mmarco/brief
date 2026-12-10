@@ -404,9 +404,36 @@ it('answers each read exactly as the direct call does', () => {
         READS.emailRecipientSuggestions(writer, { query: 'ex', exclude: [] }),
       ],
       // Priority matching's background reads (add-inbox-priorities D3, D4).
+      ['priorityRankingCorpus', [0], READS.priorityRankingCorpus(writer, 0)],
+      ['priorityRankingFence', [0], READS.priorityRankingFence(writer, 0)],
+      ['priorityInputs', [[message.id], 0, 4000], READS.priorityInputs(writer, [message.id], 0, 4000)],
+      ['priorityRankingCache', ['missing-priority', 'missing-key'], undefined],
+      [
+        'priorityDecisionCache',
+        [[{ recordId: message.id, key: 'missing-key', modeRevision: 0, evidenceSignature: null }]],
+        {},
+      ],
       ['missingPriorityWork', [0, 10], READS.missingPriorityWork(writer, 0, 10)],
       ['countPriorityWork', [0], READS.countPriorityWork(writer, 0)],
+      ['priorityEvidencePage', [0, ''], READS.priorityEvidencePage(writer, 0, '')],
+      ['preparePriorityInput', [message.id, 0, 4000], READS.preparePriorityInput(writer, message.id, 0, 4000)],
       ['priorityMatchText', [message.id, 0], READS.priorityMatchText(writer, message.id, 0)],
+      ['priorityRowSummaryInputs', [{ mode: 'prioritized', bucket: 'attention', limit: 25 }, 'stale', 'always'], []],
+      ['cachedPriorityRowSummaries', [[{ id: message.id, version: 'missing' }], 'model-a'], []],
+      [
+        'currentPriorityRowSummaryInputs',
+        [{ mode: 'prioritized', bucket: 'attention', limit: 25 }, 'always'],
+        READS.currentPriorityRowSummaryInputs(
+          writer,
+          { mode: 'prioritized', bucket: 'attention', limit: 25 },
+          'always',
+        ),
+      ],
+      [
+        'getInboxPriorityRowOriginal',
+        [{ mode: 'prioritized', bucket: 'attention', limit: 25 }, 'stale', 'always', message.id, 'v1'],
+        null,
+      ],
       // The Priorities page's list and new-day prompt, with main's local day (add-inbox-priorities D10).
       ['prioritiesView', ['2026-12-01', 1000, 2000], READS.prioritiesView(writer, '2026-12-01', 1000, 2000)],
     ];

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ConnectorState, Preferences } from '../../../../shared/web/types.js';
 import type { WhatsappHistory } from '../../../../shared/web/sourceStatusMetadata.js';
 import { brief } from '../brief.js';
+import { ipcErrorText } from '../ipcErrorText.js';
 import { useSourceSyncStatus } from '../useSourceSyncStatus.js';
 import { useBootBanner } from '../bootBanner.js';
 import { useConnectorStatusChanged } from '../useConnectorStatusChanged.js';
@@ -103,7 +104,7 @@ export function useSettingsState() {
         if (live) setPrefs(p);
       })
       .catch((err) => {
-        if (live) setError((err as Error).message);
+        if (live) setError(ipcErrorText(err));
       });
     void refresh();
     void brief()
@@ -136,7 +137,7 @@ export function useSettingsState() {
 
   return {
     prefs,
-    /** Preferences main just returned (Setup's observed Full Disk Access grant), so the Apple connect gate reads them. */
+    /** Preferences main just returned (Setup's observed Full Disk Access grant), so the Messages connect gate reads them. */
     setPrefs,
     statusAvailability,
     historyAvailability,
@@ -177,7 +178,7 @@ export async function runConnect(
     if (result.error) state.setError(result.error);
     await state.refresh();
   } catch (err) {
-    state.setError((err as Error).message);
+    state.setError(ipcErrorText(err));
   } finally {
     if (trackConnecting) state.setConnectingId(null);
     state.setBusy(false);

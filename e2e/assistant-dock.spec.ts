@@ -1,13 +1,110 @@
-import { expect, test } from '@playwright/test';
+/**
+ * The six right-of-Search states, captured over native Inbox and Ask owners. Gmail and Slack go through the browser
+ * session (add-browser-session-sources tasks 17.1 and 17.5): the fixture Gmail web app holds the dock's 10 messages in
+ * place of its own mail, and the fixture Slack web client gets the #finance-sync thread, both before the sign-ins.
+ */
+import { expect, test, type ElectronApplication } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createAskLab } from './helpers/askLab';
+import { connectGoogleFixture } from './helpers/googleBrowserFixture';
+import {
+  addGmailMessages,
+  clearFixtureMailbox,
+  gmailImportComplete,
+  type FixtureGmailMessage,
+} from './helpers/gmailFixtureMail';
+import {
+  chooseSlackConversations,
+  connectSlackFixture,
+  SLACK_ACME,
+  slackAccountId,
+} from './helpers/slackBrowserFixture';
 import { settledInboxFixtures } from './helpers/inbox';
-import { openSettings } from './helpers/settings';
 import { adoptTestProfile } from './helpers/profileOwnership';
 import { seedRetainedAppleFixtures } from './helpers/retainedAppleFixtures';
 import { text, toolCall } from './helpers/scriptedModel';
+
+/** The dock's mail (the removed gog fixture's `assistant-dock` corpus), newest at `fixtureDay`. */
+function dockGmailMessages(fixtureDay: number): FixtureGmailMessage[] {
+  const rows: Array<[string, string, string, string, number]> = [
+    ['Anna Lindqvist', 'anna', 'Q3 pricing review', 'Can you send your recommendation before Thursday?', 0],
+    ['Priya Shah', 'priya', 'Platform lead shortlist', 'Three candidates are ready for your screen this week.', 92],
+    ['Maya Patel', 'maya', 'Release testing', 'The migration dry run failed again on the large accounts.', 28],
+    [
+      'Tomás Ortega',
+      'tomas',
+      'Launch date risk',
+      'If the tool is not ready by the 20th, the 30th will not hold.',
+      1440,
+    ],
+    ['Leo Marsh', 'leo', 'Migration checklist', 'The checklist is good for the first cohort.', 7 * 1440],
+    ['Riley Chen', 'riley', 'Site walkthrough', 'Can you do Saturday morning for the site walkthrough?', 65],
+    ['Dana Whitfield', 'dana', 'Design review', 'We can make the call on the nav ourselves if you agree.', 1500],
+    ['Sam Okafor', 'sam', 'Dinner on Thursday', 'Dinner on Thursday? I booked the place near the station.', 130],
+    ['Nina Castell', 'nina', 'Board pre-read', 'Please confirm that you received the pre-read.', 5 * 1440],
+    ['Hugo Brandt', 'hugo', 'Lease renewal', 'The landlord needs a signature before month end.', 6 * 1440],
+  ];
+  return rows.map(([name, mailbox, subject, snippet, minutes], index) => ({
+    id: `18c00000000005a${index}`,
+    from: `${name} <${mailbox}@example.com>`,
+    subject,
+    snippet,
+    text: index === 0 ? `Hi,\n\n${snippet} I’d like to include it in the pricing review.\n\nThanks, Anna` : snippet,
+    minutesAgo: (Date.now() - (fixtureDay - minutes * 60_000)) / 60_000,
+    labelIds: index === 0 ? ['INBOX'] : ['INBOX', 'UNREAD'],
+  }));
+}
+
+/**
+ * #finance-sync (the removed Slack fixture's `assistant-dock` scenario): Jonas Berg's followed thread about the tier
+ * table, with Anna Lindqvist's and his own reply. `now` is the old stub's clock, 22 minutes before `fixtureDay`.
+ */
+function addFinanceSync(app: ElectronApplication, now: number): Promise<void> {
+  const ts = (minutesAgo: number) => `${Math.floor((now - minutesAgo * 60_000) / 1000)}.000100`;
+  const parent = ts(19);
+  return app.evaluate(
+    (_electron, added) =>
+      (
+        globalThis as unknown as {
+          __briefBrowserFixture: { slack: { addConversation(team: string, added: unknown): void } };
+        }
+      ).__briefBrowserFixture.slack.addConversation('T0001', added),
+    {
+      conversation: { id: 'C3ENG', name: 'finance-sync', kind: 'private', member: true, starred: true },
+      users: [
+        {
+          id: 'U1ANA',
+          name: 'anna',
+          real_name: 'Anna Lindqvist',
+          display_name: 'Anna Lindqvist',
+          email: 'anna@example.com',
+          title: 'Designer',
+        },
+        {
+          id: 'U2DEV',
+          name: 'dev',
+          real_name: 'Jonas Berg',
+          display_name: 'Jonas Berg',
+          email: 'dev@fixture.example',
+          title: 'Engineer',
+        },
+      ],
+      messages: [
+        {
+          ts: parent,
+          user: 'U2DEV',
+          text: 'The finance team needs the tier table before the Berlin deck locks.',
+          thread_ts: parent,
+        },
+        { ts: ts(16), user: 'U1ANA', text: 'I’ll check the estimates this morning.', thread_ts: parent },
+        { ts: ts(12), user: 'U2DEV', text: 'Thanks. I can add them to the deck after lunch.', thread_ts: parent },
+      ],
+      followed: [parent],
+    },
+  );
+}
 
 test('capture six right-of-Search states using native Inbox and Ask owners', async () => {
   test.setTimeout(240_000);
@@ -69,11 +166,8 @@ test('capture six right-of-Search states using native Inbox and Ask owners', asy
     );
     const page = await lab.launch({
       BRIEF_PRIORITY_MATCH_FIXTURE: matcher,
-      SLACRAWL_STUB_NOW: String(fixtureDay.getTime() - 22 * 60_000),
       BRIEF_GMAIL_FIXTURE: '1',
-      BRIEF_GMAIL_FIXTURE_CORPUS: 'assistant-dock',
       BRIEF_SLACK_FIXTURE: '1',
-      SLACRAWL_STUB_SCENARIO: 'assistant-dock',
     });
     await page.clock.setFixedTime(new Date(fixtureDay.getTime() + 60 * 60_000));
     await page.setViewportSize({ width: 1440, height: 1100 });
@@ -104,7 +198,8 @@ test('capture six right-of-Search states using native Inbox and Ask owners', asy
     );
     const shot = async (key: string) => {
       const groupDone = page.getByTestId('inbox-priority-done');
-      if ((await groupDone.getAttribute('aria-expanded')) === 'false') await groupDone.click();
+      // The group head shows the button on hover or focus only, so the key press opens it.
+      if ((await groupDone.getAttribute('aria-expanded')) === 'false') await groupDone.press('Enter');
       await expect(
         page.locator('.brief-inbox__item[data-done-row]').filter({ hasText: 'Migration checklist' }),
       ).toBeVisible();
@@ -130,14 +225,18 @@ test('capture six right-of-Search states using native Inbox and Ask owners', asy
         caret: 'hide',
       });
     };
-    await page.evaluate(() => window.brief.connectConnector('gmail'));
+    const app = lab.app();
+    await connectGoogleFixture(app, page, profile, undefined, {
+      beforeSignIn: async () => {
+        await clearFixtureMailbox(app);
+        await addGmailMessages(app, dockGmailMessages(fixtureDay.getTime()));
+      },
+    });
+    await gmailImportComplete(page);
     await settledInboxFixtures(page, ['gmail']);
-    await openSettings(page, 'slack', { readyAction: 'add-slack-workspace' });
-    await page.getByTestId('add-slack-workspace').click();
-    await page.getByTestId('slack-sign-in-start').click();
-    await page.getByTestId('slack-sign-in-choose').click({ timeout: 30_000 });
-    await page.getByTestId('slack-picker-C3ENG').check();
-    await page.getByTestId('slack-picker-save').click();
+    await addFinanceSync(app, fixtureDay.getTime() - 22 * 60_000);
+    await connectSlackFixture(app, page, profile, SLACK_ACME);
+    await chooseSlackConversations(page, slackAccountId(profile, SLACK_ACME), ['C3ENG']);
     await settledInboxFixtures(page, ['slack']);
     await lab.connect();
     await lab.selectBackend('llamacpp');
@@ -186,7 +285,7 @@ test('capture six right-of-Search states using native Inbox and Ask owners', asy
     const email = page.getByTestId('inbox-row').filter({ hasText: 'Q3 pricing review' }).first();
     await email.click();
     const showCompleted = page.getByTestId('inbox-priority-done');
-    if ((await showCompleted.getAttribute('aria-expanded')) === 'false') await showCompleted.click();
+    if ((await showCompleted.getAttribute('aria-expanded')) === 'false') await showCompleted.press('Enter');
     await expect(completed).toBeVisible();
     const row = page.locator('.inline-mail-actions');
     for (const [i, label] of ['Reply', 'Reply all', 'Forward'].entries())
@@ -322,7 +421,9 @@ test('capture six right-of-Search states using native Inbox and Ask owners', asy
     await page.getByRole('button', { name: 'Assistant', exact: true }).click();
     const question = dock.getByRole('textbox', { name: 'Question for Assistant' });
     for (const [term, match] of [
-      ['design review', /Design review Meeting/],
+      // The fixture Google Calendar's Review event (the retained Apple Calendar event is no search hit on the browser
+      // path since task 17.9).
+      ['design review', /(^|\s)Review Meeting/],
       ['onboarding checklist', /onboarding checklist/i],
     ] as const) {
       await dock.getByRole('button', { name: 'Add context' }).click();
@@ -352,7 +453,7 @@ test('capture six right-of-Search states using native Inbox and Ask owners', asy
     await page.getByPlaceholder('Reply in thread…').fill('Unsent thread reply');
     await question.fill('Unsent assistant follow-up');
     await dock.getByRole('button', { name: 'Remove Onboarding checklist' }).click();
-    await expect(dock.getByRole('button', { name: 'Remove Design review' })).toBeAttached();
+    await expect(dock.getByRole('button', { name: 'Remove Review' })).toBeAttached();
     await expect(question).toHaveValue('Unsent assistant follow-up');
     await expect(page.getByPlaceholder('Reply in thread…')).toHaveValue('Unsent thread reply');
     await thread.getByRole('button', { name: /Close thread|Back to/ }).click();
@@ -373,7 +474,7 @@ test('capture six right-of-Search states using native Inbox and Ask owners', asy
     await expect(dock.locator('.ask-question')).toHaveText('Prepare for the kickoff');
     const requests = lab.model.requests.length;
     const meetingId = lab.rows<{ id: string }>(
-      "SELECT record_id id FROM apple_calendar_events WHERE title='Design review'",
+      "SELECT record_id id FROM google_calendar_events WHERE title='Review'",
     )[0]!.id;
     await page.evaluate((id) => {
       location.hash = '/content/' + encodeURIComponent(id);

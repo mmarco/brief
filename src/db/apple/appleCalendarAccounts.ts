@@ -1,18 +1,12 @@
 /**
  * Apple Calendar account identity and activation.
  *
- * An account is ONE EventKit source (EKSource): iCloud, an Exchange account, a
- * CalDAV account such as a Google calendar added to macOS, or the local On My
- * Mac store. Its key is `calendar-account:<EKSource.sourceIdentifier>`; the
- * account's title is only a label, because titles are user-editable and
- * duplicated across Macs. An account removed and re-added in macOS gets a new
- * identifier from EventKit and is therefore a new account
- * (`gstack-shortcut(dec-4a1c7b90)`).
+ * An account is the Apple Account's iCloud Calendar. Its key is the Apple
+ * Account's address, as the browser account's (D12).
  *
- * Nothing here enables an account on its own. Discovery records what the store
- * exposes; `activateAppleCalendarAccount` runs only from an explicit Connect
- * or Reimport. A macOS grant, legacy Content rows, retained records or a
- * checkpoint never enable a source account.
+ * Nothing here enables an account on its own. `activateIcloudCalendarAccount`
+ * runs only from an explicit Connect or Reimport. Legacy Content rows, retained
+ * records or a checkpoint never enable a source account.
  */
 import type { Db } from '../index';
 import { stmt } from '../statements';
@@ -23,9 +17,6 @@ import {
   type SourceAccount,
 } from '../source/sourceAccounts';
 import { requireSource } from '../../source/contract';
-
-import { APPLE_CALENDAR_ACCOUNT_PREFIX, appleCalendarAccountKey } from '../../source/accountKeys';
-export { APPLE_CALENDAR_ACCOUNT_PREFIX, appleCalendarAccountKey };
 
 export interface AppleCalendarSourceAccount {
   id: string;
@@ -52,54 +43,20 @@ export function appleCalendarAccounts(db: Db): SourceAccount[] {
     .prepare("SELECT * FROM source_accounts WHERE source='apple-calendar' ORDER BY account_key")
     .all() as SourceAccount[];
 }
-export function enabledAppleCalendarAccounts(db: Db): SourceAccount[] {
-  return appleCalendarAccounts(db).filter((a) => getSourceConnection(db, a.id).enabled);
-}
-export function appleCalendarAccountByKey(db: Db, key: string): SourceAccount | undefined {
-  return db.prepare("SELECT * FROM source_accounts WHERE source='apple-calendar' AND account_key=?").get(key) as
-    SourceAccount | undefined;
-}
-
-export interface DiscoveredAppleCalendarAccount {
-  sourceIdentifier: string;
-  title: string;
-  calendars: number;
-}
-/**
- * Record the calendar accounts this launch's store exposes, so Settings can
- * offer them. Discovery NEVER enables an account and never deletes one whose
- * records Brief holds: an account that stops appearing keeps its rows and is
- * simply absent from this list.
- */
-export function recordDiscoveredAppleCalendarAccounts(
-  db: Db,
-  discovered: readonly DiscoveredAppleCalendarAccount[],
-): SourceAccount[] {
-  const seen: SourceAccount[] = [];
-  for (const account of discovered) {
-    const key = appleCalendarAccountKey(account.sourceIdentifier);
-    seen.push(ensureSourceAccount(db, 'apple-calendar', key, account.title.trim() || null));
-  }
-  return seen;
-}
 
 /**
- * Enable one calendar account's import. Accounts are independent: enabling one
- * leaves every other account alone, unlike the single Google credential.
- * Refused while that account's deletion is still pending.
+ * Enable the iCloud Calendar account of an Apple Account (add-browser-session-sources task 11.3): its key is the Apple
+ * Account's address, as the browser account's, so the 4 Apple sources share 1 key (D12).
  */
-export function activateAppleCalendarAccount(
-  db: Db,
-  sourceIdentifier: string,
-  title?: string,
-): AppleCalendarSourceAccount {
-  const key = appleCalendarAccountKey(sourceIdentifier);
-  const account = ensureSourceAccount(db, 'apple-calendar', key, title?.trim() || null);
+export function activateIcloudCalendarAccount(db: Db, address: string): AppleCalendarSourceAccount {
+  requireSource(address.length > 0, 'empty-account-key');
+  const account = ensureSourceAccount(db, 'apple-calendar', address, address);
   const current = getSourceConnection(db, account.id);
   requireSource(current.phase !== 'deleting', 'apple-calendar-cleanup-pending');
   const connection = current.enabled ? current : setSourceEnabled(db, account.id, true);
   return { id: account.id, key: account.account_key, label: account.label, generation: connection.generation };
 }
+
 /** Cancel, a revoked grant or Disconnect: stop this account's import, keep every record. */
 export function disableAppleCalendarAccount(db: Db, accountId: string): void {
   setSourceEnabled(db, accountId, false);

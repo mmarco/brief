@@ -247,3 +247,14 @@ selection command, so Brief instructs the user to choose the conversation and
 message there. No unsent text/files are transferred. Legacy threaded drafts stay
 editable and require explicit **Send to conversation instead** conversion before
 ordinary sending. See acceptance and limits.
+
+### Set-aside messages and chats
+
+Make-source-imports-resilient 15.3 and 15.4 (`src/connectors/imessage/source-connector.ts`, `source-mapper.ts`):
+
+- iMessage sets aside 1 `message` or 1 `chat`. The container kind is `chat`.
+- The connector reads each row of a history page on its own. A row of another form is a set-aside message, and the other rows of its page are stored. The next page starts at the oldest readable row, so the cursor never passes a row that was not read. A page whose rows come in another order sets its chat aside.
+- A chat that the helper does not answer for on 2 tries, while the helper still answers a chat list, is a set-aside chat (`imessage-chat-unavailable`). The walk goes on. 5 silent chats in a row end the run as `imessage-unavailable`, and none of them is set aside.
+- A bad entry in the chat list sets that chat aside. A chat list of another form is a failure of the source.
+- Retry units: a due message is read again from the readable row before it. A due chat is read again over its whole window.
+- The Messages row and the chat notice read a current failure from the sync status with the catalog's words. Only a lost permission stays a state of the row.

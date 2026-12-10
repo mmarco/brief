@@ -7,7 +7,7 @@ Before writing, check the sending account and destination. Two conversations wit
 | Situation | What to expect |
 | --- | --- |
 | Chat draft | Brief keeps prepared text and staged files locally for that source, account and conversation. Once saved, you can leave, return and resume the draft. Discard removes the preparation. |
-| Email draft | Brief saves its private revision first. An eligible draft can autosave to Gmail, Outlook Mail or native Apple Mail after two seconds without typing. The save status distinguishes the local revision from a confirmed provider draft. |
+| Email draft | Brief saves its private revision first. An eligible draft can autosave to Gmail, Outlook Mail or iCloud Mail (Apple Mail) after two seconds without typing. The save status distinguishes the local revision from a confirmed provider draft. |
 | Draft edited in the provider app | Brief pauses autosave and sending when it detects a conflict. Inspect both versions. Load the provider version if that is the one to continue. Preserve your Brief edits with the offered copy option when needed. |
 
 Email **Send** binds the reviewed revision and starts a five-second Undo period. Choose **Undo** during that period to leave the draft unsent. Editing during the delay also cancels the pending dispatch. Quitting normally during that countdown can let the send finish. Use Undo if you want to stop it. Chat composers show the controls supported by their source and target.

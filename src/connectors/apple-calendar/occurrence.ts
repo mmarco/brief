@@ -6,7 +6,7 @@
  * would split one person's history across two keys the first time they
  * disagreed (`dec-5aa0e00a`).
  */
-import type { RawEvent } from './native/index.js';
+import type { RawEvent } from './rawEvent.js';
 
 const pad2 = (n: number): string => String(n).padStart(2, '0');
 

@@ -10,7 +10,7 @@ test('Inbox shows source Inbox mail across All and one account while Content ret
   const dir = mkdtempSync(join(tmpdir(), 'brief-inbox-membership-'));
   let app: Awaited<ReturnType<typeof launchServices>> | undefined;
   try {
-    app = await launchServices(dir, { BRIEF_GMAIL_FIXTURE: '1', BRIEF_NOTESTORE_PATH: join(dir, 'absent') });
+    app = await launchServices(dir, { BRIEF_GMAIL_FIXTURE: '1' });
     const page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief);
     await page.evaluate(() => window.brief.connectConnector('gmail'));

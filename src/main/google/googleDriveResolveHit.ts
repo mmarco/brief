@@ -7,14 +7,14 @@ import { liveGoogleDriveRecordId } from '../../db/source/sourceRecords';
 import { googleDriveRepository } from '../../db/google/googleDriveRepository';
 import { SourceIngestion } from '../../index/sourceIngestion';
 import { mapDriveFile } from '../../connectors/google-drive/source-mapper';
-import type { GoogleDriveClient } from '../../connectors/google-drive/api-client';
+import type { GoogleDriveLiveClientFactory } from './googleDriveLiveClient';
 import type { SourceEnvelope } from '../../source/contract';
 
 export async function resolveDriveHit(
   db: Db,
   accountId: string,
   fileId: string,
-  makeClient: (key: string, signal: AbortSignal) => GoogleDriveClient,
+  makeClient: GoogleDriveLiveClientFactory,
   signal: AbortSignal,
 ): Promise<string | null> {
   const account = getSourceAccount(db, accountId);

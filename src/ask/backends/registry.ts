@@ -14,7 +14,7 @@ export interface AskBackendDeps {
   /** The shared llmapi.ai limiter (add-inbox-priorities D3): an LLM API answer holds priority matching while it runs. */
   llmapiLimiter?: LlmapiLimiter | undefined;
   /** The matching gates of the other decision providers (unify-ai-provider D6): an answer holds its provider's gate. */
-  matchingGates?: Partial<Record<'openrouter' | 'openai', AskHeldGate>> | undefined;
+  matchingGates?: Partial<Record<'openrouter' | 'openai' | 'anthropic', AskHeldGate>> | undefined;
 }
 
 /** The hook that holds a gate for one answer, or nothing when there is no gate. */
@@ -25,7 +25,7 @@ export function createAskBackend(id: unknown, deps: AskBackendDeps): AskBackend 
   const resolved: AskBackendId = resolveAskBackendId(id);
   switch (resolved) {
     case 'anthropic':
-      return createLoopBackend('anthropic', { provider: deps.anthropic() });
+      return createLoopBackend('anthropic', { provider: deps.anthropic(), ...holding(deps.matchingGates?.anthropic) });
     case 'llmapi':
       return createLoopBackend('llmapi', { provider: deps.llmapi(), ...holding(deps.llmapiLimiter) });
     // Each provider holds only its own matching gate: an OpenRouter answer never holds llmapi.ai's limiter.

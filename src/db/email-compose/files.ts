@@ -145,11 +145,19 @@ export function addEmailFile(
     now: number;
     origin?: EmailFile['origin'];
     selected?: boolean;
+    /** A provider's read-back of `revision`: the draft may hold a newer local revision (ComposeFileOwner). */
+    observation?: true;
   },
 ): EmailFile {
   return db.transaction(() => {
+    if (input.observation && (input.origin !== 'provider' || input.selected !== false))
+      throw new Error('email-compose-file-owner');
     const draft = readEmailDraft(db, input.draftId);
-    if (!draft || draft.state !== 'active' || draft.revision !== input.revision)
+    if (
+      !draft ||
+      draft.state !== 'active' ||
+      (input.observation ? draft.revision < input.revision : draft.revision !== input.revision)
+    )
       throw new Error('email-compose-stale-draft');
     if (draft.accountId !== input.accountId || draft.generation !== input.generation)
       throw new Error('email-compose-file-owner');

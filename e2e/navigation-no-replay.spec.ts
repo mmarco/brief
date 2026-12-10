@@ -2,11 +2,12 @@
  * complete-uat-ws10-navigation-recovery PR2 characterization (tasks 2.1–2.3, 2.5): Back and Forward replay no
  * effect. A Send waiting for Undo is neither repeated nor cancelled by traversal, an uncertain or partial chat send
  * dispatches nothing when its conversation is left and reopened, and a Contact merge Undo is not repeated. Every
- * provider is a dev fixture or stub in an owned temporary profile; dispatches are counted at the stub.
+ * provider is a dev fixture (the browser-session fixture pages, or the Messages stub) in an owned temporary profile;
+ * dispatches are counted at the fixture.
  */
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import Database from 'better-sqlite3';
-import { cpSync, existsSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { conversationHref } from '../src/shared/web/chat';
 import type { ComposeAccount, MailProvider } from '../src/shared/web/emailCompose';
@@ -18,6 +19,7 @@ import {
   connectFixtureMail,
   fillComposeBody,
   fixtureProfile,
+  gmailFixtureState,
   launchEmailFixture,
   navigateMail,
   removeFixtureProfile,
@@ -25,6 +27,11 @@ import {
   addRecipient,
 } from './helpers/emailComposeFixture';
 import { openContactDetails } from './helpers/contactDetails';
+import { connectGoogleFixture } from './helpers/googleBrowserFixture';
+import { addGmailMessages, defaultSixGmailMessages } from './helpers/gmailFixtureMail';
+import { OUTLOOK_PERSONAL } from './helpers/outlookBrowserFixture';
+import { SLACK_ACME, signInSlackFixture, slackFixture } from './helpers/slackBrowserFixture';
+import { ANA, connectWhatsappFixture, whatsappFixture } from './helpers/whatsappSending';
 
 const history = (page: Page) => {
   const row = page.getByTestId('navigation-history');
@@ -34,26 +41,23 @@ const history = (page: Page) => {
   };
 };
 
-/** How many `drafts send` reached Gmail's fake (its shared draft model in the profile's gog home). */
-const gmailSendCalls = (profile: string): number => {
-  try {
-    const state = JSON.parse(readFileSync(join(profile, 'gog-home', 'gmail-fixture-drafts.json'), 'utf8')) as {
-      seq: { sendCalls?: number };
-    };
-    return state.seq.sendCalls ?? 0;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 0;
-    throw error;
-  }
+/** How many sends of the compose form reached the fixture Gmail (its state file in the profile). */
+const gmailSendCalls = (profile: string): number =>
+  Object.values(gmailFixtureState(profile).mailboxes).reduce((sum, box) => sum + box.sendCalls, 0);
+
+/** The fixture controls of main that this spec uses (fixture mode only). */
+type InMain = {
+  __briefBrowserFixture: {
+    gmail: { setSendOutcome(outcome: 'ok' | 'lost' | 'held'): void };
+    outlook: { sendCalls(email: string): number; setSentVisible(visible: boolean): void };
+  };
 };
 
-/** How many message sends reached main's Outlook Graph fake (its in-memory call ledger). */
+/** How many sends reached the fixture Outlook web app of the fixture's personal account. */
 const outlookSendCalls = (app: Pick<ElectronApplication, 'evaluate'>): Promise<number> =>
   app.evaluate(
-    () =>
-      (globalThis as typeof globalThis & { __briefOutlookFixture: { calls(): string[] } }).__briefOutlookFixture
-        .calls()
-        .filter((call) => /^POST \/v1\.0\/me\/messages\/[^/]+\/send$/.test(call)).length,
+    (_electron, email) => (globalThis as unknown as InMain).__briefBrowserFixture.outlook.sendCalls(email),
+    OUTLOOK_PERSONAL.email,
   );
 
 const attemptStates = (profile: string): string[] => {
@@ -69,19 +73,10 @@ const attemptStates = (profile: string): string[] => {
 
 const PROVIDER_WORD: Record<'gmail' | 'outlook-mail', string> = { gmail: 'Gmail', 'outlook-mail': 'Outlook' };
 
-/** A new message saved at the provider's fake, then closed: it waits in Drafts. */
+/** A new message saved at the provider's fixture, then closed: it waits in Drafts. */
 async function saveDraft(page: Page, provider: 'gmail' | 'outlook-mail', account: ComposeAccount, text: string) {
   await navigateMail(page, `/inbox/compose?source=${provider}&account=${encodeURIComponent(account.accountId)}`);
   const composer = composeRegion(page);
-  if (provider === 'outlook-mail') {
-    // The first Outlook composer asks for the send grant; later ones open directly.
-    const grant = page.getByRole('dialog', { name: 'Enable sending' });
-    await expect(grant.or(composer.getByLabel('To', { exact: true }))).toBeVisible({ timeout: 30_000 });
-    if (await grant.isVisible()) {
-      await grant.getByRole('button', { name: 'Enable sending' }).click();
-      await expect(grant).toHaveCount(0);
-    }
-  }
   await expect(composer).toBeVisible();
   await addRecipient(composer, 'To', 'ana@example.test');
   await composer.getByLabel('Subject', { exact: true }).fill(text);
@@ -116,12 +111,16 @@ test('Gmail and Outlook Send waiting for Undo: Back/Forward neither repeats nor 
   const profile = fixtureProfile('navigation-no-replay-mail');
   let launched: Awaited<ReturnType<typeof launchEmailFixture>> | null = null;
   try {
-    launched = await launchEmailFixture(profile, {
-      BRIEF_GMAIL_FIXTURE_COMPOSE: 'send-hang',
-      BRIEF_OUTLOOK_MAIL_FIXTURE_COMPOSE: 'send-hang',
-    });
+    launched = await launchEmailFixture(profile);
     const { page, app } = launched;
-    const accounts = await connectFixtureMail(page);
+    const accounts = await connectFixtureMail(page, app, profile);
+    // Gmail answers each send and Outlook sends it, but no Sent message confirms either: the composer stays on the
+    // dispatched send, as the removed fakes' send-hang kept it.
+    await app.evaluate(() => {
+      const fixture = (globalThis as unknown as InMain).__briefBrowserFixture;
+      fixture.gmail.setSendOutcome('lost');
+      fixture.outlook.setSentVisible(false);
+    });
     const sendCalls = async (provider: 'gmail' | 'outlook-mail'): Promise<number> =>
       provider === 'gmail' ? gmailSendCalls(profile) : outlookSendCalls(app);
     const { back, forward } = history(page);
@@ -153,11 +152,17 @@ test('Gmail and Outlook Send waiting for Undo: Back/Forward neither repeats nor 
       }
       await page.waitForTimeout(7_000);
       expect(await sendCalls(provider)).toBe(before + 1);
+      // The account's next write waits until this send's Sent check ends (30 s for the unconfirmed Gmail send).
+      await expect
+        .poll(() => attemptStates(profile).filter((state) => state === 'dispatching'), { timeout: 90_000 })
+        .toEqual([]);
 
       // 2. Send, Back and Forward, then Undo inside its window: Undo still works and nothing is sent.
       composer = await openDraftFromDrafts(page, provider, account, undone);
       await composer.getByRole('button', { name: 'Send', exact: true }).click();
-      await expect(composer.getByRole('button', { name: 'Undo', exact: true })).toBeVisible();
+      // Since 2026-12-08 the Send starts its Undo at once and only the dispatch waits for the account's page. The long
+      // wait stays until a run shows that opening the draft does not wait for that page (TODOS.md).
+      await expect(composer.getByRole('button', { name: 'Undo', exact: true })).toBeVisible({ timeout: 90_000 });
       await back.click();
       await expect(page.locator('.mail-composer')).toHaveCount(0);
       await forward.click();
@@ -173,6 +178,10 @@ test('Gmail and Outlook Send waiting for Undo: Back/Forward neither repeats nor 
     }
     // One attempt per Send click that was not undone; none for the undone ones.
     expect(attemptStates(profile).filter((state) => state !== 'cancelled')).toHaveLength(2);
+    // The Gmail send stays unconfirmed in Sent for 30 s (GMAIL_SEND_CONFIRM_MS); a quit before that waits for it.
+    await expect
+      .poll(() => attemptStates(profile).filter((state) => state === 'dispatching'), { timeout: 90_000 })
+      .toEqual([]);
   } finally {
     if (launched) await closeEmailFixture(launched);
     removeFixtureProfile(profile);
@@ -188,17 +197,6 @@ function rows<T>(profile: string, sql: string, ...args: unknown[]): T[] {
   }
 }
 
-/** The helper stubs' send ledgers in one owned profile: `posts` (slacrawl), `briefSends` (wacli). */
-function stubLedger(profile: string, helper: 'slack' | 'whatsapp', field: 'posts' | 'briefSends'): number {
-  const root = join(profile, helper, 'stores');
-  if (!existsSync(root)) return 0;
-  return readdirSync(root).reduce((sum, name) => {
-    const file = join(root, name, '.fixture-state.json');
-    return (
-      sum + (existsSync(file) ? ((JSON.parse(readFileSync(file, 'utf8')) as Record<string, number>)[field] ?? 0) : 0)
-    );
-  }, 0);
-}
 /** The imsg stub's native send history: one entry per dispatched part. */
 const imessageSends = (file: string): number =>
   existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as { sends: unknown[] }).sends.length : 0;
@@ -242,17 +240,11 @@ test('uncertain Slack/WhatsApp and partial Messages sends dispatch nothing on na
       args: ['.', `--user-data-dir=${profile}`],
       env: {
         ...process.env,
-        BRIEF_NOTESTORE_PATH: join(profile, 'absent'),
         BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
-        // Slack: Slack accepts the post but its answer is ambiguous (Delivery uncertain).
+        // Slack: the fixture Slack web client (its post outcome is set below).
         BRIEF_SLACK_FIXTURE: '1',
-        SLACRAWL_STUB_NOW: String(Date.now() - 3_600_000),
-        SLACRAWL_STUB_SEND_RESULT: 'uncertain',
-        // WhatsApp: the send is dispatched and its acknowledgement never becomes durable.
+        // WhatsApp: the fixture WhatsApp Web (its write outcome is set below).
         BRIEF_WHATSAPP_FIXTURE: '1',
-        WACLI_STUB_NOW: dayAnchor,
-        WACLI_STUB_QR_MS: '100',
-        WACLI_STUB_BARRIER: 'after-dispatch',
         // Messages: the text is accepted, the first file's outcome is lost, the last file is never attempted.
         BRIEF_IMESSAGE_FIXTURE: '1',
         IMSG_STUB_NOW: dayAnchor,
@@ -266,12 +258,10 @@ test('uncertain Slack/WhatsApp and partial Messages sends dispatch nothing on na
     await page.setViewportSize({ width: 1440, height: 900 });
     const message = page.getByRole('textbox', { name: 'Message', exact: true });
 
-    // Slack: one uncertain post.
+    // Slack: one uncertain post. Add opens the visible sign-in window; the user signs in to the fixture workspace
+    // Acme, and the picker opens.
     await openSettings(page, 'slack');
-    await page.getByTestId('add-slack-workspace').click();
-    await page.getByTestId('slack-sign-in-start').click();
-    // The picker opens when the user chooses it (show-import-progress D7).
-    await page.getByTestId('slack-sign-in-choose').click({ timeout: 30_000 });
+    await signInSlackFixture(app, profile, SLACK_ACME, () => page.getByTestId('add-slack-workspace').click());
     await expect(page.getByTestId('slack-picker')).toBeVisible({ timeout: 30_000 });
     await page.getByTestId('slack-picker-save').click();
     await expect
@@ -285,12 +275,15 @@ test('uncertain Slack/WhatsApp and partial Messages sends dispatch nothing on na
       )
       .toBe(1);
     const slackAccount = rows<{ id: string }>(profile, 'SELECT account_id id FROM slack_accounts')[0]!.id;
-    const slackHref = conversationHref({ source: 'slack', accountId: slackAccount, nativeConversationId: 'D1ANA' });
+    // Ana's direct message; Slack takes the post, but its answer is lost and no read lists it (Delivery uncertain).
+    const slackHref = conversationHref({ source: 'slack', accountId: slackAccount, nativeConversationId: 'D1001' });
+    const slackPosts = async () => (await slackFixture(app!).posts(SLACK_ACME.team)).length;
+    await slackFixture(app).setPostOutcome('lost-hidden');
     await go(page, slackHref);
     await expect(message).toBeVisible();
     await message.fill('WS-10 uncertain Slack send');
     await page.getByRole('button', { name: 'Send', exact: true }).click();
-    await expect.poll(() => stubLedger(profile, 'slack', 'posts'), { timeout: 30_000 }).toBe(1);
+    await expect.poll(slackPosts, { timeout: 30_000 }).toBe(1);
     const slackAttempts = () =>
       rows<{ id: string; state: string; draft_id: string }>(
         profile,
@@ -308,18 +301,11 @@ test('uncertain Slack/WhatsApp and partial Messages sends dispatch nothing on na
       page.getByLabel('Slack delivery history').getByRole('button', { name: 'Check delivery', exact: true }),
     ).toBeVisible();
     await page.waitForTimeout(3_000);
-    expect(stubLedger(profile, 'slack', 'posts')).toBe(1);
+    expect(await slackPosts()).toBe(1);
     expect(slackAttempts().map((a) => a.state)).toEqual(['uncertain']);
 
-    // WhatsApp: one dispatched send without a durable acknowledgement.
-    await openSettings(page, 'whatsapp');
-    await page.getByTestId('add-whatsapp-account').click();
-    await expect(page.getByTestId('whatsapp-linked')).toBeVisible({ timeout: 30_000 });
-    await page.getByTestId('whatsapp-pair-close').click();
-    const whatsappAccounts = () =>
-      rows<{ id: string }>(profile, "SELECT id FROM source_accounts WHERE source='whatsapp'").map((r) => r.id);
-    await expect.poll(() => whatsappAccounts().length, { timeout: 30_000 }).toBe(1);
-    const whatsappAccount = whatsappAccounts()[0]!;
+    // WhatsApp: one dispatched send without a durable acknowledgement. The user links WhatsApp in the visible window.
+    const whatsappAccount = await connectWhatsappFixture(app, page, profile);
     await expect
       .poll(
         () =>
@@ -331,27 +317,30 @@ test('uncertain Slack/WhatsApp and partial Messages sends dispatch nothing on na
         { timeout: 30_000 },
       )
       .toBeGreaterThan(0);
+    // Ana's chat; WhatsApp takes the send and never acknowledges it.
     const whatsappHref = conversationHref({
       source: 'whatsapp',
       accountId: whatsappAccount,
-      nativeConversationId: '14155551234@s.whatsapp.net',
+      nativeConversationId: ANA,
     });
+    const whatsappSends = async () => (await whatsappFixture(app!).sends()).length;
+    await whatsappFixture(app).nextWrite('drop');
     await go(page, whatsappHref);
     await expect(message).toBeVisible();
     await message.fill('WS-10 uncertain WhatsApp send');
     await expect(page.locator('.chat-composer__status')).toContainText('Saved locally');
     await page.getByRole('button', { name: 'Send', exact: true }).click();
-    await expect.poll(() => stubLedger(profile, 'whatsapp', 'briefSends'), { timeout: 30_000 }).toBe(1);
+    await expect.poll(whatsappSends, { timeout: 30_000 }).toBe(1);
     const whatsappOperations = () =>
       rows<{ state: string }>(profile, 'SELECT state FROM whatsapp_send_operations ORDER BY created_at').map(
         (o) => o.state,
       );
-    await expect.poll(whatsappOperations, { timeout: 30_000 }).toEqual(['uncertain']);
+    await expect.poll(whatsappOperations, { timeout: 90_000 }).toEqual(['uncertain']);
     await leaveAndReturn(page, whatsappHref, async () => {
       await expect(message).toBeVisible();
     });
     await page.waitForTimeout(3_000);
-    expect(stubLedger(profile, 'whatsapp', 'briefSends')).toBe(1);
+    expect(await whatsappSends()).toBe(1);
     expect(whatsappOperations()).toEqual(['uncertain']);
 
     // Messages: text accepted, the first file uncertain, the photo never attempted.
@@ -404,8 +393,8 @@ test('uncertain Slack/WhatsApp and partial Messages sends dispatch nothing on na
     expect(parts()).toEqual(partial);
 
     // Nothing moved on any ledger after all of it.
-    expect(stubLedger(profile, 'slack', 'posts')).toBe(1);
-    expect(stubLedger(profile, 'whatsapp', 'briefSends')).toBe(1);
+    expect(await slackPosts()).toBe(1);
+    expect(await whatsappSends()).toBe(1);
   } finally {
     await app?.close();
     owned.cleanup();
@@ -435,20 +424,23 @@ test('Contact merge Undo is not repeated by Back/Forward', async () => {
     ),
   });
   try {
-    // The Gmail fixture's Bob Chen and Carol Diaz carry source records; no Contacts store is read.
+    // Bob Chen and Carol Diaz of the default six messages in the fixture Gmail carry source records; no Contacts store
+    // is read.
     app = await electron.launch({
       args: ['.', `--user-data-dir=${profile}`],
       env: {
         ...process.env,
         BRIEF_GMAIL_FIXTURE: '1',
-        BRIEF_NOTESTORE_PATH: join(profile, 'absent'),
         BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
       },
     });
     const page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief);
     await page.setViewportSize({ width: 1440, height: 900 });
-    expect((await page.evaluate(() => window.brief.connectConnector('gmail'))).status).toBe('connected');
+    const running = app;
+    await connectGoogleFixture(running, page, profile, undefined, {
+      beforeSignIn: () => addGmailMessages(running, defaultSixGmailMessages()),
+    });
     await expect.poll(() => [holderOf(BOB), holderOf(CAROL)].every(Boolean), { timeout: 90_000 }).toBe(true);
     expect(together()).toBe(false);
     const { back, forward } = history(page);
@@ -547,7 +539,6 @@ test('resize during a long held conversation keeps actions on the exact record',
         ...process.env,
         BRIEF_IMESSAGE_FIXTURE: '1',
         BRIEF_IMSG_BINARY: resolve('seeds/imsg-fixture/imsg-stub.sh'),
-        BRIEF_NOTESTORE_PATH: join(profile, 'absent'),
         BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
       },
     });
@@ -651,20 +642,14 @@ test('resize during a long held conversation keeps actions on the exact record',
 });
 
 /**
- * How many draft writes reached Gmail's fake: every create or update writes a new DRAFT message revision
- * (`seq.revision` in the fake's draft model in the profile's gog home).
+ * How many draft saves of the compose form reached the fixture Gmail: every create or update is one `draft.save`
+ * (the `writes` of its state file in the profile).
  */
-const gmailDraftWrites = (profile: string): number => {
-  try {
-    const state = JSON.parse(readFileSync(join(profile, 'gog-home', 'gmail-fixture-drafts.json'), 'utf8')) as {
-      seq: { revision?: number };
-    };
-    return state.seq.revision ?? 0;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 0;
-    throw error;
-  }
-};
+const gmailDraftWrites = (profile: string): number =>
+  Object.values(gmailFixtureState(profile).mailboxes).reduce(
+    (sum, box) => sum + ((box as { writes?: string[] }).writes ?? []).filter((w) => w === 'draft.save').length,
+    0,
+  );
 
 test('reopening a Gmail Edit draft without edits makes no provider save', async () => {
   test.setTimeout(300_000);
@@ -674,7 +659,7 @@ test('reopening a Gmail Edit draft without edits makes no provider save', async 
   try {
     launched = await launchEmailFixture(profile);
     let page = launched.page;
-    await page.evaluate(() => window.brief.connectConnector('gmail'));
+    await connectGoogleFixture(launched.app, page, profile);
     await expect
       .poll(
         () =>

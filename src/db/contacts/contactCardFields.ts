@@ -113,21 +113,24 @@ function heldCardRows(db: Db, contactId: string): CardRow[] {
     .all(contactId);
 }
 
-/**
- * The organization the Contact's own cards name, for its header: the first non-blank one, Apple cards before
- * Google's. Google keeps the People API shape, so its value is `organizations[0].name`.
- */
-export function contactOrganization(db: Db, contactId: string): string | null {
+/** Keep the title and organization from the same held card. Preserve the header's first organization. */
+export function contactWorkDetails(
+  db: Db,
+  contactId: string,
+): { organization: string | null; jobTitle: string | null } {
+  let fallbackTitle: string | null = null;
   for (const row of heldCardRows(db, contactId)) {
     if (!row.payload_json) continue;
     const payload = JSON.parse(row.payload_json) as { source?: string; fields?: Record<string, unknown> };
-    const value =
-      payload.source === 'google-contacts'
-        ? (payload.fields?.organizations as Array<Record<string, JsonValue>> | undefined)?.[0]?.name
-        : payload.fields?.organization;
-    if (typeof value === 'string' && value.trim()) return value.trim();
+    const google = payload.source === 'google-contacts';
+    const entry = (payload.fields?.organizations as Array<Record<string, JsonValue>> | undefined)?.[0];
+    const organization = google ? entry?.name : payload.fields?.organization;
+    const title = google ? entry?.title : payload.fields?.jobTitle;
+    const jobTitle = typeof title === 'string' ? title.trim() || null : null;
+    if (typeof organization === 'string' && organization.trim()) return { organization: organization.trim(), jobTitle };
+    fallbackTitle ??= jobTitle;
   }
-  return null;
+  return { organization: null, jobTitle: fallbackTitle };
 }
 
 /** Every live card the Contact holds, each with its own fields and provenance. */

@@ -43,10 +43,13 @@ it('upgrades a previous owned profile without changing source, Ask, enabled acco
   const askBefore = askRows(old);
   expect(applyMigrations(old, MIGRATIONS)).toEqual([
     62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90,
-    91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101,
+    91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109,
   ]);
   expect(old.prepare('SELECT * FROM imessage_messages').all()).toEqual(sourceBefore);
-  expect(old.prepare('SELECT * FROM source_connections').all()).toEqual(connections);
+  // Migration 107 adds last_committed_at, null for a connection that has committed no page since.
+  expect(old.prepare('SELECT * FROM source_connections').all()).toEqual(
+    connections.map((row) => ({ ...(row as object), last_committed_at: null })),
+  );
   expect(askRows(old)).toEqual({
     ...askBefore,
     chat_messages: askBefore.chat_messages?.map((row) => ({ ...(row as object), contact_mention: null })),
@@ -66,7 +69,7 @@ it('upgrades a previous owned profile without changing source, Ask, enabled acco
   expect(old.prepare('SELECT count(*) FROM chat_drafts').pluck().get()).toBe(0);
   expect(old.pragma('foreign_key_check')).toEqual([]);
   old.close();
-  expect(readProfileVersion(path)).toBe(101); // An older build's immutable version guard sees this as newer than 61.
+  expect(readProfileVersion(path)).toBe(LATEST_SCHEMA_VERSION); // An older build's immutable version guard sees this as newer than 61.
   const reopened = open(path);
   expect(applyMigrations(reopened, MIGRATIONS)).toEqual([]);
   reopened.close();

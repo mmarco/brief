@@ -2,7 +2,7 @@
 
 The Priorities page is Brief's home route (`/`) and the first link of the shared navigation (add-inbox-priorities). The
 user writes what matters in their own words, sorts it into 4 quadrants and marks what matters today. Priority matching
-asks a decision model whether each featured incoming Inbox message serves each priority. Prioritized Inbox then groups
+ranks eligible incoming messages for active priorities, then classifies the two shortlist waves. Prioritized Inbox groups
 Needs your attention by priority (see [Inbox](inbox.md), "Prioritized sections and the waiting rule"). The layout and the
 controls are in [DESIGN.md](DESIGN.md), "Priorities page" and "Inbox priority groups".
 
@@ -45,16 +45,16 @@ text. There is one list for the profile: personal, work and ambiguous contexts h
 empty one. The keyboard path is on the handle: Space or Enter picks the line up, the arrow keys move it (Up and Down stay
 in its column of quadrants, Left and Right in its row), Space or Enter drops it and Escape cancels. A live region says
 each new place, for example "Ship it, position 2 of 3 in Neither". Main saves the order when the move ends, and both
-quadrants keep ranks with no gap. A move does not change the text, the Today mark or the stored answers, and it sends no
-request to the model.
+quadrants keep ranks with no gap. A move does not change the text, the Today mark or stored answers. Moving a priority
+into or out of the active set starts a new matching run.
 
 **Today mark.** Each line has a Today checkbox at its end. A mark stays until the user clears it, uses **Clear today's
 focus**, or selects Reset in the new-day band. Clear today's focus shows in the header while at least one mark is set. It
-clears every Today mark and nothing else. A mark sends no request to the model.
+clears every Today mark and nothing else. A mark that changes the active priority set starts a new matching run.
 
 **Active priorities.** A priority is active when it is in quadrant 1, in quadrant 2, or has a Today mark. Only an active
-priority makes a message wait in Needs your attention. Brief asks about every priority in every quadrant, so a move or a
-Today mark takes effect on the next Inbox read with no new request.
+priority makes a message wait in Needs your attention. A change to the active set starts a new ranking run. A move within
+the active set changes display order without a model request.
 
 **New-day band.** On a local civil day, the band shows above the quadrants when the day's prompt is not answered yet and
 a Today mark or a counted Done is older than the start of the day (`prioritiesView`). It says "Earlier Today ticks and
@@ -69,160 +69,67 @@ Neither choice changes a priority's text, quadrant or rank. If the user leaves t
 counts stay and the band shows again on the next visit. Brief never clears marks or counts by itself. Inbox uses the
 marks and counts as they are until the user answers.
 
+## Row summaries
+
+When matching is on, the selected Assistant model can summarize the waiting messages shown in Prioritized Inbox. Brief checks the held plain-text body of the message that represents each row. It ignores surrounding whitespace and blank lines. A single line of up to 120 Unicode characters keeps its original preview. A longer line or multiple nonempty lines qualify for a summary.
+
+Brief sends eligible body text in batches by priority, including a separate batch for Always. The source and account eligibility rules still apply. Rows open immediately. Each completed batch appears while other batches are pending. A sync keeps visible summaries whose representative, source version, access and Assistant route remain current. Brief saves detailed and compact wording in the local profile. On reopen, the first authorized page includes valid summaries immediately. A change to the supplied message text or selected summary model triggers a new summary. A sync that only changes labels or priority grouping can reuse the saved wording. The 14 px subline shows the detailed wording when it fits beside the sparkle. A narrower pane shows the compact wording, which can wrap if needed. If the model cannot answer, the row keeps its source preview.
+
 ## Priority matching
 
-**The route.** Priority matching uses the one AI provider selected in Settings › Search and Assistant › AI provider
-(unify-ai-provider) and that provider's decision model. Ask and group suggestions use the same provider. The matcher picks
-one decision client per provider on every request (`src/llm/decisions/`):
+When a target message matches a priority while matching is on, its Inbox sender card shows **Matched priority** for one match or **Matched priorities** for several, followed by the matching text. A Today mark adds **Today:** before that text. The label and list stay absent when there is no match or matching is off. A shared sender can show matches without an editable attention choice.
 
-| Provider | Request | Decision models | Default |
-| --- | --- | --- | --- |
-| LLM API | `POST https://api.llmapi.ai/v1/systemone` | public `/v1/models`, `kind: "decision"` | `jev-latest` |
-| OpenRouter | `POST https://openrouter.ai/api/alpha/decisions` | public `/api/v1/models?output_modalities=decisions` | `~typesafe/jev-latest` |
-| OpenAI | `POST https://api.openai.com/v1/decisions` | `OPENAI_DECISION_MODELS` present in the account's `/v1/models` | `gpt-6-luna` |
+**Two independent routes.** Inbox priority matching selects a Reranker and a Classifier in Settings. Ask and Contact Group suggestions keep their selected AI provider. The default reranker is Voyage 2.5 Lite through OpenRouter. The same picker offers Voyage 3 and Amazon Rerank 1.0. The default classifier is Jev through OpenRouter. Each cloud route needs its own key saved in Settings. A key only in the environment does not enable background matching. Brief also needs the matching switch on and acceptance of the two-stage disclosure, including after an upgrade. A missing key, unsupported route or refused key stops that stage without sending to another provider. Changing a route starts a fresh matching run and keeps stored answers visible while replacements arrive.
 
-Anthropic and Bonsai serve no decisions endpoint, so matching is unavailable on them. Each client uses a fixed origin and
-`redirect: 'error'`, never reads an error body and returns no provider text, only a typed reason, so a key that a gateway
-body echoes never leaves the client. Matching never falls back to another provider when its provider refuses or fails.
-The user picks the decision model in the Inbox priority matching section; a change keeps the stored answers, and only
-messages without an answer go to the new model.
+The reranker sends one active priority query and a document for each eligible incoming target. The document holds the target's prepared title, body or preview, participants and at most two short excerpts of permitted earlier turns. Request-local IDs map the provider's scores back to local records. Brief does not send local record IDs. OpenRouter forwards the request to the company serving the rerank model.
 
-**One question per priority.** A request holds one message and one yes/no question per priority, keyed by the
-priority's id. LLM API and OpenRouter take the message as `state` and `noul` questions with the `true` and `false`
-criteria; OpenAI takes it as `input` and a list of `predicate` questions named by the priority's id. The instruction is
-`Does acting on this inbox message move this priority of the reader forward: "<text>"`, with the priority text in straight
-double quotes as data. A refusal of one question stores nothing for that priority. An answer of 0.5 or more is a match
-(`PRIORITY_MATCH_THRESHOLD`). A message always costs one request.
+The classifier receives the shortlisted targets, the active priority texts and each target's permitted earlier context. Decision routes use LLM API, OpenRouter or OpenAI. Structured chat routes use OpenRouter or direct Anthropic. LLM API and OpenRouter can forward the request to the company serving the selected model. There is no automatic provider substitution.
 
-**What Brief asks about.** A candidate is a featured incoming Prioritized candidate: no effective Never vetoes it, and it
-is not a message of the user. Brief asks only about candidates whose held time is in the last 30 days
-(`PRIORITY_MATCH_WINDOW_MS`), newest first across every visible account. A message with no time is outside the window.
-The message text comes from the record's source read, the same reader fields that Search indexes and never the raw
-source payload, read from the source tables (`priorityMatchText`). It holds, in this order, as paragraphs:
+**Eligible targets.** Active priorities are in either important quadrant or have a Today mark. The matcher considers visible, live, incoming targets from the last 14 local calendar dates. Effective Never excludes a target. It uses the same account and source visibility as Prioritized Inbox. The reader prepares title or chat name, body or preview and participants from stored source evidence, with a 2,400-character target text limit. A message can qualify even when it has a stored answer from an earlier run. Display range changes and Inbox reads do not start a new run.
 
-1. The title. A chat message with no title (iMessage, WhatsApp, Slack) uses its chat name as its title.
-2. The body, or the preview when there is no body.
-3. The participants: each name and each address, phone number or chat handle (for example a WhatsApp `lid:`
-   identifier). A Slack user is named only, with no Slack handle.
+**Rank the whole corpus.** Brief ranks the complete eligible target set independently for every active priority. The OpenRouter rerank adapter accepts at most 1,000 documents in one request and asks for a score for every document. The selected adapter has no guarantee that scores from separate requests are comparable. If the eligible set exceeds the supported single-request limit, Brief reports the ranking limit and keeps existing matches. An incomplete ranking never authorizes a negative replacement. Equal scores use unread first, then newest, then stable record identity.
 
-The text holds no source metadata: no Gmail label, Outlook Mail folder, Apple Mail mailbox or chat identifier. Brief
-trims this text and cuts it to its first 2,400 characters (`PRIORITY_TEXT_CHARS`), so a long body can push the
-participants out. A message with no text costs no request: Brief stores 0 for each priority, so the message is not
-asked again on every pass.
+For each priority, ranks 1–80 enter the shortlist. Brief takes the union of those lists. A target selected through one priority can gain a match for any active priority. It gives each target the best rank it received: ranks 1–40 form the first wave, followed by ranks 41–80. Brief groups targets by account-scoped conversation or native thread within each wave. A conversation spanning both waves can need two classifier batches. Brief reuses a saved ranking when its query, route and eligible documents match. It rebuilds the waves from current eligible targets after a restart.
 
-Brief reads the text directly before each request, after the request limit lets the request start. At that time it
-checks the message again with the same candidate rule: a visible account, a live record, no effective Never, incoming
-and inside the window. If the message fails the check, Brief sends nothing, stores nothing and skips the message for
-the current run. So a Never, a Delete from Brief, a deletion at the source or an account that Brief is deleting stops
-the send, also in the middle of a batch.
+**Classify each target.** A decision classifier first asks an independent yes/no conversation question for every active priority. A score of 0.50 or more sends that priority to each target's decision request. An explicit negative gate result can complete a negative for the covered targets. A refusal or missing answer stays unknown. The per-target request asks whether acting on that target advances each selected priority. Earlier context can resolve references, but a topic only in earlier context cannot qualify the target. A positive conversation result alone never appears as a match in Inbox.
 
-**When it asks.** There is no queue. The matcher asks the database which candidates lack an answer for a current
-priority (`missingPriorityWork`). It runs this query at start, 2 seconds after a priority is added or its text changes,
-after a committed source change or after an attention rule change (a Contact, group, message type or conversation
-rule), and at once after a change of the key or the switch. A text edit deletes that priority's
-answers, so the candidates are asked again, newest first. A move, a rank change, a Today mark, Clear today's focus, a
-reset and Remove cause no request.
+A chat classifier makes one structured request for a conversation and wave where its input fits. Large conversations split into bounded target batches. Its answer must identify every evaluated target, name only known target and active priority IDs, give scores from 0 to 1, and complete normally. The complete list makes omitted pairs negative. A missing target, duplicate pair, unknown ID, invalid score or cut-off answer is unreadable. It cannot remove an existing match.
 
-**Stored answers.** Brief stores each answer with its message and its priority and reads only stored answers when it
-reads Inbox. No Inbox read waits for the model. A match has no age limit: it stays when its message becomes older than 30
-days. It ends only when the priority's text changes, when the priority is removed or when the message is deleted. An
-answer that arrives for an old text, a removed priority or a missing record is dropped, and the rest of the batch is kept.
-If an answer leaves out a priority's id, or holds a probability for it that is not a number from 0 to 1, Brief stores
-nothing for that priority. It stores the other priorities of that answer, and it asks about the missing priority again in a
-later run. An answer with no usable id at all is unreadable: it stores nothing, and the message is asked again in a later
-run. While answers arrive, Inbox refreshes in place: a batch moves the attention revision only when it adds or
-removes a match, and main announces the `priorities` Inbox change at most once in 5 seconds.
+A score of 0.50 or more adds or updates a target-priority match, even when that target entered the union through another priority. A complete negative replaces an earlier positive only when this target ranks within 80 for that same priority in this run. A negative outside that priority's top 80, an unknown answer and a failed or stale request preserve the previous answer. Brief checks the current generation, evidence, source and settings again when it sends and commits. Inbox reads committed answers only. Each valid result can refresh Inbox while other requests are still running.
 
-**Request limit.** Matching asks one gate per provider (`src/llm/matchingGate.ts`). On LLM API the gate is the llmapi.ai
-limiter (`src/llm/llmapiLimiter.ts`): llmapi.ai allows 30 requests a minute for the account
-(`LLMAPI_REQUESTS_PER_MINUTE`), so Ask, group suggestions and matching share one count in a rolling minute. Matching starts
-a request only while fewer than 24 requests are in the window (`LLMAPI_MATCH_CEILING`), so 6 a minute stay free for Ask.
-OpenRouter and OpenAI publish no fixed account limit for these endpoints: their gate has no window, and only holds matching
-while an Ask answer on that provider is in progress or the provider said to wait. On every provider, a 429 with
-Retry-After holds matching for that time, and a 429 with no Retry-After holds it for 60 seconds. After the wait, matching
-asks about the same message again, so no answer is lost or duplicated. Matching sends one request at a time. It never
-delays, blocks or fails an Inbox read, a source check or an Ask answer.
+**Earlier Slack messages.** Enable **Use earlier Slack messages for priority matching** to share eligible earlier Slack turns. Enable **Include my sent replies** to add eligible outgoing turns. Both choices default off. The reader selects up to 20 predecessors from the same native thread or unthreaded one-to-one DM in the preceding 168 hours. It checks account, visibility, deletion and effective Never before using them. The target is labeled separately and only that target receives a score. A change to context consent or evidence rechecks selected in-window targets and suppresses answers that used evidence no longer allowed.
 
-**States.** The Priorities page shows the matcher's state in one line under its title (`onPriorityMatchingStatus`,
-`getPriorityMatchingStatus`):
+**Scheduling and failure.** The background reader supplies eligible IDs and evidence; main owns outbound calls, generations, provider gates and writes. Matching can use up to 16 in-flight requests while a visible window shows Priorities or Inbox, and four elsewhere when provider limits allow. Navigation can change capacity without restarting a ranking. Where Ask and matching use the same provider, matching yields to Ask and shares known request limits. On LLM API, fewer than 24 matching requests may enter its rolling 30-per-minute limit, leaving six for Ask. A provider Retry-After delays matching on that provider. Other failures pause and retry; a refused key stops work until settings change. Failures and restarts keep stored answers.
 
-| State | Meaning | Line on the page |
-| --- | --- | --- |
-| `idle` | Nothing is missing. | No line. |
-| `matching` | A run is in progress. | "Matching N of M messages" |
-| `paused` | A request failed (no network, a provider error) or a local read or write failed. The next pass starts after 5 seconds, then the wait doubles up to 5 minutes. No other answer is lost. | "Matching is paused. It continues on its own." |
-| `no-key` | No key for the provider is saved in Settings. | No status line. The page shows its description: "Your priorities decide which messages Inbox shows under Needs your attention." |
-| `off` | A key is saved and the switch is off. | "Priority matching is off." and "Settings › AI provider" |
-| `key-refused` | The provider refused the key (401 or 403). Matching stops until the user saves a key, changes the provider or changes the switch. Settings also shows "<Provider> refused the <Provider> key." under the switch, except while the key field shows its own error. | "<Provider> refused the <Provider> key." and "Settings › AI provider" |
-| `unavailable` | The provider has no decision models (Anthropic, Bonsai). Matching sends nothing; the switch keeps its saved value. | "Matching is off: <Provider> has no decision models." and "Settings › AI provider" |
+Priorities and Prioritized Inbox show ranking progress first, then the number of shortlisted messages checked. The status line says **Ranking messages for priorities · N of M** while the priority rankings complete. It says **Matching N of M messages** during classification. A corpus above the supported rank limit says **The selected reranker cannot rank this many messages in one run.** Idle and missing-key states have no status line. Turning matching off hides priority groups in Prioritized Inbox and keeps stored answers. No Inbox read waits for model work.
 
-An answer that Brief cannot read skips that message for the current run. A message with no answer is not a match, and
-Brief never shows a match that the model did not give.
+| State | What the user sees |
+| --- | --- |
+| Ranking | The number of active priorities with complete rankings. |
+| Matching | The number of shortlisted messages checked. New matches can appear before the count is complete. |
+| Ranking limit | The selected reranker cannot rank this many messages in one run. Stored matches remain. |
+| Paused | Matching is paused and retries after a provider or local failure. Stored matches remain. |
+| Key refused | The line names the provider that refused its key. Matching waits for a key, route or switch change. |
+| Unavailable | The line names the selected provider that cannot serve this route. Matching sends nothing. |
+| No key or idle | No status line. The Settings section shows any missing requirement. |
+| Off | Priority matching is off. Stored answers remain, and Prioritized Inbox hides their groups. |
 
-**Consent and the switch.** Matching is on only when the provider has decision models, that provider's key is saved in
-Settings (`keyStatus()` reports `saved`) and the switch `llm.priorityMatching` is on (`priorityMatchingEnabled`,
-`src/main/priorities/priorityEnabled.ts`). The switch is on by default. A key that exists only in the environment (for
-example `LLMAPI_API_KEY` or `OPENAI_API_KEY`) does not turn matching on, so a development `.env` never starts a background
-send. Open Settings › Search and Assistant › AI provider to choose the provider, save its key, pick the decision model or
-change the switch. A change of the provider, the decision model, the switch or any key makes the matcher check again at
-once.
+**Stored state.** Priorities, answers, evidence signatures and attention state stay in the profile database. Route choices, history options, the switch and matching consent stay in preferences. Provider keys stay in Brief's encrypted key store. A local cache stores completed rankings and classification scores with fingerprints of the inputs that produced them. The matcher checks current eligibility and rank before applying a saved score. A retry keeps the original conversation batch together. A change to scheduling or the available context budget can reuse the decision when the supplied messages and evidence stay the same. An older profile retains its existing answers and builds these fingerprints as shortlisted messages are checked. Editing or removing a priority still invalidates its affected answers; deleting a record removes its answers. A match older than the 14-date matching window remains available to display until an invalidation removes it.
 
-Without a saved key the switch cannot be used, and its hint says that the key must be saved in Settings. On Anthropic and
-Bonsai the switch is disabled and a note names the providers that have decision models. While the provider refuses the
-key, an alert under the switch names the provider, except while the key field shows its own error. Main
-mirrors "matching is on" into the profile (`inbox_priority_state.matching_on`), because the readers' attention SQL cannot
-read preferences or the key store. When matching is off or unavailable, Brief sends nothing, keeps the stored answers,
-and Prioritized Inbox behaves as if no message had a match.
-
-**What is sent and to whom.** While matching is on, each request sends the text of one message and the texts of the
-priorities to the selected provider. LLM API and OpenRouter send them on to the company that serves the chosen decision
-model; OpenAI serves its model itself. The message text is its title (a
-chat message with no title uses its chat name), its body or preview, and its participants (names, addresses, phone
-numbers or chat handles; a Slack user by name only), cut to 2,400 characters (see "What Brief asks about"). It holds
-no source metadata. The switch's text in Settings states this. Personal, work and ambiguous messages are treated the same. Nothing is sent about a muted message, a message
-of the user or a message older than 30 days. No log line holds message text, priority text or the key.
-
-**What is stored and where.** Everything is in the profile's `brief.db` (migration 098), except the switch, which is in
-`preferences.json`, and the key, which is in Brief's encrypted key store:
-
-- `inbox_priorities`: the text, quadrant, rank, `text_updated_at`, `today_marked_at` and `group_position` of each
-  priority.
-- `inbox_priority_answers`: the probability and the answer time for each message and priority.
-- `inbox_priority_state`: `matching_on`, `reset_at` and `prompt_day`.
-- `inbox_conversation_answered` and the `previous_done_through` and `previous_updated_at` columns of
-  `inbox_conversation_done` (see [Inbox](inbox.md), "Done marks").
-
-**Delete from Brief.** When the user deletes a record from Brief, its answers are removed in the same transaction
-(`removePriorityAnswersOfRecord`, `src/db/source/sourceRecordPurge.ts`). An answer row also goes with its priority and
-with its `source_records` row (foreign key cascade).
-
-**Known limits.**
-
-- Answers are keyed by record, not by record revision. A message whose text changes after its first answer keeps that
-  answer.
-- A text edit deletes the priority's answers for every age, but Brief asks again only inside the 30-day window. So a
-  match older than 30 days does not survive an edit.
-- `jev-latest` and `~typesafe/jev-latest` are rolling aliases. Stored answers stay the same, but a new answer can differ
-  after the provider updates the model.
-- The 0.5 threshold was tuned on Jev only. Other decision models use the same threshold (TODOS.md).
-- Stored answers do not record the model. A change of the provider or the decision model keeps them.
-- OpenRouter's Decisions API is marked alpha. A change of its shape pauses matching until Brief is updated.
-- A run after a text edit can take a long time. Matching starts a request only while fewer than 24 are in the rolling
-  minute on LLM API, and it sends one request at a time, so 1,200 messages take at least 50 minutes there. The page shows the progress, and
-  Inbox uses the answers as they arrive.
+**Known limits.** A broad priority can have relevant messages below rank 80. A changed conversation batch can require fresh decisions for multiple messages because the model saw them together. Rolling model aliases can produce different answers on later runs. OpenRouter's Decisions route remains an alpha API, and a changed response shape pauses that route.
 
 ## Owners in code
 
 | Area | Owner |
 | --- | --- |
 | Priorities, Today marks, group order, day prompt facts | `src/db/inbox/priorities.ts` |
-| Answers, the missing-work query, the text read, the batch write | `src/db/inbox/priorityAnswers.ts` |
+| Answers, the ranking corpus, the text read, the per-message answer write | `src/db/inbox/priorityAnswers.ts` |
 | Done counts and done lists | `src/db/inbox/priorityDone.ts` |
-| Reader reads (`prioritiesView`, `missingPriorityWork`, `countPriorityWork`, `priorityMatchText`) | `src/db/inbox/priorityReads.ts` |
+| Reader reads for priorities, ranking corpus and target evidence | `src/db/inbox/priorityReads.ts` |
 | Section rule with the priority path | `src/db/inbox/inboxAttention.ts`, `src/shared/web/attention.ts` |
-| Matcher, its runtime and the consent rule | `src/main/priorities/` (`priorityMatcher.ts`, `priorityRuntime.ts`, `priorityEnabled.ts`) |
+| Matcher, ranked session and runtime | `src/main/priorities/` (`priorityMatcher.ts`, `rankedSession.ts`, `rankedWork.ts`, `priorityRuntime.ts`) |
 | Priorities IPC (list, writes, status) | `src/main/ipc/priorities.ts` |
-| Decision requests | `src/llm/decisions/` (`llmapiDecide` in `src/llm/providers/llmapi.ts`, `openRouterDecisions.ts`, `openAiDecisions.ts`) |
+| Rerank, decision and structured chat requests | `src/llm/matching/rankedMatcher.ts` and `src/llm/decisions/` |
 | Decision providers and defaults | `src/shared/web/decisionProviders.ts` |
 | Decision model lists | `src/llm/llmapiModels.ts`, `src/llm/openRouterDecisionModels.ts`, `src/llm/openAiModels.ts` |
 | Request gates | `src/llm/matchingGate.ts`, `src/llm/llmapiLimiter.ts` |
@@ -230,7 +137,7 @@ with its `source_records` row (foreign key cascade).
 | Page components and hooks | `src/renderer/src/components/priorities/` (`PriorityQuadrant`, `PriorityLine`, `PriorityDayPrompt`, `PriorityMatchingStatusLine`, `priorityMoves`, `usePriorities`, `usePriorityMatchingStatus`) |
 | Inbox groups, done counts and done rows | `components/inbox/InboxPriorityGroupHeader.tsx`, `hooks/usePriorityDone.ts`, `hooks/useInboxConversationPages.ts`, `pages/InboxPage.tsx` |
 | Sender card list | `components/inbox/InboxSenderCard.tsx` |
-| Provider, key, switch and decision model | `src/renderer/src/components/AiSettingsSection.tsx` |
+| Reranker, classifier, keys, consent and switch | `src/renderer/src/components/AiSettingsSection.tsx` |
 
 The IPC channels are `brief:listPriorities`, `brief:addPriority`, `brief:editPriorityText`, `brief:removePriority`,
 `brief:movePriority`, `brief:setPriorityToday`, `brief:clearPriorityTodayMarks`, `brief:answerPriorityDayPrompt`,

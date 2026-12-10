@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Database from 'better-sqlite3';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -7,19 +7,51 @@ import { join } from 'node:path';
 import { evaluateBootFda, probeFda, startFdaWatcher } from './fda.js';
 import { readPrefs, updatePrefs, writePrefs } from './prefs-store.js';
 
+// The default probe path is under the home folder; each test gets its own temporary home.
+const home = vi.hoisted(() => ({ dir: '' }));
+vi.mock('node:os', async (actual) => ({ ...(await actual<typeof import('node:os')>()), homedir: () => home.dir }));
+
 let dataDir: string;
 
 beforeEach(() => {
   dataDir = mkdtempSync(join(tmpdir(), 'brief-fda-'));
+  home.dir = join(dataDir, 'home');
 });
 
 afterEach(() => {
   rmSync(dataDir, { recursive: true, force: true });
 });
 
+function sqliteFile(path: string): string {
+  mkdirSync(join(path, '..'), { recursive: true });
+  const db = new Database(path);
+  db.exec('CREATE TABLE x (id INTEGER)');
+  db.close();
+  return path;
+}
+
+describe('probeFda default path: the iMessage chat.db', () => {
+  it('returns "granted" when the iMessage chat.db opens', () => {
+    sqliteFile(join(home.dir, 'Library', 'Messages', 'chat.db'));
+    expect(probeFda()).toBe('granted');
+  });
+
+  it('returns "no-file" when only the Apple Notes NoteStore is present', () => {
+    sqliteFile(join(home.dir, 'Library', 'Group Containers', 'group.com.apple.notes', 'NoteStore.sqlite'));
+    expect(probeFda()).toBe('no-file');
+  });
+
+  it('the boot evaluation reads the iMessage chat.db by default', () => {
+    const prefsPath = join(dataDir, 'prefs.json');
+    sqliteFile(join(home.dir, 'Library', 'Messages', 'chat.db'));
+    evaluateBootFda(prefsPath);
+    expect(readPrefs(prefsPath).permissions.full_disk_access).toBe('granted');
+  });
+});
+
 describe('probeFda', () => {
   it('returns "granted" when the path opens cleanly via better-sqlite3', () => {
-    const path = join(dataDir, 'NoteStore.sqlite');
+    const path = join(dataDir, 'chat.db');
     // Build a minimal valid SQLite file at the path. probeFda just
     // needs the file to be openable in read-only mode; schema doesn't
     // matter.
@@ -54,7 +86,7 @@ describe('evaluateBootFda', () => {
   function makeProbe(): string {
     // Return a path that probes as "granted" — used to simulate the
     // "user just granted FDA" path.
-    const path = join(dataDir, 'NoteStore.sqlite');
+    const path = join(dataDir, 'chat.db');
     const db = new Database(path);
     db.exec('CREATE TABLE x (id INTEGER)');
     db.close();
@@ -65,8 +97,6 @@ describe('evaluateBootFda', () => {
     const prefsPath = join(dataDir, 'prefs.json');
     writePrefs(prefsPath, {
       permissions: {
-        contacts: 'granted',
-        calendars: 'unprompted',
         full_disk_access: 'denied',
         automation: 'unprompted',
       },
@@ -85,8 +115,6 @@ describe('evaluateBootFda', () => {
     const prefsPath = join(dataDir, 'prefs.json');
     writePrefs(prefsPath, {
       permissions: {
-        contacts: 'granted',
-        calendars: 'unprompted',
         full_disk_access: 'denied',
         automation: 'unprompted',
       },
@@ -105,8 +133,6 @@ describe('evaluateBootFda', () => {
     const prefsPath = join(dataDir, 'prefs.json');
     writePrefs(prefsPath, {
       permissions: {
-        contacts: 'granted',
-        calendars: 'unprompted',
         full_disk_access: 'denied', // Stale: file is actually now granted
         automation: 'unprompted',
       },
@@ -124,8 +150,6 @@ describe('evaluateBootFda', () => {
     const prefsPath = join(dataDir, 'prefs.json');
     writePrefs(prefsPath, {
       permissions: {
-        contacts: 'granted',
-        calendars: 'unprompted',
         full_disk_access: 'granted', // Was granted last run
         automation: 'unprompted',
       },
@@ -140,12 +164,12 @@ describe('evaluateBootFda', () => {
 
 describe('startFdaWatcher', () => {
   it('fires onGrant exactly once when probe transitions denied → granted', async () => {
-    const path = join(dataDir, 'NoteStore.sqlite');
+    const path = join(dataDir, 'chat.db');
     // Initially: file doesn't exist (probe → no-file → 'denied' for the watcher).
     let granted = 0;
 
     const watcher = startFdaWatcher({
-      noteStorePath: path,
+      chatDbPath: path,
       intervalMs: 30,
       onGrant: () => {
         granted += 1;
@@ -175,7 +199,7 @@ describe('startFdaWatcher', () => {
     const path = join(dataDir, 'never-here.sqlite');
     let granted = 0;
     const watcher = startFdaWatcher({
-      noteStorePath: path,
+      chatDbPath: path,
       intervalMs: 30,
       onGrant: () => {
         granted += 1;

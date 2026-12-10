@@ -1,9 +1,29 @@
-/** Durable, read-only People pages. Missing cards never authorize deletion. */
+/**
+ * Durable, read-only People pages. Missing cards never authorize deletion.
+ *
+ * 1 person of another form is set aside as 1 contact, and the other people of its page are stored
+ * (make-source-imports-resilient 6.2). The run's tally stops the account when many people of a run have another form.
+ * The retry unit is the next full read of the list (D6): a due contact that the read gives in its normal form is stored
+ * and leaves the list, and a due contact that a read of the whole list no longer gives leaves the list with no change.
+ */
 import { canonical } from '../../source/fingerprint';
+import { ItemFaultTally } from '../shared/itemGuard';
+import type { SetAsideItem } from '../../source/itemErrors';
 import type { Connector, BackfillOptions, ConnectorInitOptions } from '../types';
-import { requireSource, type JsonValue, type SourceEnvelope, type SourceMutation } from '../../source/contract';
-import type { GoogleContactsClient, PeoplePage } from './api-client';
-import { PEOPLE_FIELDS, PEOPLE_PAGE_SIZE, PEOPLE_PREPARED_LIMIT } from './api-client';
+import {
+  requireSource,
+  SourceContractError,
+  type JsonValue,
+  type SourceEnvelope,
+  type SourceMutation,
+} from '../../source/contract';
+import {
+  PEOPLE_FIELDS,
+  PEOPLE_PAGE_SIZE,
+  PEOPLE_PREPARED_LIMIT,
+  type GoogleContactsSourceClient,
+  type PeoplePage,
+} from './source-client';
 import { GoogleContactsError } from './errors';
 import { mapGoogleContact } from './source-mapper';
 
@@ -20,14 +40,36 @@ export interface GoogleContactsCheckpoint {
   syncToken: string | null;
   complete: boolean;
   removalCoverage: 'verified' | 'unverified';
+  /**
+   * The place of the next page in the read, from 0 for its first page (review S5). It names the page of a person with no
+   * id, so that its key is the same at every read. A checkpoint from before it has none: 0.
+   */
+  pageIndex?: number;
 }
 export interface GoogleContactsPorts {
   progress(): { checkpoint: JsonValue; sequence: number };
   /** Explicit provider tombstones for unknown cards are no-ops. */
   hasCard(nativeKey: string): boolean;
+  /** The set-aside items whose next try is due, oldest first (`setAsidePorts`, make-source-imports-resilient D6). */
+  dueSetAside?(limit: number): ReadonlyArray<SetAsideItem & { tries: number }>;
+  /** The keys of the set-aside items of 1 kind that have no usable id (`page:` keys, `setAsidePageKeys`). */
+  setAsidePageKeys?(kind: 'contact'): ReadonlySet<string>;
+}
+
+/** The due set-aside contacts that 1 run checks, as `SET_ASIDE_RETRY_LIMIT` (make-source-imports-resilient D6). */
+const SET_ASIDE_RETRIES = 20;
+const CONTACT_UNREADABLE = 'google-contacts-contact-unreadable';
+
+/**
+ * The place of a page in its read: the `page:` key of an entry with no id names its page with it. Each run reads the
+ * whole list again, so the place is the same at every run for the same page, and the key of a person with no id does
+ * not change (review S5). A digest of the checkpoint changed at every run, because the page tokens do.
+ */
+function pageKeyOf(cp: GoogleContactsCheckpoint): string {
+  return `google-contacts:${cp.mode}:${cp.page === null ? 0 : (cp.pageIndex ?? 0)}`;
 }
 export interface GoogleContactsSourceOptions {
-  client: Pick<GoogleContactsClient, 'listConnections'>;
+  client: Pick<GoogleContactsSourceClient, 'listConnections'>;
   accountId: string;
   generation: number;
   operationId: string;
@@ -51,7 +93,9 @@ export function parseGoogleContactsCheckpoint(value: JsonValue): GoogleContactsC
       (value.baseSyncToken === null || typeof value.baseSyncToken === 'string') &&
       (value.syncToken === null || typeof value.syncToken === 'string') &&
       typeof value.complete === 'boolean' &&
-      (value.removalCoverage === 'verified' || value.removalCoverage === 'unverified'),
+      (value.removalCoverage === 'verified' || value.removalCoverage === 'unverified') &&
+      (value.pageIndex === undefined ||
+        (typeof value.pageIndex === 'number' && Number.isSafeInteger(value.pageIndex) && value.pageIndex >= 0)),
     'invalid-google-contacts-checkpoint',
   );
   return value as unknown as GoogleContactsCheckpoint;
@@ -74,8 +118,15 @@ export class GoogleContactsSourceConnector implements Connector<SourceEnvelope> 
     this.options.signal?.throwIfAborted();
     requireSource(!this.cancelled, 'google-contacts-cancelled');
   }
-  private emit(cp: GoogleContactsCheckpoint, mutations: SourceMutation[], terminal: boolean): SourceEnvelope {
+  private emit(
+    cp: GoogleContactsCheckpoint,
+    mutations: SourceMutation[],
+    terminal: boolean,
+    items: { setAside?: readonly SetAsideItem[]; restored?: readonly string[] } = {},
+  ): SourceEnvelope {
     const sequence = this.options.ports.progress().sequence + 1;
+    const setAside = items.setAside ?? [];
+    const restored = items.restored ?? [];
     const envelope: SourceEnvelope = {
       contractVersion: 1,
       source: 'google-contacts',
@@ -89,6 +140,8 @@ export class GoogleContactsSourceConnector implements Connector<SourceEnvelope> 
       type: 'batch',
       terminal,
       mutations,
+      ...(setAside.length > 0 ? { setAside: [...setAside] } : {}),
+      ...(restored.length > 0 ? { restored: restored.map((key) => ({ kind: 'contact' as const, key })) } : {}),
     };
     if (Buffer.byteLength(JSON.stringify(envelope)) > PEOPLE_PREPARED_LIMIT)
       throw new GoogleContactsError('google-contacts-page-too-large');
@@ -98,7 +151,31 @@ export class GoogleContactsSourceConnector implements Connector<SourceEnvelope> 
     const stored = parseGoogleContactsCheckpoint(this.options.ports.progress().checkpoint);
     requireSource(stored && canonical(stored) === canonical(cp), 'google-contacts-uncommitted-delivery');
   }
-  private mutations(page: PeoplePage): SourceMutation[] {
+  /**
+   * The person entries of another form of 1 page, as set-aside contacts. Each counts as 1 read and 1 form fault of the
+   * run's tally, so many of them stop the account as a changed page. An entry with no id gets a `page:` key.
+   */
+  private listFaults(page: PeoplePage, tally: ItemFaultTally, pageKey: string): SetAsideItem[] {
+    const bad = page.bad ?? [];
+    tally.read('contact', page.connections.length + bad.length);
+    const out = bad.map((key, index): SetAsideItem => {
+      tally.failed('contact', CONTACT_UNREADABLE);
+      return { kind: 'contact', key: key ?? `page:${pageKey}:${index}`, code: CONTACT_UNREADABLE };
+    });
+    tally.check();
+    return out;
+  }
+  /**
+   * The mutations of 1 page. `read` gets the key of each person of the page. A person that the mapper refuses (a field
+   * of another form) is a fault of that 1 person (review M6): it goes into `refused` as a set-aside contact, and it
+   * counts as 1 form fault of the run's tally. The list check counted the person as a read already.
+   */
+  private mutations(
+    page: PeoplePage,
+    read: Set<string>,
+    tally: ItemFaultTally,
+    refused: SetAsideItem[],
+  ): SourceMutation[] {
     const mutations: SourceMutation[] = [];
     const seen = new Set<string>();
     for (const person of page.connections) {
@@ -109,6 +186,7 @@ export class GoogleContactsSourceConnector implements Connector<SourceEnvelope> 
       requireSource(typeof key === 'string' && /^people\/[^/]+$/.test(key), 'invalid-google-contact-key');
       if (seen.has(key)) throw new GoogleContactsError('google-contacts-duplicate-key');
       seen.add(key);
+      read.add(key);
       const metadata = item.metadata;
       if (
         metadata !== null &&
@@ -117,7 +195,19 @@ export class GoogleContactsSourceConnector implements Connector<SourceEnvelope> 
         (metadata as Record<string, unknown>).deleted === true
       ) {
         if (this.options.ports.hasCard(key)) mutations.push({ type: 'delete', nativeKey: key });
-      } else mutations.push({ type: 'upsert', payload: mapGoogleContact(person, this.options.phoneRegion) });
+      } else {
+        let payload: ReturnType<typeof mapGoogleContact>;
+        try {
+          payload = mapGoogleContact(person, this.options.phoneRegion);
+        } catch (error) {
+          if (!(error instanceof SourceContractError)) throw error;
+          refused.push({ kind: 'contact', key, code: CONTACT_UNREADABLE });
+          tally.failed('contact', CONTACT_UNREADABLE);
+          tally.check();
+          continue;
+        }
+        mutations.push({ type: 'upsert', payload });
+      }
     }
     return mutations;
   }
@@ -151,6 +241,22 @@ export class GoogleContactsSourceConnector implements Connector<SourceEnvelope> 
       };
     const tokens = new Set<string>();
     let restarts = 0;
+    // 1 tally for the run: many people of another form in all pages together mean a changed page (D2).
+    const tally = new ItemFaultTally();
+    // The contacts that earlier runs set aside and that are due (D6). Their retry is this run's read of the list.
+    const due = new Set(
+      (this.options.ports.dueSetAside?.(SET_ASIDE_RETRIES) ?? [])
+        .filter((item) => item.kind === 'contact')
+        .map((item) => item.key),
+    );
+    // Whether this run reads the whole list from its first page, so that a due contact the run does not see is no
+    // longer in the list. A run that goes on from a committed page, or a delta read, does not know that.
+    let wholeList = cp.mode === 'full' && cp.page === null;
+    const read = new Set<string>();
+    const badSeen = new Set<string>();
+    const restored = new Set<string>();
+    // The rows with no id of earlier reads. A read of the whole list that does not give one again takes it off the list.
+    const pageRows = this.options.ports.setAsidePageKeys?.('contact') ?? new Set<string>();
     for (;;) {
       this.check();
       let page: PeoplePage;
@@ -177,23 +283,43 @@ export class GoogleContactsSourceConnector implements Connector<SourceEnvelope> 
           removalCoverage: error.code === 'google-contacts-sync-expired' ? 'unverified' : cp.removalCoverage,
         };
         tokens.clear();
+        // The read starts again from the first page.
+        wholeList = true;
+        read.clear();
+        badSeen.clear();
         yield this.emit(cp, [], false);
         this.committed(cp);
         continue;
       }
-      const mutations = this.mutations(page);
+      const setAside = this.listFaults(page, tally, pageKeyOf(cp));
+      const pageRead = new Set<string>();
+      const mutations = this.mutations(page, pageRead, tally, setAside);
+      for (const item of setAside) badSeen.add(item.key);
+      for (const key of pageRead) read.add(key);
+      // A due contact that this page gives in its normal form is stored with the page and leaves the list.
+      const back = [...pageRead].filter((key) => due.has(key) && !badSeen.has(key) && !restored.has(key));
       if (page.nextPageToken) {
         if (page.nextPageToken === cp.page || tokens.has(page.nextPageToken))
           throw new GoogleContactsError('google-contacts-page-stalled');
         tokens.add(page.nextPageToken);
-        cp = { ...cp, page: page.nextPageToken };
-        yield this.emit(cp, mutations, false);
+        cp = { ...cp, page: page.nextPageToken, pageIndex: (cp.page === null ? 0 : (cp.pageIndex ?? 0)) + 1 };
+        yield this.emit(cp, mutations, false, { setAside, restored: back });
+        for (const key of back) restored.add(key);
         this.committed(cp);
         continue;
       }
       if (!page.nextSyncToken) throw new GoogleContactsError('google-contacts-missing-sync-token');
-      cp = { ...cp, page: null, syncToken: page.nextSyncToken, baseSyncToken: null, complete: true };
-      yield this.emit(cp, mutations, true);
+      // At the end of a read of the whole list, a due contact that the list no longer gives leaves the list with no
+      // change: absence never deletes a card.
+      const gone = wholeList
+        ? [
+            ...[...due].filter((key) => !read.has(key) && !badSeen.has(key) && !restored.has(key)),
+            ...[...pageRows].filter((key) => !badSeen.has(key)),
+          ]
+        : [];
+      const { pageIndex: _done, ...rest } = cp;
+      cp = { ...rest, page: null, syncToken: page.nextSyncToken, baseSyncToken: null, complete: true };
+      yield this.emit(cp, mutations, true, { setAside, restored: [...back, ...gone] });
       return;
     }
   }

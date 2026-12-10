@@ -3,6 +3,7 @@ import { DrilldownLink as Link } from '../NavigationLink.js';
 import { useLocation } from 'react-router-dom';
 import {
   appStatus,
+  accountGroupSummary,
   BRIEF_SECTIONS,
   type AppEntry,
   type BrandView,
@@ -10,7 +11,10 @@ import {
 } from '../../lib/settingsBrands.js';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/tooltip.js';
 import { StatusMark } from '../StatusMark.js';
+import { Button } from '../ui/button.js';
 import { BrandTile } from './BrandTile.js';
+import { RepairSignIns, type RepairSignInsProps } from './RepairSignIns.js';
+import type { SourceSyncSnapshot } from '../../../../shared/web/sourceSyncStatus.js';
 
 type Availability = 'current' | 'loading' | 'unavailable';
 
@@ -68,12 +72,18 @@ export function SettingsList({
   current,
   brands,
   availability = 'current',
+  repair,
+  syncStatuses = [],
 }: {
   current: SettingsSection | null;
   brands: readonly BrandView[];
   availability?: Availability;
+  /** Repair sign-ins for every account that needs sign-in (add-browser-session-sources D17). */
+  repair?: RepairSignInsProps;
+  syncStatuses?: readonly SourceSyncSnapshot[];
 }): JSX.Element {
   const selectedAccount = new URLSearchParams(useLocation().search).get('account');
+  const [collapsed, setCollapsed] = useState<Partial<Record<BrandView['id'], boolean>>>({});
   const onKeyDown = (event: KeyboardEvent<HTMLElement>): void => {
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
     const links = [...event.currentTarget.querySelectorAll<HTMLAnchorElement>('a.settings-list__item')];
@@ -106,9 +116,12 @@ export function SettingsList({
         Priority rules
       </Link>
       <p className="settings-list__group">Accounts &amp; sources</p>
+      {repair ? <RepairSignIns {...repair} /> : null}
       <TooltipProvider delayDuration={100}>
         {brands.map((brand) => {
           const single = brand.blocks.length === 1 && brand.id !== 'apple' ? brand.blocks[0] : undefined;
+          const grouped = brand.blocks.length > 1;
+          const expanded = collapsed[brand.id] !== true;
           const name = single ? `${brand.label} · ${single.title}` : brand.label;
           const shortName =
             single && brand.id === 'whatsapp' && /\d{4}$/.test(single.title)
@@ -128,10 +141,13 @@ export function SettingsList({
                 <Link
                   to={single ? accountHref(single.key) : href}
                   className="settings-list__item"
-                  aria-label={single ? `${name} · ${single.key}` : brand.label}
+                  aria-label={name}
                   title={name}
                   aria-current={
-                    current === brand.id && (!selectedAccount || single?.key === selectedAccount) ? 'page' : undefined
+                    current === brand.id &&
+                    (!selectedAccount || (grouped && !expanded) || single?.key === selectedAccount)
+                      ? 'page'
+                      : undefined
                   }
                   data-testid={`settings-section-${brand.id}`}
                 >
@@ -149,13 +165,27 @@ export function SettingsList({
                   />
                 )}
               </div>
+              {grouped && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="settings-accounts-toggle"
+                  aria-expanded={expanded}
+                  aria-controls={`settings-list-accounts-${brand.id}`}
+                  onClick={() => setCollapsed((old) => ({ ...old, [brand.id]: !old[brand.id] }))}
+                  data-testid={`settings-list-accounts-${brand.id}-toggle`}
+                >
+                  <span aria-hidden="true">{expanded ? '▾' : '▸'}</span>
+                  {accountGroupSummary(brand, syncStatuses)}
+                </Button>
+              )}
               {mac && (
                 <div className="settings-list__row settings-list__row--account">
                   <Link to={href} className="settings-list__item settings-list__item--plain">
-                    This Mac{actionable(device) && <small>{device.text}</small>}
+                    Apps{actionable(device) && <small>{device.text}</small>}
                   </Link>
                   <Health
-                    name="Apple · This Mac"
+                    name="Apple · Apps"
                     summary={device}
                     apps={brand.mac}
                     availability={availability}
@@ -163,26 +193,30 @@ export function SettingsList({
                   />
                 </div>
               )}
-              {!single &&
-                brand.blocks.map((block) => (
-                  <div key={block.key} className="settings-list__row settings-list__row--account">
-                    <Link
-                      to={accountHref(block.key)}
-                      className="settings-list__item settings-list__item--plain"
-                      aria-label={`${brand.label} · ${block.title} · ${block.apps.map((app) => app.app).join(', ')} · ${block.key}`}
-                      aria-current={current === brand.id && selectedAccount === block.key ? 'page' : undefined}
-                    >
-                      {block.title}
-                      {actionable(block.summary) && <small>{block.summary.text}</small>}
-                    </Link>
-                    <Health
-                      name={`${brand.label} · ${block.title} · ${block.key}`}
-                      summary={block.summary}
-                      apps={block.apps}
-                      availability={availability}
-                    />
-                  </div>
-                ))}
+              {!single && (
+                <div id={`settings-list-accounts-${brand.id}`} className="settings-accounts-list">
+                  {(!grouped || expanded) &&
+                    brand.blocks.map((block) => (
+                      <div key={block.key} className="settings-list__row settings-list__row--account">
+                        <Link
+                          to={accountHref(block.key)}
+                          className="settings-list__item settings-list__item--plain"
+                          aria-label={`${brand.label} · ${block.title} · ${block.apps.map((app) => app.app).join(', ')}`}
+                          aria-current={current === brand.id && selectedAccount === block.key ? 'page' : undefined}
+                        >
+                          {block.title}
+                          {actionable(block.summary) && <small>{block.summary.text}</small>}
+                        </Link>
+                        <Health
+                          name={`${brand.label} · ${block.title}`}
+                          summary={block.summary}
+                          apps={block.apps}
+                          availability={availability}
+                        />
+                      </div>
+                    ))}
+                </div>
+              )}
             </Fragment>
           );
         })}

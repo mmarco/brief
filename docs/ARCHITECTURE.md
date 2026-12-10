@@ -42,27 +42,29 @@ Earlier designs are kept verbatim (relative links rewritten), as history and not
   Priorities page remain local. Priority matching, while it is on, sends the
   text of recent featured incoming Inbox messages and the priority texts to
   llmapi.ai in the background, on a fixed route that is not Ask ("Priority
-  matching" below). Outlook Mail adds two destinations: Microsoft's sign-in
-  service (`login.microsoftonline.com`) and Microsoft Graph
-  (`graph.microsoft.com`), for sign-in and reads. Explicit email compose
-  can also write account-scoped drafts and sends through Gmail's gog writer,
-  native Mail Automation or Graph after separate permission ("Email compose"
-  below).
-- **Read-only acquisition.** Connectors never write to a source: Mail's Envelope
-  Index, NoteStore and `chat.db` are opened read-only, EventKit and
-  Contacts.framework are only read, the Gmail read client runs gog with
-  `--readonly --gmail-no-send` and the other Google APIs read-only scopes, and
-  Microsoft Graph runs only through a guard that refuses any method but GET and
-  any path outside Outlook Mail's read operations. Writes happen only outside
-  acquisition, on the user's action: explicit Slack composer actions submit saved
-  text and selected person mentions through the existing session/helper;
-  explicit WhatsApp sends go through the linked device; and main creates, saves,
-  deletes and sends user-authored email drafts through separate Gmail, Apple
-  Mail and Outlook writer adapters ("Email compose" below). Disconnect also ends a session
-  Brief itself created (Slack's `auth.signout`, D121; WhatsApp's `auth logout`,
-  D91). Absence from a source is never, by itself, deletion evidence.
-- **Credentials only through safeStorage.** OAuth tokens are encrypted by main
-  and never reach disk by any other path. The user's own PII is expected data.
+  matching" below). The 11 browser-session sources reach only their providers'
+  own sign-in pages and web apps, from the Brief-owned Chrome profile
+  (`PROVIDER_ORIGINS`, `src/shared/node/browser-session/providerOrigins.ts`):
+  Google, Microsoft (`login.microsoftonline.com` and the Outlook web app),
+  Slack, WhatsApp Web and iCloud. Explicit email compose can also write
+  account-scoped drafts and sends through the Gmail, Outlook and iCloud Mail
+  web apps ("Email compose" below).
+- **Read-only acquisition.** Connectors never write to a source: `chat.db` is
+  opened read-only, and each browser-session client checks every request
+  against its source's list of read calls before it starts (for example
+  `GMAIL_READ_CALLS`, `OUTLOOK_READ_CALLS`; iCloud Mail reads with "do not mark
+  as read"). An import never marks mail read. Writes happen only outside
+  acquisition, on the user's action: explicit Slack composer actions submit
+  saved text and selected person mentions through the account's Slack page;
+  explicit WhatsApp sends go through WhatsApp Web's own composer; and main
+  creates, saves, deletes and sends user-authored email drafts through separate
+  Gmail, Apple Mail and Outlook writer adapters ("Email compose" below).
+  Disconnect ends nothing at the provider. Absence from a source is never, by
+  itself, deletion evidence.
+- **Provider sessions stay in the Chrome profile.** Brief keeps no provider
+  token: no header, cookie or token leaves the page. The AI provider keys are
+  the only stored credentials, encrypted by main through `safeStorage`. The
+  user's own PII is expected data.
 - **The renderer has no Node.** It talks to main only through the typed
   `window.brief` bridge in [`src/preload/index.ts`](../src/preload/index.ts)
   (`contextIsolation: true`).
@@ -75,8 +77,9 @@ Earlier designs are kept verbatim (relative links rewritten), as history and not
 | Storage | `better-sqlite3` 13 (Node-API, sync) | One `brief.db`. Five processes open it (both readers read-only); WAL gives one writer plus concurrent readers, `busy_timeout` makes a second writer wait. |
 | Search | FTS5 + `sqlite-vec` 0.1.9 in the retrieval worker | A TypeScript port of sqlite-rag-mcp (`src/db/rag/`). Embeddings: Nomic Embed Text v1.5 (768) through loopback Ollama, downloaded only from Settings. |
 | Ask | `@modelcontextprotocol/sdk` 1.30.0 (exact pin), zod 4 | The Brief MCP server, reached in-process. Providers: Anthropic, the llmapi.ai gateway and a user-run llama-server (PrismML llama.cpp, Bonsai) over plain `fetch`, no vendor SDK. |
-| Native | Contacts.framework and EventKit bindings (node-addon-api, ObjC++), `node-mac-permissions` | Built by `npm run rebuild:electron`, stamp-checked (`scripts/rebuild-native.cjs`). |
-| Helpers | `imsg` (iMessage JSON-RPC), `gog` (Gmail fetch), `wacli` (WhatsApp linked device), `slacrawl` (Brief's Slack fork) | Pinned by `imsg.lock.json` / `gog.lock.json` / `wacli.lock.json` / `slacrawl.lock.json`, installed by `scripts/install-helper.cjs`. |
+| Native | No Brief-owned binding on macOS; Windows arm64 builds its own native pieces | `npm run rebuild:electron` (`scripts/rebuild-native.cjs`) runs `electron-builder install-app-deps`. |
+| Helpers | `imsg` (iMessage JSON-RPC) | Pinned by `imsg.lock.json`, installed by `scripts/install-helper.cjs`. |
+| Browser | The installed Google Chrome, driven through `playwright-core` | 1 Brief-owned profile at `<userData>/browser-profile/`; Brief bundles no browser. |
 
 ## Process model
 
@@ -84,8 +87,8 @@ Earlier designs are kept verbatim (relative links rewritten), as history and not
 ┌──────────────────────────────────────────────────────────────────────┐
 │ main        src/main/index.ts                                        │
 │   IPC: contract, registry, one handler file per domain (src/main/ipc)│
-│   OAuth + safeStorage (googleConnection.ts, microsoftConnection.ts), │
-│   TCC prompts, FDA                                                   │
+│   browser session: Chrome, sign-in, page leases (browser-session/), │
+│   safeStorage for AI keys, TCC prompts, FDA                          │
 │   source sync scheduler + coordinator, Disconnect/retention          │
 │   Ask: backends, tool loop, Brief MCP server (in-process)            │
 │   Contact decisions → clustering                                     │
@@ -148,10 +151,10 @@ own; each protocol applies one, and three behaviors cover the rest:
   request inside a run context
   ([`src/shared/node/runActivity.ts`](../src/shared/node/runActivity.ts)) and
   sends main a bare `progress` message at most every 5 s while the run accepts
-  a page (committed or not), reads a helper line (`onLines`, which frames imsg,
-  wacli and slacrawl) or has a file transfer inside its own no-bytes budget
+  a page (committed or not), reads a helper line (`onLines`, which frames imsg)
+  or has a file transfer inside its own no-bytes budget
   (`watchSourceFileProgress`, so that rule, not this deadline, decides when a
-  transfer is stuck: wacli writes media only when complete; each job of
+  transfer is stuck: a WhatsApp page download writes media only when complete; each job of
   `publishSourceFiles` counts too). The same message carries typed import
   progress (show-import-progress D1): drivers call `noteRunActivity(note)`
   (every committed page through `acceptPages`, plus listing totals, date spans
@@ -235,7 +238,7 @@ tool call over 100 ms as `[ask] tool <name> took <n> ms` (`SLOW_TOOL_MS`,
 
 **The backfill worker** ([`backfill-protocol.ts`](../src/main/workers/backfill-protocol.ts))
 takes a serializable `BackfillSpec` and builds its own clients, because
-connectors hold native bindings, SQLite handles and helper stdio that cannot
+connectors hold SQLite handles, browser page leases and helper stdio that cannot
 be structured-cloned. Requests: `backfill` (one source's driver, a metadata or
 `files` step), `delete-source-data`, `purge-source-records` (the pages of one
 accepted Delete from Brief), `backfill-source-versions` (one page of the bounded
@@ -244,11 +247,10 @@ upgrade of existing records and Ask evidence; see "Retained source records"),
 (the clustering pass a Contact decision owes, sent straight to the worker
 rather than through the sync lanes; see "Contacts"), `maintain-storage`,
 `chat-draft-files` and `chat-mark-read`
-(see "Storage maintenance"), `cancel`. The Google
-sources (Gmail, Google Calendar, Google Contacts, Google Drive) are the exception worth
-knowing: `safeStorage` exists only in main, so main decrypts the token pair,
-passes it over, and the worker sends a refreshed pair back (`tokens-updated`)
-for main to encrypt, behind main's refresh fence.
+(see "Storage maintenance"), `cancel`. A browser-session source's spec
+carries the loopback endpoint of main's Chrome (`BrowserSessionSpec`), and the
+worker asks main for the account's page lease through the backfill protocol.
+No provider token crosses the protocol.
 `BRIEF_BACKFILL_IN_PROCESS=1` runs the same work on main, for when the worker is
 the suspect.
 
@@ -304,27 +306,39 @@ order, logging and skipping a step that throws
 
 Thirteen sources, each on its own typed SQLite tables: Gmail, Apple Mail,
 iMessage, Apple Notes, Apple Calendar, Google Calendar, Apple Contacts,
-Google Contacts, WhatsApp (linked numbers read through Brief-owned wacli
-stores; pairing runs in main, every helper run that touches records in the
-backfill worker; [designs/whatsapp-source-storage.md](designs/whatsapp-source-storage.md))
+Google Contacts, WhatsApp (1 number paired in the Brief-owned Chrome, read
+and written through WhatsApp Web; [sources/whatsapp.md](sources/whatsapp.md))
 and Obsidian vaults (a vault folder chosen with main's folder picker, walked
 and read in place by the backfill worker every minute on its own lane,
 embedded media displayed from the vault by main;
 [designs/obsidian-source-storage.md](designs/obsidian-source-storage.md)),
 Google Drive (metadata only, with separate online search and temporary
-previews) and Slack (workspaces read through Brief-owned stores of Brief's
-slacrawl fork, signed in with the user's own web session in a Brief window;
-sign-in, sign-out and the channel picker run in main, every helper run that
-touches records in the backfill worker;
+previews) and Slack (workspaces read through the user's own Slack session in
+Brief's Chrome profile, the browser-session path; sign-in and the channel
+picker run in main, every read and write that touches records in the
+backfill worker;
 [designs/slack-source-storage.md](designs/slack-source-storage.md))
-and Outlook Mail (Microsoft accounts, personal and work, read through
-Microsoft Graph; MSAL sign-in, consent and token renewal run in main, which
-hands the backfill worker an access token only;
+and Outlook Mail (Microsoft accounts, personal and work, read through the
+Outlook web app in Brief's Chrome profile, the browser-session path; sign-in
+runs in main, every read in the backfill worker;
 [sources/microsoft.md](sources/microsoft.md),
 [sources/outlook-mail.md](sources/outlook-mail.md))
 (`SOURCE_KINDS` in
 [`src/source/kinds.ts`](../src/source/kinds.ts)). The
 contract is [`designs/new-model-source-contract.md`](designs/new-model-source-contract.md).
+
+**Browser-session path.** 11 of these sources read and write through 1
+Brief-owned Google Chrome profile at `<userData>/browser-profile/`. Main owns
+that Chrome (`src/main/browser-session/`): it starts it hidden with a loopback
+DevTools endpoint, shows it only for a sign-in, and grants 1 page lease for
+each account. Main passes the endpoint to the backfill worker in the run spec,
+and the worker asks main for a lease through the backfill protocol. Each
+process that owns a write attaches for that write. Shared page code is in
+`src/shared/node/browser-session/`, and each source's client is in
+`src/connectors/<source>/browser/`. No header, cookie or token leaves the page.
+This is the only path of these 11 sources: task group 17 of
+`add-browser-session-sources` removed their earlier paths. See
+[designs/browser-session-sources.md](designs/browser-session-sources.md).
 
 - **The Connector contract** ([`src/connectors/types.ts`](../src/connectors/types.ts))
   is universal: every source implements `Connector<SourceEnvelope>` and yields
@@ -390,12 +404,10 @@ contract is [`designs/new-model-source-contract.md`](designs/new-model-source-co
   purges at most 50 records per transaction (typed rows, versions, evidence
   representations, legacy Ask copies, owned files through the source's cleanup
   journal); the job completes only when every receipt is settled, and a job left
-  pending (a records phase a transfer still holds, a helper erase that could not
-  run yet, a files phase whose cleanup waits) runs again in the same session with
-  backoff. A WhatsApp or Slack job also has the account's helper erase the message
-  from its own store (wacli, slacrawl; `helperErase` on the backfill worker); its
-  receipt stays pending (`helper-cache-retained`) until the helper confirms
-  nothing of it is left, or Disconnect releases the store. Ingestion
+  pending (a records phase a transfer still holds, a files phase whose cleanup
+  waits) runs again in the same session with backoff. No helper cache holds a
+  record: a `helper-store:<source>` receipt of an earlier version settles as
+  done (add-browser-session-sources tasks 17.6 and 17.8). Ingestion
   refuses a purged or suppressed identity, so sync, Reimport and reconnect never
   restore it. Account Delete runs the same owner for the account's retained
   records, versions and Ask evidence. The upgrade
@@ -447,8 +459,8 @@ contract is [`designs/new-model-source-contract.md`](designs/new-model-source-co
   account on `microsoft`; `google` and the two Slack lanes are one queue per
   account, `laneQueue`'s `google:<sourceAccountId>` and `slack:<accountId>`:
   each Google app of each account imports beside the others
-  (show-import-progress D6, the worker-wide gog process budget keeping Gmail's
-  fan-out at 10), and one workspace's long import never holds up another's), coordinated with boot,
+  (show-import-progress D6; the apps of 1 account take turns on its 1 page
+  lease), and one workspace's long import never holds up another's), coordinated with boot,
   Connect, Reimport, Retry, file batches and Disconnect. A check that could
   not run yet returns `deferred { notBefore }` (Slack while Slack has paused
   it, D119): only its next time moves, with no failure count. A scheduled run commits
@@ -460,7 +472,7 @@ contract is [`designs/new-model-source-contract.md`](designs/new-model-source-co
   deletes. The shared path ([`src/main/sourceRetention.ts`](../src/main/sourceRetention.ts),
   [`src/db/source/sourceRetention.ts`](../src/db/source/sourceRetention.ts)) serves every
   source, per account where a source has several: disable and bump the
-  generation, quiesce, release credentials, then for delete remove records page
+  generation, quiesce, release the account's local state, then for delete remove records page
   by page in the worker, then files, then let derived data follow (the Contact
   projection for Apple Contacts), then reset progress; every stage is journaled
   and resumed at boot. Migration 037 journals local release for keep as well as
@@ -468,10 +480,12 @@ contract is [`designs/new-model-source-contract.md`](designs/new-model-source-co
   sources are disabled and journaled in one transaction before cancellation.
   A failed operation does not stop unrelated replay or scheduled acquisition.
   Settings retries its operation id; conflicting activation is fenced until
-  completion, including in-flight Google consent. A pending operation of
+  completion, including an in-flight Google sign-in. A pending operation of
   every non-Google source, Apple's included, fences only its own account, by
   id or key (`retentionConflict`). A Microsoft source disconnects one Microsoft account
-  at a time and never revokes its grant at Microsoft (D138).
+  at a time. Disconnect revokes nothing at the provider; when no other account
+  of a provider stays connected, it removes the provider's site data from the
+  Chrome profile (D11).
   Keep retains every record, version and Ask source evidence. Delete removes
   the account's records, retained versions and the Ask source evidence they
   own; saved questions and answers stay, and their citations show Deleted from
@@ -502,11 +516,11 @@ Full readers show a mail body stored as HTML as its sender designed it. The full
 
 ### Email compose across Gmail, Apple Mail and Outlook Mail
 
-The shared composer prepares Markdown locally and renders supported HTML/plain text in a bounded main-owned worker before a provider write. Main owns one neutral `EmailComposeService`, durable private draft/revision/file/attempt repositories (`src/db/email-compose/`, migration 078), typed IPC (`src/main/ipc/emailCompose.ts`) and account-specific Gmail, native Mail and Graph adapters. The renderer uses MDXEditor 4.3.3; unsupported Markdown is retained for correction rather than silently flattened. Imported HTML with unsupported features is disclosed before the user makes a separate copy. No HTML, provider draft ID, path or provider URL crosses renderer write IPC.
+The shared composer prepares Markdown locally and renders supported HTML/plain text in a bounded main-owned worker before a provider write. Main owns one neutral `EmailComposeService`, durable private draft/revision/file/attempt repositories (`src/db/email-compose/`, migration 078), typed IPC (`src/main/ipc/emailCompose.ts`) and account-specific Gmail, iCloud Mail and Outlook adapters. The renderer uses MDXEditor 4.3.3; unsupported Markdown is retained for correction rather than silently flattened. Imported HTML with unsupported features is disclosed before the user makes a separate copy. No HTML, provider draft ID, path or provider URL crosses renderer write IPC.
 
 Autosave first records local Markdown and then, when eligible, saves a provider draft under exact account/generation/native-binding and expected-revision checks. The app's private Drafts rows merge with imported provider drafts only by verified binding; Sent rows are acquired source records only. Main persists immutable, revision-bound send attempts. Explicit Send allows five seconds for Undo; an uncertain operation is rechecked read-only and never retried automatically. A provider acceptance is distinct from exact acquired Sent evidence and from recipient delivery. The final read before mutation leaves a narrow provider race, so conflict protection is not an atomic compare-and-swap. See [validation and pending release evidence](validation/email-compose.md).
 
-Gmail's writer retains its separate `gog` draft-command allowlist, token/environment protection, and D10 acquisition read hold ([Gmail](sources/gmail.md)). Apple Mail's compose transport has separate Automation permission from its read-only Envelope Index access ([Apple Mail](sources/apple-mail.md)); the fixture transport intercepts before native access. Outlook uses account-scoped Graph draft methods and independent incremental send consent ([Outlook Mail](sources/outlook-mail.md), [Microsoft](sources/microsoft.md)). Acquisition remains read-only for all three. The model and Brief MCP server have no compose tool or provider write path; private preparation does not enter Content, Search or Ask.
+Gmail's writer uses Gmail's own compose form in the account's page, with its separate list of allowed calls (`GMAIL_WRITE_CALLS`) and the D10 acquisition read hold ([Gmail](sources/gmail.md)). Apple Mail's compose writer uses the iCloud Mail web app in the Brief-owned Chrome, apart from its read-only acquisition ([Apple Mail](sources/apple-mail.md)); in fixture mode it writes to the fixture iCloud pages. Outlook's writer calls the Outlook web app's own service actions in the account's page (`OUTLOOK_WRITE_ACTIONS`) ([Outlook Mail](sources/outlook-mail.md), [Microsoft](sources/microsoft.md)). Acquisition remains read-only for all three. The model and Brief MCP server have no compose tool or provider write path; private preparation does not enter Content, Search or Ask.
 
 ### Privacy context
 
@@ -752,22 +766,17 @@ downgraded for a missing key keep their stored reason and "no API key" label.
 
 ### Priority matching
 
-Priority matching is a second model route in main, beside Ask and separate
-from its Settings backend (add-inbox-priorities D2, D3; [Priorities](priorities.md)).
-`PriorityMatcher` ([`src/main/priorities/priorityMatcher.ts`](../src/main/priorities/priorityMatcher.ts))
-follows the shape of `GroupSuggestionScheduler`: its `decide`, clock and limiter
-are injected, it reads its work on the background reader lane, writes answers
-through main's write path and reports its status to every window. Each request
-is `POST https://api.llmapi.ai/v1/systemone` with the model `jev-latest`
-(`llmapiDecide`, the fixed `LLMAPI_ORIGIN`, no redirects), one message and one
-yes/no question per priority. Only an LLM API key saved in Settings counts, with
-the switch `llm.priorityMatching` on; a key only in the environment never starts
-it. One limiter ([`src/llm/llmapiLimiter.ts`](../src/llm/llmapiLimiter.ts))
-counts every llmapi.ai request of Ask, group suggestions on LLM API and matching
-in a rolling minute; matching starts a request only below 24 and takes no new
-work while an Ask answer on LLM API is in progress. Main mirrors "matching is
-on" into `inbox_priority_state`, and the readers' attention SQL joins the
-stored answers (see "Inbox attention policy").
+Priority matching has independent Reranker and Classifier routes in main, separate from Ask's selected provider
+([Priorities](priorities.md)). `PriorityMatcher` and `RankedSession` in `src/main/priorities/` own the generation,
+provider gates, in-memory ranks, wave dispatch and status. The background reader supplies eligible IDs and evidence.
+Main rechecks evidence and settings before provider sends and commits pair answers through its write path. Ranking asks
+OpenRouter to score every eligible document for each active priority. Conversation classification uses a supported
+decision route on LLM API, OpenRouter or OpenAI, or a structured chat route on OpenRouter or direct Anthropic. An
+incomplete ranking or classifier answer cannot remove a stored match. The matching switch, accepted two-stage
+disclosure and Settings-saved keys for both selected routes authorize background sends. Environment-only keys never
+start matching. The shared LLM API limiter counts Ask and matching requests when their routes coincide. Main mirrors
+"matching is on" into `inbox_priority_state`, and the readers' attention SQL joins stored answers (see "Inbox
+attention policy").
 
 ## Contacts: consolidated identities
 
@@ -865,8 +874,9 @@ shape `Preferences` in [`src/shared/web/types/settings.ts`](../src/shared/web/ty
   a saved `ollama` backend (v14 and older) reads as `llamacpp` (v15), a
   file older than v16 reads with no LLM API model saved, and a file older than
   v17 reads with no LLM API reasoning effort saved (a model change clears it);
-- `llm.priorityMatching`: the Priority matching switch, `true` by default and
-  for a file that does not have it (add-inbox-priorities D2).
+- `llm.priorityMatching`: the Priority matching switch;
+- `llm.priorityReranker`, `llm.priorityClassifier` and `llm.priorityMatchingConsent`: the independent matching routes
+  and acceptance of their data flow. An upgraded profile must accept the new disclosure before background sends.
 
 A file of any older version reads through `mergeDefaults`; keys of retired
 features (`llm.briefs` before v13, `features` before v12, `llm.queryFilters`
@@ -1114,21 +1124,21 @@ src/
 │   ├── ipc/events.ts         # the one typed main -> window sender
 │   ├── ipc/<domain>.ts       # contacts, content, sources, search, priorities, embeddings,
 │   │                         #   settings, fda, debug (incl. the search preview), ask, chats,
-│   │                         #   microsoft (the admin approval link), gmailCompose;
+│   │                         #   browserSession, emailCompose;
 │   │                         #   each returns its handlers `satisfies DomainHandlers` and
 │   │                         #   derives its request union from them
 │   ├── workers/              # utility-client, readerQueue, the four *-worker.ts entries,
 │   │                         #   their clients/protocols and Chat worker jobs
 │   ├── media/                # media conversion, grants, protocol and PDF viewer
 │   ├── storage/              # source file stores, naming, safety and maintenance
-│   ├── google/               # connection, credentials and Drive online operations
-│   ├── microsoft/            # MSAL sign-in (msalAuth.ts), credentials, consent states, approval link
+│   ├── browser-session/      # the Brief-owned Chrome: runtime, sign-in, leases, account states, upgrade
+│   ├── google/               # Drive online operations (search, preview, file read)
 │   ├── sources/              # per-source orchestration modules
 │   ├── priorities/           # the priority matcher, its runtime and the consent rule
 │   ├── *SourceDriver.ts      # one driver per source (runs in the backfill worker)
 │   ├── sourceSync{Scheduler,Coordinator,Runtime,Cadence,Errors}.ts
 │   ├── sourceRetention.ts    # keep/delete Disconnect for the shared-path sources
-│   ├── gmailCompose.ts, gmailComposeAttachments.ts, gmailComposeRuntime.ts # Gmail drafts and sends
+│   ├── emailComposeRuntime.ts, emailComposeApp.ts, emailComposeBindings.ts # email drafts and sends
 │   ├── localEmbedding.ts, modelAcquisition.ts, sourceEmbeddingController.ts
 │   ├── prefs-store.ts        # preferences.json (PREFS_VERSION)
 │   ├── legacyFiles.ts        # boot deletion of retired files
@@ -1151,7 +1161,7 @@ src/
 │   ├── kinds.ts, checks.ts   # SOURCE_KINDS; the checks every validator shares
 │   ├── payloads/             # <kind>.ts: one payload type and validator per kind (PAYLOAD_VALIDATORS)
 │   └── fingerprint.ts, accountKeys.ts, checkpoints.ts
-├── connectors/               # acquisition, plus gmail/gog-writer.ts (main's draft writer); types.ts is the contract
+├── connectors/               # acquisition, plus each source's browser/ client and writers; types.ts is the contract
 │   └── gmail/ apple-mail/ imessage/ apple-notes/ apple-calendar/ google-calendar/
 │       apple-contacts/ google-contacts/ google-drive/ whatsapp/ obsidian/ slack/
 │       outlook-mail/
@@ -1229,7 +1239,7 @@ navigation and
 Threads acceptance evidence.
 
 Brief is the saved Ask rail, app-wide even when Chat selects one account.
-Main Search and connected Drive behavior are unchanged. Slack's explicit composer sends text to existing conversations/threads through the pinned helper; the existing backfill process serializes full workspace operations and cooperatively yields reads. WhatsApp's explicit composer sends approved text, verified quote/mention targets, staged native media/documents and approved new-number/group actions through its pinned linked-device helper. Main checks current account/store and preparation facts before one durable dispatch; the worker checks the accepted snapshot again. Exact native confirmation alone publishes an ordinary WhatsApp record. Uncertain operations do not retry automatically, and Keep preserves verified receipts before helper-store removal. Private preparation and attempts stay outside evidence. Slack rooms/uploads and other-source sends remain deferred. See Slack sending acceptance, WhatsApp sending acceptance and
+Main Search and connected Drive behavior are unchanged. Slack's explicit composer sends text to existing conversations/threads through the account's Slack page; the existing backfill process serializes full workspace operations and cooperatively yields reads. WhatsApp's explicit composer sends approved text, verified quote/mention targets, staged native media/documents and approved new-number/group actions through its pinned linked-device helper. Main checks current account/store and preparation facts before one durable dispatch; the worker checks the accepted snapshot again. Exact native confirmation alone publishes an ordinary WhatsApp record. Uncertain operations do not retry automatically, and Keep preserves verified receipts before helper-store removal. Private preparation and attempts stay outside evidence. Slack rooms/uploads and other-source sends remain deferred. See Slack sending acceptance, WhatsApp sending acceptance and
 [Chat Option C](designs/chat-option-c.md) for identities, worker/IPC ownership,
 local lifecycle and the acceptance record.
 

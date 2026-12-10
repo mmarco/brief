@@ -4,7 +4,7 @@ import type { Db } from '../../db/index';
 import { getSourceRecord } from '../../db/source/sourceRecords';
 import { getSourceConnection, sourceAccountKeyRow } from '../../db/source/sourceAccounts';
 import { googleDrivePreviewFile } from '../../db/google/googleDriveRepository';
-import type { GoogleDriveClient } from '../../connectors/google-drive/api-client';
+import type { GoogleDriveLiveClientFactory } from './googleDriveLiveClient';
 import type { DrivePreview } from '../../shared/web/googleDrivePreview';
 import type { MediaOwner } from '../media/contentMedia';
 
@@ -24,7 +24,7 @@ const sameOwner = (a: MediaOwner, b: MediaOwner) => a.window === b.window && a.f
 const parse = (url: string): string | null => /^brief-drive-preview:\/\/image\/([0-9a-f]{64})$/.exec(url)?.[1] ?? null;
 export function createDrivePreview(deps: {
   db: () => Db | undefined;
-  client: (key: string, signal: AbortSignal) => GoogleDriveClient;
+  client: GoogleDriveLiveClientFactory;
   now?: () => number;
 }) {
   const grants = new Map<string, Grant>();

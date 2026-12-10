@@ -1,10 +1,10 @@
 /**
- * A cancelled Microsoft sign-in end to end (add-microsoft-outlook-mail 12.2) over the Outlook dev fixture in its
- * `oauth-pending` mode (BRIEF_OUTLOOK_MAIL_FIXTURE=oauth-pending, src/main/microsoft/testing/fixtureAuth.ts): the
- * sign-in never completes until it is aborted. Add Microsoft account, then Cancel: no account appears, no other
- * source shows an error, and a second Add can start (and is cancelled the same way).
+ * A cancelled Microsoft sign-in end to end (add-microsoft-outlook-mail 12.2) on the browser path with fixture pages
+ * (add-browser-session-sources task 17.3): Add Microsoft account opens the visible sign-in window, and the user does
+ * not sign in. Cancel closes the window: no account appears, no other source shows an error, and a second Add can start
+ * (and is cancelled the same way).
  *
- * The spec reads the fake sign-in's interactive count through the dev-only hook `globalThis.__briefOutlookFixture`
+ * The spec reads the count of Microsoft sign-in pages through the dev-only hook `globalThis.__briefBrowserFixture`
  * (src/main/devFixtures.ts). Owned temporary profile on the stock Electron.
  */
 import { test, expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test';
@@ -12,13 +12,15 @@ import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
+import { visibleChromePid } from '../src/main/browser-session/testing/fakes';
+import { waitForSignInWindow } from './helpers/browserSessionWindow';
 import { openSettings } from './helpers/settings';
 
-/** The dev-only hook src/main/devFixtures.ts sets in main while the Outlook fixture is on (OutlookFixtureHook). */
-type Hooked = typeof globalThis & { __briefOutlookFixture: { interactiveSignIns(): number } };
+/** The dev-only hook src/main/devFixtures.ts sets in main while a browser fixture runs. */
+type Hooked = typeof globalThis & { __briefBrowserFixture: { signInPagesServed(provider: string): number } };
 
 test('Microsoft sign-in: Cancel leaves no account and no error, and a second Add can start', async ({}, info) => {
-  test.setTimeout(120_000);
+  test.setTimeout(180_000);
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'brief-outlook-signin-e2e-')));
   let app: ElectronApplication | undefined;
   const logs: string[] = [];
@@ -36,8 +38,9 @@ test('Microsoft sign-in: Cancel leaves no account and no error, and a second Add
       (await window.brief.listConnectorStatus()).map((s) => [s.id, s.status, s.error ?? null, s.accounts?.length ?? 0]),
     );
   const summaries = (page: Page) => page.locator('[data-testid^="settings-summary-"]').allTextContents();
-  const interactiveSignIns = () =>
-    app!.evaluate(() => (globalThis as Hooked).__briefOutlookFixture.interactiveSignIns());
+  const signInPages = () =>
+    app!.evaluate(() => (globalThis as Hooked).__briefBrowserFixture.signInPagesServed('microsoft'));
+  const windowOpen = () => visibleChromePid(dir) !== null;
   const add = (page: Page) => page.getByTestId('add-microsoft');
   const cancel = (page: Page) => page.getByTestId('cancel-outlook-mail');
 
@@ -47,8 +50,7 @@ test('Microsoft sign-in: Cancel leaves no account and no error, and a second Add
       timeout: 30_000,
       env: {
         ...process.env,
-        BRIEF_OUTLOOK_MAIL_FIXTURE: 'oauth-pending',
-        BRIEF_NOTESTORE_PATH: join(dir, 'absent'),
+        BRIEF_OUTLOOK_MAIL_FIXTURE: '1',
       },
     });
     app.process().stdout?.on('data', (b: Buffer) => logs.push(b.toString()));
@@ -63,17 +65,19 @@ test('Microsoft sign-in: Cancel leaves no account and no error, and a second Add
     const summariesBefore = await summaries(page);
     expect(statusesBefore.find(([id]) => id === 'outlook-mail')).toEqual(['outlook-mail', 'not-connected', null, 0]);
 
-    // ── Add Microsoft account waits on the browser; Cancel ends it ──
+    // ── Add Microsoft account opens the visible sign-in window; Cancel closes it ──
     await add(page).click();
     await expect(cancel(page)).toBeVisible();
-    await expect.poll(() => interactiveSignIns()).toBe(1);
+    await waitForSignInWindow(dir);
+    await expect.poll(() => signInPages()).toBeGreaterThan(0);
+    const firstPages = await signInPages();
     await cancel(page).click();
     await expect(cancel(page)).toHaveCount(0);
+    await expect.poll(windowOpen, { timeout: 30_000 }).toBe(false);
 
     // No account appears, and no source (Outlook Mail included) shows an error.
     await expect(page.locator('[data-testid^="microsoft-account-"]')).toHaveCount(0);
     await expect(page.getByTestId('settings-summary-microsoft')).toHaveText('Not connected');
-    await expect(page.getByTestId('microsoft-sign-in-blocked')).toHaveCount(0);
     await expect(page.locator('[data-testid^="account-note-outlook-mail-"]')).toHaveCount(0);
     await expect.poll(() => statuses(page)).toEqual(statusesBefore);
     expect(await summaries(page)).toEqual(summariesBefore);
@@ -84,9 +88,11 @@ test('Microsoft sign-in: Cancel leaves no account and no error, and a second Add
     await expect(add(page)).toBeEnabled();
     await add(page).click();
     await expect(cancel(page)).toBeVisible();
-    await expect.poll(() => interactiveSignIns()).toBe(2);
+    await waitForSignInWindow(dir);
+    await expect.poll(() => signInPages()).toBeGreaterThan(firstPages);
     await cancel(page).click();
     await expect(cancel(page)).toHaveCount(0);
+    await expect.poll(windowOpen, { timeout: 30_000 }).toBe(false);
     await expect(page.locator('[data-testid^="microsoft-account-"]')).toHaveCount(0);
     await expect.poll(() => statuses(page)).toEqual(statusesBefore);
     expect(app.windows()).toHaveLength(1);

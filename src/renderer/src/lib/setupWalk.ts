@@ -7,26 +7,35 @@ import { platformCapabilities, type PlatformId } from '../../../shared/web/platf
 import type { ConnectorState, SetupState } from '../../../shared/web/types.js';
 import { SOURCE_BRANDS, type BrandId } from '../../../shared/web/sourceBrands.js';
 import { SOURCE_DESCRIPTORS, type SourceKind } from '../../../shared/web/sourceDescriptors.js';
+import { BROWSER_APPLE_SOURCES } from '../../../shared/web/browserSession.js';
 
 /** What each source imports and what connecting it needs, one line each (first-run-setup "one checklist"). */
 export const SETUP_SOURCE_LINES: Record<SourceKind, string> = {
-  'apple-mail': 'Email in Mail on this Mac. Needs Full Disk Access.',
+  'apple-mail': 'Email in iCloud Mail. Needs an Apple Account sign-in in Chrome.',
   imessage: 'Messages and SMS on this Mac. Needs Full Disk Access.',
-  'apple-notes': 'Notes on this Mac. Needs Full Disk Access.',
-  'apple-calendar': 'Events from the calendar accounts on this Mac. macOS asks for Calendars access.',
-  'apple-contacts': 'Cards in Contacts on this Mac. macOS asks for Contacts access.',
-  gmail: 'Email from a Google account. Needs a Google sign-in in your browser.',
+  'apple-notes': 'Notes in iCloud. Uses the same Apple Account sign-in.',
+  'apple-calendar': 'Events in iCloud Calendar. Uses the same Apple Account sign-in.',
+  'apple-contacts': 'Cards in iCloud Contacts. Uses the same Apple Account sign-in.',
+  gmail: 'Email from a Google account. Needs a Google sign-in in Chrome.',
   'google-calendar': 'Events from a Google account. Uses the same Google sign-in.',
   'google-contacts': 'Saved Google contacts. Uses the same Google sign-in.',
   'google-drive': 'Names and details of Drive files, not their contents. Uses the same Google sign-in.',
-  'outlook-mail': 'Email from a Microsoft account. Needs a Microsoft sign-in in your browser.',
-  slack: 'Conversations you choose in a Slack workspace. Needs a Slack sign-in.',
-  whatsapp: 'Direct and group chats. Needs a code scanned with your phone.',
+  'outlook-mail': 'Email from a Microsoft account. Needs a Microsoft sign-in in Chrome.',
+  slack: 'Conversations you choose in a Slack workspace. Needs a Slack sign-in in Chrome.',
+  whatsapp: 'Direct and group chats. Needs a code scanned with your phone in Chrome.',
   obsidian: 'Notes in an Obsidian vault. Needs you to choose the vault folder.',
 };
 
-/** Sources whose import reads files only Full Disk Access opens. */
-export const FULL_DISK_ACCESS_SOURCES: readonly SourceKind[] = ['apple-mail', 'imessage', 'apple-notes'];
+/**
+ * Sources whose import reads files only Full Disk Access opens. Only Messages reads this Mac; the Apple sources read
+ * iCloud and need no macOS access.
+ */
+export const FULL_DISK_ACCESS_SOURCES: readonly SourceKind[] = ['imessage'];
+
+/** Whether a source needs Full Disk Access (first-run-setup "Full Disk Access is guided"). */
+export function needsFullDiskAccess(source: SourceKind): boolean {
+  return FULL_DISK_ACCESS_SOURCES.includes(source);
+}
 /** Sources whose first import takes an import window (each brand hook's backfill days). */
 export const WINDOW_SOURCES: readonly SourceKind[] = [
   'apple-mail',
@@ -63,8 +72,8 @@ export function sourceConnected(statuses: readonly ConnectorState[], source: Sou
 }
 
 /**
- * One step of the connect walk. Apple apps connect one by one for the whole Mac; every other brand connects through
- * its one add action (Add Google account asks for Gmail, Calendar, Contacts and Drive in one consent).
+ * One step of the connect walk. Every brand connects through its one add action (Add Google account connects Gmail,
+ * Calendar, Contacts and Drive). The 4 Apple sources share 1 Apple Account step (D12). Messages connects on its own.
  */
 export interface WalkUnit {
   key: string;
@@ -75,8 +84,11 @@ export interface WalkUnit {
   label: string;
 }
 
-/** The walk's fixed brand order (first-run-setup "Checked sources connect one at a time"). */
-const WALK_ORDER: readonly BrandId[] = ['apple', 'google', 'microsoft', 'slack', 'whatsapp', 'obsidian'];
+/**
+ * The walk's fixed brand order (first-run-setup "Checked sources connect one at a time"): the browser sign-ins of
+ * Google, Microsoft, Slack, WhatsApp and Apple 1 at a time, then Messages, then Obsidian.
+ */
+const WALK_ORDER: readonly BrandId[] = ['google', 'microsoft', 'slack', 'whatsapp', 'apple', 'obsidian'];
 const BRAND_CONNECT: Record<Exclude<BrandId, 'apple'>, SourceKind> = {
   google: 'gmail',
   microsoft: 'outlook-mail',
@@ -85,22 +97,27 @@ const BRAND_CONNECT: Record<Exclude<BrandId, 'apple'>, SourceKind> = {
   obsidian: 'obsidian',
 };
 
+const APPLE_ACCOUNT_SOURCES: readonly SourceKind[] = BROWSER_APPLE_SOURCES;
+
 export function walkUnits(checked: readonly SourceKind[]): WalkUnit[] {
   const units: WalkUnit[] = [];
   for (const brandId of WALK_ORDER) {
     const brand = SOURCE_BRANDS.find((b) => b.id === brandId)!;
     const sources = brand.apps.map((app) => app.source).filter((source) => checked.includes(source));
     if (sources.length === 0) continue;
-    if (brandId === 'apple')
-      for (const source of sources)
+    if (brandId === 'apple') {
+      const account = sources.filter((source) => APPLE_ACCOUNT_SOURCES.includes(source));
+      if (account.length > 0)
+        units.push({ key: 'apple', brand: brandId, sources: account, connectId: account[0]!, label: 'Apple Account' });
+      if (sources.includes('imessage'))
         units.push({
-          key: source,
+          key: 'imessage',
           brand: brandId,
-          sources: [source],
-          connectId: source,
-          label: SOURCE_DESCRIPTORS[source].displayName,
+          sources: ['imessage'],
+          connectId: 'imessage',
+          label: SOURCE_DESCRIPTORS.imessage.displayName,
         });
-    else units.push({ key: brandId, brand: brandId, sources, connectId: BRAND_CONNECT[brandId], label: brand.label });
+    } else units.push({ key: brandId, brand: brandId, sources, connectId: BRAND_CONNECT[brandId], label: brand.label });
   }
   return units;
 }
@@ -118,7 +135,7 @@ export function setupSteps(checked: readonly SourceKind[], statuses: readonly Co
   return [
     'sources',
     ...(open.some((s) => WINDOW_SOURCES.includes(s)) ? (['window'] as const) : []),
-    ...(open.some((s) => FULL_DISK_ACCESS_SOURCES.includes(s)) ? (['access'] as const) : []),
+    ...(open.some((s) => needsFullDiskAccess(s)) ? (['access'] as const) : []),
     'connect',
     'ask',
     'search',
@@ -133,6 +150,6 @@ export function resumeStep(setup: SetupState | null, fullDiskAccess: boolean): S
   const checked = setup?.checked ?? [];
   if (checked.length === 0) return 'sources';
   if (setup?.importWindow == null && checked.some((s) => WINDOW_SOURCES.includes(s))) return 'window';
-  if (!fullDiskAccess && checked.some((s) => FULL_DISK_ACCESS_SOURCES.includes(s))) return 'access';
+  if (!fullDiskAccess && checked.some((s) => needsFullDiskAccess(s))) return 'access';
   return 'connect';
 }

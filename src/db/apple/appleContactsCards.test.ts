@@ -4,29 +4,19 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { open } from '../index';
 import { ensureSourceAccount, setSourceEnabled } from '../source/sourceAccounts';
-import { createContactsFixture } from '../../connectors/apple-contacts/test-fixtures';
-import { APPLE_CONTACTS_FIXTURE_ACCOUNT, runAppleContactsSource } from '../../main/appleContactsSourceDriver';
+import { seedLocalAppleContacts } from '../../main/testing/appleContactsSeed';
 import { beginAppleContactsDeletion } from './appleContactsLifecycle';
 import { listAppleSourceCards, getAppleSourceCard } from './appleContactsCards';
 const dirs: string[] = [];
 afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
-it('paginates committed source cards and hides a pending deletion', async () => {
+it('paginates committed source cards and hides a pending deletion', () => {
   const dir = mkdtempSync(join(tmpdir(), 'brief-card-read-'));
   dirs.push(dir);
   const db = open(join(dir, 'brief.db'));
   try {
-    const a = ensureSourceAccount(db, 'apple-contacts', APPLE_CONTACTS_FIXTURE_ACCOUNT),
-      c = setSourceEnabled(db, a.id, true);
-    await runAppleContactsSource(db, {
-      accountId: a.id,
-      generation: c.generation,
-      fixture: true,
-      native: createContactsFixture(),
-      phoneRegion: 'US',
-      signal: new AbortController().signal,
-    });
+    const a = seedLocalAppleContacts(db);
     const first = listAppleSourceCards(db, null, 2);
     expect(first.items).toHaveLength(2);
     expect(first.nextCursor).toBeTruthy();

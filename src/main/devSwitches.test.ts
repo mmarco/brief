@@ -21,15 +21,12 @@ describe('devSwitchesCompiled', () => {
 });
 
 const PRODUCTION = [
-  'BRIEF_GMAIL_OAUTH_CLIENT_ID',
-  'BRIEF_GMAIL_OAUTH_CLIENT_SECRET',
   'BRIEF_LLM_EFFORT_LLMAPI',
   'BRIEF_LLM_LLAMACPP_URL',
   'BRIEF_LLM_MAX_OUTPUT',
   'BRIEF_LLM_MODEL_LLMAPI',
   'BRIEF_LLM_MODEL_T0',
   'BRIEF_LLM_MODEL_T1',
-  'BRIEF_MICROSOFT_CLIENT_ID',
   'BRIEF_WORK_DOMAINS',
 ];
 
@@ -42,16 +39,12 @@ describe('removeDevelopmentNames', () => {
     const removed = [
       'BRIEF_DEV_PROJECT_DIR',
       'BRIEF_GMAIL_FIXTURE',
-      'BRIEF_GOG_BINARY',
+      'BRIEF_IMSG_BINARY',
       'BRIEF_CHATDB_PATH',
       'BRIEF_READER_DB',
       'BRIEF_WINDOWS_JOB_NAME',
       'BRIEF_BUILD_DEV_SWITCHES',
-      'WACLI_STUB_SCENARIO',
-      'SLACRAWL_STUB_NOW',
       'IMSG_STUB_SEND_STATE',
-      'SLACK_USER_TOKEN',
-      'SLACK_USER_COOKIE',
       'ELECTRON_RENDERER_URL',
       // Windows reads an environment name without regard to case.
       'brief_dev_project_dir',
@@ -79,7 +72,7 @@ describe('applyBootEnvironment', () => {
 
   it('does not let --brief-env set a production name in a build without switches', () => {
     const env: NodeJS.ProcessEnv = {};
-    applyBootEnvironment({ compiled: false, argv: ['--brief-env=BRIEF_GMAIL_OAUTH_CLIENT_ID=evil'], env });
+    applyBootEnvironment({ compiled: false, argv: ['--brief-env=BRIEF_WORK_DOMAINS=evil.example'], env });
     expect(env).toEqual({});
   });
 

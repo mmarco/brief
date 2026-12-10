@@ -1,6 +1,6 @@
 /**
  * Apple Calendar has no dev or e2e fixture (user decision; the change's design
- * D11). The EventKit stub exists for unit tests only, and nothing in the
+ * D11). The fake iCloud Calendar client exists for unit tests only, and nothing in the
  * product, the scripts or the e2e suite may fake a calendar.
  */
 import { describe, expect, it } from 'vitest';
@@ -17,10 +17,10 @@ function files(dir: string): string[] {
 const SELF = join(__dirname, 'no-fixture.test.ts');
 
 describe('no Apple Calendar fixture', () => {
-  it('imports the EventKit stub only from unit tests and test harnesses', () => {
+  it('imports the fake iCloud Calendar client only from unit tests and test harnesses', () => {
     const offenders = files(join(ROOT, 'src'))
       .filter((f) => !/\.test\.tsx?$/.test(f) && !f.replaceAll('\\', '/').includes('/testing/'))
-      .filter((f) => readFileSync(f, 'utf8').includes('fakeEventKit'));
+      .filter((f) => readFileSync(f, 'utf8').includes('fakeIcloudCalendar'));
     expect(offenders.map((f) => relative(ROOT, f))).toEqual([]);
   });
 

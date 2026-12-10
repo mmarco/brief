@@ -47,7 +47,6 @@ test('Search keeps the shell field at regular, compact and native zoom sizes', a
   try {
     app = await launchServices(profile, {
       BRIEF_GMAIL_FIXTURE: '1',
-      BRIEF_NOTESTORE_PATH: join(profile, 'absent-notes'),
     });
     const page = await app.firstWindow();
     await page.waitForFunction(() => Boolean(window.brief));

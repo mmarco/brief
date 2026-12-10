@@ -170,6 +170,13 @@ a card with no address still has one). Rules:
   Contact detail pane shows the effective setting, its provenance and Reset. A source with its own level for a
   message type stays active until the user resets it. Google Contacts' starred group supplies
   the default Contact favorite. An explicit Brief choice takes precedence for Favorites and its inherited attention.
+  The Inbox sender card leads with the Contact profile. For 1 editable Contact, it shows an Attention rules area with
+  Reset beside the heading only for an explicit override. A shared identity offers each holder's profile but no
+  editable attention control; a matched priority can still appear.
+  The shared profile hover card makes an available Contact's avatar, name and identity one profile link. It has no
+  separate View profile text. Hover or keyboard focus underlines only the name. A known unavailable profile has no
+  link. Shared holders keep separate links from their existing references, without more profile reads. The same card
+  serves selected Search and Ask mentions, Assistant answers and resolved message participants.
   Conversation stars and group chats never become Contact Groups.
   Apple/Google Contact Groups retain native account-scoped IDs and read-only
   source membership, name and deletion; their local attention preference remains
@@ -466,8 +473,8 @@ status. The read does not acquire data or request permission.
 The initial summary returns at most 1 event. The expanded list returns at most 50 events per
 page. Its cursor binds the Contact, cutoff, time zone and last stored record identity. The
 Contact's source tabs affect conversation history only. Next event does not change history
-membership, counts or reading position. Next event appears above Ask. The first
-draft text collapses the event unless the user chose its disclosure for the visit.
+membership, counts or reading position. Next event appears above Ask. Each new visit shows the title and time in a collapsed row.
+Activate the disclosure to see the event details. Brief remembers the choice for the visit.
 
 The Contact page scope applies to its history, source counts, exact record
 reads and Thread. It requires a verified exchange with the user. A third

@@ -2,8 +2,8 @@
  * Records that mention the user (add-ask-attention-filters, D2): the ONE owner
  * of "the source reports this record mentions the user directly". Today only
  * Slack reports it: a message whose text carries a user mention of the
- * user's own Slack ID (`slack_messages.mentions_self`, set by the store
- * reader from slacrawl's `user` mentions). `@here`, `@channel` and
+ * user's own Slack ID (`slack_messages.mentions_self`, set by the Slack
+ * page source from the message's `<@user>` mentions). `@here`, `@channel` and
  * `@everyone` are broadcasts, not user mentions, so they never count, and a
  * mention counts in a muted channel too. Every other source reports no
  * mentions and matches nothing; nothing here guesses from text.

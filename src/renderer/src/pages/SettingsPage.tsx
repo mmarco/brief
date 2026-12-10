@@ -5,7 +5,7 @@
  * apps Brief reads from each. State and every action live in
  * lib/useSettingsActions.ts, unchanged from the single Settings page,
  * including the Full Disk Access flow:
- *   a. Connect on an FDA-gated app → FdaRequestModal (System Settings + relaunch).
+ *   a. Connect on Messages, the only app that needs FDA → FdaRequestModal (System Settings + relaunch).
  *   b. "Open System Settings" opens the FDA pane; the user toggles Brief on.
  *   c. "Restart Brief" relaunches; evaluateBootFda sets the boot banner, which
  *      BootBannerRedirect brings back here.
@@ -21,6 +21,8 @@ import { SourceVersionUpgradeNote } from '../components/SourceVersionUpgradeNote
 import { DebugPage } from './DebugPage.js';
 import { SettingsList } from '../components/settings/SettingsList.js';
 import { BrandPage } from '../components/settings/BrandPage.js';
+import { BrowserUpgradeNoticeSlot } from '../components/settings/BrowserUpgradeNotice.js';
+import { useRepairSignIns } from '../components/settings/RepairSignIns.js';
 import { SettingsDialogs } from '../components/settings/SettingsDialogs.js';
 import { Segmented } from '../components/ui/segmented.js';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '../components/ui/tabs.js';
@@ -38,6 +40,7 @@ export { CALENDAR_ACCOUNT_STATE } from '../lib/settingsBrands.js';
 
 export function SettingsPage({ diagnostics = false }: { diagnostics?: boolean } = {}): JSX.Element {
   const actions = useSettingsActions();
+  const repair = useRepairSignIns();
   const params = useParams<{ section?: string }>();
   const location = useLocation();
   const platform = rendererPlatform();
@@ -54,16 +57,23 @@ export function SettingsPage({ diagnostics = false }: { diagnostics?: boolean } 
   return (
     <main className="settings-page" data-testid="settings-page" data-chosen={chosen}>
       <div className="settings-page__panes">
-        <SettingsList current={section} brands={brands} availability={actions.statusAvailability} />
+        <SettingsList
+          current={section}
+          brands={brands}
+          availability={actions.statusAvailability}
+          repair={repair}
+          syncStatuses={actions.syncStatuses}
+        />
         <div className="settings-page__detail">
           {chosen ? (
             <Link to="/settings" className="settings-page__back">
               ← Settings
             </Link>
           ) : null}
+          <BrowserUpgradeNoticeSlot repair={repair} />
           {platform === 'darwin' && banner === 'fda-granted' && (
             <p className="settings-banner" data-testid="boot-banner-success">
-              Full Disk Access granted. Select Connect or Reimport Apple Notes to import notes.
+              Full Disk Access granted. Select Connect or Reimport on Messages to import messages.
             </p>
           )}
           {platform === 'darwin' && banner === 'fda-still-denied' && (
@@ -104,6 +114,7 @@ export function SettingsPage({ diagnostics = false }: { diagnostics?: boolean } 
                 </p>
               ) : null}
               <BrandPage
+                key={location.search}
                 brand={brands.find((b) => b.id === section)!}
                 actions={actions}
                 reviewAccount={new URLSearchParams(location.search).get('account')}

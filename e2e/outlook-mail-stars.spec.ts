@@ -1,32 +1,35 @@
 import { emailActions } from './helpers/inbox';
 /**
- * Outlook message stars end to end (complete-uat-ws03-chat-threads-stars 5.4) over the Outlook fixture
- * (BRIEF_OUTLOOK_MAIL_FIXTURE, src/connectors/outlook-mail/test-fixtures.ts) on owned temporary profiles. The star
- * writer (GraphStarWriter) runs for real in main against the fixture's fake Graph, whose flag PATCH changes the
- * message and queues a change for the folder's next delta. The fixture's sign-in grants mail reading only, so star
- * sync starts not allowed (Outlook's mirror of Gmail's `oauth-no-star`) and Allow star sync asks for Mail.ReadWrite.
+ * Outlook message stars end to end (complete-uat-ws03-chat-threads-stars 5.4) on the browser path with fixture pages
+ * (add-browser-session-sources task 17.3) on owned temporary profiles. The star writer runs for real in main against
+ * the fixture Outlook web app (src/connectors/outlook-mail/browser/__fixtures__/owaWeb.ts), whose `UpdateItem` flag
+ * changes the message. One Microsoft sign-in gives reads and writes, so star sync is allowed from the start.
  *
- * The corpus lives in each process's memory, so the tests that read a check's result run their walks in main
- * (BRIEF_BACKFILL_IN_PROCESS=1) and share main's fixture; the worker-mode test runs acquisition through the backfill
- * utilityProcess and asserts only what main's fixture saw (its star writes) and the star's state. A relaunch starts
- * from the corpus' default flags. A check is asked for by connecting the held account again, which starts its run
- * without a consent. The dev-only hook `globalThis.__briefOutlookFixture` (src/main/devFixtures.ts) reads the star
- * writes, sets a flag as an external change, and reads a flag.
+ * The fixture lives in main's memory, so a relaunch starts from the corpus' default flags and with no provider session:
+ * the spec signs the account in again at the fixture after each relaunch (`restoreMicrosoftSessions`). A check is asked
+ * for by connecting the held account again. The dev-only hook `globalThis.__briefBrowserFixture` (src/main/devFixtures.ts)
+ * counts the flag writes, sets a flag as an external change, makes the next flag write fail, holds the service calls,
+ * and reads a flag.
  *
- * Covered: Allow star sync from the message, then star → Synced with the flag set; a later check adopting it; an
- * external unflag after Synced adopted with no write back; rapid toggles ending starred; `…_STARS=offline`, an
- * external change while Not synced keeping the local choice, relaunch sending nothing and Retry sending once;
- * `…_STARS=hang` with a quit mid-write coming back Not synced (interrupted) with nothing sent; admin-approval consent
- * leaving the star Not synced; and the same star write from worker mode.
+ * Covered: star → Synced with the flag set; a later check adopting it; an external unflag after Synced adopted with no
+ * write back; rapid toggles ending starred; a write that Outlook fails, an external change while Not synced keeping the
+ * local choice, relaunch sending nothing and Retry sending once; a quit mid-write coming back Not synced (interrupted) with
+ * nothing sent; and the same star write while acquisition runs in the backfill worker.
  */
 import { test, expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test';
 import { createTestProfile } from './helpers/profileOwnership';
 import { launchServices } from './helpers/launchServices';
+import {
+  connectOutlookFixture,
+  OUTLOOK_PERSONAL,
+  outlookKey,
+  restoreMicrosoftSessions,
+} from './helpers/outlookBrowserFixture';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
 
-const PERSONAL = 'fixture-user@outlook.com';
-const PKEY = `9188040d-6c67-4c5b-b112-36a304b66dad:${PERSONAL}`;
+const PERSONAL = OUTLOOK_PERSONAL.email;
+const PKEY = outlookKey(OUTLOOK_PERSONAL);
 /** "Weekly build notes": an Inbox message of its own conversation, unflagged in the fixture. */
 const MESSAGE = 'fx-p-in-2';
 
@@ -37,10 +40,15 @@ interface Session {
   page: Page;
 }
 type FlagStatus = 'flagged' | 'notFlagged' | 'complete';
-type Hook = {
-  starWrites(): string[];
-  setFlag(id: string, status: FlagStatus): boolean;
-  flagOf(id: string): FlagStatus | null;
+type Outlook = {
+  actionsOf(email: string): string[];
+  writes(email: string): string[];
+  setFlag(email: string, id: string, status: FlagStatus): boolean;
+  flagOf(email: string, id: string): FlagStatus | null;
+  setFlagOutcome(outcome: 'fail' | 'offline' | 'gone' | 'ignored' | null): void;
+  hold(action?: string): void;
+  held(): number;
+  release(): void;
 };
 
 function sql<T>(profile: string, query: string, ...args: unknown[]): T[] {
@@ -55,10 +63,10 @@ function sql<T>(profile: string, query: string, ...args: unknown[]): T[] {
 async function launch(profile: string, env: Record<string, string>, logs: string[]): Promise<Session> {
   const app =
     process.platform === 'win32'
-      ? await launchServices(profile, { ...process.env, ...env, BRIEF_NOTESTORE_PATH: join(profile, 'absent') })
+      ? await launchServices(profile, { ...process.env, ...env })
       : await electron.launch({
           args: ['.', '--user-data-dir=' + profile],
-          env: { ...process.env, ...env, BRIEF_NOTESTORE_PATH: join(profile, 'absent') },
+          env: { ...process.env, ...env },
         });
   try {
     if ('process' in app) {
@@ -77,9 +85,9 @@ async function launch(profile: string, env: Record<string, string>, logs: string
 
 const IN_PROCESS = { BRIEF_OUTLOOK_MAIL_FIXTURE: '1', BRIEF_BACKFILL_IN_PROCESS: '1' };
 
-/** Add Microsoft account (the personal mailbox first) and wait until its import is complete. */
-async function addPersonal(profile: string, page: Page): Promise<void> {
-  await page.evaluate(() => window.brief.connectConnector('outlook-mail'));
+/** Add Microsoft account (the personal mailbox) and wait until its import is complete. */
+async function addPersonal(profile: string, session: Session): Promise<void> {
+  await connectOutlookFixture(session.app, session.page, profile, OUTLOOK_PERSONAL);
   await expect
     .poll(() => sql(profile, 'SELECT 1 FROM outlook_mail_messages WHERE message_id=?', MESSAGE).length, {
       timeout: 60_000,
@@ -88,7 +96,7 @@ async function addPersonal(profile: string, page: Page): Promise<void> {
   await expect
     .poll(
       () =>
-        page.evaluate(
+        session.page.evaluate(
           async () =>
             (await window.brief.inspectionSummaries()).find((r) => r.source === 'outlook-mail' && r.accountId)?.phase,
         ),
@@ -97,22 +105,26 @@ async function addPersonal(profile: string, page: Page): Promise<void> {
     .toBe('complete');
 }
 
-const hook = <K extends keyof Hook>(app: FixtureApplication, name: K, ...args: Parameters<Hook[K]>) =>
+/** One call on the fixture Outlook web app in main. */
+const outlook = <K extends keyof Outlook>(app: FixtureApplication, name: K, ...args: Parameters<Outlook[K]>) =>
   app.evaluate(
     (_electron, [k, a]) => {
-      const h = (globalThis as { __briefOutlookFixture?: Record<string, (...x: unknown[]) => unknown> })
-        .__briefOutlookFixture!;
-      return h[k as string]!(...(a as unknown[]));
+      const o = (
+        globalThis as unknown as { __briefBrowserFixture: { outlook: Record<string, (...x: unknown[]) => unknown> } }
+      ).__briefBrowserFixture.outlook;
+      return o[k as string]!(...(a as unknown[]));
     },
     [name, args] as const,
-  ) as Promise<ReturnType<Hook[K]>>;
-const starWrites = (app: FixtureApplication) => hook(app, 'starWrites');
-const setFlag = (app: FixtureApplication, status: FlagStatus) => hook(app, 'setFlag', MESSAGE, status);
-const flagOf = (app: FixtureApplication) => hook(app, 'flagOf', MESSAGE);
+  ) as Promise<ReturnType<Outlook[K]>>;
+/** The flag writes that reached Outlook, applied or not: each `UpdateItem` service call of the account. */
+const flagCalls = async (app: FixtureApplication): Promise<number> =>
+  (await outlook(app, 'actionsOf', PERSONAL)).filter((action) => action === 'UpdateItem').length;
+/** The flag writes that Outlook applied to the message. */
+const flagWrites = async (app: FixtureApplication): Promise<number> =>
+  (await outlook(app, 'writes', PERSONAL)).filter((entry) => entry === `UpdateItem ${MESSAGE} Flag`).length;
+const setFlag = (app: FixtureApplication, status: FlagStatus) => outlook(app, 'setFlag', PERSONAL, MESSAGE, status);
+const flagOf = (app: FixtureApplication) => outlook(app, 'flagOf', PERSONAL, MESSAGE);
 
-const accountId = (profile: string): string =>
-  sql<{ id: string }>(profile, "SELECT id FROM source_accounts WHERE source='outlook-mail' AND account_key=?", PKEY)[0]!
-    .id;
 const recordOf = (profile: string): string =>
   sql<{ id: string }>(profile, 'SELECT record_id id FROM outlook_mail_messages WHERE message_id=?', MESSAGE)[0]!.id;
 const providerStarred = (profile: string, record: string): boolean =>
@@ -123,11 +135,6 @@ const starRow = (profile: string, record: string) =>
     'SELECT sync,starred,failure FROM message_stars WHERE record_id=?',
     record,
   )[0] ?? null;
-/** The personal account's Settings row: whether it allows star sync. */
-const starSync = async (page: Page) =>
-  (await page.evaluate(() => window.brief.listConnectorStatus()))
-    .find((s) => s.id === 'outlook-mail')
-    ?.accounts?.find((a) => a.label === 'fixture-user@outlook.com')?.microsoft?.starSync;
 
 /** Ask for an Outlook check and wait until `done` holds, asking again while a check already running ends. */
 async function checkUntil(page: Page, done: () => boolean): Promise<void> {
@@ -139,7 +146,7 @@ async function checkUntil(page: Page, done: () => boolean): Promise<void> {
         await new Promise((resolve) => setTimeout(resolve, 1_500));
         return done();
       },
-      { timeout: 60_000, intervals: [500] },
+      { timeout: 90_000, intervals: [500] },
     )
     .toBe(true);
 }
@@ -181,45 +188,35 @@ async function withProfile(
   }
 }
 
-test('Allow star sync from the message, star syncs to the flag, a later check adopts external changes, rapid toggles end starred', async ({}, info) => {
-  test.setTimeout(240_000);
+test('star syncs to the flag, a later check adopts external changes, rapid toggles end starred', async ({}, info) => {
+  test.setTimeout(300_000);
   await withProfile('synced', info, async (profile, logs) => {
-    const { app, page } = await launch(profile, IN_PROCESS, logs);
+    const session = await launch(profile, IN_PROCESS, logs);
+    const { app, page } = session;
     try {
-      await addPersonal(profile, page);
+      await addPersonal(profile, session);
       const record = recordOf(profile);
-      expect(await starSync(page)).toBe('not-enabled');
+      // One sign-in gives reads and writes: the account has no star-sync grant, and the first star syncs.
       const { message, star } = await starOf(page, record);
       await expect(star).toHaveAttribute('aria-pressed', 'false');
-      // Star sync is not allowed yet: the star is kept in Brief, Not synced, and nothing reaches Outlook.
       await star.click();
       await expect(star).toHaveAttribute('aria-pressed', 'true');
-      await expect(star).toHaveAttribute('title', 'Starred (S) · Allow star sync in Outlook');
-      expect(starRow(profile, record)).toMatchObject({ sync: 'not-synced', failure: 'consent' });
-      expect(await starWrites(app)).toEqual([]);
-      await message.hover();
-      await message.getByRole('button', { name: 'Allow star sync in Outlook' }).click();
-      const dialog = page.getByRole('dialog');
-      await expect(dialog).toContainText('Stars you set in Brief appear in Outlook');
-      await dialog.getByRole('button', { name: 'Allow star sync' }).click();
-      await expect(dialog).toHaveCount(0);
-      await expect(star).toHaveAttribute('title', 'Starred (S) · Synced', { timeout: 20_000 });
+      await expect(star).toHaveAttribute('title', 'Starred (S) · Synced', { timeout: 30_000 });
       expect(starRow(profile, record)).toMatchObject({ sync: 'synced', starred: 1 });
       expect(await flagOf(app)).toBe('flagged');
-      expect(await starWrites(app)).toEqual([`flagged ${MESSAGE}`]);
-      expect(await starSync(page)).toBe('allowed');
+      expect(await flagWrites(app)).toBe(1);
 
       // The next check reads the flag: the provider is the truth again, and it is starred.
       await checkUntil(page, () => providerStarred(profile, record) && starRow(profile, record) === null);
       await expect(star).toHaveAttribute('aria-pressed', 'true');
       await expect(star).toHaveAttribute('title', 'Starred (S) · Synced');
 
-      // Unflagged in Outlook after Synced: the next check adopts it and nothing is written back.
+      // Unflagged in Outlook after Synced: a later check adopts it and nothing is written back.
       expect(await setFlag(app, 'notFlagged')).toBe(true);
       await checkUntil(page, () => !providerStarred(profile, record));
       await expect(star).toHaveAttribute('aria-pressed', 'false', { timeout: 20_000 });
       expect(starRow(profile, record)).toBeNull();
-      expect(await starWrites(app)).toEqual([`flagged ${MESSAGE}`]);
+      expect(await flagWrites(app)).toBe(1);
 
       // Star, unstar, star again quickly: one write at a time, the newest choice last, ending starred and Synced.
       // An unstarred star shows on hover only, and the check re-drew the reader.
@@ -228,11 +225,10 @@ test('Allow star sync from the message, star syncs to the flag, a later check ad
       await star.click();
       await star.click();
       await expect(star).toHaveAttribute('aria-pressed', 'true');
-      await expect(star).toHaveAttribute('title', 'Starred (S) · Synced', { timeout: 20_000 });
-      const writes = (await starWrites(app)).slice(1);
-      expect(writes.length).toBeGreaterThan(0);
-      expect(writes.length).toBeLessThanOrEqual(3);
-      expect(writes.at(-1)).toBe(`flagged ${MESSAGE}`);
+      await expect(star).toHaveAttribute('title', 'Starred (S) · Synced', { timeout: 30_000 });
+      const writes = (await flagWrites(app)) - 1;
+      expect(writes).toBeGreaterThan(0);
+      expect(writes).toBeLessThanOrEqual(3);
       expect(await flagOf(app)).toBe('flagged');
       expect(starRow(profile, record)).toMatchObject({ sync: 'synced', starred: 1 });
     } finally {
@@ -241,49 +237,51 @@ test('Allow star sync from the message, star syncs to the flag, a later check ad
   });
 });
 
-test('offline: the local choice stays through an external change and a relaunch; Retry sends it once', async ({}, info) => {
+test('a failed write: the local choice stays through an external change and a relaunch; Retry sends it once', async ({}, info) => {
   test.setTimeout(300_000);
   await withProfile('offline', info, async (profile, logs) => {
-    let session = await launch(profile, { ...IN_PROCESS, BRIEF_OUTLOOK_MAIL_FIXTURE_STARS: 'offline' }, logs);
+    let session = await launch(profile, IN_PROCESS, logs);
     let record = '';
     try {
-      await addPersonal(profile, session.page);
+      await addPersonal(profile, session);
       record = recordOf(profile);
-      // Allow star sync from Settings (by account).
-      expect(
-        await session.page.evaluate((id) => window.brief.allowStarSync({ accountId: id }), accountId(profile)),
-      ).toEqual({ allowed: true });
-      // Flagged in Outlook first; the check brings it in as the message's own star.
+      // Flagged in Outlook first; a check brings it in as the message's own star.
       expect(await setFlag(session.app, 'flagged')).toBe(true);
       await checkUntil(session.page, () => providerStarred(profile, record));
       const { star } = await starOf(session.page, record);
       await expect(star).toHaveAttribute('aria-pressed', 'true');
-      // Unstar in Brief: Outlook cannot be reached, so the choice stays local and Not synced.
+      // Unstar in Brief: Outlook answers the write with a server failure, which may have applied it, so the choice
+      // stays local and Not synced, and the write is not sent again by itself.
+      await outlook(session.app, 'setFlagOutcome', 'offline');
+      const before = await flagCalls(session.app);
       await star.click();
-      await expect(star).toHaveAttribute('title', "Star (S) · Couldn't reach Outlook", { timeout: 20_000 });
-      expect(starRow(profile, record)).toMatchObject({ sync: 'not-synced', starred: 0, failure: 'network' });
+      await expect(star).toHaveAttribute('title', 'Star (S) · Not synced · Retry', { timeout: 30_000 });
+      expect(starRow(profile, record)).toMatchObject({ sync: 'not-synced', starred: 0, failure: 'interrupted' });
+      expect((await flagCalls(session.app)) - before).toBe(1);
       // An external change while Not synced: the checks observe it, and the local unstar is kept.
       expect(await setFlag(session.app, 'notFlagged')).toBe(true);
       await checkUntil(session.page, () => !providerStarred(profile, record));
       expect(await setFlag(session.app, 'flagged')).toBe(true);
       await checkUntil(session.page, () => providerStarred(profile, record));
-      expect(starRow(profile, record)).toMatchObject({ sync: 'not-synced', starred: 0, failure: 'network' });
+      expect(starRow(profile, record)).toMatchObject({ sync: 'not-synced', starred: 0, failure: 'interrupted' });
       await expect(star).toHaveAttribute('aria-pressed', 'false');
-      expect(await starWrites(session.app)).toEqual([`notFlagged ${MESSAGE}`]);
+      expect((await flagCalls(session.app)) - before).toBe(1);
+      expect(await flagWrites(session.app)).toBe(0);
     } finally {
       await session.app.close();
     }
     // Relaunch, online: the star is still Not synced and nothing is sent by itself.
     session = await launch(profile, IN_PROCESS, logs);
     try {
+      await restoreMicrosoftSessions(session.app, [OUTLOOK_PERSONAL]);
       const { message, star } = await starOf(session.page, record);
-      await expect(star).toHaveAttribute('title', "Star (S) · Couldn't reach Outlook");
+      await expect(star).toHaveAttribute('title', 'Star (S) · Not synced · Retry');
       await expect(star).toHaveAttribute('aria-pressed', 'false');
-      expect(await starWrites(session.app)).toEqual([]);
+      expect(await flagCalls(session.app)).toBe(0);
       await message.hover();
-      await message.getByRole('button', { name: "Couldn't reach Outlook" }).click();
-      await expect(star).toHaveAttribute('title', 'Star (S) · Synced', { timeout: 20_000 });
-      await expect.poll(() => starWrites(session.app)).toEqual([`notFlagged ${MESSAGE}`]);
+      await message.getByRole('button', { name: 'Not synced · Retry' }).click();
+      await expect(star).toHaveAttribute('title', 'Star (S) · Synced', { timeout: 30_000 });
+      await expect.poll(() => flagCalls(session.app)).toBe(1);
       expect(await flagOf(session.app)).toBe('notFlagged');
       await expect(star).toHaveAttribute('aria-pressed', 'false');
     } finally {
@@ -295,18 +293,18 @@ test('offline: the local choice stays through an external change and a relaunch;
 test('hang: a quit mid-write comes back Not synced (interrupted), and nothing is sent until Retry', async ({}, info) => {
   test.setTimeout(240_000);
   await withProfile('hang', info, async (profile, logs) => {
-    let session = await launch(profile, { ...IN_PROCESS, BRIEF_OUTLOOK_MAIL_FIXTURE_STARS: 'hang' }, logs);
+    let session = await launch(profile, IN_PROCESS, logs);
     let record = '';
     try {
-      await addPersonal(profile, session.page);
+      await addPersonal(profile, session);
       record = recordOf(profile);
-      expect(
-        await session.page.evaluate((id) => window.brief.allowStarSync({ accountId: id }), accountId(profile)),
-      ).toEqual({ allowed: true });
       const { star } = await starOf(session.page, record);
+      // Outlook never answers the flag change: the fixture holds the write's `UpdateItem`.
+      await outlook(session.app, 'hold', 'UpdateItem');
       await star.click();
       await expect(star).toHaveAttribute('title', 'Starred (S) · Saving…', { timeout: 20_000 });
-      await expect.poll(() => starWrites(session.app)).toEqual([`flagged ${MESSAGE}`]);
+      // The flag change reached Outlook, which holds it.
+      await expect.poll(() => outlook(session.app, 'held'), { timeout: 30_000 }).toBe(1);
       expect(starRow(profile, record)).toMatchObject({ sync: 'saving', starred: 1 });
     } finally {
       // Quit while the write hangs.
@@ -314,11 +312,12 @@ test('hang: a quit mid-write comes back Not synced (interrupted), and nothing is
     }
     session = await launch(profile, IN_PROCESS, logs);
     try {
+      await restoreMicrosoftSessions(session.app, [OUTLOOK_PERSONAL]);
       const { star } = await starOf(session.page, record);
       await expect(star).toHaveAttribute('title', 'Starred (S) · Not synced · Retry');
       expect(starRow(profile, record)).toMatchObject({ sync: 'not-synced', starred: 1, failure: 'interrupted' });
       await new Promise((resolve) => setTimeout(resolve, 2_000));
-      expect(await starWrites(session.app)).toEqual([]);
+      expect(await flagCalls(session.app)).toBe(0);
       expect(providerStarred(profile, record)).toBe(false);
     } finally {
       await session.app.close();
@@ -326,65 +325,22 @@ test('hang: a quit mid-write comes back Not synced (interrupted), and nothing is
   });
 });
 
-test('admin-approval consent leaves the star Not synced', async ({}, info) => {
-  test.setTimeout(180_000);
-  await withProfile('admin', info, async (profile, logs) => {
-    // The admin-approval mode refuses write grants for every account (src/main/microsoft/testing/fixtureAuth.ts);
-    // the personal account still reads, so it has a message to star.
-    const { app, page } = await launch(
-      profile,
-      { BRIEF_OUTLOOK_MAIL_FIXTURE: 'admin-approval', BRIEF_BACKFILL_IN_PROCESS: '1' },
-      logs,
-    );
-    try {
-      await addPersonal(profile, page);
-      const record = recordOf(profile);
-      const { message, star } = await starOf(page, record);
-      await star.click();
-      await expect(star).toHaveAttribute('title', 'Starred (S) · Allow star sync in Outlook');
-      await message.hover();
-      await message.getByRole('button', { name: 'Allow star sync in Outlook' }).click();
-      const dialog = page.getByRole('dialog');
-      await dialog.getByRole('button', { name: 'Allow star sync' }).click();
-      await expect(dialog.getByRole('status')).toHaveText('An administrator must approve star sync for this account.');
-      await dialog.getByRole('button', { name: 'Cancel' }).click();
-      await expect(dialog).toHaveCount(0);
-      await expect(star).toHaveAttribute('aria-pressed', 'true');
-      await expect(star).toHaveAttribute('title', 'Starred (S) · Allow star sync in Outlook');
-      expect(starRow(profile, record)).toMatchObject({ sync: 'not-synced', starred: 1, failure: 'consent' });
-      expect(sql(profile, 'SELECT state FROM microsoft_star_write_consent')).toEqual([
-        { state: 'admin-approval-needed' },
-      ]);
-      // Settings' Allow star sync gets the same answer, and the account still reads.
-      expect(await page.evaluate((id) => window.brief.allowStarSync({ accountId: id }), accountId(profile))).toEqual({
-        allowed: false,
-        needsAdminApproval: true,
-      });
-      expect(await starSync(page)).toBe('not-enabled');
-      expect(await starWrites(app)).toEqual([]);
-      expect(await flagOf(app)).toBe('notFlagged');
-    } finally {
-      await app.close();
-    }
-  });
-});
-
 test('worker mode: the star write runs in main while acquisition runs in the backfill worker', async ({}, info) => {
   test.setTimeout(180_000);
   await withProfile('worker', info, async (profile, logs) => {
-    const { app, page } = await launch(profile, { BRIEF_OUTLOOK_MAIL_FIXTURE: '1' }, logs);
+    const session = await launch(profile, { BRIEF_OUTLOOK_MAIL_FIXTURE: '1' }, logs);
+    const { app, page } = session;
     try {
-      await addPersonal(profile, page);
+      await addPersonal(profile, session);
       const record = recordOf(profile);
-      expect(await page.evaluate((id) => window.brief.allowStarSync({ accountId: id }), accountId(profile))).toEqual({
-        allowed: true,
-      });
       const { star } = await starOf(page, record);
       await star.click();
-      await expect(star).toHaveAttribute('title', 'Starred (S) · Synced', { timeout: 20_000 });
+      await expect(star).toHaveAttribute('title', 'Starred (S) · Synced', { timeout: 30_000 });
+      expect(await flagOf(app)).toBe('flagged');
       await star.click();
-      await expect(star).toHaveAttribute('title', 'Star (S) · Synced', { timeout: 20_000 });
-      expect(await starWrites(app)).toEqual([`flagged ${MESSAGE}`, `notFlagged ${MESSAGE}`]);
+      await expect(star).toHaveAttribute('title', 'Star (S) · Synced', { timeout: 30_000 });
+      expect(await flagOf(app)).toBe('notFlagged');
+      expect(await flagWrites(app)).toBe(2);
       expect(starRow(profile, record)).toMatchObject({ sync: 'synced', starred: 0 });
     } finally {
       await app.close();

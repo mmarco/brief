@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  coreDataToMs,
   localMidnightMs,
   startOfTodayLocal,
   zonedMidnightMs,
@@ -96,28 +95,6 @@ describe('localMidnightMs', () => {
     const start = startOfTodayLocal(now, NY);
     const next = localMidnightMs(now, NY);
     expect(next - start).toBe(25 * 60 * 60 * 1000);
-  });
-});
-
-describe('coreDataToMs', () => {
-  it('converts the Mac/Core Data epoch to 2001-01-01T00:00:00Z', () => {
-    expect(new Date(coreDataToMs(0)).toISOString()).toBe('2001-01-01T00:00:00.000Z');
-  });
-
-  it('converts a known recent timestamp', () => {
-    // 2026-05-10T15:00:00Z is 794847600 seconds after 2001-01-01T00:00:00Z.
-    const cf = (Date.parse('2026-05-10T15:00:00Z') - Date.parse('2001-01-01T00:00:00Z')) / 1000;
-    expect(new Date(coreDataToMs(cf)).toISOString()).toBe('2026-05-10T15:00:00.000Z');
-  });
-
-  it('handles fractional seconds', () => {
-    // 0.5s after Mac epoch.
-    expect(coreDataToMs(0.5)).toBe(Date.parse('2001-01-01T00:00:00.500Z'));
-  });
-
-  it('returns 0 for non-finite input rather than NaN', () => {
-    expect(coreDataToMs(Number.NaN)).toBe(0);
-    expect(coreDataToMs(Number.POSITIVE_INFINITY)).toBe(0);
   });
 });
 

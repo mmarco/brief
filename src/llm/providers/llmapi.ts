@@ -31,7 +31,13 @@ import { buildChatMessages, chatTools, streamChatCompletion } from './openaiChat
 import type { LlmapiLimiter } from '../llmapiLimiter.js';
 import { DEFAULT_DECISION_MODELS } from '../../shared/web/decisionProviders.js';
 import { assertQuestionCount, postDecision, readInputTokens, readNoulAnswers } from '../decisions/http.js';
-import { DECISION_CRITERIA, decisionInstructions, type DecisionClient } from '../decisions/types.js';
+import {
+  CONVERSATION_GATE_CRITERIA,
+  conversationGateInstructions,
+  DECISION_CRITERIA,
+  decisionInstructions,
+  type DecisionClient,
+} from '../decisions/types.js';
 
 export const LLMAPI_ORIGIN = 'https://api.llmapi.ai';
 
@@ -151,7 +157,14 @@ export const llmapiDecide: DecisionClient = async (opts, request, signal) => {
   const questions = Object.fromEntries(
     Object.entries(request.questions).map(([id, text]) => [
       id,
-      { type: 'noul', instructions: decisionInstructions(text), criteria: DECISION_CRITERIA },
+      {
+        type: 'noul',
+        instructions:
+          request.instructionMode === 'conversation-gate'
+            ? conversationGateInstructions(text)
+            : decisionInstructions(text, request.grounded),
+        criteria: request.instructionMode === 'conversation-gate' ? CONVERSATION_GATE_CRITERIA : DECISION_CRITERIA,
+      },
     ]),
   );
   const posted = await postDecision(

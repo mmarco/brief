@@ -18,6 +18,7 @@ import type {
   InboxConversationRequest,
   InboxConversationRow,
   InboxSourceChoice,
+  InboxLocalChange,
 } from '../../../shared/web/inboxConversations';
 import type { InspectionItem } from '../../../shared/web/sourceInspection';
 import type { SourceDataChange } from '../../../shared/web/sourceDataChange';
@@ -27,9 +28,15 @@ import type { SourceDataChange } from '../../../shared/web/sourceDataChange';
 const ALL = inboxWarmKey({ mode: 'standard', unread: false });
 const UNREAD = inboxWarmKey({ mode: 'standard', unread: true });
 const ALL_SOURCES: InboxSourceChoice = { kind: 'all' };
-/** A full round: 3 Prioritized reads and 1 Standard read, for All and for Unread. */
+/** A full round: 1 Prioritized read and 1 Standard read, for All and for Unread. */
 const ROUND = 8;
-const ATTENTION = inboxWarmKey({ mode: 'prioritized', unread: false, bucket: 'attention' });
+const ATTENTION = inboxWarmKey({
+  mode: 'prioritized',
+  unread: false,
+  sort: 'newest',
+  priorityWindow: 'first',
+  bucket: 'attention',
+});
 const CAUGHT_UP = inboxWarmCountKey({ mode: 'prioritized', unread: false, sort: 'newest', bucket: 'caught-up' });
 const MUTED = inboxWarmCountKey({ mode: 'prioritized', unread: false, sort: 'newest', bucket: 'muted' });
 const isStandardAll = (request: InboxConversationRequest): boolean => request.mode === 'standard' && !request.unread;
@@ -54,6 +61,7 @@ function inboxPage(rows: InboxConversationRow[]): InboxConversationPage {
 
 let root: Root | undefined;
 let host: HTMLDivElement;
+let localChanged: ((change: InboxLocalChange) => void) | undefined;
 let sourceChanged: ((change: SourceDataChange) => void) | undefined;
 let listInbox: ReturnType<typeof vi.fn<(request: InboxConversationRequest) => Promise<InboxConversationPage>>>;
 
@@ -66,6 +74,12 @@ beforeEach(() => {
   );
   setBriefForTests({
     listInboxConversations: (request: InboxConversationRequest) => listInbox(request),
+    onInboxLocalChanged: (callback: (change: InboxLocalChange) => void) => {
+      localChanged = callback;
+      return () => {
+        localChanged = undefined;
+      };
+    },
     onSourceDataChanged: (callback: (change: SourceDataChange) => void) => {
       sourceChanged = callback;
       return () => {
@@ -83,18 +97,23 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-function Probe({ choice, loaded }: { choice: InboxSourceChoice; loaded: boolean }): null {
-  useWarmPages({ choice, loaded });
+type WarmSelection = Parameters<typeof useWarmPages>[0];
+function Probe(input: WarmSelection): null {
+  useWarmPages(input);
   return null;
 }
 /** Renders the same root again with the new choice, as a choice change in the provider does. */
-async function mount(choice: InboxSourceChoice = ALL_SOURCES, loaded = true): Promise<void> {
+async function mount(
+  choice: InboxSourceChoice = ALL_SOURCES,
+  loaded = true,
+  options: Partial<WarmSelection> = {},
+): Promise<void> {
   if (!root) {
     host = document.createElement('div');
     document.body.append(host);
     root = createRoot(host);
   }
-  await act(async () => root!.render(React.createElement(Probe, { choice, loaded })));
+  await act(async () => root!.render(React.createElement(Probe, { choice, loaded, ...options })));
 }
 const standardReads = (): InboxConversationRequest[] =>
   listInbox.mock.calls.map(([request]) => request).filter((request) => request.mode === 'standard');
@@ -162,13 +181,17 @@ test('the first fill reads All and Unread once, about a second after mounting', 
   expect(listInbox).not.toHaveBeenCalled();
   await advance(WARM_FIRST_DELAY_MS);
   expect(listInbox.mock.calls.map(([request]) => request)).toEqual([
-    ...[false, true].flatMap((unread) => [
-      { mode: 'prioritized', unread, bucket: 'attention', limit: 25 },
-      { mode: 'prioritized', unread, sort: 'newest', bucket: 'caught-up', limit: 1 },
-      { mode: 'prioritized', unread, sort: 'newest', bucket: 'muted', limit: 1 },
-    ]),
-    { mode: 'standard', unread: false, limit: 25 },
-    { mode: 'standard', unread: true, limit: 25 },
+    ...[false, true].flatMap((unread) =>
+      ['attention', 'caught-up', 'muted'].map((bucket) => ({
+        mode: 'prioritized',
+        unread,
+        sort: 'newest',
+        bucket,
+        ...(bucket === 'attention' ? { priorityWindow: 'first', limit: 25 } : { countsOnly: true, limit: 1 }),
+      })),
+    ),
+    { mode: 'standard', unread: false, sort: 'newest', limit: 25 },
+    { mode: 'standard', unread: true, sort: 'newest', limit: 25 },
   ]);
   expect(warmPages.get<InboxConversationRow, InboxConversationPage>(ALL)?.items.map((r) => r.key)).toEqual(['a1']);
   expect(warmPages.get<InboxConversationRow, InboxConversationPage>(UNREAD)?.items.map((r) => r.key)).toEqual(['u1']);
@@ -178,8 +201,8 @@ test('the fill reads All and Unread for the saved choice and nothing for Chat', 
   await mount({ kind: 'group', group: 'email' });
   await advance(WARM_FIRST_DELAY_MS);
   expect(standardReads()).toEqual([
-    { mode: 'standard', unread: false, group: 'email', limit: 25 },
-    { mode: 'standard', unread: true, group: 'email', limit: 25 },
+    { mode: 'standard', unread: false, group: 'email', sort: 'newest', limit: 25 },
+    { mode: 'standard', unread: true, group: 'email', sort: 'newest', limit: 25 },
   ]);
   expect(warmPages.get(inboxWarmKey({ mode: 'standard', unread: false }))).toBeUndefined();
   expect(
@@ -200,6 +223,7 @@ test('a choice change re-warms under the new keys and never stores one choice un
     unread: true,
     source: 'gmail',
     accountId: 'G',
+    sort: 'newest',
     limit: 25,
   });
   expect(
@@ -213,8 +237,8 @@ test('a source choice without an account warms every account of that source', as
   await mount({ kind: 'source', source: 'slack', accountId: null });
   await advance(WARM_FIRST_DELAY_MS);
   expect(standardReads()).toEqual([
-    { mode: 'standard', unread: false, source: 'slack', limit: 25 },
-    { mode: 'standard', unread: true, source: 'slack', limit: 25 },
+    { mode: 'standard', unread: false, source: 'slack', sort: 'newest', limit: 25 },
+    { mode: 'standard', unread: true, source: 'slack', sort: 'newest', limit: 25 },
   ]);
 });
 
@@ -225,8 +249,8 @@ test('nothing is warmed before the saved choice is known, then only the saved ch
   await mount({ kind: 'group', group: 'messaging' }, true);
   await advance(WARM_DEBOUNCE_MS);
   expect(standardReads()).toEqual([
-    { mode: 'standard', unread: false, group: 'messaging', limit: 25 },
-    { mode: 'standard', unread: true, group: 'messaging', limit: 25 },
+    { mode: 'standard', unread: false, group: 'messaging', sort: 'newest', limit: 25 },
+    { mode: 'standard', unread: true, group: 'messaging', sort: 'newest', limit: 25 },
   ]);
   expect(warmPages.get(ALL)).toBeUndefined();
 });
@@ -327,9 +351,17 @@ test('a choice change during a round discards its replies', async () => {
   await mount({ kind: 'group', group: 'messaging' });
   await act(async () => replies.forEach((reply) => reply(inboxPage([row('old')]))));
   await flush();
-  expect(warmPages.get(inboxWarmKey({ mode: 'prioritized', unread: false, group: 'email', bucket: 'attention' }))).toBe(
-    undefined,
-  );
+  expect(
+    warmPages.get(
+      inboxWarmKey({
+        mode: 'prioritized',
+        unread: false,
+        group: 'email',
+        priorityWindow: 'first',
+        bucket: 'attention',
+      }),
+    ),
+  ).toBe(undefined);
   expect(
     warmPages.getCounts(
       inboxWarmCountKey({ mode: 'prioritized', unread: false, group: 'email', sort: 'newest', bucket: 'muted' }),
@@ -341,7 +373,14 @@ test('a choice change during a round discards its replies', async () => {
 // fails_when=the old counts stay, or the new choice has none; why_new=warm-prioritized-inbox-open 2.3
 test('a new source choice prepares its own counts', async () => {
   const count = (group: 'email' | 'messaging') =>
-    inboxWarmCountKey({ mode: 'prioritized', unread: true, group, sort: 'newest', bucket: 'caught-up' });
+    inboxWarmCountKey({
+      mode: 'prioritized',
+      unread: true,
+      group,
+      sort: 'newest',
+      priorityWindow: 'first',
+      bucket: 'attention',
+    });
   await mount({ kind: 'group', group: 'email' });
   await advance(WARM_FIRST_DELAY_MS);
   expect(warmPages.getCounts(count('email'))).toBeDefined();
@@ -372,7 +411,14 @@ test('a round discarded by the first coverage is read again', async () => {
 // fails_when=the prepared views are unknown to the store; why_new=warm-prioritized-inbox-open review finding 2
 test('the prepared views are the pages of the saved source choice', async () => {
   const email = (mode: 'standard' | 'prioritized', bucket?: 'attention' | 'muted') =>
-    inboxWarmKey({ mode, unread: false, group: 'email', ...(bucket ? { bucket } : {}) });
+    inboxWarmKey({
+      mode,
+      unread: false,
+      sort: 'newest',
+      group: 'email',
+      ...(bucket ? { bucket } : {}),
+      ...(bucket === 'attention' ? { priorityWindow: 'first' } : {}),
+    });
   await mount({ kind: 'group', group: 'email' });
   expect(warmPages.isPrepared(email('standard'))).toBe(true);
   expect(warmPages.isPrepared(email('prioritized', 'attention'))).toBe(true);
@@ -671,4 +717,29 @@ test('a choice change drops the previous choice pages, keeps a held one, and a l
     )?.items[0]?.key,
   ).toBe('m-u');
   release();
+});
+
+test('warm pages use the current mode dates and explicit order, and a priority edit invalidates only its grouping', async () => {
+  const dateBounds = { from: 10, before: 40 };
+  const prioritizedBounds = { from: 33, before: 40 };
+  const standardKey = inboxWarmKey({ mode: 'standard', unread: false, sort: 'oldest', dateBounds });
+  const priorityScope = {
+    mode: 'prioritized',
+    priorityWindow: 'first',
+    bucket: 'attention',
+    unread: false,
+    sort: 'oldest',
+    dateBounds: prioritizedBounds,
+  } as const;
+  const priorityKey = inboxWarmKey(priorityScope);
+  await mount(ALL_SOURCES, true, { dateBounds, prioritizedBounds, standardSort: 'oldest', prioritizedSort: 'oldest' });
+  await advance(WARM_FIRST_DELAY_MS);
+  expect(warmPages.get(standardKey)).toBeDefined();
+  expect(warmPages.get(priorityKey)).toBeDefined();
+  await act(async () => localChanged?.({ kind: 'priorities', sequence: 1, accountIds: [] }));
+  expect(warmPages.get(standardKey)).toBeDefined();
+  expect(warmPages.get(priorityKey)).toBeUndefined();
+  expect(warmPages.getCounts(inboxWarmCountKey(priorityScope))).toBeUndefined();
+  await advance(WARM_DEBOUNCE_MS);
+  expect(warmPages.get(priorityKey)).toBeDefined();
 });

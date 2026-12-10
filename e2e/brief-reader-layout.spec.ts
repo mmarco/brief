@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { holdRequest } from './helpers/heldRequest';
+import { connectGmailDefaultSix } from './helpers/fixtureMailSources';
+import { defaultSixWithQ3Files } from './helpers/gmailFixtureMail';
 
 test('source reader wraps long imported text and keeps safe controls at compact sizes and zoom', async ({}, testInfo) => {
   test.setTimeout(120_000);
@@ -18,12 +20,13 @@ test('source reader wraps long imported text and keeps safe controls at compact 
   try {
     app = await electron.launch({
       args: ['.', `--user-data-dir=${profile}`],
-      env: { ...process.env, BRIEF_GMAIL_FIXTURE: '1', BRIEF_NOTESTORE_PATH: join(profile, 'absent-notes') },
+      env: { ...process.env, BRIEF_GMAIL_FIXTURE: '1' },
     });
     const page = await app.firstWindow();
     await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
     await page.waitForFunction(() => Boolean(window.brief));
-    await page.evaluate(() => window.brief.connectConnector('gmail'));
+    // Gmail signs in to the fixture Gmail web app over the removed gog fixture's default six, report.pdf on Q3.
+    await connectGmailDefaultSix(app, page, profile, defaultSixWithQ3Files());
     await expect
       .poll(
         () =>

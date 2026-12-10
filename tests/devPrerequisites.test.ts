@@ -34,9 +34,6 @@ function installFixture(platform = 'win32') {
     'node_modules/brief-windows-process-host': { version: '1.0.0', optional: true },
     'node_modules/brief-windows-file-facts': { version: '1.0.0', optional: true },
     'node_modules/brief-sqlite-vec-win32-arm64': { version: '1.0.0', optional: true },
-    'node_modules/brief-apple-contacts-native': { version: '1.0.0', optional: true },
-    'node_modules/brief-apple-calendar-native': { version: '1.0.0', optional: true },
-    'node_modules/node-mac-permissions': { version: '2.0.0', optional: true },
   };
   json('package.json', { name: 'fixture', version: '1.0.0' });
   json('package-lock.json', { lockfileVersion: 3, packages });
@@ -96,19 +93,10 @@ describe('development dependency preflight', () => {
   it.each([
     ['win32', 'brief-windows-process-host'],
     ['win32', 'brief-sqlite-vec-win32-arm64'],
-    ['darwin', 'brief-apple-contacts-native'],
-    ['darwin', 'brief-apple-calendar-native'],
-    ['darwin', 'node-mac-permissions'],
   ])('detects required optional package %s/%s', (platform, name) => {
     const fixture = installFixture(platform);
     rmSync(path.join(fixture.root, 'node_modules', name), { recursive: true });
     expect(dependencyProblems(fixture.options).join(' ')).toContain(name);
-  });
-
-  it('does not require Mac packages on Windows', () => {
-    const fixture = installFixture();
-    rmSync(path.join(fixture.root, 'node_modules/node-mac-permissions'), { recursive: true });
-    expect(dependencyProblems(fixture.options)).toEqual([]);
   });
 
   it('detects a missing optional binary package for this OS and architecture', () => {
@@ -278,9 +266,9 @@ describe('automatic development repair', () => {
 
   it('does not declare preparation successful when final verification fails', async () => {
     const setup = preparation();
-    setup.ports.verify = () => ['gog: required output missing'];
+    setup.ports.verify = () => ['reader-media: required output missing'];
     expect(await prepareDevelopment(setup.options, setup.ports)).toBe(1);
-    expect(setup.diagnostics.join(' ')).toContain('gog');
+    expect(setup.diagnostics.join(' ')).toContain('reader-media');
   });
 });
 
@@ -293,30 +281,28 @@ describe('required development outputs', () => {
   it.each(['win32', 'darwin'])('names missing %s Electron and native outputs', (platform) => {
     const fixture = installFixture(platform);
     rmSync(path.join(fixture.root, 'node_modules/better-sqlite3/prebuilds'), { recursive: true });
-    const problems = requiredDevOutputs({ ...fixture.options, env: {} }).join(' ');
+    const problems = requiredDevOutputs({ ...fixture.options, env: { BRIEF_DEV_APP_DIR: fixture.root } }).join(' ');
     expect(problems).toContain('Electron');
     expect(problems).toContain('better-sqlite3');
-    expect(problems).toContain(platform === 'win32' ? 'file-facts' : 'node-mac-permissions');
+    expect(problems).toContain(platform === 'win32' ? 'file-facts' : 'macOS dev bundle');
   });
 
   it.each(['win32', 'darwin'])(
     'names missing %s helpers and media even when installers swallow failures',
     (platform) => {
       const fixture = installFixture(platform);
-      for (const name of ['imsg', 'gog', 'wacli', 'slacrawl', 'reader-media'])
+      for (const name of ['imsg', 'reader-media'])
         fixture.json(name + '.lock.json', {
           name,
           version: '1',
           skipEnv: 'BRIEF_SKIP_' + name.replace('-', '_').toUpperCase() + '_INSTALL',
         });
       const problems = requiredDevOutputs({ ...fixture.options, env: {} }).join(' ');
-      expect(problems).toContain('gog');
       expect(problems).toContain('reader-media');
       const skipped = requiredDevOutputs({
         ...fixture.options,
-        env: { BRIEF_SKIP_GOG_INSTALL: '1', BRIEF_SKIP_READER_MEDIA_INSTALL: '1' },
+        env: { BRIEF_SKIP_READER_MEDIA_INSTALL: '1' },
       }).join(' ');
-      expect(skipped).not.toContain('gog:');
       expect(skipped).not.toContain('reader-media:');
     },
   );

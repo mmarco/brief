@@ -15,12 +15,16 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import { open, type Db } from '../db';
 import { activateImessage, IMESSAGE_FIXTURE_STORE, type ImessageSourceAccount } from '../db/imessage/imessageAccounts';
-import { activateAppleCalendarAccount, appleCalendarAccountState } from '../db/apple/appleCalendarAccounts';
+import { activateIcloudCalendarAccount, appleCalendarAccountState } from '../db/apple/appleCalendarAccounts';
 import { sourceCheckpoint } from '../db/source/sourceSync';
 import { ImsgClient } from '../connectors/imessage/imsg-client';
 import { createImessageFixture } from '../connectors/imessage/test-fixtures';
 import { IMESSAGE_SOURCE_STREAM, IMESSAGE_RECONCILE_STREAM } from '../connectors/imessage/source-connector';
-import { createFakeEventKit, fakeEvent } from '../connectors/apple-calendar/testing/fakeEventKit';
+import {
+  createFakeIcloudCalendar,
+  FAKE_ICLOUD_ADDRESS,
+  fakeEvent,
+} from '../connectors/apple-calendar/testing/fakeIcloudCalendar';
 import {
   APPLE_CALENDAR_STREAM,
   PAST_WINDOW_MS,
@@ -188,8 +192,8 @@ describe('Apple Calendar source invariants', () => {
   it("(C) an abort after a committed slice keeps that slice's records and its checkpoint", async () => {
     const db = open(':memory:');
     dbs.push(db);
-    const account = activateAppleCalendarAccount(db, 'ICLOUD-1', 'iCloud');
-    const native = createFakeEventKit({
+    const account = activateIcloudCalendarAccount(db, FAKE_ICLOUD_ADDRESS);
+    const client = createFakeIcloudCalendar({
       events: [
         fakeEvent({ externalId: 'first-slice', startMs: CAL_NOW - PAST_WINDOW_MS + 1000 }),
         fakeEvent({ externalId: 'second-slice', startMs: CAL_NOW - PAST_WINDOW_MS + SLICE_MS + 1000 }),
@@ -200,7 +204,7 @@ describe('Apple Calendar source invariants', () => {
     let atAbort: JsonValue = null;
     await expect(
       runAppleCalendarSource(db, account, {
-        native,
+        client,
         workDomains: [],
         signal: abort.signal,
         now: () => CAL_NOW,
@@ -208,7 +212,7 @@ describe('Apple Calendar source invariants', () => {
         log: () => {},
         afterAccept: async (_e, committed) => {
           // Abort (not throw) once the third slice has committed.
-          if (committed && native.fetches.length >= 3 && atAbort === null) {
+          if (committed && client.reads.length >= 3 && atAbort === null) {
             atAbort = sourceCheckpoint(db, account.id, APPLE_CALENDAR_STREAM);
             abort.abort();
           }
@@ -228,7 +232,7 @@ describe('Apple Calendar source invariants', () => {
       { external_id: 'second-slice', removed_at: null },
     ]);
     expect(liveRecords(db, account.id)).toBe(2);
-    expect(native.fetches).toHaveLength(3);
+    expect(client.reads).toHaveLength(3);
     expect(appleCalendarAccountState(db, account.id).first_walk_complete).toBe(0);
   });
 });

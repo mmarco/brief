@@ -4,8 +4,8 @@
  * is accepted (committed with its checkpoint) before the connector reads the
  * next slice. No legacy Content, Markdown or QMD writes, and no Contacts.
  *
- * The driver owns the keep-and-mark completion pass: EventKit cannot report a
- * deleted event, so an occurrence a VERIFIED, COMPLETE, NON-EMPTY walk no
+ * The driver owns the keep-and-mark completion pass: the iCloud Calendar web
+ * app does not report a deleted event, so an occurrence a VERIFIED, COMPLETE, NON-EMPTY walk no
  * longer returned is marked `removed_at` and kept. It is never deleted, and an
  * empty, partial, failed, refused or fenced walk marks nothing.
  */
@@ -32,22 +32,24 @@ import {
   AppleCalendarSourceConnector,
   parseAppleCalendarCheckpoint,
 } from '../connectors/apple-calendar/source-connector';
-import { AppleCalendarSourceError } from '../connectors/apple-calendar/errors';
-import type { NativeCalendar } from '../connectors/apple-calendar/native/index';
+import { safeSyncError } from './sourceSyncErrors';
+import { parseAppleEventAsideKey, type IcloudCalendarReads } from '../connectors/apple-calendar/source-client';
+import { setAsideKeys, setAsidePorts } from '../db/source/sourceSetAside';
 import { requireSource, type SourceEnvelope } from '../source/contract';
 import type { RunBackfillResult } from './workers/backfill-protocol.js';
 import { budgetAndBarriers, runExclusive, runSourceStream } from '../index/sourceStream';
 
 export interface AppleCalendarDriverOptions {
   maxCommittedPages?: number;
-  native: NativeCalendar;
+  /** The acquisition seam (add-browser-session-sources D14, task 11.1): the iCloud Calendar web app (task 11.3). */
+  client: IcloudCalendarReads;
   workDomains: readonly string[];
   selfEmail?: string | null;
   signal: AbortSignal;
   now?: () => number;
   newWalkId?: () => string;
   log?: (line: string) => void;
-  /** The Mac's IANA zone, whose local midnights EventKit's walk window uses for all-day events; tests inject it. */
+  /** The Mac's IANA zone, whose local midnights the walk window uses for all-day events; tests inject it. */
   zone?: string;
   /** Injectable barriers for crash testing; production never passes these. */
   beforeAccept?: (envelope: SourceEnvelope) => Promise<void>;
@@ -74,6 +76,12 @@ async function importAppleCalendar(
   // The user's own addresses, once per run: a later change reaches the next run.
   const ownAddresses = ownWorkAddresses(db),
     personalAddresses = ownAppleMailAddresses(db);
+  // The account's session is its access: the signed-in Apple Account must be this account. Its calendars are read once.
+  requireSource((await opts.client.account()) === account.key, 'apple-calendar-account-unavailable');
+  const calendars = await opts.client.calendars();
+  // The occurrences that earlier runs set aside, which the connector reads again by their day first
+  // (make-source-imports-resilient D6).
+  const setAside = setAsidePorts(db, account.id, now);
   let walk;
   try {
     walk = await runSourceStream({
@@ -83,9 +91,11 @@ async function importAppleCalendar(
       repositories: { 'apple-calendar': appleCalendarRepository },
       limits: { records: 2000, bytes: 32 * 1024 * 1024 },
       staleCode: 'stale-apple-calendar-request',
+      ...(opts.now ? { now: opts.now } : {}),
       connector: (operationId) =>
         new AppleCalendarSourceConnector({
-          native: opts.native,
+          calendars,
+          eventsInRange: (startMs, endMs, ids, o) => opts.client.eventsInRange(startMs, endMs, ids, o),
           accountId: account.id,
           accountKey: account.key,
           generation: account.generation,
@@ -113,11 +123,12 @@ async function importAppleCalendar(
                 window_end: upper,
                 last_error: null,
               }),
+            dueSetAside: setAside.dueSetAside,
           },
         }),
       signal: opts.signal,
       ...budgetAndBarriers(opts),
-      // EventKit reads can take seconds: re-check the fence before every page, not only at accept.
+      // Web app reads can take seconds: re-check the fence before every page, not only at accept.
       beforeAccept: async (envelope) => {
         requireSource(
           getSourceConnection(db, account.id).generation === account.generation,
@@ -158,9 +169,12 @@ function listedCalendarIds(db: Db, accountId: string): string[] {
   return listedAppleCalendarIds(db, accountId);
 }
 
+/**
+ * Records the safe code of a failed walk (make-source-imports-resilient 13.3): a code of the shared table, never the
+ * class name of the error. Content and Inbox show it only through the catalog text.
+ */
 function recordFailure(db: Db, account: AppleCalendarSourceAccount, err: unknown): void {
-  const code =
-    err instanceof AppleCalendarSourceError ? err.code : ((err as Error)?.name ?? 'apple-calendar-read-failed');
+  const code = safeSyncError(err).code;
   try {
     updateAppleCalendarAccountState(db, account.id, account.generation, { last_error: code, last_run_at: Date.now() });
   } catch {
@@ -175,8 +189,8 @@ function recordFailure(db: Db, account: AppleCalendarSourceAccount, err: unknown
  * see. Gates, all required:
  *
  *   - the checkpoint says this walk covered its whole window;
- *   - the walk saw at least one occurrence (EventKit answers a process without
- *     access, and a store still loading, with an empty list);
+ *   - the walk saw at least one occurrence (an empty read is not evidence of
+ *     an empty calendar);
  *   - the account is still enabled at this run's generation.
  *
  * Nothing is deleted: a marked occurrence stays readable, and the next walk
@@ -201,7 +215,7 @@ export function settleAppleCalendarWalk(
     });
     return 0;
   }
-  // The walk's window is instants; EventKit includes an all-day occurrence
+  // The walk's window is instants; the walk includes an all-day occurrence
   // when its local midnight falls inside, which is the date-key range the
   // paired bounds select (recordBounds.ts), never its UTC date key compared
   // with an instant (fix-all-day-calendar-dates).
@@ -211,11 +225,22 @@ export function settleAppleCalendarWalk(
   db.transaction(() => {
     const connection = getSourceConnection(db, account.id);
     requireSource(connection.enabled && connection.generation === account.generation, 'stale-generation');
-    marked = markMissingAppleCalendarEvents(db, account.id, at, checkpoint.walkId, {
-      ...window,
-      allDayFrom: keys.from,
-      allDayTo: keys.to,
+    // A set-aside occurrence is not evidence of a removal: the walk could not read it (make-source-imports-resilient
+    // D6). It keeps its record as it is.
+    const setAside = [...setAsideKeys(db, account.id, 'event')].flatMap((key) => {
+      const parts = parseAppleEventAsideKey(key);
+      return parts ? [parts.guid] : [];
     });
+    // A walk that set aside an occurrence with no usable key cannot tell it from a removed one: it marks nothing.
+    if (checkpoint.unkeyedAside !== true)
+      marked = markMissingAppleCalendarEvents(
+        db,
+        account.id,
+        at,
+        checkpoint.walkId,
+        { ...window, allDayFrom: keys.from, allDayTo: keys.to },
+        setAside,
+      );
     updateAppleCalendarAccountState(db, account.id, account.generation, {
       slices_done: checkpoint.slicesDone,
       first_walk_complete: 1,

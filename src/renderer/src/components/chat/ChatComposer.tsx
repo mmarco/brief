@@ -61,7 +61,6 @@ import { SlackPreview, slackCatalogEmojiMap } from './SlackComposeTools';
 import { SlackMentionPicker } from './SlackMentionPicker';
 import { SlackSendStatus, type SlackResendPreview } from './SlackSendStatus';
 import { WhatsappSendControls } from './WhatsappSendControls';
-import { WhatsappGroupCreation } from './WhatsappGroupCreation';
 import { WhatsappMentionPicker } from './WhatsappMentionPicker';
 const sameComposition = (
   left: SlackComposition | null | undefined,
@@ -872,19 +871,6 @@ export function ChatComposer({
       setNotice('Could not convert this reply. Your saved draft remains here.');
     }
   };
-  const createWhatsappGroup = async (): Promise<void> => {
-    if (!whatsappSending) return;
-    if (!(await flush(true))) return;
-    const current = saved.current;
-    if (!current?.whatsappPreparation?.group || current.nativeConversationId) return;
-    try {
-      await whatsappDelivery.createGroup(current.revision);
-      await reload();
-      setNotice('Review group membership, then send your message separately.');
-    } catch {
-      setNotice('Could not create the WhatsApp group. Check the saved operation before trying again.');
-    }
-  };
   const prepareResend = async (attemptId: string): Promise<SlackResendPreview | null> => {
     const attempt = visibleAttempts.find((item) => item.id === attemptId);
     if (
@@ -1534,14 +1520,6 @@ export function ChatComposer({
           }}
           onPrepareResend={prepareResend}
           onResend={confirmResend}
-        />
-      )}
-      {whatsappSending && draft?.whatsappPreparation?.group && !draft.nativeConversationId && (
-        <WhatsappGroupCreation
-          name={draft.whatsappPreparation.group.name}
-          members={draft.whatsappPreparation.group.members}
-          busy={whatsappDelivery.busy}
-          onCreate={() => void createWhatsappGroup()}
         />
       )}
       {whatsappSending && (

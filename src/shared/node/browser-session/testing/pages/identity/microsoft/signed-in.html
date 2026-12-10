@@ -1,0 +1,31 @@
+<!doctype html><title>Outlook</title>
+<!--
+  The real page (outlook.cloud.microsoft, 2026-12-06) names the account only in its sign-in library's cache (MSAL):
+  `msal.3.account.keys` lists the account entries, and each entry holds the address (`username`) and the tenant
+  (`realm`). The account manager (`#mectrl_*`) is gone.
+-->
+<div id="app">Mail</div>
+<script>
+  localStorage.clear();
+  const tenant = '72f988bf-86f1-41af-91ab-2d7cd011db47';
+  const home = '11111111-2222-3333-4444-555555555555.' + tenant;
+  const key = 'msal.3|' + home + '|login.windows.net|' + tenant;
+  localStorage.setItem('msal.3.account.keys', JSON.stringify([key]));
+  localStorage.setItem(
+    key,
+    JSON.stringify({
+      homeAccountId: home,
+      environment: 'login.windows.net',
+      realm: tenant,
+      localAccountId: '11111111-2222-3333-4444-555555555555',
+      username: 'ada@contoso.com',
+      authorityType: 'MSSTS',
+      loginHint: 'hint',
+      clientInfo: 'info',
+      name: 'Ada Lovelace',
+      tenantProfiles: [{}],
+      lastUpdatedAt: '1765000000000',
+      cachedByApiId: 0,
+    }),
+  );
+</script>

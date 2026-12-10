@@ -10,6 +10,7 @@ import { DESCRIPTOR_PERMISSIONS } from '../../../../shared/web/sourceDescriptors
 import { Button } from '../ui/button';
 import { Icon } from '../ui/Icon';
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from '../ui/popover';
+import { RepairSignIns, type RepairSignInsProps } from '../settings/RepairSignIns';
 
 const OPEN_DELAY_MS = 400;
 const CLOSE_DELAY_MS = 200;
@@ -91,6 +92,7 @@ export function CheckStatus({
   children,
   onRefresh,
   now,
+  repair,
 }: {
   rows: readonly SourceSyncSnapshot[];
   accounts: readonly string[];
@@ -109,6 +111,11 @@ export function CheckStatus({
   }): ReactNode;
   onRefresh(): void;
   now?: number | undefined;
+  /**
+   * Repair sign-ins (add-browser-session-sources D17): this popover is where Brief reports source problems, so it
+   * offers the same action as Settings while an account needs sign-in.
+   */
+  repair?: RepairSignInsProps | undefined;
 }): JSX.Element {
   const [tick, setTick] = useState(() => Date.now());
   useEffect(() => {
@@ -273,6 +280,11 @@ export function CheckStatus({
         <div className="inbox-sources__body">
           {children({ close, dismissForNavigation, status, providerStatus, menuContainer, menuProps })}
         </div>
+        {repair && (repair.candidates.length > 0 || repair.progress) ? (
+          <div className="inbox-sources__body" data-testid="inbox-repair-sign-ins">
+            <RepairSignIns {...repair} />
+          </div>
+        ) : null}
         <div className="inbox-sources__footer">
           {recovery ? (
             <Link className="inbox-check__settings" to={checkSettingsHref(rows)} onClick={dismissForNavigation}>

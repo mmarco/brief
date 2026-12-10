@@ -2,7 +2,7 @@
 import { addRecentEmoji, readPrefs, updatePrefs, updateSetup } from '../prefs-store.js';
 import { isAllowedExternalUrl } from '../externalUrls.js';
 import { DEFAULT_LLM_SETTINGS, type LlmSettings } from '../../shared/web/types.js';
-import { DECISION_PROVIDER_IDS, type DecisionProviderId } from '../../shared/web/decisionProviders.js';
+import type { DecisionProviderId } from '../../shared/web/decisionProviders.js';
 import type { OpenAiModels } from '../../llm/openAiModels.js';
 import type { AskBackendReadiness, AskModelList, LlmapiModelList } from '../../shared/web/askBackends.js';
 import { askBackendKeyPresent } from '../../llm/askRoute.js';
@@ -11,18 +11,26 @@ import type { LocalAskModel } from '../localAskModel.js';
 import type { DomainHandlers } from './registry.js';
 import type { SourceKind } from '../../shared/web/sourceDescriptors.js';
 import type { AllowedBackfillDays } from '../../shared/web/backfillWindow.js';
+import type { Db } from '../../db/index.js';
+import { priorityContextSettings, setPriorityContextSettings } from '../../db/inbox/priorities.js';
+import { writeWithoutHolding } from '../../db/writeRetry.js';
 
 /** The requests this module answers, derived from its handler object (no hand-kept list). */
 export type SettingsRequest = keyof ReturnType<typeof createSettingsIpc>;
 
 export interface SettingsIpcDeps {
   prefsPath: () => string;
+  db?: () => Db | null | undefined;
+  onPriorityContextNarrowed?: (db: Db) => void;
+  onPriorityContextChanged?: () => void;
   /** The local model (self-contained-mac-install D5): Brief's own download and llama-server, or the user's server. */
   localAskModel: Pick<LocalAskModel, 'refresh' | 'download' | 'cancel' | 'useFound' | 'start' | 'stop'>;
   /** llmapi.ai's public model list (src/llm/llmapiModels.ts); never sends the key. */
   llmapiModels: () => Promise<LlmapiModelList>;
   /** OpenRouter's public model list. The request carries no credentials. */
   openRouterModels: () => Promise<AskModelList>;
+  /** OpenRouter chat models whose published endpoints support structured outputs. */
+  openRouterStructuredModels: () => Promise<AskModelList>;
   /** The decision models one provider serves (unify-ai-provider D7). */
   decisionModels: (provider: DecisionProviderId) => Promise<AskModelList>;
   /** The OpenAI account's Ask models, read with the key main holds; reset on every key save or removal. */
@@ -32,9 +40,10 @@ export interface SettingsIpcDeps {
   openExternal: (url: string) => Promise<void>;
   /** The Ask selection or a key changed: Group suggestions re-check readiness and consent (refresh-people-and-suggest-groups D3). */
   onAskSettingsChanged?: () => void;
+  onSummaryRouteChanged?: () => void;
   /**
-   * A provider's key was saved, replaced or removed, or the provider, a decision model or `llm.priorityMatching`
-   * changed: priority matching mirrors its on state and re-checks (unify-ai-provider D5).
+   * A provider key or matching preference changed: priority matching rechecks readiness and its generation.
+   * Ask-only changes leave the matching generation alone.
    */
   onPrioritySettingsChanged?: () => void;
 }
@@ -46,16 +55,30 @@ function runInBackground(work: Promise<void>): void {
   );
 }
 
-/** What priority matching reads from the LLM settings: the provider, the decision models and the switch. */
+/** Ask-only edits must not discard a matching shortlist or restart its generation. */
 function matchingInputsChanged(before: LlmSettings, after: LlmSettings): boolean {
   return (
     before.priorityMatching !== after.priorityMatching ||
-    before.ask.backend !== after.ask.backend ||
-    DECISION_PROVIDER_IDS.some((id) => before.decisionModels[id] !== after.decisionModels[id])
+    before.priorityMatchingConsent !== after.priorityMatchingConsent ||
+    before.priorityReranker.provider !== after.priorityReranker.provider ||
+    before.priorityReranker.model !== after.priorityReranker.model ||
+    before.priorityClassifier.provider !== after.priorityClassifier.provider ||
+    before.priorityClassifier.kind !== after.priorityClassifier.kind ||
+    before.priorityClassifier.model !== after.priorityClassifier.model
   );
 }
 
 export function createSettingsIpc(deps: SettingsIpcDeps) {
+  const matchingKeyChanged = (backend: string) => {
+    const settings = readPrefs(deps.prefsPath()).llm ?? DEFAULT_LLM_SETTINGS;
+    if (backend === settings.priorityReranker.provider || backend === settings.priorityClassifier.provider)
+      deps.onPrioritySettingsChanged?.();
+  };
+  const priorityDb = (): Db => {
+    const db = deps.db?.();
+    if (!db) throw new Error('priorities-unavailable');
+    return db;
+  };
   return {
     getPreferences: () => readPrefs(deps.prefsPath()),
     // Model selection has separate controls; a preference patch cannot start a download.
@@ -78,6 +101,19 @@ export function createSettingsIpc(deps: SettingsIpcDeps) {
     addRecentEmoji: (_e, entry) => addRecentEmoji(deps.prefsPath(), entry),
     // Per-feature LLM settings (D74, D75).
     getLlmSettings: () => readPrefs(deps.prefsPath()).llm ?? DEFAULT_LLM_SETTINGS,
+    getPriorityContextSettings: () => priorityContextSettings(priorityDb()),
+    setPriorityContextSettings: async (_e, patch) => {
+      const db = priorityDb();
+      const before = priorityContextSettings(db);
+      const saved = await writeWithoutHolding(db, () =>
+        setPriorityContextSettings(db, patch, () => deps.onPriorityContextNarrowed?.(db)),
+      );
+      if (saved.modeRevision !== before.modeRevision) {
+        deps.onPriorityContextChanged?.();
+        deps.onPrioritySettingsChanged?.();
+      }
+      return saved;
+    },
     // Brief's own llama-server runs only while Bonsai is selected (D5): choosing it starts the server when a verified
     // model is there, and choosing another backend stops it. A server Brief did not start is never touched.
     setLlmSettings: (_e, patch) => {
@@ -88,6 +124,9 @@ export function createSettingsIpc(deps: SettingsIpcDeps) {
         runInBackground(backend === 'llamacpp' ? deps.localAskModel.start() : deps.localAskModel.stop());
       deps.onAskSettingsChanged?.();
       if (matchingInputsChanged(before, saved)) deps.onPrioritySettingsChanged?.();
+      const selected = saved.ask.backend;
+      if (before.ask.backend !== selected || before.ask.models[selected] !== saved.ask.models[selected])
+        deps.onSummaryRouteChanged?.();
       return saved;
     },
     /** Settings' and Ask's status for the local backend: Brief's model state and the health check. */
@@ -100,6 +139,7 @@ export function createSettingsIpc(deps: SettingsIpcDeps) {
     /** The LLM API dropdown's models; Settings asks only while LLM API is selected. */
     getLlmapiModels: () => deps.llmapiModels(),
     getOpenRouterModels: () => deps.openRouterModels(),
+    getOpenRouterStructuredModels: () => deps.openRouterStructuredModels(),
     getDecisionModels: (_e, provider) => deps.decisionModels(provider),
     getOpenAiModels: () => deps.openAiModels.askModels(),
     /** Whether each cloud backend's key is set and where it comes from, so Ask can say so before Send (REV-24); never the key itself. */
@@ -119,14 +159,18 @@ export function createSettingsIpc(deps: SettingsIpcDeps) {
       const status = deps.askKeys.save(backend, key);
       deps.openAiModels.reset();
       deps.onAskSettingsChanged?.();
-      deps.onPrioritySettingsChanged?.();
+      matchingKeyChanged(backend);
+      if (backend === (readPrefs(deps.prefsPath()).llm ?? DEFAULT_LLM_SETTINGS).ask.backend)
+        deps.onSummaryRouteChanged?.();
       return status;
     },
     removeAskKey: (_e, { backend }) => {
       const status = deps.askKeys.remove(backend);
       deps.openAiModels.reset();
       deps.onAskSettingsChanged?.();
-      deps.onPrioritySettingsChanged?.();
+      matchingKeyChanged(backend);
+      if (backend === (readPrefs(deps.prefsPath()).llm ?? DEFAULT_LLM_SETTINGS).ask.backend)
+        deps.onSummaryRouteChanged?.();
       return status;
     },
     openExternal: async (_e, url) => {

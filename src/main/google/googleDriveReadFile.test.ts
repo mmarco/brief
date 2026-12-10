@@ -10,7 +10,8 @@ import { setSourceEnabled } from '../../db/source/sourceAccounts';
 import { getSourceLifecycle } from '../../db/source/sourceLifecycle';
 import { resolveDriveHit } from './googleDriveResolveHit';
 import { readDriveFile, DRIVE_READ_MAX_BYTES } from './googleDriveReadFile';
-import { GoogleDriveError, type DriveFile, type GoogleDriveClient } from '../../connectors/google-drive/api-client';
+import { GoogleDriveError, type DriveFile } from '../../connectors/google-drive/source-client';
+import type { GoogleDriveLiveClient } from '../../connectors/google-drive/live-client';
 
 const NOW = 1_800_000_000_000;
 let db: Db;
@@ -36,7 +37,7 @@ async function held(file: DriveFile): Promise<string> {
     db,
     accountId,
     file.id,
-    () => ({ getFile: async () => file }) as unknown as GoogleDriveClient,
+    () => ({ getFile: async () => file }) as unknown as GoogleDriveLiveClient,
     new AbortController().signal,
   );
   if (!id) throw new Error('not held');
@@ -52,9 +53,9 @@ function client(files: DriveFile[], text: { exportText?: unknown; downloadText?:
     ),
     downloadText: vi.fn((text.downloadText as never) ?? (async () => ({ text: 'notes', truncated: false }))),
   };
-  return { fake, make: () => fake as unknown as GoogleDriveClient };
+  return { fake, make: () => fake as unknown as GoogleDriveLiveClient };
 }
-const read = (recordId: string, make: () => GoogleDriveClient) =>
+const read = (recordId: string, make: () => GoogleDriveLiveClient) =>
   readDriveFile(db, recordId, make, new AbortController().signal, () => NOW);
 const row = (id: string) =>
   db

@@ -1,10 +1,6 @@
-/** Outlook Mail's attachment files: the shared source-file store plus the Graph download step. */
+/** Outlook Mail's attachment files: the shared source-file store plus the download step of the acquisition seam. */
 import type { Db } from '../../db/index';
-import {
-  OutlookGraphError,
-  OutlookTokenExpiredError,
-  type OutlookMailGraph,
-} from '../../connectors/outlook-mail/graph-client';
+import type { OutlookMailReadBase } from '../../connectors/outlook-mail/source-client';
 import { requireSource } from '../../source/contract';
 import { outlookMailFileEngine, type OutlookMailFileJob } from '../../db/outlook-mail/outlookMailFiles';
 import { MESSAGE_ATTACHMENT_AUTO_LIMIT } from '../../shared/web/messageAttachmentSize';
@@ -16,10 +12,18 @@ import {
   type SourceFileJobs,
 } from './sourceFileStore';
 
-const TOKEN_CODES: ReadonlySet<string> = new Set([new OutlookTokenExpiredError().code, 'outlook-mail-token-rejected']);
-
 export const decorativeOutlookInline = (job: OutlookMailFileJob): boolean =>
   job.kind === 'file' && Boolean(job.content_id) && job.mime_type?.toLowerCase().startsWith('image/') === true;
+
+const SESSION_FAILURES = new Set([
+  'BrowserSignInNeededError',
+  'BrowserNeedsUpdateError',
+  'AccountNotUsableError',
+  'BrowserLeaseDeniedError',
+  'ChromeUnavailableError',
+]);
+const sessionFailure = (error: unknown): boolean =>
+  error instanceof Error && (error.message === 'reconnect-needed' || SESSION_FAILURES.has(error.name));
 
 /** Outlook Mail's job port over outlook_mail_attachment_downloads and outlook_mail_file_cleanup. */
 export function outlookMailFileJobs(db: Db): SourceFileJobs<OutlookMailFileJob> {
@@ -36,7 +40,7 @@ export async function downloadOutlookMailFiles(
   root: string,
   account: string,
   generation: number,
-  graph: Pick<OutlookMailGraph, 'downloadAttachment'>,
+  client: Pick<OutlookMailReadBase, 'downloadAttachment'>,
   signal: AbortSignal,
   maxJobs?: number,
 ): Promise<void> {
@@ -45,9 +49,8 @@ export async function downloadOutlookMailFiles(
     db,
     {
       ...jobs,
-      // An expired or rejected access token says nothing about the file: like a cancelled pass's transfer, the job
-      // goes back to the queue (its partial bytes still journalled for cleanup) for the next pass with a fresh token.
-      fail: (job, code) => (TOKEN_CODES.has(code) ? jobs.release(job) : jobs.fail(job, code)),
+      // A lost page says nothing about the file. Keep it queued for a later connected pass.
+      fail: (job, code) => (code === 'outlook-mail-session-unavailable' ? jobs.release(job) : jobs.fail(job, code)),
     },
     root,
     account,
@@ -64,10 +67,10 @@ export async function downloadOutlookMailFiles(
         requireSource(job.kind === 'file' || job.kind === 'item', 'attachment-unavailable');
         const limit =
           job.requested_at == null && !decorativeOutlookInline(job) ? MESSAGE_ATTACHMENT_AUTO_LIMIT : undefined;
-        await graph.downloadAttachment(job.message_id, job.attachment_key, job.kind, tempPath, abortSignal, limit);
+        await client.downloadAttachment(job.message_id, job.attachment_key, job.kind, tempPath, abortSignal, limit);
       },
-      // An attached email's MIME is not its declared item size; only file attachments are checked. Graph's `size` is
-      // the stored attachment, overhead included (240 bytes over its content on a real mailbox), so content may be
+      // An attached email's MIME is not its declared item size; only file attachments are checked. The declared `size`
+      // is the stored attachment, overhead included (240 bytes over its content on a real mailbox), so content may be
       // smaller than declared but never larger.
       verify: (job, bytes) =>
         requireSource(
@@ -77,12 +80,8 @@ export async function downloadOutlookMailFiles(
             (job.error_code === 'attachment-auto-size-limit' && bytes >= MESSAGE_ATTACHMENT_AUTO_LIMIT),
           'attachment-size-mismatch',
         ),
-      // An expired token or a rejected credential ends the pass once the job is settled and cleaned.
-      stopOn: (e) =>
-        e instanceof OutlookTokenExpiredError ||
-        (e as { code?: unknown } | null)?.code === 'outlook-mail-token-expired' ||
-        (e instanceof OutlookGraphError &&
-          (e.code === 'outlook-mail-credential-rejected' || e.code === 'outlook-mail-token-rejected')),
+      failCode: (code, error) => (sessionFailure(error) ? 'outlook-mail-session-unavailable' : code),
+      stopOn: sessionFailure,
     },
   );
 }

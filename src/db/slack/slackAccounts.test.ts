@@ -79,7 +79,7 @@ describe('Slack accounts', () => {
     markSlackSessionLost(db, a.id, a.storeEpoch, NOW);
     pauseSlack(db, a.id, NOW + 900_000);
     const again = activateSlack(db, base);
-    expect(again).toMatchObject({ id: a.id, storeId: a.storeId, storeEpoch: a.storeEpoch, newStore: false });
+    expect(again).toMatchObject({ id: a.id, storeEpoch: a.storeEpoch, newStore: false });
     expect(slackAccount(db, a.id)).toMatchObject({ session_lost_at: null, paused_until: null });
     const b = activateSlack(db, { ...base, teamId: 'T0COMM', teamName: 'Community' });
     expect(b.id).not.toBe(a.id);
@@ -220,6 +220,23 @@ describe('Slack conversation selection', () => {
     setSlackSelection(db, id, [{ conversationId: 'C2', selected: true }], NOW);
     expect(slackPickerRows(db, id, NOW).find((r) => r.conversationId === 'C1')).toMatchObject({ suggested: false });
   });
+});
+
+// Value: protects=the DM with Slackbot is found in the picker under its name: the real catalog (2026-12-06) gives every
+// IM an empty name and the Slackbot IM the user USLACKBOT; fails_when=the Slackbot DM has an empty label; why_new=first
+// real app import 2026-12-06 (no row named Slackbot); seam=none
+it('labels the DM with Slackbot in the picker, also for a catalog row stored with an empty name', () => {
+  const db = open(':memory:');
+  const { id } = activateSlack(db, base);
+  upsertSlackCatalog(
+    db,
+    id,
+    [conv('D1', 'im', { name: '', dmUserId: 'U0002' }), conv('D2', 'im', { name: '', dmUserId: 'USLACKBOT' })],
+    NOW,
+  );
+  const rows = slackPickerRows(db, id, NOW);
+  expect(rows.find((r) => r.conversationId === 'D2')?.name).toBe('Slackbot');
+  expect(rows.find((r) => r.conversationId === 'D1')?.name).toBe('');
 });
 
 describe('Slack refusals and a fresh chance', () => {

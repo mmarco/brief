@@ -1,5 +1,7 @@
 # Calendar data, end to end
 
+> **Task 17.10 of `add-browser-session-sources` (2026-12) removed the local EventKit path of Apple Calendar.** Apple Calendar reads iCloud Calendar in the Brief-owned Chrome now; see [Apple Calendar](../sources/apple-calendar.md). The EventKit findings below are history.
+
 > **Apple Calendar now has its own source storage (master increment 6, 2026-09-19):** [apple-calendar-source-storage.md](apple-calendar-source-storage.md) supersedes D26 B (`dec-939049f4`), D27 A (`dec-9c9addd2`) and §5's blanket `context: 'ambiguous'`. Occurrences live in `apple_calendar_*` tables (migration 020), the window is fixed at the past 730 days and the next 365, a deleted or canceled meeting is kept and marked instead of vanishing, and rows are classified by their counterparts. `dec-5aa0e00a`, `dec-426dcecb`, `dec-e53ad792`, D42 and D50 are retained. The Content-row behavior described below is what the legacy path did, and what a profile still sees until it reimports.
 >
 > **Historical target decisions superseded (SQLite master M4, 2026-09-18):** [The source foundation](new-model-source-contract.md) replaces QMD-only storage/search and Markdown collection ownership as the target. Search R2/D14/D44/D60/D69/D73 and Calendar D26/D27 no longer prohibit SQLite source tables, reconciliation or the later shared watch driver. Existing runtime details remain valid until cutover; D42, D50, source/card identity and safety behavior remain unchanged. This pointer does not claim QMD removal has shipped.

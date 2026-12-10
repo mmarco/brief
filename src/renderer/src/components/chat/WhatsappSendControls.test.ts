@@ -73,7 +73,9 @@ it('shows immutable part order and only explicit remaining/check/retry controls'
     root!.render(createElement(WhatsappSendControls, { batches: [batch], busy: false, ...actions })),
   );
   expect(host.textContent).toContain('1. Text · Sent');
-  expect(host.textContent).toContain('2. File · Delivery uncertain');
+  expect(host.textContent).toContain('2. File · Delivery uncertain · Something went wrong');
+  // Review S12: the part's error code never reaches the page.
+  expect(host.textContent).not.toContain('offline');
   expect(host.querySelector('button[aria-label="Check file delivery"]')).not.toBeNull();
   expect(host.querySelector('button[aria-label="Send remaining parts"]')).not.toBeNull();
   expect((host.querySelector('button[aria-label="Send remaining parts"]') as HTMLButtonElement).disabled).toBe(true);
@@ -125,7 +127,9 @@ it('shows partial native group membership and keeps a user-selected group separa
     root!.render(createElement(WhatsappSendControls, { batches: [batch], busy: false, ...actions })),
   );
   expect(host.textContent).toContain('1@s.whatsapp.net · Added');
-  expect(host.textContent).toContain('2@s.whatsapp.net · Not added: not-added');
+  // Review S12: a code that is not in the table reads as the general text, never as the code.
+  expect(host.textContent).toContain('2@s.whatsapp.net · Not added: something went wrong');
+  expect(host.textContent).not.toContain('not-added');
   expect(actions.sendRemaining).not.toHaveBeenCalled();
   const chosen: WhatsappBatch = {
     ...batch,

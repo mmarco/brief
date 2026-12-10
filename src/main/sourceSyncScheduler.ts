@@ -32,8 +32,7 @@ export const SYNC_LANES: readonly SyncLane[] = [
  * Derived from the ONE owner of a source's lane, SOURCE_DESCRIPTORS. The
  * coordinator adds only the runs whose
  * lane is not their source kind's: WhatsApp's and Slack's downloads
- * (`whatsapp-files`, `slack-files`) and Apple Calendar's account discovery
- * (`local`).
+ * (`whatsapp-files`, `slack-files`).
  */
 export const SOURCE_SYNC_LANE: Record<SourceKind, SyncLane> = descriptorMap((kind) => SOURCE_DESCRIPTORS[kind].lane);
 /**
@@ -365,7 +364,7 @@ export class SourceSyncScheduler {
   }
 }
 
-/** The source kind an execution key belongs to (`${kind}:…`, or Apple Calendar's discovery key). */
+/** The source kind an execution key belongs to (`${kind}:…`). */
 function sourceOfKey(executionKey: string): SourceKind | null {
   return [...SOURCE_KINDS].sort((a, b) => b.length - a.length).find((kind) => executionKey.startsWith(kind)) ?? null;
 }

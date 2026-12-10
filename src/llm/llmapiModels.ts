@@ -17,6 +17,7 @@
  * reopening Settings tries again.
  */
 
+import { decisionContextWindow } from './decisions/types.js';
 import {
   isLlmapiEffort,
   LLMAPI_EFFORT_LEVELS,
@@ -69,7 +70,13 @@ export async function readLlmapiDecisionModels(opts?: ModelCatalogOptions): Prom
     status: 'ok',
     models: list.models
       .filter((m) => m.use === 'decision')
-      .map(({ id, name, family, deprecated }) => ({ id, name, family, deprecated })),
+      .map(({ id, name, family, deprecated, contextTokens }) => ({
+        id,
+        name,
+        family,
+        deprecated,
+        ...decisionContextWindow(contextTokens),
+      })),
   };
 }
 
@@ -87,6 +94,7 @@ export function parseDecisionModels(raw: unknown): AskModelOption[] | null {
     if (entry['deactivated_at'] !== undefined && entry['deactivated_at'] !== null) continue;
     seen.add(id);
     out.push({
+      ...decisionContextWindow(entry['context_length']),
       id,
       name: label(entry['name']) ?? id.slice(0, MAX_LABEL),
       family: label(entry['family']) ?? 'Other',

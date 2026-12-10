@@ -8,28 +8,16 @@
  * because the Contact projection takes work only from idle accounts; settle
  * clears the journal once the deleted cards' associations are gone. The main-process
  * orchestration and boot replay are covered in src/main/deletionReplay.test.ts.
- * This file lives in src/db and imports nothing from src/main: cards are
- * imported through the connector and SourceIngestion directly.
+ * The cards are the earlier local data of src/main/testing/appleContactsSeed.ts,
+ * committed through SourceIngestion directly.
  */
 import { afterEach, expect, it } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { open, type Db } from '../index';
-import {
-  beginSourceOperation,
-  ensureSourceAccount,
-  getSourceConnection,
-  setSourceEnabled,
-} from '../source/sourceAccounts';
-import { createContactsFixture } from '../../connectors/apple-contacts/test-fixtures';
-import { AppleContactsSourceConnector } from '../../connectors/apple-contacts/source-connector';
-import {
-  CONTACTS_SNAPSHOT_MAX_BYTES,
-  CONTACTS_SNAPSHOT_MAX_CARDS,
-} from '../../connectors/apple-contacts/source-snapshot';
-import { SourceIngestion } from '../../index/sourceIngestion';
-import { appleContactsRepository } from './appleContactsRepository';
+import { ensureSourceAccount, getSourceConnection, setSourceEnabled } from '../source/sourceAccounts';
+import { importLocalAppleContacts, LOCAL_CONTACTS_ACCOUNT } from '../../main/testing/appleContactsSeed';
 import {
   appleContactsAccounts,
   appleContactsCardLinksRemain,
@@ -47,35 +35,11 @@ import {
 import { stepContactProjection } from '../contacts/contactProjection';
 import { observeSourceLifecycle } from '../../shared/node/sourceLifecycle';
 
-const FIXTURE_ACCOUNT = 'fixture:contacts-v1';
 const dirs: string[] = [];
 afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-type Operation = { generation: number; ingestion_operation_id: string | null };
-/** One fixture import of the account, as the backfill worker runs it; returns the operation it ran under. */
-async function importCards(
-  db: Db,
-  accountId: string,
-  operation: Operation = beginSourceOperation(db, accountId, 'cards'),
-): Promise<Operation> {
-  const ingestion = new SourceIngestion(
-    db,
-    { 'apple-contacts': appleContactsRepository },
-    { limits: { records: CONTACTS_SNAPSHOT_MAX_CARDS, bytes: CONTACTS_SNAPSHOT_MAX_BYTES } },
-  );
-  const connector = new AppleContactsSourceConnector({
-    native: createContactsFixture(),
-    accountId,
-    generation: operation.generation,
-    ingestionOperationId: operation.ingestion_operation_id!,
-    phoneRegion: 'US',
-  });
-  await connector.initialize({ stateDir: '' });
-  for await (const envelope of connector.backfill()) ingestion.accept(envelope, 'available');
-  return operation;
-}
 const project = async (db: Db): Promise<{ status: string }> => {
   await stepContactProjection(db, 'US');
   return { status: 'current' };
@@ -94,9 +58,9 @@ async function setup() {
     `INSERT INTO source_records(id,account_id,native_key,kind,revision,input_hash,normalization_version,payload_hash,state)
     VALUES('other',?,'m-1','gmail',1,'input',1,'payload','live')`,
   ).run(mail.id);
-  const a = ensureSourceAccount(db, 'apple-contacts', FIXTURE_ACCOUNT);
+  const a = ensureSourceAccount(db, 'apple-contacts', LOCAL_CONTACTS_ACCOUNT);
   setSourceEnabled(db, a.id, true);
-  const operation = await importCards(db, a.id);
+  const operation = importLocalAppleContacts(db, a.id);
   for (let pass = 0; pass < 5; pass++) await stepContactProjection(db, 'US');
   expect(appleCards(db)).toEqual({ n: 5 });
   return { db, account: a.id, operation };
@@ -154,7 +118,7 @@ it('fences and removes only Apple source cards, including a restarted cleanup', 
     expect(getSourceConnection(db, account).phase).toBe('deleting');
     expect(sourceDeletionPending(db, 'apple-contacts')).toBe(true);
     // A walk that began before the Disconnect cannot write after it.
-    await expect(importCards(db, account, operation)).rejects.toThrow();
+    expect(() => importLocalAppleContacts(db, account, operation)).toThrow();
     expect(() => finishSourceAccountDeletion(db, 'apple-contacts', account)).toThrow('records-remain');
     expect(removeSourceRecords(db, 'apple-contacts', account)).toBe(5);
     // A restarted removal finds nothing left to do.
@@ -310,7 +274,7 @@ it("adopts an older build's journal whose projection had not run, and finishes i
 it("beginning a deletion tells the ingestion owner to drop the account's buffers (task 14.5)", () => {
   const db = open(':memory:');
   try {
-    const account = ensureSourceAccount(db, 'apple-contacts', FIXTURE_ACCOUNT);
+    const account = ensureSourceAccount(db, 'apple-contacts', LOCAL_CONTACTS_ACCOUNT);
     setSourceEnabled(db, account.id, true);
     const discarded: string[] = [];
     const observer = {

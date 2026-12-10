@@ -1,13 +1,11 @@
 import { enabledSlackAccounts, slackAccount, type SlackSourceAccount } from '../../../db/slack/slackAccounts.js';
 import { slackSelectionConfirmed } from '../../../db/slack/slackConversations.js';
-import { SlacrawlError } from '../../../connectors/slack/slacrawl-client.js';
-import { connectorStateDir } from '../../env.js';
+import { SlackError } from '../../../connectors/slack/errors.js';
 import { SLACK_CONVERSATIONS_PER_CHECK, type SlackSourceSpec } from '../../slackSourceDriver.js';
 import { SCHEDULED_COMMITTED_PAGES } from '../../sourceWorkBudget.js';
 import { describeSyncError, safeSyncError } from '../../sourceSyncErrors.js';
 import { runScheduledCheck } from '../context.js';
 import type { SourceModule } from '../module.js';
-import { hasSlackCredential, SlackSessionUnreadableError } from './credential.js';
 import type { SlackRuntime } from './runtime.js';
 import { slot } from './runtime.js';
 export function createSlackChecks(
@@ -50,18 +48,12 @@ export function createSlackChecks(
         ctx.statusChanged?.();
       });
   }
-  /** Boot: every enabled workspace with a session and a saved picker checks, then downloads. */
+  /** Boot: every enabled workspace with a saved picker checks, then downloads; one without a connected page reads nothing. */
   const resume: NonNullable<SourceModule['resume']> = async () => {
     const d = db();
     for (const stored of enabledSlackAccounts(d)) {
       const row = slackAccount(d, stored.id);
-      if (
-        !row ||
-        row.session_lost_at ||
-        !slackSelectionConfirmed(d, stored.id) ||
-        !hasSlackCredential(connectorStateDir(), stored.account_key)
-      )
-        continue;
+      if (!row || row.session_lost_at || !slackSelectionConfirmed(d, stored.id)) continue;
       startImport(account(stored.id));
     }
     if (enabledSlackAccounts(d).length) settle();
@@ -82,17 +74,7 @@ export function createSlackChecks(
       const pausedBefore = paused();
       if (pausedBefore) return { state: 'deferred', notBefore: pausedBefore };
       const a: SlackSourceAccount = { ...account(accountId), generation };
-      let s: SlackSourceSpec | null;
-      try {
-        s = await spec(a, 'check', {});
-      } catch (e) {
-        // The session is there but secure storage will not open it (a re-signed bundle never will): for the user a
-        // lost session, blocked until Sign in again writes a fresh credential, never a check that silently read
-        // nothing and never a retry that asks secure storage again.
-        if (!(e instanceof SlackSessionUnreadableError)) throw e;
-        ctx.statusChanged?.();
-        return { state: 'blocked', reason: 'reconnect-required', errorCode: e.code };
-      }
+      const s: SlackSourceSpec | null = await spec(a, 'check', {});
       if (!s) return { state: 'blocked', reason: 'reconnect-required', errorCode: 'slack-session-missing' };
       try {
         const result = await ctx.backfill(s, signal, 'automatic', SCHEDULED_COMMITTED_PAGES);
@@ -104,7 +86,7 @@ export function createSlackChecks(
           const until = paused();
           return until ? { state: 'deferred', notBefore: until } : { state: 'completed' };
         }
-        if (outcome?.state === 'failed') throw new SlacrawlError('slack-offline');
+        if (outcome?.state === 'failed') throw new SlackError('slack-offline');
         return { state: result.yielded ? 'yielded' : 'completed' };
       } catch (e) {
         if (safeSyncError(e).code === 'slack-invalid-auth') {

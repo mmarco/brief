@@ -22,4 +22,8 @@ describe('backfillWindow shims', () => {
     }
     expect(shared.ALLOWED_BACKFILL_DAYS).toContain(shared.DEFAULT_BACKFILL_DAYS);
   });
+
+  it('uses the short month labels shown in Settings', () => {
+    expect(shared.BACKFILL_WINDOW_OPTIONS.map(({ label }) => label)).toEqual(['3 mo', '6 mo', '12 mo', '24 mo']);
+  });
 });
