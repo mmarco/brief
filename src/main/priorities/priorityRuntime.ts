@@ -24,13 +24,15 @@
  */
 import type { Db } from '../../db/index';
 import { priorityState, setPriorityMatchingOn } from '../../db/inbox/priorities';
-import { writePriorityAnswers } from '../../db/inbox/priorityAnswers';
+import { invalidatePriorityEvidence, writePriorityAnswers } from '../../db/inbox/priorityAnswers';
+import { writeCachedPriorityRowSummaries } from '../../db/inbox/priorityRowSummaryCache';
 import { writeWithoutHolding } from '../../db/writeRetry';
 import type { MatchingGate } from '../../llm/matchingGate';
+import { PriorityRowSummaryCoordinator, type SummaryRoute } from './priorityRowSummaryCoordinator';
 import { llmapiDecide } from '../../llm/providers/llmapi';
 import { openAiDecide } from '../../llm/decisions/openAiDecisions';
 import { openRouterDecide } from '../../llm/decisions/openRouterDecisions';
-import type { DecisionClient } from '../../llm/decisions/types';
+import { decisionStateBudget, type DecisionClient } from '../../llm/decisions/types';
 import type { AskBackendId, AskModelList } from '../../shared/web/askBackends';
 import { decisionProviderOf, type DecisionProviderId } from '../../shared/web/decisionProviders';
 import type { PriorityMatchingStatus } from '../../shared/web/types/priorities';
@@ -41,7 +43,22 @@ import { devFixtures } from '../devFixturePort';
 import { priorityMatchingEnabled, type PriorityMatchingEnabled } from './priorityEnabled';
 import { PRIORITY_RETRY_FIRST_MS, PRIORITY_RETRY_MAX_MS, PriorityMatcher } from './priorityMatcher';
 
+import { ANTHROPIC_PRIORITY_MODELS } from '../../shared/web/types/settings';
+import { MatchingFailure, RankedSession } from './rankedSession';
+import type { PriorityRerankerRoute, PriorityClassifierRoute } from '../../shared/web/types/settings';
+import {
+  priorityRankingFence,
+  writeRankedPriorityAnswers,
+  writeRankedRankingCache,
+} from '../../db/inbox/priorityAnswers';
+
 export interface PriorityRuntimeDeps {
+  structuredModels?(): Promise<AskModelList>;
+  rankedRoutes?(): { reranker: PriorityRerankerRoute; classifier: PriorityClassifierRoute; consent: boolean };
+  rankedKey?(provider: PriorityClassifierRoute['provider']): string | undefined;
+  rankedGate?(provider: PriorityClassifierRoute['provider']): MatchingGate;
+  capacity?(): number;
+  summaryRoute?(): SummaryRoute | null;
   /** Main's write connection, or undefined before boot and after quit. */
   db(): Db | undefined;
   /** The reader's background lane, or undefined while the reader is not there. */
@@ -72,6 +89,7 @@ export interface PriorityRuntimeDeps {
 }
 
 export interface PriorityRuntime {
+  summaries: PriorityRowSummaryCoordinator;
   matcher: PriorityMatcher;
   /** Boot: mirrors the on state, then starts the matcher. */
   start(): Promise<void>;
@@ -134,9 +152,15 @@ export function createPriorityRuntime(deps: PriorityRuntimeDeps): PriorityRuntim
   // only: scripted answers in place of the provider, and the switch alone turns matching on, with no key and whatever
   // the provider. A bad file, or a file outside this profile, throws.
   const fixture = devFixtures()?.priorityMatchFixture?.(deps.profileRoot) ?? null;
+  const fixtureSummaries = fixture ? devFixtures()?.priorityRowSummaryFixture?.(deps.profileRoot) : null;
 
   const enabled = (): PriorityMatchingEnabled => {
     if (fixture) return deps.preference() ? 'on' : 'off';
+    const routes = deps.rankedRoutes?.();
+    if (routes) {
+      if (!deps.preference() || !routes.consent) return 'off';
+      return deps.rankedKey?.(routes.reranker.provider) && deps.rankedKey(routes.classifier.provider) ? 'on' : 'no-key';
+    }
     const provider = deps.provider();
     const decisionProvider = decisionProviderOf(provider);
     return priorityMatchingEnabled({
@@ -163,6 +187,37 @@ export function createPriorityRuntime(deps: PriorityRuntimeDeps): PriorityRuntim
     if (!port) throw new Error('reader-unavailable');
     return port;
   };
+  const summaries = new PriorityRowSummaryCoordinator({
+    ...(!fixture && {
+      readSaved: (items, modelKey) => background().read('cachedPriorityRowSummaries', items, modelKey),
+      save: async (items, modelKey, current, preparedBodies) => {
+        const db = writer();
+        try {
+          await writeWithoutHolding(db, () => {
+            if (current() && db === writer()) writeCachedPriorityRowSummaries(db, items, modelKey, preparedBodies);
+          });
+        } catch (error) {
+          // An unavailable cache must not suppress an already authorized provider result.
+          log(`[priorities] saving row summaries failed: ${errorCode(error)}`);
+        }
+      },
+    }),
+    read: (request, generation, priorityId) =>
+      background().read('priorityRowSummaryInputs', request, generation, priorityId),
+    readCurrent: (request, priorityId) => background().read('currentPriorityRowSummaryInputs', request, priorityId),
+    route: () => {
+      if (stopped || enabled() !== 'on') return null;
+      if (fixture)
+        return fixtureSummaries
+          ? {
+              fingerprint: 'fixture',
+              gate: deps.gateFor('openai'),
+              generate: fixtureSummaries,
+            }
+          : null;
+      return deps.summaryRoute?.() ?? null;
+    },
+  });
   const writer = (): Db => {
     const db = deps.db();
     if (!db) throw new Error('db-unavailable');
@@ -179,13 +234,127 @@ export function createPriorityRuntime(deps: PriorityRuntimeDeps): PriorityRuntim
     }
   };
 
+  let modelOffered = true;
+  let checkedEvidenceScope: string | undefined;
+  const createRankedSession = (wait: (ms: number, signal: AbortSignal) => Promise<void>) => {
+    // The answer writer advances the same Inbox revision used to detect source and policy changes.
+    // Advance this run's expected revision only inside its own successful write transaction.
+    let originalFence = '',
+      expectedFence = '';
+    return new RankedSession({
+      routes: deps.rankedRoutes!,
+      options: (route) => {
+        const apiKey = deps.rankedKey?.(route.provider);
+        if (!apiKey || enabled() !== 'on') throw new MatchingFailure('key-refused', route.provider);
+        return { provider: route.provider, model: route.model, apiKey, fetchImpl: deps.fetchImpl };
+      },
+      gate: (route) =>
+        fixture ? { tryStartMatch: () => ({ ok: true }), providerWait: () => {} } : deps.rankedGate!(route.provider),
+      capacity: deps.capacity ?? (() => 4),
+      fence: async () => {
+        for (;;) {
+          const atStart = expectedFence;
+          const actual = await background().read('priorityRankingFence', clock.now());
+          if (actual === expectedFence) return originalFence;
+          if (atStart === expectedFence) return 'stale';
+        }
+      },
+      classifierAvailable: async (route) => {
+        if (fixture) return true;
+        if (route.kind === 'chat') {
+          if (route.provider === 'anthropic') return ANTHROPIC_PRIORITY_MODELS.some((m) => m.id === route.model);
+          const list = await deps.structuredModels?.();
+          return list?.status !== 'ok' || list.models.some((m) => m.id === route.model);
+        }
+        const provider = decisionProviderOf(route.provider);
+        if (!provider) return false;
+        const list = await deps.decisionModelList(provider);
+        if (list.status !== 'ok') return true;
+        const selected = list.models.find((m) => m.id === route.model);
+        return selected?.contextTokens ? { contextTokens: selected.contextTokens } : !!selected;
+      },
+      corpus: async () => {
+        const corpus = await background().read('priorityRankingCorpus', clock.now());
+        originalFence = expectedFence = corpus.fence;
+        return corpus;
+      },
+      inputs: (ids, budget) => background().read('priorityInputs', ids, clock.now(), budget ?? 8500),
+      readRanking: (priorityId, key) => background().read('priorityRankingCache', priorityId, key),
+      readDecisions: (items) => background().read('priorityDecisionCache', items),
+      writeRanking: async (priorityId, key, scores, signal) => {
+        const db = writer();
+        await writeWithoutHolding(db, () => {
+          if (signal.aborted || enabled() !== 'on') return;
+          db.transaction(() => {
+            if (priorityRankingFence(db, clock.now()) !== expectedFence)
+              throw new MatchingFailure('stale-corpus', deps.rankedRoutes!().reranker.provider);
+            writeRankedRankingCache(db, priorityId, key, scores);
+          }).immediate();
+        });
+      },
+      write: async (answers, input, signal, cache) => {
+        const db = writer();
+        return writeWithoutHolding(db, () => {
+          if (signal.aborted || enabled() !== 'on') return false;
+          const now = clock.now();
+          const changed = db
+            .transaction(() => {
+              if (priorityRankingFence(db, now) !== expectedFence)
+                throw new MatchingFailure('stale-corpus', deps.rankedRoutes!().classifier.provider);
+              return writeRankedPriorityAnswers(db, answers, now, input, cache);
+            })
+            .immediate();
+          if (changed) expectedFence = priorityRankingFence(db, now);
+          return changed;
+        });
+      },
+      wait,
+      fixture,
+    });
+  };
   const matcher = new PriorityMatcher({
+    ...(deps.rankedRoutes ? { rankedSession: createRankedSession } : {}),
+    stateBudget: async (questions) => {
+      const provider = decisionProviderOf(deps.provider());
+      modelOffered = true;
+      if (!provider || fixture) return decisionStateBudget('llmapi', questions);
+      const model = deps.decisionModel(provider);
+      const list = await deps.decisionModelList(provider);
+      const selected = list.status === 'ok' ? list.models.find((m) => m.id === model) : undefined;
+      modelOffered = list.status !== 'ok' || !!selected;
+      return decisionStateBudget(provider, questions, selected?.contextTokens);
+    },
+    refreshEvidence: async (now, signal) => {
+      let after = '';
+      let removed = false;
+      let firstScope: string | undefined;
+      do {
+        const page = await background().read('priorityEvidencePage', now, after, checkedEvidenceScope);
+        firstScope ??= page.scope;
+        if (signal.aborted) break;
+        if (page.changes.length) {
+          const db = writer();
+          const result = await writeWithoutHolding(db, () => invalidatePriorityEvidence(db, page, clock.now()));
+          if (result.stale) {
+            now = clock.now();
+            continue;
+          }
+          removed ||= result.removed;
+        }
+        if (page.next === null) {
+          checkedEvidenceScope = firstScope;
+          break;
+        }
+        after = page.next;
+      } while (!signal.aborted);
+      return removed;
+    },
     clock,
     gate,
     provider: deps.provider,
     enabled,
     decide: async (request, signal) => {
-      if (fixture) return fixture.decide(request);
+      if (fixture) return fixture.decide(request, signal);
       // The provider changed to one without decisions during a pass: nothing is sent, and the next pass reports it.
       const provider = decisionProviderOf(deps.provider());
       if (provider === null) return { ok: false, reason: 'unavailable' };
@@ -198,21 +367,16 @@ export function createPriorityRuntime(deps: PriorityRuntimeDeps): PriorityRuntim
       // provider dropped) gets no text: matching pauses instead of sending each message to a request that fails. A list
       // that cannot be read does not stop the request (inbox-priorities, "Model list unavailable").
       const model = deps.decisionModel(provider);
-      const offered = await deps.decisionModelList(provider);
-      // The matcher drops the answer of an aborted pass.
-      if (signal.aborted) return { ok: false, reason: 'unavailable' };
-      if (offered.status === 'ok' && !offered.models.some((m) => m.id === model)) {
-        return { ok: false, reason: 'unavailable' };
-      }
+      if (signal.aborted || !modelOffered || enabled() !== 'on') return { ok: false, reason: 'unavailable' };
       const client = DECISION_CLIENTS[provider];
       return client({ apiKey, model, fetchImpl: deps.fetchImpl }, request, signal);
     },
     readWork: async (now, limit) => background().read('missingPriorityWork', now, limit),
     countWork: async (now) => background().read('countPriorityWork', now),
-    readText: async (recordId, now) => background().read('priorityMatchText', recordId, now),
-    writeAnswers: async (answers, now) => {
+    readText: async (recordId, now, budget) => background().read('preparePriorityInput', recordId, now, budget ?? 0),
+    writeAnswers: async (answers, _now, evidence) => {
       const db = writer();
-      return writeWithoutHolding(db, () => writePriorityAnswers(db, answers, now));
+      return writeWithoutHolding(db, () => writePriorityAnswers(db, answers, clock.now(), evidence));
     },
     onStatus: (status) => {
       for (const listener of statusListeners) {
@@ -269,6 +433,7 @@ export function createPriorityRuntime(deps: PriorityRuntimeDeps): PriorityRuntim
 
   return {
     matcher,
+    summaries,
     async start() {
       if (stopped) return;
       await mirror();
@@ -285,11 +450,13 @@ export function createPriorityRuntime(deps: PriorityRuntimeDeps): PriorityRuntim
       return () => announceListeners.delete(listener);
     },
     settingsChanged() {
+      summaries.clear();
       if (stopped) return Promise.resolve();
       matcher.settingsChanged();
       return mirror();
     },
     async stop() {
+      summaries.clear();
       stopped = true;
       cancelMirrorRetry();
       await matcher.stop();

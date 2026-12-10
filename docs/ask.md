@@ -1,5 +1,7 @@
 # Ask — detail AGENTS.md points to
 
+Fresh profiles select OpenRouter and `nvidia/nemotron-3.5-lightning:free` for Ask and Inbox row summaries. Save an OpenRouter key in Settings to use this route.
+
 See also: [Search and Ask chats](designs/search-ask-chats.md).
 
 ## Assistant workspace
@@ -22,7 +24,7 @@ The rule applies to calendar tool reads and meeting evidence replayed for a foll
 
 ## Ask: tool-driven, with the Brief MCP server (migrations 031–032)
 
-Ask sends the question to the AI provider chosen in Settings › Search and Assistant › AI provider; Inbox priority matching and group suggestions use the same provider (unify-ai-provider). A selected Contact supplies its ID and readable display name. The model can gather more sources through Brief's read-only MCP tools.
+Ask sends the question to the AI provider chosen in Settings › Search and Assistant › AI provider. Group suggestions use that provider. Inbox priority matching selects a separate reranker and classifier ([Priorities](priorities.md)). A selected Contact supplies its ID and readable display name. The model can gather more sources through Brief's read-only MCP tools.
 - **Ask is always on.** No switch, no `features.ask`, no `ask-disabled` refusal.
   Don't reintroduce a gate.
 - **The Brief MCP server** (`src/mcp/server.ts`, official TypeScript SDK 1.x,
@@ -187,7 +189,7 @@ Ask sends the question to the AI provider chosen in Settings › Search and Assi
   (`reasoningLevels`, parsed in `llmapiModels.ts`), and a model change clears
   the saved effort. gpt-6-luna refuses tools unless `none` is sent.
   **The gateway allows 30 requests per minute per account** (429 with a reset
-  of a few seconds); fast models make about one a second. Ask shares that limit with priority matching through one
+  of a few seconds); fast models make about one a second. Ask shares that limit with a matching classifier on LLM API through one
   limiter in main (`src/llm/llmapiLimiter.ts`, add-inbox-priorities D3; [Priorities](priorities.md)). The LLM API
   provider counts each Ask request, and an Ask request always goes out, also above the limit. Matching starts a request
   only while fewer than 24 are in the rolling minute, so 6 stay free for Ask, and it takes no new work while an Ask answer
@@ -203,7 +205,7 @@ Ask sends the question to the AI provider chosen in Settings › Search and Assi
 - **OpenRouter** (`src/llm/providers/openrouter.ts`) sends chat completions to
   `https://openrouter.ai/api/v1` with the key saved on the AI provider tab or with
   `OPENROUTER_API_KEY` from Brief's environment.
-  Settings shows a dropdown with `z-ai/glm-5.3` as the default. Main reads the public catalog without a key and lists
+  Settings shows a dropdown with `nvidia/nemotron-3.5-lightning:free` as the default. Main reads the public catalog without a key and lists
   text models that support tools. The list keeps the current choice and the default if the catalog is unavailable.
   To use Cerebras, select a model in the Cerebras group. Brief uses the same OpenRouter key and restricts the request
   to Cerebras. Ask shows an error if Cerebras cannot serve the request.
@@ -252,7 +254,7 @@ Ask sends the question to the AI provider chosen in Settings › Search and Assi
   not to `brief_context`, which stays for refreshing. It never crosses IPC,
   and `ASK_SAFETY_PREAMBLE` treats it as data. A failed read sends the
   question without one.
-- **A selected Contact identifies the person for one question.** Type `@` in the Ask composer or select a Contact in Search before choosing Ask. The mention sends only the Contact ID and current readable display name. Ask can use that ID to look up records when the question needs evidence. The saved question holds the Contact selection. Regenerate resolves it again, and each dispatch checks source eligibility.
+- **A selected Contact identifies the person for one question.** Type `@` in the Ask composer or select a Contact in Search before choosing Ask. The mention sends only the Contact ID and current readable display name. Ask can use that ID to look up records when the question needs evidence. The saved question holds the Contact selection. Hover its mention to open the profile card. An exact @ mention in answer text can open the selected Contact’s profile. A linked Contact chat can use its own Contact when the question has no explicit selection. Regenerate resolves it again, and each dispatch checks source eligibility.
 - **A Contact-linked chat carries a Contact focus** (add-contact-ask-and-reply,
   D147 in [contact-conversation](designs/contact-conversation.md)): `prepareRun`
   reads the chat's link (`contactFocusOf`, `src/db/ask/chatContactLinks.ts`:
@@ -272,7 +274,7 @@ Ask sends the question to the AI provider chosen in Settings › Search and Assi
   request (REV-24); answers an earlier version downgraded keep their "no API
   key" label. Default models:
   `claude-sonnet-5`, `DEFAULT_LLMAPI_MODEL` (`gpt-6-sol`, with `DEFAULT_LLMAPI_EFFORT`
-  `none`; benchmark-fast-ask-models replaced `gemini-3.8-flash`), `z-ai/glm-5.3`, `DEFAULT_OPENAI_MODEL` (`gpt-6-sol`) and
+  `none`; benchmark-fast-ask-models replaced `gemini-3.8-flash`), `nvidia/nemotron-3.5-lightning:free`, `DEFAULT_OPENAI_MODEL` (`gpt-6-sol`) and
   `DEFAULT_LOCAL_MODEL` (`Ternary-Bonsai-2-27B`, both in `src/shared/web/types/settings.ts`;
   llama-server serves whatever model it loaded, so the name is a label). `BRIEF_LLM_MODEL_T0`/`_T1`/`_LLMAPI` and `BRIEF_LLM_EFFORT_LLMAPI` override the defaults in any build
   (`resolveAskRoute` reads `process.env`); they are not in `FORWARD` in

@@ -1,5 +1,6 @@
 import { requireSourceOperation } from '../platform/capabilities';
 import { inboxConversationGeneration } from '../../db/inbox/inboxConversations.js';
+import { isPriorityRowSummaryPage } from '../../shared/web/priorityRowSummary';
 import type { InboxConversationScope } from '../../shared/web/inboxConversations.js';
 import { resolveSourceFile } from '../storage/sourceFileResolution.js';
 import { exportSourceFile, type ExportDestination } from '../storage/sourceFileExport.js';
@@ -55,6 +56,7 @@ import { overlayMessageDetails, type LiveMessageDetail } from '../reactions/reac
 export type ContentRequest = keyof ReturnType<typeof createContentIpc>;
 
 export interface ContentIpcDeps {
+  summaryModelKey?: () => string | null;
   platform?: string;
   db: () => Db | null | undefined;
   announceSourceChange?: (accountId: string) => void;
@@ -144,6 +146,17 @@ export function createContentIpc(deps: ContentIpcDeps) {
     return result;
   };
   return {
+    listInboxConversations: async (_e, request) => {
+      need();
+      const key = isPriorityRowSummaryPage(request) ? deps.summaryModelKey?.() : null;
+      if (!key) return deps.reader().read('listInboxConversations', request);
+      const page = await deps.reader().read('listInboxConversations', request, key);
+      if (page.cachedSummaries && deps.summaryModelKey?.() !== key) {
+        const { cachedSummaries: _stale, ...fresh } = page;
+        return fresh;
+      }
+      return page;
+    },
     resolveInboxConversationTarget: (_e, request) =>
       groupRead(request.scope, 'resolveInboxConversationTarget', request),
     inboxEmailHistory: (_e, request) => groupRead(request.scope, 'readInboxEmailHistory', request),

@@ -42,7 +42,7 @@ const calendar: ConnectorState = {
   status: 'connected',
   accounts: [
     { id: 'c1', key: 'me@gmail.com', label: 'me@gmail.com', count: 5, state: 'connected' },
-    { id: '', key: 'me@work.com', label: 'me@work.com', count: 0, state: 'scope-missing' },
+    { id: '', key: 'me@work.com', label: 'me@work.com', count: 0, state: 'available' },
   ],
 };
 
@@ -50,8 +50,6 @@ async function render() {
   const api = {
     getPreferences: vi.fn(async () => ({
       permissions: {
-        contacts: 'granted',
-        calendars: 'granted',
         full_disk_access: 'granted',
         automation: 'not-determined',
       },
@@ -64,6 +62,7 @@ async function render() {
     connectConnector: vi.fn(async (id: string) => ({ id, status: 'connected' })),
     cancelConnect: vi.fn(async (id: string) => ({ id, status: 'connected' })),
     disconnectConnector: vi.fn(async (id: string) => ({ id, status: 'connected' })),
+    browserSignedInChoices: vi.fn(async () => []),
   };
   // Every other request the page makes on mount answers with nothing, and events never fire.
   const brief = new Proxy(api as Record<string, unknown>, {
@@ -112,11 +111,8 @@ it('Add Google account connects with the chosen window and no account', async ()
 
 it("each account's actions reach main with that account", async () => {
   const api = await render();
-  await click('grant-google-me@work.com');
-  expect(api.connectConnector).toHaveBeenLastCalledWith('google-calendar', {
-    accountKey: 'me@work.com',
-    googlePermissions: true,
-  });
+  await click('connect-google-calendar-me@work.com');
+  expect(api.connectConnector).toHaveBeenLastCalledWith('google-calendar', { accountKey: 'me@work.com' });
   await click('cancel-gmail-me@work.com');
   expect(api.cancelConnect).toHaveBeenLastCalledWith('gmail', { accountId: 'g2' });
   await click('disconnect-google-me@work.com');
@@ -127,16 +123,20 @@ it("each account's actions reach main with that account", async () => {
   expect(api.disconnectConnector).toHaveBeenLastCalledWith('gmail', { retention: 'keep', accountId: 'g2' });
 });
 
-// Value: protects=one Primary per region on a brand page (docs/DESIGN.md "Buttons", polish-manuscript-red-screens); fails_when=an account's Grant access to all or Connect is drawn filled ink again; why_new=no test read the button weights; seam=none
-it("the brand's add action is the page's one Primary; an account's Grant access to all is Secondary", async () => {
+// Value: protects=one Primary per region on a brand page (docs/DESIGN.md "Buttons", polish-manuscript-red-screens); fails_when=an account's Connect is drawn filled ink again; why_new=no test read the button weights; seam=none
+it("the brand's add action is the page's one Primary; an app's Connect is Secondary", async () => {
   await render();
   const page = host.querySelector('[data-testid="settings-brand-google"]')!;
-  const primary = [...page.querySelectorAll<HTMLButtonElement>('button.brief-ui-button--compact')].filter(
-    (b) => !b.classList.contains('brief-ui-button--secondary') && !b.classList.contains('settings-ghost'),
-  );
+  const primary = [
+    ...page.querySelectorAll<HTMLButtonElement>(
+      'button.brief-ui-button:not(.brief-ui-button--secondary, .brief-ui-button--ghost, .settings-ghost)',
+    ),
+  ];
   expect(primary.map((b) => b.getAttribute('data-testid'))).toEqual(['add-google-account']);
   expect(
-    host.querySelector('[data-testid="grant-google-me@work.com"]')!.classList.contains('brief-ui-button--secondary'),
+    host
+      .querySelector('[data-testid="connect-google-calendar-me@work.com"]')!
+      .classList.contains('brief-ui-button--secondary'),
   ).toBe(true);
   // Apple and Google keep a letter tile; a single-app brand shows its logo.
   expect(host.querySelector('[data-testid="settings-section-google"] .settings-tile')?.textContent).toBe('G');

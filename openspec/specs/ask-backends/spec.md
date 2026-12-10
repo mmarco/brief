@@ -6,7 +6,7 @@ Let the user choose Claude, LLM API, OpenRouter, or Bonsai for Ask. The selected
 ## Requirements
 
 ### Requirement: One AI provider
-Settings SHALL let the user pick exactly one AI provider. Ask, Inbox priority matching (`inbox-priorities`) and group suggestions SHALL use that provider. Brief ships five choices. They are Claude (Anthropic API, the default when no valid provider is saved), LLM API (the llmapi.ai gateway), OpenRouter, OpenAI (the OpenAI API) and Bonsai (a llama.cpp server on this computer, default model `Ternary-Bonsai-2-27B`). The user SHALL pick the Ask model of the provider, and separately the decision model when the provider has decision models. LLM API's default model and default reasoning effort SHALL be the pair chosen on a recorded real-data benchmark (`docs/validation/ask-fast-models.md`), and SHALL change only with a new recorded benchmark; since 2026-09-28 that pair is `gpt-6-sol` with effort `none` (user decision). OpenAI's default Ask model SHALL be `gpt-6-sol`. Everything that uses an LLM API model, including Brief's own checks and benchmark scripts, SHALL take it from the user's saved Settings selection, and the shipped default pair only when none is saved. Each provider SHALL keep its own model choices; an empty choice means that provider's default model. Changing the provider SHALL NOT remove a saved key or a saved model of another provider. The Ask system prompt SHALL stay editable, with a reset to the default. The selection SHALL persist across launches and apply to the next answer and the next matching request without a restart. Adding a provider kind in a later change SHALL NOT require changing chat storage, citations or the Ask page.
+Settings SHALL let the user pick one provider for Ask and group suggestions. Inbox priority matching SHALL use its independent reranker and classifier selections. Brief ships five choices. They are Claude (Anthropic API, the default when no valid provider is saved), LLM API (the llmapi.ai gateway), OpenRouter, OpenAI (the OpenAI API) and Bonsai (a llama.cpp server on this computer, default model `Ternary-Bonsai-2-27B`). The user SHALL pick the Ask model of the provider. LLM API's default model and default reasoning effort SHALL be the pair chosen on a recorded real-data benchmark (`docs/validation/ask-fast-models.md`), and SHALL change only with a new recorded benchmark; since 2026-09-28 that pair is `gpt-6-sol` with effort `none` (user decision). OpenAI's default Ask model SHALL be `gpt-6-sol`. Everything that uses an LLM API model, including Brief's own checks and benchmark scripts, SHALL take it from the user's saved Settings selection, and the shipped default pair only when none is saved. Each provider SHALL keep its own model choices; an empty choice means that provider's default model. Changing the provider SHALL NOT remove a saved key or a saved model of another provider. The Ask system prompt SHALL stay editable, with a reset to the default. The selection SHALL persist across launches and apply to the next answer without a restart. Adding a provider kind in a later change SHALL NOT require changing chat storage, citations or the Ask page.
 
 #### Scenario: Default backend
 - **WHEN** a fresh profile, or an upgraded profile without a valid saved Ask backend, opens Settings
@@ -14,7 +14,7 @@ Settings SHALL let the user pick exactly one AI provider. Ask, Inbox priority ma
 
 #### Scenario: Upgrade keeps the Ask backend as the provider
 - **WHEN** an upgraded profile saved Claude for Ask, has a saved LLM API key and had matching on
-- **THEN** Settings shows Claude as the provider, the LLM API key stays saved, and matching is off with the note that Anthropic has no decision models
+- **THEN** Settings shows Claude as the provider, the LLM API key stays saved, and the independent matching settings govern its readiness
 
 #### Scenario: Saved Ollama choice on upgrade
 - **WHEN** an upgraded profile saved Ollama with `qwen2.5:14b` for Ask
@@ -120,12 +120,12 @@ One answer SHALL make at most 100 tool calls. When the limit is reached, Brief S
 
 ### Requirement: OpenRouter gateway backend
 
-Settings SHALL offer OpenRouter as a separate Ask backend. Brief SHALL retain its model slug and use `z-ai/glm-5.3` when the choice is empty. Brief SHALL use the OpenAI chat-completions API at `https://openrouter.ai/api/v1` for streaming and read-only tools. The answer SHALL record provider `openrouter`, tier 1 and the selected model slug.
+Settings SHALL offer OpenRouter as a separate Ask backend. Brief SHALL retain its model slug and use `nvidia/nemotron-3.5-lightning:free` when the choice is empty. Brief SHALL use the OpenAI chat-completions API at `https://openrouter.ai/api/v1` for streaming and read-only tools. The answer SHALL record provider `openrouter`, tier 1 and the selected model slug.
 
 #### Scenario: Default OpenRouter model
 
 - **WHEN** the user selects OpenRouter with a usable key and an empty model choice
-- **THEN** the next Ask answer streams through `z-ai/glm-5.3` and records OpenRouter and the model slug
+- **THEN** the next Ask answer streams through `nvidia/nemotron-3.5-lightning:free` and records OpenRouter and the model slug
 
 #### Scenario: Alternate model slug
 
@@ -456,7 +456,7 @@ The question box SHALL NOT offer a model choice. The blocked states above SHALL 
 - **THEN** main refuses the question as in "Routing without context gates", and the window then shows the missing-key guidance
 
 ### Requirement: Cloud keys are saved in Settings
-Settings › Search and Assistant › AI provider SHALL let the user save, replace and remove the key of each cloud provider (Claude's Anthropic key, LLM API's key, OpenRouter's key and OpenAI's key) without leaving Brief. Settings SHALL show the key control of the selected provider only. A saved key SHALL be stored encrypted on this Mac, SHALL take effect for the next question and the next matching request without a restart, and SHALL NOT be shown again, sent to the window, written to logs or included in any export. Settings SHALL show only whether a key is saved, and whether one is instead provided by Brief's environment. A saved key SHALL take precedence over the environment's. Removing a saved key SHALL fall back to the environment's key when one is present, and otherwise make the provider unconfigured. When the Mac cannot decrypt a saved key, Brief SHALL treat that provider as unconfigured and ask for the key again; it SHALL NOT fall back to another provider.
+Settings › Search and Assistant › AI provider SHALL let the user save, replace and remove the key of each cloud provider (Claude's Anthropic key, LLM API's key, OpenRouter's key and OpenAI's key) without leaving Brief. Ask settings SHALL show the key control of the selected Ask provider. Matching settings SHALL expose the saved-key status and key controls for both selected matching destinations without changing the Ask provider. A saved key SHALL be stored encrypted on this Mac, SHALL take effect for the next question and the next matching request without a restart, and SHALL NOT be shown again, sent to the window, written to logs or included in any export. Settings SHALL show only whether a key is saved, and whether one is instead provided by Brief's environment. A saved key SHALL take precedence over the environment's. For Ask, removing a saved key SHALL fall back to the environment's key when one is present, and otherwise make the provider unconfigured. Background matching SHALL require a Settings-saved key for each selected cloud route. When the Mac cannot decrypt a saved key, Brief SHALL treat that provider as unconfigured and ask for the key again; it SHALL NOT fall back to another provider.
 
 #### Scenario: Save a key
 - **WHEN** Claude is selected without a key and the user pastes an Anthropic key in Settings and saves it

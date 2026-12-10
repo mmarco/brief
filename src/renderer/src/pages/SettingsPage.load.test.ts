@@ -28,16 +28,19 @@ const rows: ConnectorState[] = [
   },
 ];
 function setup(list = vi.fn(async () => rows)) {
-  let notify = () => {};
+  // Every subscriber hears a change, as the preload's event does: Settings and its signed-in chooser both listen.
+  const listeners = new Set<() => void>();
   const api = {
     getPreferences: vi.fn(async () => ({ permissions: { full_disk_access: 'granted' } })),
     listConnectorStatus: list,
+    // The browser-session brands read the signed-in choices on mount (SignedInChooser).
+    browserSignedInChoices: async () => [],
     getWhatsappHistory: vi.fn(async () => ({ w: { chats: 2, reached: 1, exhausted: 0, pending: 1, unanswered: 0 } })),
     inspectionSummaries: vi.fn(async () => []),
     onConnectorStatusChanged: (cb: () => void) => {
-      notify = cb;
+      listeners.add(cb);
       return () => {
-        notify = () => {};
+        listeners.delete(cb);
       };
     },
   };
@@ -47,7 +50,7 @@ function setup(list = vi.fn(async () => rows)) {
         t[n] ?? (n.startsWith('on') ? () => () => {} : n.startsWith('list') ? async () => [] : async () => undefined),
     }),
   );
-  return { api, notify: () => notify() };
+  return { api, notify: () => listeners.forEach((listener) => listener()) };
 }
 // The WhatsApp page: it shows the connector status and the focused history read.
 const page = () =>

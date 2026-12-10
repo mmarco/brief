@@ -243,3 +243,56 @@ describe('main-thread guard (move-list-reads-off-main)', () => {
     expect(lines).toEqual([]);
   });
 });
+
+// Value: protects=a quit closes the database without late renderer requests failing in main ("DB not open" logged for
+// each one); fails_when=a request that arrives after the quit started reaches its handler or throws; why_new=first
+// real app import 2026-12-06; seam=none
+describe('requests after the quit started', () => {
+  it('does not run a request that arrives after the quit started, and does not throw', async () => {
+    const calls: string[] = [];
+    const handlers = allHandlers(calls);
+    const map = new Map<string, (event: never, ...args: unknown[]) => unknown>();
+    let quitting = false;
+    registerAll(
+      { handle: (channel, fn) => map.set(channel, fn as never) },
+      handlers,
+      check,
+      undefined,
+      undefined,
+      () => quitting,
+    );
+    const call = (name: RequestName, ...args: unknown[]) => map.get(REQUESTS[name].channel)!(event(), ...args);
+    call('getContact', 'a');
+    expect(calls).toEqual(['getContact:["a"]']);
+    quitting = true;
+    const late = call('getContact', 'b');
+    const effect = call('browserRepairStart');
+    expect(calls).toEqual(['getContact:["a"]']);
+    // The renderer's call stays open: the window closes with the quit, and main logs nothing.
+    let settled = false;
+    void Promise.resolve(late).then(() => (settled = true));
+    void Promise.resolve(effect).then(() => (settled = true));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(settled).toBe(false);
+  });
+
+  // Value: protects=Undo during the quit drain cancels the pending send (REV-32, D4); fails_when=the Undo request is
+  // left open like any late request, so the send goes out after its countdown; why_new=e2e/gmail-compose.spec.ts "Undo
+  // while quitting sends nothing" (task 17.1); seam=none
+  it('still runs Undo of a send that the quit drains, and no other request', () => {
+    const calls: string[] = [];
+    const map = new Map<string, (event: never, ...args: unknown[]) => unknown>();
+    registerAll(
+      { handle: (channel, fn) => map.set(channel, fn as never) },
+      allHandlers(calls),
+      check,
+      undefined,
+      undefined,
+      () => true,
+    );
+    const call = (name: RequestName, ...args: unknown[]) => map.get(REQUESTS[name].channel)!(event(), ...args);
+    void call('composeUndo', 'c1');
+    void call('composeSend', 'c1', 1);
+    expect(calls).toEqual(['composeUndo:["c1"]']);
+  });
+});

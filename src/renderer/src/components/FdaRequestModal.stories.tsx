@@ -5,7 +5,6 @@ const meta = {
   title: 'Components/Full disk access request',
   component: FdaRequestModal,
   args: {
-    triggeringConnector: 'apple-notes',
     appBundlePath: '/Applications/Brief-Dev.app',
     onOpenSettings: () => undefined,
     onRestart: () => undefined,
@@ -15,5 +14,4 @@ const meta = {
 } satisfies Meta<typeof FdaRequestModal>;
 export default meta;
 type Story = StoryObj<typeof meta>;
-export const AppleNotes: Story = {};
-export const AppleMail: Story = { args: { triggeringConnector: 'apple-mail' } };
+export const Messages: Story = {};

@@ -80,7 +80,6 @@ describe('owned retention acceptance setup', () => {
     expect(env.ANTHROPIC_API_KEY).toBe('');
     expect(env.LLMAPI_API_KEY).toBe('');
     expect(env.BRIEF_LLM_LLAMACPP_URL).toBe('http://127.0.0.1:12345');
-    expect(env.BRIEF_NOTESTORE_PATH).toBe(join(lab.root, 'absent-notestore'));
     expect(() => retentionAcceptanceEnv(lab, 'https://example.test/model')).toThrow(/loopback/);
     expect(() => retentionAcceptanceEnv(lab, 'http://127.0.0.1.example.test')).toThrow(/loopback/);
   });

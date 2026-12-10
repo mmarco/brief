@@ -12,9 +12,7 @@ release/
 
 # Native modules
 *.node
-src/connectors/apple-contacts/native/build/
 src/native/mac-web-auth/build/
-src/connectors/apple-calendar/native/build/
 
 # Helper binaries. Downloaded by scripts/install-helper.cjs during npm
 # install; sha256 pinned in <name>.lock.json so the binaries themselves
@@ -23,8 +21,6 @@ src/connectors/apple-calendar/native/build/
 #   gog  (gogcli) — Gmail connector fetch + MIME parse layer
 resources/imsg/
 resources/gog/
-resources/wacli/
-resources/slacrawl/
 resources/ollama/
 resources/llama-prism/
 resources/reader-media/
@@ -92,3 +88,5 @@ src/native/windows-process-host/build/
 src/native/windows-file-facts/build/
 
 /storybook-static/
+.mcp.json
+/.vscode

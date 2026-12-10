@@ -51,12 +51,6 @@ export class EmailMarkupService {
     return reply.result;
   }
 
-  async normalizeAppleMailHtml(html: string): Promise<string> {
-    const reply = await this.request({ id: ++this.nextId, kind: 'normalize-apple-mail-html', html });
-    if (reply.kind !== 'normalize-apple-mail-html') throw new EmailMarkupError('markup-unavailable');
-    return reply.html;
-  }
-
   async dispose(): Promise<void> {
     this.stopped = true;
     this.fail(new EmailMarkupError('markup-stopped'));

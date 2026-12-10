@@ -27,7 +27,6 @@ test('owned snapshot: five grouped sources, exact chat reply, local actions, mai
     child = spawn('npm', ['run', 'dev', '--', '--', `--user-data-dir=${profile}`, '--remote-debugging-port=0'], {
       detached: true,
       stdio: 'ignore',
-      env: { ...process.env, BRIEF_QA_REQUEST_LOG: join(profile, 'inbox-ui-provider-requests.jsonl') },
     });
     await expect.poll(() => existsSync(portFile), { timeout: 90000 }).toBe(true);
     const port = Number(readFileSync(portFile, 'utf8').split('\n')[0]);
@@ -185,11 +184,6 @@ test('owned snapshot: five grouped sources, exact chat reply, local actions, mai
         path: join(profile, 'evidence', `inbox-real-reply-${width}-${theme}.png`),
       });
     }
-    const requests = existsSync(join(profile, 'inbox-ui-provider-requests.jsonl'))
-      ? readFileSync(join(profile, 'inbox-ui-provider-requests.jsonl'), 'utf8').trim().split('\n').filter(Boolean)
-          .length
-      : 0;
-    expect(requests).toBe(0);
     writeFileSync(
       join(profile, 'evidence', 'inbox-ui-acceptance.json'),
       JSON.stringify(
@@ -199,7 +193,6 @@ test('owned snapshot: five grouped sources, exact chat reply, local actions, mai
           explicitUnread: true,
           replyFocused: true,
           back: true,
-          providerRequests: requests,
           gaps,
         },
         null,

@@ -37,10 +37,9 @@ test('Assistant pages and scrolls independently of the sidebar and keeps title a
   test.setTimeout(120_000);
   const owned = createTestProfile();
   const profile = owned.profileDir;
-  const environment = { BRIEF_NOTESTORE_PATH: join(profile, 'absent') };
   let app: Awaited<ReturnType<typeof launchServices>> | undefined;
   try {
-    app = await launchServices(profile, environment);
+    app = await launchServices(profile);
     await (await app.firstWindow()).waitForFunction(() => Boolean(window.brief));
     await app.close();
     app = undefined;
@@ -58,7 +57,7 @@ test('Assistant pages and scrolls independently of the sidebar and keeps title a
     } finally {
       db.close();
     }
-    app = await launchServices(profile, environment);
+    app = await launchServices(profile);
     const page = await app.firstWindow();
     await page.waitForFunction(() => Boolean(window.brief));
     // A favorite with an 80-character name for the 200% zoom check below. A saved search is the one favorite this

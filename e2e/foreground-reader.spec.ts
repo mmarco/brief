@@ -5,6 +5,7 @@ import { seedRetainedAppleFixtures } from './helpers/retainedAppleFixtures';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { readerBody } from './helpers/inbox';
+import { connectGmailDefaultSix } from './helpers/fixtureMailSources';
 
 test('foreground reading spans Inbox, Content, Contacts and saved Ask beside quiet reads', async () => {
   test.setTimeout(180_000);
@@ -19,7 +20,6 @@ test('foreground reading spans Inbox, Content, Contacts and saved Ask beside qui
         ...process.env,
         BRIEF_GMAIL_FIXTURE: '1',
         BRIEF_IMESSAGE_FIXTURE: '1',
-        BRIEF_NOTESTORE_PATH: join(profile, 'absent'),
         BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
       },
     });
@@ -27,13 +27,13 @@ test('foreground reading spans Inbox, Content, Contacts and saved Ask beside qui
     app = await launch();
     let page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief);
-    for (const source of ['gmail', 'imessage'] as const) {
-      if (process.platform === 'win32' && source === 'imessage')
-        await expect(page.evaluate((id) => window.brief.connectConnector(id), source)).rejects.toThrow(
-          'source-platform-unsupported',
-        );
-      else await page.evaluate((id) => window.brief.connectConnector(id), source);
-    }
+    // Gmail signs in to the fixture Gmail web app over the removed gog fixture's default six (browser session).
+    await connectGmailDefaultSix(app, page, profile);
+    if (process.platform === 'win32')
+      await expect(page.evaluate(() => window.brief.connectConnector('imessage'))).rejects.toThrow(
+        'source-platform-unsupported',
+      );
+    else await page.evaluate(() => window.brief.connectConnector('imessage'));
     // Initial acquisition prepares the corpus; the reader assertions below keep their own bounds.
     await expect
       .poll(

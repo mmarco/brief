@@ -17,23 +17,13 @@ export interface ConnectOptions {
   accountKey?: string;
   /** Explicit Google account-level permission review; never inferred from an ordinary Connect. */
   googlePermissions?: boolean;
+  /**
+   * Google and Microsoft (add-browser-session-sources D3): bind the signed-in session `accountKey` that the user chose
+   * after a Connect gave `several-signed-in`. No window opens.
+   */
+  chooseSignedIn?: boolean;
   /** Obsidian: what the vault holds (D100); Mixed (`ambiguous`) when not given. */
   context?: 'personal' | 'work' | 'ambiguous';
-  /** Slack (D116): the renderer's id for this sign-in, echoed on every onSlackSignIn event so its dialog follows only its own attempt. */
-  signInId?: string;
-  /**
-   * Slack (D116): a session the user pasted from their own browser (or, in a
-   * dev build, the one in `.env`), used instead of the sign-in window and
-   * saved with origin `pasted`. Main-only: it reaches connect through
-   * `brief:slackSignInWithSession`, never connectConnector, and is never echoed.
-   */
-  slackSession?: { token: string; cookie: string };
-  /**
-   * Slack only (slack-sign-in-macos-sheet): sign in through macOS's sign-in
-   * sheet and redeem Slack's hand-off in a hidden sign-in window. Main-only: it
-   * reaches connect through `brief:slackSignInWithBrowser`, never connectConnector.
-   */
-  slackBrowser?: true;
   /** Main-only fence for activation after a permission prompt or a joined run. Not exposed by IPC. */
   isCurrent?: () => boolean;
 }

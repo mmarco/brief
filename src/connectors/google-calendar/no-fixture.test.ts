@@ -5,8 +5,6 @@
 import { describe, expect, it } from 'vitest';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { fixtureTokens } from '../gmail/test-fixtures';
-import { hasGoogleScope } from '../gmail/auth';
 
 const ROOT = join(__dirname, '..', '..', '..');
 function files(dir: string): string[] {
@@ -30,10 +28,5 @@ describe('no Google Calendar fixture', () => {
     const scanned = ['src', 'scripts', 'e2e'].flatMap((d) => files(join(ROOT, d))).filter((f) => f !== SELF);
     const offenders = scanned.filter((f) => readFileSync(f, 'utf8').includes('BRIEF_GOOGLE_CALENDAR_FIXTURE'));
     expect(offenders.map((f) => relative(ROOT, f))).toEqual([]);
-  });
-
-  it('never grants Calendar through the Gmail fixture sign-in', () => {
-    expect(hasGoogleScope(fixtureTokens(), 'gmail')).toBe(true);
-    expect(hasGoogleScope(fixtureTokens(), 'calendar')).toBe(false);
   });
 });

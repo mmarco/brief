@@ -5,8 +5,7 @@
  * Contacts finishes only once the Contact projection has followed.
  *
  * Apple Calendar is a source whose accounts are disconnected
- * INDEPENDENTLY: each EventKit account (iCloud, Exchange, On My Mac) is its own
- * connection, so `beginSourceDisconnect` takes an optional account. Gmail and
+ * INDEPENDENTLY: each account is its own connection, so `beginSourceDisconnect` takes an optional account. Gmail and
  * Google Calendar share one Google credential and always go together; iMessage
  * has a single store account.
  *
@@ -39,7 +38,7 @@ import { whatsappRepository } from '../whatsapp/whatsapp';
 import { slackRepository } from '../slack/slack';
 import { obsidianRepository } from '../obsidian/obsidian';
 import { outlookMailRepository } from '../outlook-mail/outlookMail';
-import { appleMailAccounts, beginAppleMailDeletion, keepAppleMailData } from '../apple/appleMailAccounts';
+import { appleMailSourceAccounts, beginAppleMailDeletion, keepAppleMailData } from '../apple/appleMailAccounts';
 import { appleNotesAccounts, keepAppleNotesData, startAppleNotesDisconnect } from '../apple/appleNotes';
 import {
   appleContactsAccounts,
@@ -57,6 +56,7 @@ import {
 } from './sourceRecordPurge';
 import { hasRetainedVersionStore } from './sourceLifecycle';
 import { deleteAccountReplyChannels } from '../contacts/contactReplyChannelStore';
+import { clearSetAside } from './sourceSetAside';
 
 /** Every source, on the one keep/delete Disconnect (the name predates Apple Mail, Notes and Contacts joining). */
 export const MIGRATED_SOURCES = [
@@ -134,6 +134,12 @@ interface RetentionPolicy {
    * flight, and refuse an account whose earlier deletion is unfinished.
    */
   begin?(db: Db, mode: RetentionMode, accountId?: string): string[];
+  /**
+   * The source's Disconnect always covers the whole source and names no account (Apple Contacts). A group Disconnect
+   * of 1 account key (the 4 Apple sources of 1 Apple Account, D12) reaches it only while that key's account is its
+   * only account.
+   */
+  wholeSource?: true;
   /** Refuses to finish until derived data has followed the deletion. */
   readyToFinish?(db: Db, accountId: string): void;
   /** Extra writes when an account's deletion completes. */
@@ -154,7 +160,7 @@ const RETENTION_POLICIES: Partial<Record<MigratedSource, RetentionPolicy>> = {
     begin(db, mode, accountId) {
       if (mode === 'keep') keepAppleMailData(db, accountId);
       else beginAppleMailDeletion(db, accountId);
-      return ids(appleMailAccounts(db), accountId);
+      return ids(appleMailSourceAccounts(db), accountId);
     },
     // The store's pending-deletion row (beginAppleMailDeletion writes it) goes once no account is deleting.
     finish(db) {
@@ -172,6 +178,7 @@ const RETENTION_POLICIES: Partial<Record<MigratedSource, RetentionPolicy>> = {
     },
   },
   'apple-contacts': {
+    wholeSource: true,
     begin(db, mode, accountId) {
       requireSource(accountId === undefined, 'unsupported-account-target');
       if (mode === 'keep') keepAppleContactsData(db);
@@ -300,6 +307,8 @@ export function finishSourceAccountDeletion(db: Db, source: MigratedSource, acco
     settleAccountRecordPurges(db, accountId);
     db.prepare('DELETE FROM source_checkpoints WHERE account_id=?').run(accountId);
     db.prepare('DELETE FROM source_batch_receipts WHERE account_id=?').run(accountId);
+    // The account row stays, so its set-aside items go here (make-source-imports-resilient D5).
+    clearSetAside(db, accountId);
     for (const table of ACCOUNT_STATE_TABLES[source])
       db.prepare(`DELETE FROM ${table} WHERE account_id=?`).run(accountId);
     // Every Contact's reply-box choice of this account, with the draft it named (add-contact-ask-and-reply D148).
@@ -385,7 +394,11 @@ export function acceptSourceRetention(
             'invalid-retention-scope',
           );
           for (const { source, account } of members) {
-            const accountIds = account ? beginSourceDisconnect(db, source, mode, account.id).sort() : [];
+            // A whole-source Disconnect names no account: allowed when the key's account is the source's only one.
+            const only = RETENTION_POLICIES[source]?.wholeSource && migratedAccounts(db, source).length === 1;
+            const accountIds = account
+              ? beginSourceDisconnect(db, source, mode, only ? undefined : account.id).sort()
+              : [];
             insertRetentionOperation(db, {
               operationId,
               source,

@@ -10,7 +10,7 @@ import { acquisitionRetiredSql } from '../source/sourceRecordFiles';
 import { stmt } from '../statements';
 import type { Db } from '../index';
 import { queueSlackFileRemoval, SLACK_FILE_GONE, SLACK_FILE_NOT_DOWNLOADABLE, type SlackAttachmentRow } from './slack';
-import { createFileJobs } from '../source/sourceFileJobs';
+import { createFileJobs, fileRetrySql } from '../source/sourceFileJobs';
 import { getSourceConnection } from '../source/sourceAccounts';
 import { requireSource } from '../../source/contract';
 import { MESSAGE_ATTACHMENT_AUTO_LIMIT } from '../../shared/web/messageAttachmentSize';
@@ -66,16 +66,21 @@ export const SLACK_FREE_MIN_VIEW_AGE_MS = 30 * 24 * 60 * 60_000;
 export const SLACK_FREE_SUGGEST_BYTES = 100 * 1024 * 1024;
 const recentFrom = (now: number): number => now - SLACK_AUTO_DOWNLOAD_MS;
 
-/** The next download: explicit requests first, then eligible small files by newest message. */
-export function pendingSlackFile(db: Db, account: string, _now: number = Date.now()): SlackFileJob | undefined {
+/**
+ * The next download: explicit requests first, then eligible small files by newest message. A file that failed for a
+ * reason of its own goes behind them, and comes again after the wait of D6 (make-source-imports-resilient D9).
+ */
+export function pendingSlackFile(db: Db, account: string, now: number = Date.now()): SlackFileJob | undefined {
+  const retry = fileRetrySql('d');
   const row = stmt(
     db,
     `SELECT d.attachment_id id FROM slack_attachment_downloads d
     JOIN slack_attachments a ON a.id=d.attachment_id JOIN slack_messages m ON m.record_id=a.record_id
-    WHERE d.account_id=? AND d.state='pending' AND (d.requested_at IS NOT NULL OR (a.declared_size>=0 AND a.declared_size<?))
+    WHERE d.account_id=? AND (d.state='pending' OR ${retry.due})
+      AND (d.requested_at IS NOT NULL OR (a.declared_size>=0 AND a.declared_size<?))
     ${hasRetainedVersionStore(db) ? `AND NOT ${acquisitionRetiredSql('slack_attachments', 'd.attachment_id')}` : ''}
-    ORDER BY d.requested_at IS NULL, d.requested_at DESC, m.timestamp DESC, d.attachment_id LIMIT 1`,
-  ).get(account, MESSAGE_ATTACHMENT_AUTO_LIMIT) as { id: string } | undefined;
+    ORDER BY ${retry.nextTry}, d.requested_at IS NULL, d.requested_at DESC, m.timestamp DESC, d.attachment_id LIMIT 1`,
+  ).get(account, now, MESSAGE_ATTACHMENT_AUTO_LIMIT) as { id: string } | undefined;
   return row ? slackFileJob(db, row.id) : undefined;
 }
 /**

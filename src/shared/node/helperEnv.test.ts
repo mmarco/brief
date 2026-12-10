@@ -16,8 +16,8 @@ describe('minimalHelperEnv', () => {
       USER: 'x',
       LOGNAME: 'x',
       ANTHROPIC_API_KEY: 'sk-ant-secret',
-      BRIEF_GMAIL_OAUTH_CLIENT_SECRET: 'secret',
-      GOG_ACCESS_TOKEN: 'ya29.token',
+      BRIEF_WORK_DOMAINS: 'acme.com',
+      OPENROUTER_API_KEY: 'sk-or-secret',
       SystemRoot: 'C:\\Windows',
     };
     expect(minimalHelperEnv(env, { platform: 'darwin' })).toEqual({
@@ -67,7 +67,7 @@ describe('minimalHelperEnv', () => {
   });
 
   it('passes the names that start with a given prefix, and nothing else new', () => {
-    const env = { PATH: '/usr/bin', IMSG_STUB_SEND_STATE: '/tmp/state', WACLI_STUB_NOW: '1', SECRET: 's' };
+    const env = { PATH: '/usr/bin', IMSG_STUB_SEND_STATE: '/tmp/state', SECRET: 's' };
     expect(minimalHelperEnv(env, { platform: 'darwin', passPrefixes: ['IMSG_STUB_'] })).toEqual({
       PATH: '/usr/bin',
       IMSG_STUB_SEND_STATE: '/tmp/state',

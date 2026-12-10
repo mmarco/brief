@@ -1,87 +1,67 @@
 # Apple Mail — detail AGENTS.md points to
 
-See also: [Apple Mail design](../designs/apple-mail-source-storage.md).
+See also: [Apple Mail design](../designs/apple-mail-source-storage.md) (it records the earlier local path) and
+[browser-session sources](../designs/browser-session-sources.md).
 
 ### Apple Mail
 
-- `AppleMailSourceConnector` and `src/main/appleMailSourceDriver.ts`, migration
-  014. The worker reads Mail's Envelope Index (read-only better-sqlite3,
-  `src/connectors/apple-mail/envelope-index.ts`) and message files only.
-  `BRIEF_APPLE_MAIL_INDEX_PATH` overrides the path in dev.
-- **Identity** is store epoch + exact decoded mailbox authority +
-  `messages.ROWID`. The store binds on canonical Envelope Index
-  path/device/inode; a replaced store requires explicit Reimport. 64-bit
-  message/conversation provenance is kept as text; never collapse messages by
-  RFC Message-ID.
-- **Account roots.** A safe root such as `ews://ACCOUNT/` is catalog metadata,
-  not a message folder. Discovery ignores roots and keeps accounts from concrete
-  mailboxes. A root alone never proves account presence for deletion checks.
-  Malformed URLs and messages without a concrete mailbox still fail visibly.
-  Startup resumes enabled accounts through normal metadata checks, which clear
-  an obsolete discovery block after validated progress. A changed store path,
-  device or inode still requires explicit Reimport; retained records remain readable.
-- **V10 schema facts** (probe: `scripts/probe-mail-schema.sh`): `messages.sender|subject|summary`
-  are integer keys into `addresses` (`address` + `comment` display name),
-  `subjects` and `summaries`; the recipient join is `recipients.message →
-  messages.ROWID`, type 0=To, 1=Cc (Bcc=2 fixture-covered).
-- **Walks** are scoped keyset walks over a fixed received-date window and ROWID
-  high watermark, then verify deletion evidence across retained keys; a deleted
-  message is kept and marked Deleted at source
-  (retain-deleted-source-records). Evidence is the row's `deleted` flag or, since
-  Mail removes a deleted message's row instead of flagging it, the exact row
-  being gone while the store and account are present, Mail's AUTOINCREMENT
-  `messages` sequence has passed the key and the message's Mail id survives in
-  the account only in Trash, if at all (detect-apple-mail-removed-rows); a
-  copy reinserted elsewhere is a move.
-  Missing dates, narrowed windows and folder moves never prove deletion.
-- **Own address (migration 050).** Each check reads the macOS Accounts
-  database beside the Mail store (`~/Library/Accounts/Accounts4.sqlite`,
-  `src/connectors/apple-mail/accounts-db.ts`) read-only for the account's
-  `IdentityEmailAddress`, else its outgoing account's, else an email user name,
-  and keeps it. That database also holds
-  credentials: only `ZACCOUNT` rows and exactly `PROPERTY_KEYS` are ever
-  selected (a test pins it), values are NSKeyedArchiver plists read by the
-  bounded `src/shared/node/binaryPlist.ts`, and any failure means no address.
-  The address is one of the user's own addresses (see "Contacts"), but its
-  domain is never a work domain.
-- **Inbox Drafts, Sent and Starred** (consolidate-inbox-filters, migration
-  070). Mailbox roles have one owner, `src/db/apple/appleMailMailboxRole.ts`
-  (`classifyAppleMailMailbox`), which shares the scheme/authority split with
-  Inbox membership (`appleMailMailboxUrl.ts`; a parity test keeps the SQL and
-  TypeScript splits equal): only `imap` and `local` mailboxes, the path
-  URL-decoded and lower-cased, one optional `[gmail]/`, `[google mail]/`,
-  `inbox/` or `inbox.` prefix stripped, then compared whole with closed lists.
-  Sent: sent, sent messages, sent items, sent mail and the Portuguese and
-  Spanish names; Drafts: drafts, draft, rascunhos, rascunho, borradores,
-  borrador. Trash (trash, bin, deleted, deleted messages, deleted items and the
-  Portuguese and Spanish names) has no tab; only deletion evidence reads it.
-  A nested folder such as `Clients/Sent`, Apple Mail's `Outbox` and
-  `SendLater`, and any other name have no role and appear in neither tab. The
-  role's mailbox keys are found per account by a skip-scan over
-  `(account_id, mailbox_key)`, then read through the
-  `(account_id, mailbox_key, timestamp DESC)` index. A Drafts-mailbox message is
-  an acquired draft in Inbox. A Brief-owned private draft opens in the shared
-  Markdown composer; an imported draft opens for editing only when its exact
-  native account/mailbox/message binding and current revision can be verified.
-  Exact committed binding suppresses a duplicate imported row. Mail's
-  `flagged` is the source star (partial index), shown as "Flagged in Apple
-  Mail"; a Brief star goes in `inbox_mail_stars`, never in Mail. Mail outside
-  the import window or in mailboxes Brief does not import is not shown.
-- **Original email view** (native-email-rendering): full readers show an
-  HTML body as its sender designed it, with `cid:` parts from held bytes only.
-  The sanitized text omits hidden elements (normalization 2).
-- **Compose is currently disabled** pending native background, formatting and
-  attachment validation ([evidence](../validation/email-compose.md)). The neutral
-  main-owned draft service has a native Mail adapter separate from Envelope
-  Index acquisition. Full Disk Access for reads does not grant Automation for
-  writes; the latter is requested for an explicit compose action and may be
-  denied independently. Known open or ambiguous native editor ownership blocks
-  mutation. A fresh exact draft check precedes each mutation, with a narrow
-  unclosed race between that check and Mail. Native acceptance alone does not
-  establish Sent evidence or delivery. In dev, `DevFixtures.appleMailCompose`
-  intercepts before native index or Automation access and stores only
-  fixture-private state under the isolated profile.
-- **Files:** embedded MIME and proven message/part-associated local files have
-  retry/cancel/Reveal parity with Gmail. Brief copies available parts below 25 MB automatically. Choose Download for larger parts or parts with an unknown size. Brief cannot fetch server-only Mail
-  attachments: download in Mail, then Retry. See
-  [design and evidence](../designs/apple-mail-source-storage.md).
+- `IcloudMailSourceConnector` (`src/connectors/apple-mail/browser/connector.ts`) and
+  `src/main/appleMailSourceDriver.ts`, migration 014. Brief reads iCloud Mail in the Brief-owned Chrome only.
+  Task 17.10 of `add-browser-session-sources` removed the local reader of Mail's Envelope Index.
+- 1 Apple Account sign-in in Chrome connects Apple Mail, Apple Contacts, Apple Calendar and Apple Notes (D12).
+  Brief can connect only 1 Apple Account. No Full Disk Access or other macOS grant is necessary.
+- With Advanced Data Protection on, the Apple sources stop.
+- At the upgrade, Brief shows a notice, then removes the records that it read on this Mac through the existing
+  source-scoped deletion (D9, step 5). The apps on the Mac and the data at Apple do not change. Mail accounts of the
+  Mail app that are not iCloud do not appear.
+- **Walks.** Reads use iCloud Mail's `mailws2` calls with "do not mark as read". A walk lists each imported folder from
+  the newest message to the window's lower bound and commits 1 listing page at a time. Every folder except Junk,
+  Deleted Messages and the Notes folder of the mail service is imported.
+- **Deletion evidence** is each folder's `* VANISHED` events after the change point of the last complete walk
+  (record). A deleted message is kept and marked Deleted at
+  source (retain-deleted-source-records). A message that a listing does not show stays: absence is never evidence. A
+  message moved to another folder is a new message there and a vanished one in its old folder.
+- **Own address (migration 050).** The iCloud Mail preference `sendMailFromAddress` is the account's own address
+  (`recordIcloudMailFrom`). It is one of the user's own addresses (see "Contacts"), but its domain is never a work
+  domain.
+- **Inbox Drafts, Sent and Starred** (consolidate-inbox-filters, migration 070). Mailbox roles have one owner,
+  `src/db/apple/appleMailMailboxRole.ts` (`classifyAppleMailMailbox`), which shares the scheme/authority split with
+  Inbox membership (`appleMailMailboxUrl.ts`; a parity test keeps the SQL and TypeScript splits equal): only `imap` and
+  `local` mailboxes, the path URL-decoded and lower-cased, one optional `[gmail]/`, `[google mail]/`, `inbox/` or
+  `inbox.` prefix stripped, then compared whole with closed lists. Sent: sent, sent messages, sent items, sent mail and
+  the Portuguese and Spanish names; Drafts: drafts, draft, rascunhos, rascunho, borradores, borrador. Trash (trash, bin,
+  deleted, deleted messages, deleted items and the Portuguese and Spanish names) has no tab. A nested folder such as
+  `Clients/Sent` and any other name have no role and appear in neither tab. The role's mailbox keys are found per
+  account by a skip-scan over `(account_id, mailbox_key)`, then read through the `(account_id, mailbox_key, timestamp
+  DESC)` index. A Drafts-mailbox message is an acquired draft in Inbox. The iCloud flag is the source star (partial
+  index); a Brief star goes in `inbox_mail_stars`, never in iCloud. Mail outside the import window or in folders Brief
+  does not import is not shown.
+- **Original email view** (native-email-rendering): full readers show an HTML body as its sender designed it, with
+  `cid:` parts from held bytes only. The sanitized text omits hidden elements (normalization 2).
+- **Compose** offers new messages, replies and reply-all through the iCloud Mail web app. It offers no forward and no
+  in-place edit of an imported draft. From comes from the iCloud Mail preference, which can differ from the Apple
+  Account address. Stored-MIME fidelity passed on a real draft and its sent copy. A Brief-owned private draft opens in
+  the shared Markdown composer. Evidence: [email compose](../validation/email-compose.md).
+- **Files.** Attachment bytes come from the raw message, which Brief reads only for a message that is already read. So
+  the attachments of an unread message stay "not downloaded" until a walk finds the message read. An attachment's size
+  comes from the message's part list, as for Gmail and Outlook. For a base64 part it is 3/4 of the listed size, which is
+  the file's size or a little more. So a read message's parts below 25 MB download automatically, and a file may be
+  smaller than its size, never larger. Choose Download for larger parts or parts with an unknown size.
+- **Fixture.** `BRIEF_APPLE_MAIL_FIXTURE=1` selects the fixture iCloud Mail pages
+  (`src/connectors/apple-mail/browser/__fixtures__/mailWeb.ts`) in the test Chromium (D10).
+
+- **Set-aside messages and folders** (make-source-imports-resilient group 11; `browser/client.ts`, `connector.ts`).
+  Apple Mail sets aside 1 `message` or 1 `folder`. The container kind is `folder`.
+  - A refused thread or message read, or an answer of another form for 1 message, sets that message aside
+    (`apple-mail-message-unreadable`). A 5xx for 1 message after the session retries sets it aside as
+    `apple-mail-message-unavailable`. A thread is checked message by message. The page commits with the other
+    messages, and the Apple Account stays connected.
+  - A folder whose list iCloud refuses is set aside (`apple-mail-folder-refused`), and the walk reads the other
+    folders. A folder list that answers 5xx after the retries sets the folder aside as
+    `apple-mail-folder-unavailable`. A list or a thread frame of another form still stops the account.
+  - Retry units: a message by its UID; a folder by its list, that is the first page of the window. The next walk reads
+    the rest of the folder. A folder that the account no longer has leaves the list unread.
+  - Files: a part that the raw message does not hold fails that file's job only (`apple-mail-part-missing`). The pass
+    goes on, and the account stays connected.
+  - A failed run no longer writes `phase='error'`. The phase stays importing or complete, and `cleanup_error` is a log
+    field that no page shows.

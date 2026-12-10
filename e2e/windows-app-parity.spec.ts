@@ -1,5 +1,4 @@
 import { expect, test } from '@playwright/test';
-import { join } from 'node:path';
 import { createTestProfile } from './helpers/profileOwnership';
 import { launchServices } from './helpers/launchServices';
 
@@ -9,7 +8,7 @@ test('Windows foreground and background readers recover independently after an o
   const profile = createTestProfile();
   let app: Awaited<ReturnType<typeof launchServices>> | undefined;
   try {
-    app = await launchServices(profile.profileDir, { BRIEF_NOTESTORE_PATH: join(profile.root, 'absent') });
+    app = await launchServices(profile.profileDir);
     const page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief);
     const read = (lane: 'foreground' | 'background') =>
@@ -86,7 +85,6 @@ test('Windows reading navigation restores the selected record and respects editi
   try {
     app = await launchServices(profile.profileDir, {
       BRIEF_GMAIL_FIXTURE: '1',
-      BRIEF_NOTESTORE_PATH: join(profile.root, 'absent'),
     });
     const page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief);

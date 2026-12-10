@@ -1,11 +1,10 @@
 import { getSourceAccount } from '../../../db/source/sourceAccounts.js';
 import type { GoogleSource } from '../../../db/google/googleAccounts.js';
 import { forgetGmailWindow } from '../../../connectors/gmail/config.js';
-import { releaseGoogleCredential } from '../../sourceRetention.js';
+import { googleSiblingEnabled } from '../../sourceRetention.js';
 import { connectorStateDir } from '../../env.js';
 import { settleBounded } from '../context.js';
 import type { SourceRetentionParts } from '../module.js';
-import { gmailFixtureMode, googleConnection } from './group.js';
 import { filesSlot, slot } from './model.js';
 import type { SourceContext } from '../context.js';
 
@@ -39,7 +38,7 @@ export class GoogleRetention {
     return {
       quiesce: this.quiesce(kind),
       release() {
-        /* Each Google account's credential is released with its Gmail member. */
+        /* Each Google account's live row state is released with its Gmail member. */
       },
       async cleanupFiles() {
         /* Nothing stored locally. */
@@ -52,9 +51,9 @@ export class GoogleRetention {
     if (!db) return;
     const stateDir = connectorStateDir();
     for (const key of accountKeys) {
-      // A group Disconnect disabled siblings first; a single-source deletion
-      // retains the credential while an enabled sibling still needs it.
-      if (releaseGoogleCredential(db, googleConnection(), key, !!gmailFixtureMode())) this.shared.clearAccount(key);
+      // A group Disconnect disabled siblings first; a single-source deletion keeps the account's live row state while
+      // an enabled sibling still runs. No token exists to revoke: the provider sign-out is the user's (D11).
+      if (!googleSiblingEnabled(db, key)) this.shared.clearAccount(key);
       if (mode === 'delete') forgetGmailWindow(stateDir, key);
     }
   }

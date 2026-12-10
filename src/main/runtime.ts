@@ -15,7 +15,6 @@ import { imessageFileJobs } from './storage/imessageFileStore.js';
 import { whatsappFileJobs } from './storage/whatsappFileStore.js';
 
 import { BrowserWindow, dialog, protocol, safeStorage, session, shell, type App } from 'electron';
-import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { RetrievalClient } from './workers/retrieval-client.js';
 import { ReaderClient } from './workers/reader-client.js';
@@ -30,42 +29,44 @@ import { ModelAcquisition } from './modelAcquisition.js';
 import { createMainEmbeddingRuntime, resolveOllamaRuntimePlan } from './embeddingRuntimeHost.js';
 import { DEFAULT_EMBEDDING_MODEL } from '../shared/web/embeddingModels.js';
 import { SourceSyncCoordinator } from './sourceSyncCoordinator';
-import { SourceSyncScheduler } from './sourceSyncScheduler';
+import { SourceSyncScheduler, type SyncKey, type SyncRunResult } from './sourceSyncScheduler';
 import { sourceSyncPort, syncRunFailure } from './sourceSyncRuntime';
-import {
-  createConnectorStatusNotifier,
-  createConnectorStatusSetter,
-  type ConnectorStatusFlags,
-} from './connectorStatusNotifier';
-import { describeSyncError } from './sourceSyncErrors';
-import { enabledAppleCalendarAccounts } from '../db/apple/appleCalendarAccounts.js';
+import { createConnectorStatusNotifier, createConnectorStatusSetter } from './connectorStatusNotifier';
+import { describeSyncError, safeSyncError } from './sourceSyncErrors';
 import { enabledImessageAccounts } from '../db/imessage/imessageAccounts.js';
 import { readPrefs, updatePrefs } from './prefs-store.js';
 import { GroupSuggestionScheduler } from './contacts/groupSuggestionScheduler.js';
 import { createPriorityRuntime, type PriorityRuntime } from './priorities/priorityRuntime.js';
 import { backgroundAskStep } from './askProviders.js';
+import { generateRowSummaries } from '../ask/priorityRowSummaries.js';
+import { resolveGroupSuggestionRoute } from '../ask/groupSuggestions.js';
 import { DEFAULT_GROUP_SUGGESTION_SETTINGS } from '../shared/web/contactGroupSuggestions.js';
 import { DEFAULT_LLM_SETTINGS } from '../shared/web/types.js';
 import { bootConnectorPlan } from './bootConnectors.js';
-import { getSourceAccount, hasEnabledOrRetainedSourceAccount } from '../db/source/sourceAccounts.js';
+import {
+  getSourceAccount,
+  getSourceConnection,
+  hasEnabledOrRetainedSourceAccount,
+  sourceAccountIds,
+} from '../db/source/sourceAccounts.js';
 import { createGoogleSources } from './sources/google/sources.js';
 import { createImessageSource } from './sources/imessage/module.js';
+import { setWhatsappWriteWaiting } from './workers/whatsappWork.js';
 import { imessageSendContext } from './ipc/imessageSendContext.js';
-import { createAppleContactsSource, safeLoadNative } from './sources/apple-contacts/module.js';
-import { createAppleNotesSource } from './sources/apple-notes/module.js';
-import { createAppleMailSource } from './sources/apple-mail/module.js';
 import { createWhatsappSource } from './sources/whatsapp/module.js';
+import type { WhatsappBrowserPort } from './sources/whatsapp/runtime.js';
+import { browserFixtureModeOn } from './browser-session/fixtureMode.js';
+import { PROVIDER_ORIGINS } from '../shared/node/browser-session/providerOrigins.js';
 import { createSlackSource } from './sources/slack/module.js';
-import { createOutlookMailSource, MICROSOFT_SIGN_IN_SLOT } from './sources/microsoft/outlookMail.js';
-import { openSlackSignInWindow } from './sources/slack/signInWindow.js';
-import { safeLoadWebAuth, type WebAuth } from './sources/slack/webAuth.js';
-import { identitySlackCipher } from './sources/slack/credential.js';
-import { resolveSlackProxy } from './sources/slack/proxy.js';
-import { slackFixtureOn } from './sources/slack/binary.js';
-import { slackEnvSession } from './sources/slack/devSession.js';
+import type { SlackBrowserPort } from './sources/slack/runtime.js';
+import { createOutlookMailSource } from './sources/microsoft/outlookMail.js';
+import {
+  outlookBrowserStarWriter,
+  setMicrosoftBrowserPort,
+  type MicrosoftBrowserPort,
+} from './sources/microsoft/browserOutlook.js';
 import { createObsidianSource, obsidianFixtureVault } from './sources/obsidian/module.js';
 import { openInObsidian } from './sources/obsidian/openInObsidian.js';
-import { createAppleCalendarSource } from './sources/apple-calendar/module.js';
 import type { SourceContext } from './sources/context.js';
 import type { SourceModule } from './sources/module.js';
 import { PLANNED_BOOT_ORDER, buildSourceModules, isSourceKind } from './sources/registry.js';
@@ -82,9 +83,6 @@ import { createInboxLocalAnnouncer } from './ipc/inboxLocalAnnouncer.js';
 import { MessageStarSync } from './stars/messageStarSync.js';
 import { gmailStarSyncGranted, gmailStarWriter, type GmailStarDeps } from './stars/gmailStars.js';
 import { outlookStarSyncGranted, outlookStarWriter, type OutlookStarDeps } from './stars/outlookStars.js';
-import { buildOutlookStarWriter, microsoftConnection } from './sources/microsoft/connection.js';
-import { microsoftKeyOfAccount } from '../db/microsoft/microsoftAccounts.js';
-import type { StarSyncConsentResult } from '../shared/web/messageStars.js';
 import { repairInterruptedStars } from '../db/stars/messageStars.js';
 import type { BootBanner } from './fda.js';
 import { MediaPipeline } from './media/media-pipeline.js';
@@ -113,9 +111,6 @@ import { EmailMarkupService } from './emailCompose/markup.js';
 import { QUIT_COMPOSE_BOUND_MS } from './emailCompose/send.js';
 import { composeStatusEmitter } from './emailCompose/sendCheck.js';
 import { createComposeQuitGate } from './composeQuit.js';
-import { buildGmailStarWriter, googleConnection } from './sources/google/group.js';
-import { SIGN_IN } from './sources/google/model.js';
-import { retentionConflict } from '../db/source/sourceRetentionOperations.js';
 import { emailAccountFacts, emailAccountIds } from '../db/email-compose/accounts.js';
 import { readEmailDraft } from '../db/email-compose/drafts.js';
 import { SOURCE_SYNC_LANE } from './sourceSyncScheduler.js';
@@ -129,18 +124,37 @@ import { createReplyConfirmedMarker } from './ipc/inbox.js';
 import { createLaunchLocationRecorder, resolveLaunchHref, type LaunchLocationRecorder } from './launchLocation.js';
 import { initialRoute } from './setup.js';
 import type { ConnectorState, ConnectorStatus } from '../shared/web/types.js';
-import { identityCipher } from '../connectors/gmail/auth.js';
+import { identityCipher } from './tokenCipher.js';
 import { createAskKeyStore, type AskKeyStore } from './askKeys.js';
 import { createLlmapiLimiter } from '../llm/llmapiLimiter.js';
 import { createProviderGate } from '../llm/matchingGate.js';
 import { ASK_KEY_ENV_NAMES } from '../llm/askRoute.js';
 import { readLlmapiDecisionModels } from '../llm/llmapiModels.js';
 import { createOpenAiModels } from '../llm/openAiModels.js';
+import { readOpenRouterStructuredModels } from '../llm/openRouterModels.js';
 import { readOpenRouterDecisionModels } from '../llm/openRouterDecisionModels.js';
 import type { AskModelList } from '../shared/web/askBackends.js';
 import { decisionModelOf, type DecisionProviderId } from '../shared/web/decisionProviders.js';
 import { createMainLocalAskModel } from './localAskModelHost.js';
 import type { LocalAskModel } from './localAskModel.js';
+import { createMainBrowserSession, type LazyBrowserSession } from './browser-session/index.js';
+import { dbSiteDataJournal } from './browser-session/siteData.js';
+import { browserAccountUsable } from './browser-session/leases.js';
+import { setAppleComposePort } from './sources/apple/icloudCompose.js';
+import { releaseBrowserSession } from './browser-session/disconnect.js';
+import { runBrowserSessionUpgrade, type UpgradeReport } from './browser-session/upgrade.js';
+import { createUpgradeNotice, runAppleLocalRemoval } from './browser-session/appleUpgrade.js';
+import { browserAccountOfRun, createBrowserRepair } from './browser-session/repairIpc.js';
+import { systemClock } from './browser-session/clock.js';
+import { createBrowserUpdateCheck, identityCheckRead, type BrowserUpdateCheck } from './browser-session/updateCheck.js';
+import { recordBrowserRunStop } from './browser-session/runFailure.js';
+import { runBrowserSignIn, type BrowserSignInRequest, type BrowserSignInResult } from './browser-session/signIn.js';
+import { createSignedInChoices } from './browser-session/signedInChoices.js';
+import { SIGN_IN_SOURCE, createSignInProgress } from './browser-session/signInProgress.js';
+import type { BrowserSignInResultEntry } from '../shared/web/browserSession.js';
+import { buildGmailStarWriter, setGoogleBrowserPort, type GoogleBrowserPort } from './sources/google/browserGmail.js';
+import { createIcloudSources, type AppleBrowserPort } from './sources/apple/icloud.js';
+import { browserAccountState } from '../db/browser/browserAccounts.js';
 
 export interface MainDeps {
   app: App;
@@ -197,6 +211,24 @@ export interface MainRuntime {
    * Bonsai is selected and a verified model is there; stop() ends only a server Brief started, on quit.
    */
   localAsk: { boot(): void; stop(): Promise<void> };
+  /**
+   * The one Brief-owned Chrome, its page leases and its sign-in window (add-browser-session-sources D1). Created on
+   * first use, so boot starts no Chrome; shutdown() on quit stops a Chrome that a use started.
+   */
+  browserSession: LazyBrowserSession;
+  /**
+   * Boot: the upgrade pass of accounts connected before the browser session (add-browser-session-sources D9 step 2).
+   * It runs for a provider only while all its sources use the browser path, and once. Null when no profile is open.
+   */
+  browserUpgrade(): Promise<UpgradeReport | null>;
+  /**
+   * Boot, not awaited: the removal of earlier local Apple data (add-browser-session-sources D9 step 5). It waits until
+   * Settings showed the upgrade notice, then deletes through the existing source-scoped deletion, and resumes after a
+   * stop. It runs only while all 4 Apple sources use the browser path.
+   */
+  appleLocalRemoval(): Promise<void>;
+  /** The check of accounts that show "Brief needs an update" (D7): start() after boot, stop() on quit. */
+  browserUpdateCheck: BrowserUpdateCheck;
   projection: { start(): void; stop(): void };
   /**
    * Automatic Group suggestions (refresh-people-and-suggest-groups D5): started once the database and reader are up,
@@ -242,13 +274,6 @@ export interface MainRuntime {
   registerIpc(register: (handlers: Handlers) => void): void;
 }
 
-/** macOS's sign-in sheet for the Slack browser sign-in, loaded on first use (slack-sign-in-macos-sheet, D5). */
-let slackWebAuthBinding: WebAuth | null | undefined;
-function slackWebAuth(): WebAuth | null {
-  if (slackWebAuthBinding === undefined) slackWebAuthBinding = safeLoadWebAuth();
-  return slackWebAuthBinding;
-}
-
 export function composeMain(deps: MainDeps): MainRuntime {
   const { app } = deps;
   const isDev = deps.env.isDev;
@@ -275,6 +300,7 @@ export function composeMain(deps: MainDeps): MainRuntime {
   // The matching gates of the other decision providers (unify-ai-provider D6): no request window, the Ask-in-progress
   // hold and the provider's wait only.
   const matchingGates = {
+    anthropic: createProviderGate({ now: () => Date.now() }),
     openrouter: createProviderGate({ now: () => Date.now() }),
     openai: createProviderGate({ now: () => Date.now() }),
   };
@@ -335,14 +361,12 @@ export function composeMain(deps: MainDeps): MainRuntime {
    */
   const gmailStars: GmailStarDeps = {
     db: dbAccess,
-    granted: (key) => googleConnection().granted(key),
     writer: buildGmailStarWriter,
   };
   const outlookStars: OutlookStarDeps = {
     db: dbAccess,
-    // Read when a star is set or sent, after composeMain has built the Outlook source below.
-    granted: (key) => outlookMail.starWrite.starSyncGranted(key),
-    writer: buildOutlookStarWriter,
+    // The flag in the account's Outlook page (add-browser-session-sources task 7.6).
+    writer: (account, signal) => outlookBrowserStarWriter(microsoftBrowser, account.key, account.address, signal),
   };
   const messageStarSync = new MessageStarSync({
     db: dbAccess,
@@ -358,13 +382,8 @@ export function composeMain(deps: MainDeps): MainRuntime {
     announce: (recordId) => sendToWindows('onMessageReactionsChanged', { recordId }),
   });
   /** Set a row's state and tell the window when it changed (createConnectorStatusSetter). */
-  function setStatus(
-    id: string,
-    status: ConnectorStatus,
-    error?: string,
-    flags?: ConnectorStatusFlags,
-  ): ConnectorState {
-    return setConnectorStatus(id, status, error, flags);
+  function setStatus(id: string, status: ConnectorStatus, error?: string): ConnectorState {
+    return setConnectorStatus(id, status, error);
   }
 
   let retrievalClient: RetrievalClient | undefined;
@@ -429,15 +448,50 @@ export function composeMain(deps: MainDeps): MainRuntime {
       settingsChanged: () => groupSuggestionScheduler?.settingsChanged(),
     };
   }
-  // Priority matching (add-inbox-priorities D2, D3; unify-ai-provider D4-D6): the one matcher. It reads on the
-  // background reader lane, writes through main's write path and asks the AI provider only when it has decision models,
-  // its key is saved in Settings and the switch is on. The provider, its key and its decision model are read when a
-  // request starts. It calls nothing before start().
+  // Matching stages have independent routes and require Settings-saved keys. Main shares each provider's gate with Ask.
   const llmSettings = () => readPrefs(deps.paths.prefs()).llm ?? DEFAULT_LLM_SETTINGS;
+  // The coordinator reserves a provider-gate slot before dispatch, including the LLM API request count.
+  const rowSummaryStep = backgroundAskStep(
+    () => askKeys().resolveRouterEnv(),
+    () => localAskModel().baseUrl(),
+  );
   const priorityMatching = createPriorityRuntime({
+    structuredModels: readOpenRouterStructuredModels,
+    rankedRoutes: () => {
+      const s = llmSettings();
+      return { reranker: s.priorityReranker, classifier: s.priorityClassifier, consent: s.priorityMatchingConsent };
+    },
+    rankedKey: (provider) =>
+      askKeys().keyStatus()[provider] === 'saved'
+        ? askKeys().resolveRouterEnv()[ASK_KEY_ENV_NAMES[provider]]?.trim()
+        : undefined,
+    rankedGate: (provider) => (provider === 'llmapi' ? llmapiLimiter : matchingGates[provider]),
+    capacity: () =>
+      BrowserWindow.getAllWindows().some((w) => {
+        if (w.isDestroyed() || !w.isVisible() || w.isMinimized() || w.webContents.isDestroyed()) return false;
+        const route = w.webContents.getURL().split('#')[1]?.split('?')[0];
+        return route === '/' || route === '/priorities' || route === '/inbox' || route?.startsWith('/inbox/');
+      })
+        ? 16
+        : 4,
+    summaryRoute: () => {
+      const ask = groupSuggestionSettings().ask;
+      // Background summaries require the selected cloud key in Settings, as matching does.
+      if (ask.backend !== 'llamacpp' && askKeys().keyStatus()[ask.backend] !== 'saved') return null;
+      const result = resolveGroupSuggestionRoute(ask, askKeys().resolveRouterEnv());
+      if (!result.ready) return null;
+      const route = result.route;
+      const backend = route.backend;
+      if (backend !== 'llmapi' && backend !== 'openai' && backend !== 'openrouter') return null;
+      return {
+        fingerprint: JSON.stringify([backend, route.modelId]),
+        gate: backend === 'llmapi' ? llmapiLimiter : matchingGates[backend],
+        generate: (bodies, signal) => generateRowSummaries(bodies, route.modelId, rowSummaryStep(route), signal),
+      };
+    },
     db: dbAccess,
     reader: () => readerClient?.get('background'),
-    provider: () => llmSettings().ask.backend,
+    provider: () => llmSettings().priorityClassifier.provider,
     keyStatus: (provider) => askKeys().keyStatus()[provider],
     preference: () => llmSettings().priorityMatching,
     apiKey: (provider) => askKeys().resolveRouterEnv()[ASK_KEY_ENV_NAMES[provider]]?.trim(),
@@ -505,10 +559,101 @@ export function composeMain(deps: MainDeps): MainRuntime {
   /** The backfill worker, the one backfill entry point and source-change announcements (src/main/sourceBackfill.ts). */
   /** Each import's progress, in memory only, for Settings (src/main/importProgressStore.ts). */
   const importProgress = new ImportProgressStore();
+  /** The one Brief-owned Chrome, created on first use (add-browser-session-sources D1). Boot starts no Chrome. */
+  const browserSession = createMainBrowserSession({
+    userData: deps.paths.userData,
+    siteDataJournal: dbSiteDataJournal(() => {
+      if (!db) throw new Error('the database is not open');
+      return db;
+    }),
+    isUsable: browserAccountUsable(dbAccess),
+  });
+  /** The upgrade notice that Settings shows before the earlier local Apple data is removed (D9 step 5). */
+  const appleUpgradeNotice = createUpgradeNotice({ db: dbAccess, now: () => Date.now() });
+  /** The phase and result of each provider's sign-in, which every window follows (connect block, D1). */
+  const signInProgress = createSignInProgress({
+    send: (progress) => sendToWindows('onBrowserSignInProgress', progress),
+  });
+  /** Repair sign-ins (D17): only the user's request opens the browser; a lost session only changes the candidates. */
+  const browserRepair = createBrowserRepair({
+    db: dbAccess,
+    now: () => Date.now(),
+    session: () => browserSession.get(),
+    send: (event, progress) => {
+      if (event === 'onBrowserRepairProgress') sendToWindows('onBrowserRepairProgress', progress ?? []);
+      else {
+        sendToWindows('onBrowserRepairCandidatesChanged');
+        sendToWindows('onConnectorStatusChanged');
+      }
+    },
+    // A repaired Google account's enabled apps resume (task 6.6); `google` exists before any repair can start.
+    repaired: (account) => {
+      if (account.provider === 'google') google.resumeBrowserAccount(account.accountKey);
+    },
+    signInProgress,
+  });
+  /** The signed-in sessions that a Connect found and did not bind, which Settings lists for the user to choose (D3). */
+  const signedInChoices = createSignedInChoices();
+  /** Every browser sign-in of a source: the visible window, or the binding of a chosen session. */
+  const signInAndRecord = async (request: BrowserSignInRequest, open: Db): Promise<BrowserSignInResult> => {
+    const report = signInProgress.reporter({
+      provider: request.provider,
+      source: SIGN_IN_SOURCE[request.provider],
+      mode: request.mode,
+      accountKey: request.expected?.accountKey ?? null,
+    });
+    // `done` goes out after the signed-in choices are recorded, so a window that reads them on `done` sees them.
+    let done: BrowserSignInResultEntry | undefined;
+    try {
+      const result = await runBrowserSignIn(request, {
+        db: open,
+        now: () => Date.now(),
+        session: () => browserSession.get(),
+        onPhase: (phase, entry) => (phase === 'done' ? (done = entry) : report(phase)),
+      });
+      signedInChoices.record(request.provider, result);
+      return result;
+    } finally {
+      report('done', done);
+    }
+  };
+  /** The check of an account that shows "Brief needs an update" (D7): at start, on a slow timer and on Check again. */
+  const browserUpdateCheck = createBrowserUpdateCheck({
+    db: dbAccess,
+    clock: systemClock,
+    read: identityCheckRead(() => browserSession.get()),
+    // The stopping source's ordinary scheduled run, outside the scheduler: its row is blocked, so the scheduler does
+    // not run it meanwhile (D7).
+    runSource: async (accountId) => {
+      if (!db) return { state: 'failed', errorCode: 'database-closed' };
+      const source = getSourceAccount(db, accountId).source;
+      return runScheduledSource({
+        accountId,
+        generation: getSourceConnection(db, accountId).generation,
+        executionKey: sourceControl.scheduledKey(source, accountId),
+        lane: SOURCE_SYNC_LANE[source],
+      });
+    },
+    changed: () => {
+      sendToWindows('onBrowserRepairCandidatesChanged');
+      sendToWindows('onConnectorStatusChanged');
+    },
+    // The account's sources run again from their committed checkpoints.
+    resumed: (account) => {
+      sourceSyncScheduler?.wake();
+      if (account.provider === 'google') google.resumeBrowserAccount(account.accountKey);
+    },
+  });
   const sourceBackfill = createSourceBackfill({
     db: dbAccess,
     coordinator: sourceSyncCoordinator,
     importProgress,
+    browserLeases: () => browserSession.get(),
+    onRunFailure: (source, accountId, error) => {
+      // The acceptance suite runs the same 2 steps (src/index/testing/browserResilienceHarness.ts).
+      const stop = db ? recordBrowserRunStop(db, source, accountId, error) : null;
+      if (stop) browserRepair.runFailed(stop.account, stop.category);
+    },
     onSourceDataChanged: (accountId) => {
       if (db) void emailCompose.checkAcquiredSent(accountId).catch(() => undefined);
     },
@@ -547,7 +692,32 @@ export function composeMain(deps: MainDeps): MainRuntime {
     },
     statusChanged: () => connectorStatusNotifier.changed(),
   };
-  const google = createGoogleSources(sourceContext);
+  /** Gmail on the browser path (add-browser-session-sources task 4.5): the sign-in and the run spec of an account. */
+  const googleBrowser: GoogleBrowserPort = {
+    signIn: async (request) => (db ? signInAndRecord(request, db) : { kind: 'unavailable', reason: 'database-closed' }),
+    spec: async (accountKey) => {
+      const session = await browserSession.get();
+      return {
+        endpoint: session.runtime.endpoint() ?? '',
+        account: { provider: 'google', accountKey },
+        origins: session.origins('google'),
+      };
+    },
+    withAccountPage: async (accountKey, run, signal) => {
+      const session = await browserSession.get();
+      return session.withAccountPage(
+        { provider: 'google', accountKey },
+        (page) => run(page, session.origins('google')),
+        signal,
+      );
+    },
+    state: (accountKey) => (db ? browserAccountState(db, { provider: 'google', accountKey }) : null),
+    // A Drive call in main on the browser path (task 6.5) moves the account's state as a failed run does.
+    runFailed: (accountKey, error) =>
+      browserRepair.runFailed({ provider: 'google', accountKey }, safeSyncError(error).category),
+  };
+  setGoogleBrowserPort(googleBrowser);
+  const google = createGoogleSources(sourceContext, googleBrowser);
   const imessage = createImessageSource(sourceContext, {
     context: async (accountId) => {
       if (!db) throw new Error('imessage-send-unavailable');
@@ -555,14 +725,6 @@ export function composeMain(deps: MainDeps): MainRuntime {
     },
     recover: (context, input) => sourceBackfill.client().imessageRecover(context, input),
     quiesce: (accountId) => sourceBackfill.client().imessageQuiesce(accountId),
-  });
-  const appleContacts = createAppleContactsSource(sourceContext, {
-    projectContacts: (region) => sourceBackfill.client().projectContacts(region),
-  });
-  const appleNotes = createAppleNotesSource(sourceContext);
-  const appleMail = createAppleMailSource(sourceContext);
-  const appleCalendar = createAppleCalendarSource(sourceContext, {
-    listAccounts: () => sourceBackfill.listCalendarAccounts(),
   });
   const obsidian = createObsidianSource(sourceContext, {
     // The one place a vault path enters Brief: main's own folder picker (D93).
@@ -580,19 +742,65 @@ export function composeMain(deps: MainDeps): MainRuntime {
       return result.canceled ? null : (result.filePaths[0] ?? null);
     },
   });
+  /** WhatsApp on the browser path (add-browser-session-sources task 9.2): pairing, run spec and state of a number. */
+  const whatsappBrowser: WhatsappBrowserPort = {
+    signIn: async (request) => (db ? signInAndRecord(request, db) : { kind: 'unavailable', reason: 'database-closed' }),
+    spec: async (accountKey) => {
+      const session = await browserSession.get();
+      return {
+        endpoint: session.runtime.endpoint() ?? '',
+        account: { provider: 'whatsapp', accountKey },
+        origins: session.origins('whatsapp'),
+      };
+    },
+    state: (accountKey) => (db ? browserAccountState(db, { provider: 'whatsapp', accountKey }) : null),
+    contextSpec: (accountKey) => {
+      // The worker's lease names the page; the origins are the session's, or the provider's outside fixture mode.
+      const current = browserSession.current();
+      const origins = current
+        ? current.origins('whatsapp')
+        : browserFixtureModeOn(process.env)
+          ? null
+          : PROVIDER_ORIGINS.whatsapp;
+      return origins ? { endpoint: '', account: { provider: 'whatsapp', accountKey }, origins } : null;
+    },
+  };
   const whatsapp = createWhatsappSource(sourceContext, {
-    sendPairing: (event) => sendToWindows('onWhatsappPairing', event),
-    mirrorReceipts: (context) => sourceBackfill.client().whatsappMirror(context),
+    browser: whatsappBrowser,
     recoverAccount: (context, input) => sourceBackfill.client().whatsappRecover(context, input),
-    releaseStore: (input) => sourceBackfill.client().whatsappReleaseStore(input),
-    eraseMessage: (work) => sourceBackfill.client().whatsappEraseMessage(work),
     reactionWriters,
     reactWork: (work, context, signal) => sourceBackfill.client().whatsappReact(work, context, signal),
     announceSourceChange: sourceBackfill.announceSourceChange,
   });
+  // A WhatsApp write that waits in its number's lane ends a history or media turn early (owner decision 2026-12-08):
+  // the number's held page lease is asked to yield, as for a write that waits for the lease. With no running Chrome no
+  // lease is held, so nothing is asked.
+  setWhatsappWriteWaiting((accountId) => {
+    const session = browserSession.current();
+    if (!db || !session) return () => undefined;
+    let accountKey: string;
+    try {
+      accountKey = getSourceAccount(db, accountId).account_key;
+    } catch {
+      return () => undefined;
+    }
+    return session.leases.urgeYield({ provider: 'whatsapp', accountKey });
+  });
+  /** Slack on the browser path (add-browser-session-sources task 8.7): sign-in, run spec and state of a workspace. */
+  const slackBrowser: SlackBrowserPort = {
+    signIn: async (request) => (db ? signInAndRecord(request, db) : { kind: 'unavailable', reason: 'database-closed' }),
+    spec: async (accountKey) => {
+      const session = await browserSession.get();
+      return {
+        endpoint: session.runtime.endpoint() ?? '',
+        account: { provider: 'slack', accountKey },
+        origins: session.origins('slack'),
+      };
+    },
+    state: (accountKey) => (db ? browserAccountState(db, { provider: 'slack', accountKey }) : null),
+  };
   const slack = createSlackSource(sourceContext, {
-    mirrorSendReceipts: (context) => sourceBackfill.client().mirrorSlackSendReceipts(context),
-    eraseMessage: (work, signal) => sourceBackfill.client().slackEraseMessage(work, signal),
+    browser: slackBrowser,
     sendWork: (request, context, signal, changed) =>
       sourceBackfill.client().slackSend(request, context, signal, changed),
     sendChanged: (event) => sendToWindows('onSlackSendChanged', event),
@@ -605,24 +813,60 @@ export function composeMain(deps: MainDeps): MainRuntime {
       return port.read('listSlackSendAttempts', { accountId, ...(cursor ? { cursor } : {}), limit: 50 });
     },
     sendSignIn: (event) => sendToWindows('onSlackSignIn', event),
-    // Brief's own sign-in window (D116): an in-memory session, sandboxed, no Brief API.
-    openWindow: (o) => openSlackSignInWindow(BrowserWindow.getFocusedWindow(), o),
-    webAuth: slackWebAuth,
-    webAuthAnchor: () => BrowserWindow.getFocusedWindow()?.getNativeWindowHandle(),
-    // safeStorage only, through the async API; the identity cipher only in a dev fixture (no Keychain). Secure storage
-    // being unavailable shows where it is used: a sign-in whose encryption fails says so ('encryption-unavailable'), and
-    // a check whose credential cannot be decrypted is blocked for Sign in again ('slack-session-unreadable') until the
-    // session decrypts again (a later launch) or Sign in again writes a fresh one.
-    cipher: () =>
-      slackFixtureOn()
-        ? identitySlackCipher
-        : {
-            encrypt: (text) => safeStorage.encryptStringAsync(text),
-            decrypt: async (data) => (await safeStorage.decryptStringAsync(data)).result,
-          },
-    resolveProxy: () => resolveSlackProxy(session.defaultSession),
   });
-  const outlookMail = createOutlookMailSource(sourceContext);
+  /** Outlook Mail on the browser path (add-browser-session-sources task 7.4): sign-in, run spec and page of an account. */
+  const microsoftBrowser: MicrosoftBrowserPort = {
+    signIn: async (request) => (db ? signInAndRecord(request, db) : { kind: 'unavailable', reason: 'database-closed' }),
+    spec: async (accountKey) => {
+      const session = await browserSession.get();
+      return {
+        endpoint: session.runtime.endpoint() ?? '',
+        account: { provider: 'microsoft', accountKey },
+        origins: session.origins('microsoft'),
+      };
+    },
+    withAccountPage: async (accountKey, run, signal) => {
+      const session = await browserSession.get();
+      return session.withAccountPage(
+        { provider: 'microsoft', accountKey },
+        (page) => run(page, session.origins('microsoft')),
+        signal,
+      );
+    },
+    state: (accountKey) => (db ? browserAccountState(db, { provider: 'microsoft', accountKey }) : null),
+    runFailed: (accountKey, error) =>
+      browserRepair.runFailed({ provider: 'microsoft', accountKey }, safeSyncError(error).category),
+  };
+  setMicrosoftBrowserPort(microsoftBrowser);
+  const outlookMail = createOutlookMailSource(sourceContext, microsoftBrowser);
+  /** The 4 Apple sources on the browser path (add-browser-session-sources tasks 10.3, 11.5): 1 Apple connection. */
+  const appleBrowser: AppleBrowserPort = {
+    signIn: async (request) => (db ? signInAndRecord(request, db) : { kind: 'unavailable', reason: 'database-closed' }),
+    spec: async (accountKey) => {
+      const session = await browserSession.get();
+      return {
+        endpoint: session.runtime.endpoint() ?? '',
+        account: { provider: 'apple', accountKey },
+        origins: session.origins('apple'),
+      };
+    },
+    state: (accountKey) => (db ? browserAccountState(db, { provider: 'apple', accountKey }) : null),
+  };
+  // Apple Mail compose on the browser path (task 10.4): the Apple Account's page under its lease.
+  setAppleComposePort({
+    withAccountPage: async (accountKey, run, signal) => {
+      const session = await browserSession.get();
+      return session.withAccountPage(
+        { provider: 'apple', accountKey },
+        (page) => run(page, session.origins('apple')),
+        signal,
+      );
+    },
+    state: appleBrowser.state,
+  });
+  const icloud = createIcloudSources(sourceContext, appleBrowser, {
+    projectContacts: (region) => sourceBackfill.client().projectContacts(region),
+  });
   async function abortAndSettleScheduled(prefix: string): Promise<void> {
     for (const [key, abort] of scheduledSourceAborts) if (key.startsWith(prefix)) abort.abort();
     const runs = [...scheduledSourceSettlements].filter(([key]) => key.startsWith(prefix)).map(([, run]) => run);
@@ -635,10 +879,10 @@ export function composeMain(deps: MainDeps): MainRuntime {
   const SOURCE_MODULES: Record<SourceKind, SourceModule> = buildSourceModules({
     ...google.modules,
     imessage: imessage.module,
-    'apple-calendar': appleCalendar.module,
-    'apple-mail': appleMail.module,
-    'apple-notes': appleNotes.module,
-    'apple-contacts': appleContacts.module,
+    'apple-calendar': icloud.module('apple-calendar'),
+    'apple-mail': icloud.module('apple-mail'),
+    'apple-notes': icloud.module('apple-notes'),
+    'apple-contacts': icloud.module('apple-contacts'),
     whatsapp: whatsapp.module,
     obsidian: obsidian.module,
     slack: slack.module,
@@ -654,6 +898,17 @@ export function composeMain(deps: MainDeps): MainRuntime {
       return emailCompose.quiesceAccount(accountId);
     },
     deleteEmailAccount: (accountId) => emailCleanup.deleteAccount(accountId),
+    releaseBrowserSession: async (account) => {
+      if (!db) throw new Error('the database is not open');
+      await releaseBrowserSession(account, {
+        db,
+        userData: deps.paths.userData,
+        session: browserSession,
+        now: () => Date.now(),
+        // The chooser offers no session that the Disconnect removed (D3).
+        sessionsGone: (provider) => signedInChoices.dismiss(provider),
+      });
+    },
     chatFilesRoot: () => join(deps.paths.userData, 'chat-draft-files'),
     deleteMedia: async (source, account) => {
       if (source === 'google-drive') drivePreview.deleteAccount(account);
@@ -672,13 +927,12 @@ export function composeMain(deps: MainDeps): MainRuntime {
     afterDataDeleted: () => storageRoutine.afterDeletion(),
     announceSourceChange: sourceBackfill.announceSourceChange,
     announceEvidencePurged: (change) => {
+      priorityMatching.summaries.clear();
       sendToWindows('onSourceEvidencePurged', change);
       groupSuggestionScheduler?.notifyChange();
     },
     // Delete from Brief: the record's grants, streams, conversions and PDF windows end at acceptance; its derived
     // outputs are the purge's durable media receipt.
-    // A purged WhatsApp or Slack message is erased from the account's own helper store (erase-helper-cached-records).
-    helperErase: (target) => (target.source === 'whatsapp' ? whatsapp.helperErase(target) : slack.helperErase(target)),
     recordMedia: {
       revoke: (recordId, epoch) => contentMedia.revokeRecordMedia(recordId, epoch),
       cleanup: async (source, account, recordId) => {
@@ -703,66 +957,11 @@ export function composeMain(deps: MainDeps): MainRuntime {
     setTimer: (fn, ms) => setTimeout(fn, ms),
     clearTimer: (handle) => clearTimeout(handle as NodeJS.Timeout),
   });
-  /**
-   * One Gmail account's incremental Google consent for a write grant (Enable sending's `gmailCompose`, Allow star
-   * sync's `gmailModify`): Google's sign-in slot is held meanwhile (Cancel ends it), and the grant lands only on the
-   * same account at the same generation with no retention operation pending. Read and the other write grant are
-   * kept (googleConnection's scope-loss guard).
-   */
-  const gmailWriteConsent = async (
-    accountId: string,
-    key: string,
-    scope: 'gmailCompose' | 'gmailModify',
-  ): Promise<{ allowed: boolean; busy?: true }> => {
-    if (sourceRuns.controller(SIGN_IN) || googleConnection().signInPending()) return { allowed: false, busy: true };
-    const before = emailAccountFacts(composeDb(), accountId),
-      controller = new AbortController();
-    sourceRuns.hold(SIGN_IN, controller);
-    try {
-      const result = await googleConnection().ensureScope(key, scope, controller.signal, (candidate) => {
-        if (!db || controller.signal.aborted || candidate !== key || retentionConflict(db, 'gmail', accountId, key))
-          return false;
-        try {
-          return emailAccountFacts(db, accountId).generation === before.generation;
-        } catch {
-          return false;
-        }
-      });
-      connectorStatusNotifier.changed();
-      return { allowed: !controller.signal.aborted && result.granted.has('gmail') && result.granted.has(scope) };
-    } catch {
-      return { allowed: false };
-    } finally {
-      sourceRuns.drop(SIGN_IN, controller);
-    }
-  };
-  /**
-   * One Outlook account's Allow star sync (D7): Microsoft's incremental Mail.ReadWrite consent on the account's own
-   * sign-in, holding Microsoft's sign-in slot meanwhile (Cancel ends it); read and compose consents are kept.
-   */
-  const outlookStarConsent = async (accountId: string): Promise<StarSyncConsentResult> => {
-    const key = db ? microsoftKeyOfAccount(db, accountId) : null;
-    if (key === null) return { allowed: false };
-    if (sourceRuns.controller(MICROSOFT_SIGN_IN_SLOT) || microsoftConnection().signInPending())
-      return { allowed: false, busy: true };
-    const controller = new AbortController();
-    sourceRuns.hold(MICROSOFT_SIGN_IN_SLOT, controller);
-    try {
-      return await outlookMail.starWrite.ensureStarWrite(key, controller.signal);
-    } catch {
-      return { allowed: false };
-    } finally {
-      sourceRuns.drop(MICROSOFT_SIGN_IN_SLOT, controller);
-      connectorStatusNotifier.changed();
-    }
-  };
   const emailBindings = createEmailComposeBindings({
     db: composeDb,
     profileRoot: deps.paths.userData,
     markup: emailMarkup,
-    outlookWrite: outlookMail.mailWrite,
     changed: () => connectorStatusNotifier.changed(),
-    googleConsent: (accountId, key) => gmailWriteConsent(accountId, key, 'gmailCompose'),
   });
   // One acquisition request for a compose draft's account (a read; D11): it brings in the Sent message an accepted
   // receipt, or a lost send's bound identity, is confirmed by (BUG-016). It never dispatches.
@@ -790,11 +989,8 @@ export function composeMain(deps: MainDeps): MainRuntime {
     sourceFilesRoot: (source) => join(deps.paths.userData, 'source-files', source),
     markup: emailMarkup,
     providers: emailBindings.providers,
-    ready: emailBindings.ready,
     capabilities: emailBindings.capabilities,
-    mailWriteGranted: emailBindings.mailWriteGranted,
     initialBinding: emailBindings.initialBinding,
-    enableMailSending: emailBindings.enableMailSending,
     quitAnswer: (answer) => composeQuit.answer(answer),
     readDetail: async (id) => {
       if (!readerClient) throw new Error('reader-unavailable');
@@ -836,6 +1032,18 @@ export function composeMain(deps: MainDeps): MainRuntime {
     quiesceAccount: (accountId) => emailCompose.quiesceAccount(accountId),
   });
 
+  /** A source account's ordinary scheduled run: its source module's `runScheduled`. A throw becomes its result. */
+  async function runScheduledSource(key: SyncKey): Promise<SyncRunResult> {
+    try {
+      const source = getSourceAccount(db!, key.accountId).source;
+      const scheduled = isSourceKind(source) ? SOURCE_MODULES[source].runScheduled : undefined;
+      if (!scheduled) throw new Error('not-scheduled-source');
+      return await scheduled(key.accountId, key.generation, key.executionKey);
+    } catch (error) {
+      return syncRunFailure(error);
+    }
+  }
+
   function prepareSourceSyncScheduler(): void {
     if (!db || sourceSyncScheduler) return;
     sourceSyncScheduler = new SourceSyncScheduler(
@@ -847,16 +1055,7 @@ export function composeMain(deps: MainDeps): MainRuntime {
       },
       sourceSyncPort(db, {
         executionKey: (source, accountId) => sourceControl.scheduledKey(source, accountId),
-        run: async (key) => {
-          try {
-            const source = getSourceAccount(db!, key.accountId).source;
-            const scheduled = isSourceKind(source) ? SOURCE_MODULES[source].runScheduled : undefined;
-            if (!scheduled) throw new Error('not-scheduled-source');
-            return await scheduled(key.accountId, key.generation, key.executionKey);
-          } catch (error) {
-            return syncRunFailure(error);
-          }
-        },
+        run: (key) => runScheduledSource(key),
         // D10: no Gmail run starts while compose holds the account (main's own read registry).
         held: (key) => gmailReadsHeld(key.accountId),
       }),
@@ -868,15 +1067,7 @@ export function composeMain(deps: MainDeps): MainRuntime {
   /** Which sources boot resumes (src/main/bootConnectors.ts), from what this launch knows. */
   function bootPlan(): string[] {
     return bootConnectorPlan(
-      () => ({
-        contactsBinding: safeLoadNative() !== null,
-        contactsEnabled: appleContacts.anyEnabled(),
-        permissions: readPrefs(deps.paths.prefs()).permissions,
-        calendarEnabled: !!db && enabledAppleCalendarAccounts(db).length > 0,
-        mailConnected: connectorStatus.get('apple-mail')?.status === 'connected',
-        mailConfigExists: existsSync(join(deps.paths.connectorState(), 'apple-mail-config.json')),
-        imessageEnabled: !!db && enabledImessageAccounts(db).length > 0,
-      }),
+      () => ({ imessageEnabled: !!db && enabledImessageAccounts(db).length > 0 }),
       process.platform,
     );
   }
@@ -1003,14 +1194,14 @@ export function composeMain(deps: MainDeps): MainRuntime {
         announceInbox,
         messageStars: messageStarSync,
         reactionWriters,
-        // Allow star sync (D7): Gmail asks Google for gmail.modify and Outlook asks Microsoft for Mail.ReadWrite, each on
-        // the account's own credential.
+        // Allow star sync (D7): Gmail needs no grant: its star writer works in the account's page. A held Outlook
+        // account allows star sync with no consent (add-browser-session-sources task 7.6).
         allowStarSync: async (accountId, source) => {
-          if (source === 'outlook-mail') return outlookStarConsent(accountId);
-          if (source !== 'gmail') return { allowed: false };
-          return gmailWriteConsent(accountId, emailAccountFacts(composeDb(), accountId).key, 'gmailModify');
+          if (source === 'outlook-mail') return { allowed: outlookStarSyncGranted(outlookStars, accountId) };
+          return { allowed: source === 'gmail' };
         },
         chatBackfill: sourceBackfill.client,
+        whatsappSendBrowser: (accountId) => whatsapp.sendBrowser(accountId),
         db: dbAccess,
         retrieval: () => retrievalClient,
         reader: () => readerClient?.get(currentReadLane()),
@@ -1022,6 +1213,21 @@ export function composeMain(deps: MainDeps): MainRuntime {
         senderCheck: deps.senderCheck,
         modules: SOURCE_MODULES,
         sources: sourceControl.operations,
+        browserSession: {
+          upgradeNotice: () => appleUpgradeNotice.notice(),
+          upgradeNoticeShown: () => appleUpgradeNotice.markShown(),
+          repair: browserRepair,
+          signedInChoices: () => signedInChoices.list(),
+          signInProgress: () => signInProgress.current(),
+          dismissSignedInChoice: (provider) => {
+            signedInChoices.dismiss(provider);
+            sendToWindows('onConnectorStatusChanged');
+          },
+          checkAccount: async (source, accountId) => {
+            const account = db && isSourceKind(source) ? browserAccountOfRun(db, source, accountId) : null;
+            return account ? browserUpdateCheck.checkAccount(account) : 'needs-update';
+          },
+        },
         recordPurge: {
           accept: (preview) => sourceControl.acceptRecordPurge(preview),
           retry: (jobId) => sourceControl.retryRecordPurge(jobId),
@@ -1037,7 +1243,9 @@ export function composeMain(deps: MainDeps): MainRuntime {
           },
         },
         retryFiles: {
-          appleMail: () => appleMail.retryFiles(),
+          appleMail: () => {
+            for (const id of db ? sourceAccountIds(db, 'apple-mail') : []) icloud.retryFiles(id);
+          },
           gmail: (accountId) => google.retryGmailFiles(accountId),
           imessage: () => imessage.retryCopies(),
           whatsapp: (accountId) => whatsapp.retryDownloads(accountId),
@@ -1047,16 +1255,12 @@ export function composeMain(deps: MainDeps): MainRuntime {
         imessageConfirmAccepted: imessage.confirmAccepted,
         slack: {
           sendAction: slack.sendAction,
-          signInLink: slack.signInLink,
-          devSession: () => slackEnvSession(),
-          connect: (options) => sourceControl.operations.connect('slack', options),
           picker: slack.picker,
           refreshPicker: slack.refreshPicker,
           setSelection: slack.setSelection,
           setWindow: slack.setWindow,
           freeFiles: slack.freeFiles,
         },
-        microsoft: { approvalLink: (accountKey) => outlookMail.approvalLink(accountKey) },
         emailCompose: emailCompose.operations,
         announceSourceChange: sourceBackfill.announceSourceChange,
         takeBootBanner: () => {
@@ -1288,6 +1492,19 @@ export function composeMain(deps: MainDeps): MainRuntime {
       },
       // Never built means never started: nothing to stop.
       stop: () => localAskModelInstance?.stop() ?? Promise.resolve(),
+    },
+    browserSession,
+    browserUpdateCheck,
+    browserUpgrade: async () =>
+      db ? runBrowserSessionUpgrade({ db, userData: deps.paths.userData, now: () => Date.now() }) : null,
+    appleLocalRemoval: async () => {
+      if (!db) return;
+      await runAppleLocalRemoval({
+        db,
+        now: () => Date.now(),
+        noticeShown: () => appleUpgradeNotice.whenShown(),
+        retry: (operationId) => sourceControl.operations.retryRetention(operationId),
+      });
     },
     projection: createProjectionState(),
     groupSuggestions: createGroupSuggestionsState(),

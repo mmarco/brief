@@ -1,8 +1,8 @@
 -- slack-refused-conversations (P1 "one refused conversation blocks every
 -- later check"): Slack can refuse one conversation's own requests
 -- (restricted_action, team_access_not_granted, ekm_access_denied, …) while
--- the session and every other conversation are fine. The helper (slacrawl
--- fork brief-v0.2.3) now reports such a refusal (`conversation_error`,
+-- the session and every other conversation are fine. The helper (the Slack
+-- helper fork brief-v0.2.3) now reports such a refusal (`conversation_error`,
 -- `thread_error`) and goes on; Brief keeps it here and sets the conversation
 -- or thread aside for a backoff instead of failing the check.
 --

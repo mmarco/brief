@@ -8,7 +8,7 @@
  * nothing for that id.
  */
 import { assertQuestionCount, isProbability, isRecord, postDecision, readInputTokens } from './http.js';
-import { decisionInstructions, type DecisionClient } from './types.js';
+import { conversationGateInstructions, decisionInstructions, type DecisionClient } from './types.js';
 
 export const OPENAI_DECISIONS_URL = 'https://api.openai.com/v1/decisions';
 
@@ -17,7 +17,10 @@ export const openAiDecide: DecisionClient = async (opts, request, signal) => {
   const questions = Object.entries(request.questions).map(([id, text]) => ({
     type: 'predicate',
     name: id,
-    instructions: decisionInstructions(text),
+    instructions:
+      request.instructionMode === 'conversation-gate'
+        ? conversationGateInstructions(text)
+        : decisionInstructions(text, request.grounded),
   }));
   const posted = await postDecision(
     {

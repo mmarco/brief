@@ -3,7 +3,7 @@ import { open, type Db } from '../index';
 import { seedRecord } from '../rag/testing';
 import { setMailStar } from './inboxMailStars';
 import { publishWhatsappStarred } from '../whatsapp/whatsappStarred';
-import { activateWhatsapp, createPairingStore } from '../whatsapp/whatsappAccounts';
+import { activateWhatsapp, whatsappStoreFor } from '../whatsapp/whatsappAccounts';
 import { chatReadJobAccounts, getChatReadJob, snapshotChatReadJob, snapshotInboxReadJob } from '../chat/chatReadJobs';
 import { removeChatAccountState } from '../chat/chatRetention';
 import { removeInboxAccountState } from './inboxRetention';
@@ -26,15 +26,15 @@ const scope = (jobId: string) =>
   JSON.parse(db.prepare('SELECT scope_json FROM chat_mark_read_jobs WHERE id=?').pluck().get(jobId) as string);
 /** A WhatsApp account bound to its pairing store, as 4.2's tests build it (the store epoch fences a publish). */
 const whatsappAccount = () => {
-  const store = createPairingStore(db, 1);
   const account = activateWhatsapp(db, {
     e164: '+14155552699',
-    storeId: store.store_id,
+    rebind: true,
     ownJid: '14155552699@s.whatsapp.net',
     lowerBound: 0,
     now: 1,
   });
-  return { ...account, epoch: store.store_epoch };
+  const store = whatsappStoreFor(db, account.id)!;
+  return { ...account, epoch: store.epoch };
 };
 
 it('Delete prunes a Gmail account out of an Inbox Mark all read job and keeps the other account', async () => {

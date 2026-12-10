@@ -1,10 +1,10 @@
 -- add-whatsapp-source: WhatsApp as a ninth source, read through Brief-owned
--- wacli stores (linked devices). Additive only: one source_kinds row and new
+-- helper stores (linked devices). Additive only: one source_kinds row and new
 -- tables. No precheck, foreign keys stay on, no existing row changes, and no
 -- account is enabled: an upgraded profile shows "Add WhatsApp account".
 INSERT INTO source_kinds(source) VALUES('whatsapp');
 
--- One Brief-owned wacli store per WhatsApp account. The account key is the
+-- One Brief-owned store per WhatsApp account. The account key is the
 -- paired number (whatsapp:<E.164>); store_id names the private directory
 -- <userData>/whatsapp/stores/<store_id>; store_epoch changes whenever a new
 -- store replaces the old one (reconnect after Disconnect), which starts a new

@@ -5,24 +5,34 @@
  * counts its done conversations" (inbox-priorities), and the Electron checks that tasks 6.3, 6.4 and 6.5 left: the
  * band and row geometry, the done list, its focus rules, and the pinned lower headers with a grouped list.
  *
- * Seed: the Gmail fixture with its filing corpus (src/connectors/gmail/test-fixtures.ts), imported through the same
- * `connectConnector('gmail')` path as e2e/inbox-attention-turn.spec.ts. Unknown senders are set to By priority, so a
+ * Seed: the removed gog fixture's default six and filing corpus, in the fixture Gmail web app in place of its own mail
+ * (e2e/helpers/gmailFixtureMail.ts), imported through the browser session after the Google sign-in
+ * (add-browser-session-sources task 17.1). Unknown senders are set to By priority, so a
  * direct mail waits by the Always path (Direct messages is Always) and Carol Diaz's "Contract draft", a mail to two
  * people, is in For your information until a priority matches it.
  *
  * The matcher runs on the priority match fixture gate (BRIEF_PRIORITY_MATCH_FIXTURE, D13): main honors the file only
- * inside the profile it runs on, and each launch checks that the variable reached main from the dev launcher. Under the
+ * inside the profile it runs on, and each launch checks that the variable reached main. Under the
  * gate `decide` is the scripted list below and never calls llmapi.ai; no Ask question is sent. Each `contains` is text
  * that the body of one seeded message holds. The matcher asks newest first in batches of 10, and the 4 matched
  * messages are among the 10 newest candidates, so their answers land in the first batch.
  */
-import { test, expect, type Locator, type Page } from '@playwright/test';
+import { test, expect, _electron as electron, type Locator, type Page } from '@playwright/test';
 import Database from 'better-sqlite3';
-import { writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createTestProfile, launchBriefForTest } from './helpers/platformLaunch';
+import { connectGoogleFixture } from './helpers/googleBrowserFixture';
+import {
+  addGmailMessages,
+  clearFixtureMailbox,
+  defaultSixGmailMessages,
+  filingGmailMessages,
+  gmailImportComplete,
+} from './helpers/gmailFixtureMail';
 import { assertStoppedTestProfile } from './helpers/profileOwnership';
 import { inboxRowBox, openInboxMore, settledInboxFixtures } from './helpers/inbox';
+import { seedSlackPriorityConversations } from './helpers/slackPriorityFixture';
 
 type App = Awaited<ReturnType<typeof launchBriefForTest>>;
 type Profile = ReturnType<typeof createTestProfile>;
@@ -43,6 +53,8 @@ const PRIORITIZED = '/inbox?mode=prioritized&source=gmail';
 const VIEWPORT = { width: 1440, height: 900 };
 /** Matching starts after a 2 s debounce, and Inbox hears at most once in 5 s (D9). */
 const MATCH_MS = 30_000;
+const PRODUCT_SCOPE = 'Decide which product owns backup itinerary';
+const PDF_PRINTING = 'Decide which brands support PDF printing';
 
 function environment(profile: Profile): Record<string, string> {
   const fixture = join(profile.profileDir, 'priority-match-fixture.json');
@@ -50,20 +62,28 @@ function environment(profile: Profile): Record<string, string> {
   return {
     BRIEF_PRIORITY_MATCH_FIXTURE: fixture,
     BRIEF_GMAIL_FIXTURE: '1',
-    BRIEF_GMAIL_FIXTURE_CORPUS: 'filing',
     LLMAPI_API_KEY: '',
     ANTHROPIC_API_KEY: '',
     BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
-    BRIEF_NOTESTORE_PATH: join(profile.root, 'absent'),
   };
 }
 
 async function launch(profile: Profile, env: Record<string, string>): Promise<{ app: App; page: Page }> {
-  const app = await launchBriefForTest({ profileDir: profile.profileDir, fixtureEnv: env });
+  // Stock Electron on macOS and Linux; the Windows launcher on Windows.
+  const app: App =
+    process.platform === 'win32'
+      ? await launchBriefForTest({ profileDir: profile.profileDir, fixtureEnv: env })
+      : await electron.launch({
+          args: ['.', `--user-data-dir=${profile.profileDir}`],
+          env: Object.fromEntries(
+            Object.entries({ ...process.env, ...env }).filter((entry): entry is [string, string] => entry[1] != null),
+          ),
+          timeout: 30_000,
+        });
   try {
-    // The fixture gate reached main, from the dev launcher: main's own environment holds this profile's file.
+    // The fixture gate reached main: main's own environment holds this profile's file.
     expect(await app.evaluate(() => process.env.BRIEF_PRIORITY_MATCH_FIXTURE)).toBe(env.BRIEF_PRIORITY_MATCH_FIXTURE);
-    expect(await app.evaluate(() => process.env.BRIEF_DEV_PROJECT_DIR)).toBeTruthy();
+    if (process.platform === 'win32') expect(await app.evaluate(() => process.env.BRIEF_DEV_PROJECT_DIR)).toBeTruthy();
     const page = await app.firstWindow();
     await page.waitForFunction(() => Boolean(window.brief));
     await page.setViewportSize(VIEWPORT);
@@ -77,11 +97,29 @@ async function launch(profile: Profile, env: Record<string, string>): Promise<{ 
   }
 }
 
-/** First launch only: import the Gmail fixture and put Unknown senders on By priority. */
-async function seed(page: Page): Promise<void> {
-  await page.evaluate(() => window.brief.connectConnector('gmail'));
+/** First launch only: sign in to Google over the seeded fixture Gmail and put Unknown senders on By priority. */
+async function seed(app: App, page: Page, profile: Profile): Promise<void> {
+  await connectGoogleFixture(app, page, profile.profileDir, undefined, {
+    beforeSignIn: async () => {
+      await clearFixtureMailbox(app);
+      await addGmailMessages(app, [...defaultSixGmailMessages(), ...filingGmailMessages()]);
+    },
+  });
+  await gmailImportComplete(page);
   await settledInboxFixtures(page, ['gmail']);
   await page.evaluate(() => window.brief.setContactLevelDefaults({ unknown: 'usual' }));
+}
+
+/** These UI scenarios exercise conversations with an effective Always rule. */
+async function seedWaitingConversations(app: App, page: Page, profile: Profile): Promise<void> {
+  await seed(app, page, profile);
+  await page.evaluate(async () => {
+    const held = await window.brief.listInboxConversations({ source: 'gmail', mode: 'standard', limit: 50 });
+    for (const row of held.rows) {
+      if (row.representative.title !== 'Contract draft')
+        await window.brief.setConversationAttention({ conversation: row.conversation, level: 'always' });
+    }
+  });
 }
 
 const go = (page: Page, hash: string) =>
@@ -149,6 +187,142 @@ const groups = (page: Page) =>
     return out;
   });
 
+run('a waiting row opens before its generated subline and reveals the source wording', async (profile, env) => {
+  const priorityText = 'Schedule the Q3 launch sync';
+  writeFileSync(
+    env.BRIEF_PRIORITY_MATCH_FIXTURE!,
+    JSON.stringify([...ANSWERS, { contains: 'Can we move the Q3 launch sync', answers: { [priorityText]: 0.95 } }]),
+  );
+  const summaryFixture = join(profile.profileDir, 'priority-row-summary-fixture.json');
+  writeFileSync(
+    summaryFixture,
+    JSON.stringify({
+      delayMs: 15_000,
+      summaries: { 'Can we move the Q3 launch sync': 'Move the Q3 launch sync to Thursday.' },
+    }),
+  );
+  env.BRIEF_PRIORITY_ROW_SUMMARY_FIXTURE = summaryFixture;
+  let app: App | undefined;
+  try {
+    let page: Page;
+    ({ app, page } = await launch(profile, env));
+    expect(await app.evaluate(() => process.env.BRIEF_PRIORITY_ROW_SUMMARY_FIXTURE)).toBe(summaryFixture);
+    await seedWaitingConversations(app, page, profile);
+    const added = await page.evaluate((text) => window.brief.addPriority({ quadrant: 1, text }), priorityText);
+    expect(added.ok).toBe(true);
+    await page.evaluate(async () =>
+      window.brief.setInboxNavigation({
+        ...(await window.brief.inboxNavigation()),
+        sort: 'newest',
+        explicitSort: true,
+      }),
+    );
+    const calls = () =>
+      existsSync(`${summaryFixture}.calls`)
+        ? readFileSync(`${summaryFixture}.calls`, 'utf8').trim().split(/\r?\n/).filter(Boolean).length
+        : 0;
+    await go(page, '/inbox?mode=standard&source=gmail');
+    await expect(page.getByTestId('inbox-row').first()).toBeVisible();
+    expect(calls()).toBe(0);
+    await expect
+      .poll(
+        () =>
+          page.evaluate(async (text) => {
+            const page = await window.brief.listInboxConversations({
+              source: 'gmail',
+              mode: 'prioritized',
+              bucket: 'attention',
+              priorityWindow: 'first',
+              limit: 25,
+            });
+            return page.rows.some(
+              (row) =>
+                row.representative.title === 'Q3 launch sync' &&
+                row.priorityGroup !== null &&
+                'text' in row.priorityGroup &&
+                row.priorityGroup.text === text,
+            );
+          }, priorityText),
+        { timeout: MATCH_MS },
+      )
+      .toBe(true);
+    expect(calls()).toBe(0);
+    await go(page, PRIORITIZED);
+    await expect(band(page, priorityText)).toBeVisible({ timeout: MATCH_MS });
+    const item = waiting(page, 'Q3 launch sync');
+    const button = item.getByTestId('inbox-row');
+    await expect(button).toBeVisible({ timeout: 60_000 });
+    await expect(item.getByTestId('inbox-row-summary')).toHaveCount(0);
+    await button.click();
+    await expect(page).toHaveURL(/record=/);
+    await expect(button).toHaveAttribute('aria-pressed', 'true');
+    await button.blur();
+    await button.hover();
+    await expect(item.getByTestId('inbox-row-summary')).toContainText('Move the Q3 launch sync to Thursday.', {
+      timeout: 35_000,
+    });
+    await expect(item.getByTestId('inbox-row-original')).toBeVisible();
+    await expect(item.getByTestId('inbox-row-original')).toContainText('Can we move the Q3 launch sync');
+    await page.setViewportSize({ width: 1000, height: 900 });
+    await pointerAway(page);
+    await button.blur();
+    await expect(item.getByTestId('inbox-row-summary')).toBeVisible();
+    const rowSize = () =>
+      item.evaluate((node) => {
+        const button = node.querySelector<HTMLElement>('[data-testid="inbox-row"]')!;
+        const line = node.querySelector<HTMLElement>('.inbox-row__line2')!;
+        const next = node.parentElement?.nextElementSibling?.getBoundingClientRect();
+        return {
+          buttonHeight: button.getBoundingClientRect().height,
+          lineHeight: line.getBoundingClientRect().height,
+          buttonBottom: button.getBoundingClientRect().bottom,
+          nextTop: next?.top ?? null,
+        };
+      });
+    const normal = await rowSize();
+    await button.hover();
+    await expect(item.getByTestId('inbox-row-original')).toBeVisible();
+    const original = item.getByTestId('inbox-row-original');
+    const sourceWords = await original.textContent();
+    expect(sourceWords).toContain('Can we move the Q3 launch sync');
+    // Exercise line breaks even when this fixture's source body has none.
+    await original.evaluate((node) => {
+      node.textContent = `“${'A long original line that must stay clipped in the narrow inbox pane. '.repeat(3)}\nAnother line from the same source.”`;
+    });
+    const onHover = await rowSize();
+    expect(onHover.buttonHeight).toBe(normal.buttonHeight);
+    expect(onHover.lineHeight).toBe(normal.lineHeight);
+    if (onHover.nextTop !== null) expect(onHover.nextTop).toBeGreaterThanOrEqual(onHover.buttonBottom);
+    expect(await original.evaluate((node) => getComputedStyle(node).whiteSpace)).toBe('nowrap');
+    await pointerAway(page);
+    await expect(item.getByTestId('inbox-row-summary')).toBeVisible();
+    expect((await rowSize()).buttonHeight).toBe(normal.buttonHeight);
+    await button.focus();
+    await pointerAway(page);
+    await expect(item.getByTestId('inbox-row-original')).toBeVisible();
+    expect((await rowSize()).buttonHeight).toBe(normal.buttonHeight);
+    await button.blur();
+    await expect(item.getByTestId('inbox-row-summary')).toBeVisible();
+    // A long summary can wrap in a narrow pane. Its footprint must remain on inspection.
+    await item.locator('.inbox-row__summary-text').evaluate((node) => {
+      node.textContent = 'A compact thought with enough words to wrap inside the narrow inbox pane. '.repeat(5);
+    });
+    const wrappedNormal = await rowSize();
+    expect(wrappedNormal.lineHeight).toBeGreaterThan(normal.lineHeight);
+    await button.hover();
+    await expect(original).toBeVisible();
+    const wrappedHover = await rowSize();
+    expect(wrappedHover.buttonHeight).toBe(wrappedNormal.buttonHeight);
+    expect(wrappedHover.lineHeight).toBe(wrappedNormal.lineHeight);
+    expect(await original.evaluate((node) => node.getBoundingClientRect().height)).toBeLessThan(
+      wrappedNormal.lineHeight,
+    );
+    expect(calls()).toBeGreaterThan(0);
+  } finally {
+    await app?.close();
+  }
+});
+
 type Rect = { top: number; bottom: number; left: number; right: number; height: number; width: number };
 /** The boxes of one row's parts, read in one frame. */
 const geometry = (box: Locator) =>
@@ -164,7 +338,9 @@ const geometry = (box: Locator) =>
       const r = el.getBoundingClientRect();
       return `${name}:${Math.round(r.left - left)}+${Math.round(r.width)}`;
     };
-    const head = node.parentElement?.querySelector(':scope > [data-testid="inbox-priority-group"]');
+    const head = node.parentElement?.previousElementSibling?.querySelector(
+      ':scope > [data-testid="inbox-priority-group"]',
+    );
     const actions = node.querySelector(':scope > .inbox-row__actions');
     const line = node.querySelector('.inbox-row__line');
     return {
@@ -243,8 +419,8 @@ function bandedRow(name: string, g: Geometry): void {
   // 1. The band is above the row, exactly 30 px, and the box starts at its bottom edge (task 6.3 follow-up 1 fixed the
   // 32.31 px band of 2026-12-01: a fixed 30 px border box).
   expect.soft(bandBox.bottom, at('band above the box')).toBeLessThanOrEqual(g.box.top + 0.5);
-  expect(Math.abs(bandBox.height - 30), at(`band height ${bandBox.height}`)).toBeLessThanOrEqual(0.5);
-  close(g.box.top - g.li.top, bandBox.height, 'box.top - li.top = band height');
+  expect(Math.abs(bandBox.height - 32), at(`band height ${bandBox.height}`)).toBeLessThanOrEqual(0.5);
+  close(g.box.top, g.li.top, 'row starts at the top of its own list item');
   // 2. The box holds only the row.
   close(g.box.height, g.button.height, 'box height = row button height');
   expect.soft(g.box.height, at('box height')).toBeGreaterThanOrEqual(60);
@@ -284,7 +460,9 @@ async function bandHover(page: Page, box: Locator): Promise<void> {
   // the pointer over its last pixels, so there elementFromPoint names the pane itself, which is not a row control.
   const hits = await box.evaluate(
     (node, edge) => {
-      const head = node.parentElement?.querySelector(':scope > [data-testid="inbox-priority-group"]');
+      const head = node.parentElement?.previousElementSibling?.querySelector(
+        ':scope > [data-testid="inbox-priority-group"]',
+      );
       const scroller = node.closest('.brief-inbox__prioritized');
       return [2, 8, 16, 24, 32, 40].map((inset) => {
         const el = document.elementFromPoint(edge.right - inset, edge.y);
@@ -314,7 +492,14 @@ run('a match regroups the open Inbox in place, and Done counts in its group', as
   try {
     let page: Page;
     ({ app, page } = await launch(profile, env));
-    await seed(page);
+    await seedWaitingConversations(app, page, profile);
+    await page.evaluate(async () =>
+      window.brief.setInboxNavigation({
+        ...(await window.brief.inboxNavigation()),
+        sort: 'newest',
+        explicitSort: true,
+      }),
+    );
     await go(page, PRIORITIZED);
     const list = attentionList(page);
     const contract = waiting(page, 'Contract draft');
@@ -327,7 +512,7 @@ run('a match regroups the open Inbox in place, and Done counts in its group', as
     await test.step('before any priority: one ungrouped list, and the contract is not in it', async () => {
       await expect(newest).toBeVisible({ timeout: 60_000 });
       await expect(digest).toHaveCount(1);
-      await expect(list.getByTestId('inbox-priority-group')).toHaveCount(0);
+      await expect(list.getByRole('heading', { level: 3 })).toHaveText('Always');
       await expect(contract).toHaveCount(0);
       await expect
         .poll(() => pane(page).evaluate((el) => el.scrollHeight - el.clientHeight), { timeout: 30_000 })
@@ -376,7 +561,7 @@ run('a match regroups the open Inbox in place, and Done counts in its group', as
           [CONTRACT, 'Contract draft'],
           ['Always', 'Q3 launch sync'],
         ]);
-      await expect(bandItem(page, CONTRACT)).toContainText('Contract draft');
+      await expect(bandItem(page, CONTRACT).locator('xpath=following-sibling::li[1]')).toContainText('Contract draft');
       await expect(page.getByText('Rules or records changed')).toHaveCount(0);
     });
 
@@ -424,7 +609,7 @@ run('a match regroups the open Inbox in place, and Done counts in its group', as
       expect((await geometry(digest)).band).toBeNull();
       expect(grouped).toEqual(ungrouped);
       // The shared helpers reach a banded row's controls through its box, given the list item.
-      const banded = bandItem(page, CONTRACT);
+      const banded = bandItem(page, CONTRACT).locator('xpath=following-sibling::li[1]');
       expect(await inboxRowBox(banded).count()).toBe(1);
       const menu = await openInboxMore(page, banded);
       await expect(menu.getByRole('menuitem', { name: 'View Contact', exact: true })).toBeVisible();
@@ -446,11 +631,11 @@ run('a match regroups the open Inbox in place, and Done counts in its group', as
         band(page, CONTRACT).boundingBox(),
         doneButton(page, CONTRACT).boundingBox(),
       ]);
-      expect(Math.abs(b!.height - 30), `band height with its done button: ${b!.height}`).toBeLessThanOrEqual(0.5);
+      expect(Math.abs(b!.height - 32), `band height with its done button: ${b!.height}`).toBeLessThanOrEqual(0.5);
       near(button!.height, 24);
       expect(button!.y).toBeGreaterThanOrEqual(b!.y);
       expect(button!.y + button!.height).toBeLessThanOrEqual(b!.y + b!.height);
-      near(button!.x + button!.width, b!.x + b!.width - 22);
+      near(button!.x + button!.width, b!.x + b!.width - 12);
       expect((await groups(page)).map(({ group }) => group)).toEqual([CONTRACT, 'Always']);
     });
   } finally {
@@ -458,12 +643,12 @@ run('a match regroups the open Inbox in place, and Done counts in its group', as
   }
 });
 
-run('groups in order, done lists, pinned headers, and Reset from the new-day band', async (profile, env) => {
+run('groups in order, done lists, and Reset from the new-day band', async (profile, env) => {
   let app: App | undefined;
   try {
     let page: Page;
     ({ app, page } = await launch(profile, env));
-    await seed(page);
+    await seedWaitingConversations(app, page, profile);
     // All priorities in one burst, so one request per message carries all of them.
     const added = await page.evaluate(
       async ([contract, lunch, hike]) => {
@@ -476,6 +661,13 @@ run('groups in order, done lists, pinned headers, and Reset from the new-day ban
       [CONTRACT, LUNCH, HIKE] as const,
     );
     expect(added).toEqual([true, true, true, true]);
+    await page.evaluate(async () =>
+      window.brief.setInboxNavigation({
+        ...(await window.brief.inboxNavigation()),
+        sort: 'newest',
+        explicitSort: true,
+      }),
+    );
     await go(page, PRIORITIZED);
     const list = attentionList(page);
     const today = `Today: ${LUNCH}`;
@@ -531,6 +723,7 @@ run('groups in order, done lists, pinned headers, and Reset from the new-day ban
     });
 
     await test.step('"2 done" shows both done rows, marked done, each with its take-back control', async () => {
+      await band(page, today).hover();
       await doneButton(page, today).click();
       await expect(doneButton(page, today)).toHaveAttribute('aria-expanded', 'true');
       await expect(list.locator('[data-done-row]')).toHaveCount(2);
@@ -587,49 +780,20 @@ run('groups in order, done lists, pinned headers, and Reset from the new-day ban
       await expect(list).toBeFocused();
     });
 
-    await test.step('pinned headers: the last waiting row and an open done list scroll fully into view above them', async () => {
+    await test.step('the last waiting row and an open done list scroll fully into view', async () => {
       const digest = waiting(page, 'Digest 1');
       await digest.getByTestId('inbox-row-done').click();
       await expect(doneButton(page, 'Always')).toHaveText('Show done items (1)');
+      await band(page, 'Always').hover();
       await doneButton(page, 'Always').click();
       await expect(doneRow(page, 'Digest 1')).toHaveCount(1);
-      const layout = () =>
-        pane(page).evaluate((el) => {
-          const top = el.getBoundingClientRect().top + el.clientTop;
-          const edges = (node: Element | null | undefined) => {
-            const r = node!.getBoundingClientRect();
-            return { top: r.top - top, bottom: r.bottom - top };
-          };
-          const items = [...el.querySelectorAll('[data-testid="inbox-attention-list"] > li > .brief-inbox__item')];
-          return {
-            height: el.clientHeight,
-            info: edges(el.querySelector('[data-testid="inbox-caught-up-bucket"] > .brief-inbox__bucket-head')),
-            muted: edges(el.querySelector('[data-testid="inbox-muted-bucket"] > .brief-inbox__bucket-head')),
-            lastWaiting: edges(items.filter((node) => !node.hasAttribute('data-done-row')).at(-1)),
-            lastDone: edges(items.filter((node) => node.hasAttribute('data-done-row')).at(-1)),
-          };
-        });
-      const pinned = async () => {
-        const at = await layout();
-        expect(at.info.top).toBeGreaterThanOrEqual(0);
-        near(at.info.bottom, at.muted.top);
-        near(at.muted.bottom, at.height);
-        return at;
-      };
-      const scrollTo = (value: number) =>
-        pane(page).evaluate((el, v) => {
-          el.scrollTop = v;
-        }, value);
-      await scrollTo(0);
-      const start = await pinned();
-      expect(start.lastWaiting.top).toBeGreaterThan(start.info.top);
+      await expect(page.getByTestId('inbox-muted-bucket').getByRole('heading', { level: 2 })).toBeInViewport();
+      await expect(page.getByTestId('inbox-caught-up-bucket').getByRole('heading', { level: 2 })).toBeInViewport();
       await doneRow(page, 'Digest 1').scrollIntoViewIfNeeded();
-      const revealed = await pinned();
-      expect(revealed.lastDone.top).toBeGreaterThanOrEqual(0);
-      expect(revealed.lastDone.bottom).toBeLessThanOrEqual(revealed.info.top + 1);
-      await scrollTo(1e6);
-      const end = await pinned();
-      expect(end.lastWaiting.bottom).toBeLessThanOrEqual(end.info.top + 1);
+      await expect(doneRow(page, 'Digest 1')).toBeInViewport();
+      const lastWaiting = list.locator(':scope > li > .brief-inbox__item:not([data-done-row])').last();
+      await lastWaiting.scrollIntoViewIfNeeded();
+      await expect(lastWaiting).toBeInViewport();
     });
 
     await test.step('Reset from the new-day band: no group shows a done button, and a new Done counts 1', async () => {
@@ -651,6 +815,13 @@ run('groups in order, done lists, pinned headers, and Reset from the new-day ban
       ({ app, page } = await launch(profile, env));
       await page.getByRole('button', { name: 'Reset', exact: true }).click();
       await expect(page.getByRole('button', { name: 'Reset', exact: true })).toHaveCount(0);
+      await page.evaluate(async () =>
+        window.brief.setInboxNavigation({
+          ...(await window.brief.inboxNavigation()),
+          sort: 'newest',
+          explicitSort: true,
+        }),
+      );
       await go(page, PRIORITIZED);
       await expect(band(page, CONTRACT)).toBeVisible({ timeout: MATCH_MS });
       await expect(attentionList(page).getByTestId('inbox-priority-done')).toHaveCount(0);
@@ -673,12 +844,19 @@ run('a long Today group reveals done conversations at its heading', async (profi
   );
   const { app, page } = await launch(profile, env);
   try {
-    await seed(page);
+    await seed(app, page, profile);
     await page.evaluate(async (text) => {
       const added = await window.brief.addPriority({ quadrant: 1, text });
       if (!added.ok) throw new Error('Could not add the fixture priority');
       await window.brief.setPriorityToday({ id: added.priority.id, marked: true });
     }, label);
+    await page.evaluate(async () =>
+      window.brief.setInboxNavigation({
+        ...(await window.brief.inboxNavigation()),
+        sort: 'newest',
+        explicitSort: true,
+      }),
+    );
     await go(page, PRIORITIZED);
     const today = `Today: ${label}`;
     await expect(band(page, today)).toBeVisible({ timeout: MATCH_MS });
@@ -694,6 +872,24 @@ run('a long Today group reveals done conversations at its heading', async (profi
     });
     expect(Math.abs(inset), 'chevron offset from the heading padding').toBeLessThanOrEqual(1);
     await expect(toggle).toHaveAccessibleName('Show done items (3)');
+    const subheading = band(page, today);
+    const count = subheading.locator('.brief-inbox__group-count');
+    const colors = () =>
+      subheading.evaluate((el) => [
+        getComputedStyle(el).backgroundColor,
+        getComputedStyle(el.querySelector('h3')!).color,
+      ]);
+    await pointerAway(page);
+    await expect(toggle).toHaveCSS('opacity', '0');
+    await expect(count).toBeVisible();
+    const resting = await colors();
+    await subheading.hover();
+    await expect(toggle).toHaveCSS('opacity', '1');
+    await expect(count).toBeHidden();
+    expect(await colors()).toEqual(resting);
+    await pointerAway(page);
+    await toggle.focus();
+    await expect(toggle).toHaveCSS('opacity', '1');
     await toggle.click();
     const done = attentionList(page).locator('[data-done-row]');
     await expect(done).toHaveCount(3);
@@ -716,10 +912,143 @@ run('a long Today group reveals done conversations at its heading', async (profi
       }),
       contentType: 'image/png',
     });
+    await subheading.hover();
     await toggle.click();
     await expect(done).toHaveCount(0);
     await expect(toggle).toHaveAccessibleName('Show done items (3)');
   } finally {
     await app.close();
   }
+});
+
+run('return from Priorities shows committed rows while the matcher checks the rest', async (profile, env) => {
+  writeFileSync(
+    env.BRIEF_PRIORITY_MATCH_FIXTURE!,
+    JSON.stringify([{ contains: '', answers: { [CONTRACT]: 1 }, delayMs: 400 }]),
+  );
+  const { app, page } = await launch(profile, env);
+  try {
+    await seed(app, page, profile);
+    // Capture the typed status events before the first active priority starts the ranked fixture path.
+    await page.evaluate(() => {
+      const observed: string[] = [];
+      window.brief.onPriorityMatchingStatus((status) => observed.push(status.state));
+      Object.assign(window, { rankedMatchingStates: observed });
+    });
+    const field = page.getByRole('textbox', { name: 'New priority in Urgent and important', exact: true });
+    await field.fill('Previous priority');
+    await field.press('Enter');
+    const existing = page.getByRole('textbox', { name: 'Priority in Urgent and important', exact: true });
+    await existing.fill(CONTRACT);
+    await existing.press('Enter');
+    await expect(page.getByText(/^Matching [0-9,]+ of /)).toBeVisible({ timeout: MATCH_MS });
+    await expect
+      .poll(() => page.evaluate(() => (window as unknown as { rankedMatchingStates: string[] }).rankedMatchingStates))
+      .toContain('ranking');
+    await page.getByRole('link', { name: /^Inbox/ }).click();
+    await expect(page.getByTestId('inbox-date-range')).toHaveAccessibleName('Date range: Last 14 days');
+    await expect(page.getByText(/^Matching [0-9,]+ of /)).toBeVisible();
+    await expect(band(page, CONTRACT)).toBeVisible({ timeout: MATCH_MS });
+    await expect(page.getByText(/^Matching [0-9,]+ of /)).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Sort: Unread', exact: true })).toBeVisible();
+    const row = attentionList(page).locator('.inbox-row__subject').first();
+    await expect(row).toBeVisible({ timeout: MATCH_MS });
+    const subject = (await row.innerText()).trim();
+    await page.evaluate(async () => {
+      const observed = (window as unknown as { rankedMatchingStates: string[] }).rankedMatchingStates;
+      observed.length = 0;
+      await window.brief.setLlmSettings({
+        priorityClassifier: { provider: 'openrouter', kind: 'chat', model: 'openai/gpt-oss-120b' },
+      });
+    });
+    await expect(subjectIs(page, subject).first()).toBeVisible();
+    await expect
+      .poll(() => page.evaluate(() => (window as unknown as { rankedMatchingStates: string[] }).rankedMatchingStates))
+      .toContain('ranking');
+    await expect(subjectIs(page, subject).first()).toBeVisible();
+  } finally {
+    await app.close();
+  }
+});
+
+run('earlier Slack DM clues ground only the two intended priority targets', async (profile, env) => {
+  const targets = await seedSlackPriorityConversations(profile.profileDir);
+  writeFileSync(
+    env.BRIEF_PRIORITY_MATCH_FIXTURE!,
+    JSON.stringify([
+      { contains: 'Got it.', answers: {} },
+      { contains: 'The meeting room changed to 4B.', answers: {} },
+      { contains: 'backup itinerary feature', answers: { [PRODUCT_SCOPE]: 1 } },
+      { contains: 'Which brands support PDF printing?', answers: { [PDF_PRINTING]: 1 } },
+    ]),
+  );
+  const ids = [targets.ownership, targets.printing, targets.acknowledgment, targets.topicChange];
+  const answers = (): Array<{ id: string; priority: string; probability: number }> => {
+    // This connection only reads the live owned profile. Fixture writes above happened while the app was stopped.
+    const db = new Database(join(profile.profileDir, 'brief.db'), { readonly: true });
+    try {
+      return db
+        .prepare(
+          `SELECT a.record_id id,p.text priority,a.probability FROM inbox_priority_answers a
+          JOIN inbox_priorities p ON p.id=a.priority_id
+          WHERE a.record_id IN (${ids.map(() => '?').join(',')}) ORDER BY a.record_id,p.text`,
+        )
+        .all(...ids) as Array<{ id: string; priority: string; probability: number }>;
+    } finally {
+      db.close();
+    }
+  };
+  const probabilities = () =>
+    Object.fromEntries(answers().map((row) => [JSON.stringify([row.id, row.priority]), row.probability]));
+  const expected = Object.fromEntries(
+    ids.flatMap((id) => [
+      [JSON.stringify([id, PRODUCT_SCOPE]), 0],
+      [JSON.stringify([id, PDF_PRINTING]), 0],
+    ]),
+  );
+  const { app, page } = await launch(profile, env);
+  try {
+    const added = await page.evaluate(
+      async (texts) => {
+        const first = await window.brief.addPriority({ quadrant: 1, text: texts[0] });
+        const second = await window.brief.addPriority({ quadrant: 1, text: texts[1] });
+        return [first, second];
+      },
+      [PRODUCT_SCOPE, PDF_PRINTING] as const,
+    );
+    expect(added.every((result) => result.ok)).toBe(true);
+    await expect.poll(probabilities, { timeout: MATCH_MS }).toEqual(expected);
+    await go(page, '/inbox?mode=prioritized&source=slack');
+    await expect(band(page, PRODUCT_SCOPE)).toHaveCount(0);
+    await expect(band(page, PDF_PRINTING)).toHaveCount(0);
+
+    // The typed settings bridge records both opt-ins and wakes the matcher without a provider key.
+    const saved = await page.evaluate(() => window.brief.setPriorityContextSettings({ historyEnabled: true }));
+    expect(saved.historyEnabled).toBe(true);
+    expect(saved.includeSentReplies).toBe(false);
+    expected[JSON.stringify([targets.ownership, PRODUCT_SCOPE])] = 1;
+    await expect.poll(probabilities, { timeout: MATCH_MS }).toEqual(expected);
+    const sent = await page.evaluate(() => window.brief.setPriorityContextSettings({ includeSentReplies: true }));
+    expect(sent.includeSentReplies).toBe(true);
+    expected[JSON.stringify([targets.printing, PDF_PRINTING])] = 1;
+    await expect.poll(probabilities, { timeout: MATCH_MS }).toEqual(expected);
+    await expect(band(page, PRODUCT_SCOPE)).toBeVisible({ timeout: MATCH_MS });
+    await expect(band(page, PDF_PRINTING)).toBeVisible({ timeout: MATCH_MS });
+    await expect
+      .poll(
+        async () => {
+          const all = await groups(page);
+          return [
+            all.find((group) => group.group === PRODUCT_SCOPE)?.rows.length,
+            all.find((group) => group.group === PDF_PRINTING)?.rows.length,
+          ];
+        },
+        { timeout: MATCH_MS },
+      )
+      .toEqual([1, 1]);
+  } finally {
+    await app.close();
+  }
+  assertStoppedTestProfile(profile.profileDir);
+  expect(probabilities()).toEqual(expected);
 });

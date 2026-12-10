@@ -3,13 +3,21 @@ import { test, expect, _electron as electron, type ElectronApplication } from '@
 import { waitForQuietRequests } from './helpers/quietRequests';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
-import { openSettings } from './helpers/settings';
 import { expectContextGeometry } from './helpers/sidebarGeometry';
 import { createTestProfile } from './helpers/profileOwnership';
 import { seedRetainedAppleFixtures } from './helpers/retainedAppleFixtures';
 import { conversationHref } from '../src/shared/web/chat';
+import { SLACK_ACME, slackAccountId, slackFixture } from './helpers/slackBrowserFixture';
+import { addSlackCorpus, connectSlackFixtureWith, slackFirstImportDone } from './helpers/slackFixtureConversations';
+import {
+  chooseDefaultSlackCorpus,
+  RECENT_RAIL_CHOSEN,
+  recentRailCorpus,
+  recentRailPromotion,
+} from './helpers/slackFixtureDefaultCorpus';
+import { annaLopezChat, connectWhatsappFixtureWith } from './helpers/whatsappFixtureChats';
 test('The mixed recent 15 keep native labels, cached catalog pages and a saved scope across relaunch', async ({}, info) => {
-  test.setTimeout(240000);
+  test.setTimeout(480_000);
   const ownedProfile = createTestProfile();
   const profile = ownedProfile.profileDir,
     anchor = String(Math.floor(Date.now() / 86400000) * 86400000);
@@ -19,12 +27,7 @@ test('The mixed recent 15 keep native labels, cached catalog pages and a saved s
     BRIEF_SLACK_FIXTURE: '1',
     BRIEF_WHATSAPP_FIXTURE: '1',
     BRIEF_IMESSAGE_FIXTURE: '1',
-    SLACRAWL_STUB_SCENARIO: 'recent-rail',
-    SLACRAWL_STUB_NOW: anchor,
-    WACLI_STUB_NOW: anchor,
     IMSG_STUB_NOW: anchor,
-    WACLI_STUB_QR_MS: '100',
-    BRIEF_NOTESTORE_PATH: join(profile, 'absent'),
   };
   const launch = async () => {
     app = await electron.launch({ args: ['.', `--user-data-dir=${profile}`], env: { ...process.env, ...env } });
@@ -48,24 +51,17 @@ test('The mixed recent 15 keep native labels, cached catalog pages and a saved s
     await expect(page.locator('aside.sidebar .chat-rail-body')).toBeVisible();
     const askBefore = sql('SELECT * FROM chat_messages');
     if (process.platform !== 'win32') await page.evaluate(() => window.brief.connectConnector('imessage'));
-    await openSettings(page, 'slack');
-    await page.getByTestId('add-slack-workspace').click();
-    await page.getByTestId('slack-sign-in-start').click();
-    // The picker opens when the user chooses it (show-import-progress D7).
-    await page.getByTestId('slack-sign-in-choose').click({ timeout: 30000 });
-    await expect(page.getByTestId('slack-picker')).toBeVisible({ timeout: 30000 });
-    for (let i = 1; i <= 20; i++) {
-      await page.getByTestId('slack-picker-filter').fill(`rail-${String(i).padStart(2, '0')}`);
-      await page.getByTestId(`slack-picker-CRAIL${i}`).check();
-    }
-    await page.getByTestId('slack-picker-filter').fill('');
-    await page.getByTestId('slack-picker-save').click();
-    console.log('Recent sidebar fixture: Slack selection saved.');
-    await openSettings(page, 'whatsapp');
-    await page.getByTestId('add-whatsapp-account').click();
-    await expect(page.getByTestId('whatsapp-linked')).toBeVisible({ timeout: 30000 });
-    await page.getByTestId('whatsapp-pair-close').click();
+    // The fixture WhatsApp Web (task 17.8) with Anna Lopez's chat beside its default chats; then the fixture Slack web
+    // client (task 17.6) with the removed `recent-rail` corpus, its 20 DMs and first 20 channels chosen.
+    await connectWhatsappFixtureWith(app!, page, profile, [annaLopezChat(Date.now())]);
     console.log('Recent sidebar fixture: WhatsApp linked.');
+    const slackNow = Date.now();
+    await connectSlackFixtureWith(app!, page, profile, () =>
+      addSlackCorpus(app!, SLACK_ACME.team, recentRailCorpus(slackNow)),
+    );
+    await chooseDefaultSlackCorpus(page, slackAccountId(profile, SLACK_ACME), RECENT_RAIL_CHOSEN);
+    console.log('Recent sidebar fixture: Slack selection saved.');
+    await slackFirstImportDone(profile);
     await expect
       .poll(
         () => sql("SELECT DISTINCT conversation_id FROM slack_messages WHERE conversation_id LIKE 'DRECENT%'").length,
@@ -163,6 +159,7 @@ test('The mixed recent 15 keep native labels, cached catalog pages and a saved s
     await page.screenshot({ path: info.outputPath('recent-dms-and-channel-pages.png') });
     // Refresh via the source's fixture port promotes a previously omitted DM while hidden.
     await page.getByRole('link', { name: 'Knowledge', exact: true }).click();
+    await slackFixture(app!).add(SLACK_ACME.team, 'DRECENT20', recentRailPromotion(slackNow));
     await page.evaluate(async () => {
       const account = (await window.brief.inspectionSummaries()).find(
         (s) => s.source === 'slack' && s.accountId,

@@ -11,21 +11,19 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import Database from 'better-sqlite3';
 import { open } from '../db';
 import {
   appleNotesAccounts,
-  appleNotesControlGeneration,
   appleNotesRepository,
+  completeAppleNotesCutover,
   keepAppleNotesData,
+  recordAppleNotesRunFailure,
 } from '../db/apple/appleNotes';
 import { beginSourceDisconnect, deletingAccounts } from '../db/source/sourceRetention';
 import { beginSourceOperation, ensureSourceAccount, getSourceConnection } from '../db/source/sourceAccounts';
 import { getSourceRecord } from '../db/source/sourceRecords';
 import { inspectionSummaries, inspectContent } from '../db/source/sourceInspection';
-import { makeSourceNoteStore } from '../connectors/apple-notes/source-fixtures';
 import { SourceIngestion } from '../index/sourceIngestion';
-import { runAppleNotesSource } from './appleNotesSourceDriver';
 import {
   deleteRetainedSourceData,
   disconnectSource,
@@ -33,17 +31,19 @@ import {
   runSourceDeletion,
 } from './sourceRetention';
 import { inProcessRetentionPorts } from './testing/inProcessRetention';
+import { seedLocalAppleNotes } from './testing/appleNotesSeed';
 
 const dirs: string[] = [];
 afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
+/** A profile with the earlier local Notes data of 2 accounts. */
 function fixture() {
   const dir = mkdtempSync(join(tmpdir(), 'brief-note-cleanup-'));
   dirs.push(dir);
-  const path = join(dir, 'NoteStore.sqlite');
-  makeSourceNoteStore(path).close();
-  return { path, db: open(join(dir, 'brief.db')) };
+  const db = open(join(dir, 'brief.db'));
+  seedLocalAppleNotes(db);
+  return { db };
 }
 const journalPending = (db: ReturnType<typeof open>): boolean =>
   !!db.prepare('SELECT 1 FROM apple_notes_disconnect_pending WHERE singleton=1').get();
@@ -64,27 +64,17 @@ function addProtectedData(db: ReturnType<typeof open>) {
 }
 
 describe('Apple Notes durable cleanup', () => {
-  it('completes the import of every selected account with nothing left to retire', async () => {
-    const { path, db } = fixture();
+  it('an import that failed for 1 account leaves nothing for boot replay to retire', async () => {
+    const { db } = fixture();
     try {
       addProtectedData(db);
-      const broken = new Database(path);
-      broken.prepare('UPDATE ZICCLOUDSYNCINGOBJECT SET ZACCOUNT8=1 WHERE Z_PK=20').run();
-      broken.close();
-      await expect(
-        runAppleNotesSource(db, {
-          path,
-          activate: true,
-          controlGeneration: appleNotesControlGeneration(db),
-          signal: new AbortController().signal,
-        }),
-      ).rejects.toThrow('ambiguous-note-folder');
       const accounts = appleNotesAccounts(db);
+      recordAppleNotesRunFailure(db, accounts[1]!.id, 'note-import-failed');
       expect(db.prepare('SELECT phase FROM apple_notes_cutover_state WHERE account_id=?').get(accounts[0]!.id)).toEqual(
         { phase: 'complete' },
       );
       expect(db.prepare('SELECT phase FROM apple_notes_cutover_state WHERE account_id=?').get(accounts[1]!.id)).toEqual(
-        { phase: 'error' },
+        { phase: 'complete' },
       );
       const before = liveNotes(db);
       const boot = bootPorts(db);
@@ -93,15 +83,8 @@ describe('Apple Notes durable cleanup', () => {
       expect(deletingAccounts(db, 'apple-notes')).toEqual([]);
       expect(journalPending(db)).toBe(false);
       expect(liveNotes(db)).toEqual(before);
-      const repaired = new Database(path);
-      repaired.prepare('UPDATE ZICCLOUDSYNCINGOBJECT SET ZACCOUNT8=2 WHERE Z_PK=20').run();
-      repaired.close();
-      await runAppleNotesSource(db, {
-        path,
-        activate: false,
-        controlGeneration: appleNotesControlGeneration(db),
-        signal: new AbortController().signal,
-      });
+      // The next import of the account completes.
+      completeAppleNotesCutover(db, accounts[1]!.id, Date.now());
       expect(db.prepare('SELECT phase FROM apple_notes_cutover_state WHERE account_id=?').get(accounts[1]!.id)).toEqual(
         { phase: 'complete' },
       );
@@ -117,15 +100,9 @@ describe('Apple Notes durable cleanup', () => {
   });
 
   it('fences late writes, hides deleting rows and retries source-scoped Disconnect', async () => {
-    const { path, db } = fixture();
+    const { db } = fixture();
     try {
       const other = addProtectedData(db);
-      await runAppleNotesSource(db, {
-        path,
-        activate: true,
-        controlGeneration: appleNotesControlGeneration(db),
-        signal: new AbortController().signal,
-      });
       const account = appleNotesAccounts(db)[0]!;
       const recordId = (
         db.prepare('SELECT id FROM source_records WHERE account_id=?').get(account.id) as { id: string }
@@ -193,14 +170,8 @@ describe('Apple Notes durable cleanup', () => {
   });
 
   it('a failed deletion stage is resumed in the same session by operation identity, and keep still refuses it', async () => {
-    const { path, db } = fixture();
+    const { db } = fixture();
     try {
-      await runAppleNotesSource(db, {
-        path,
-        activate: true,
-        controlGeneration: appleNotesControlGeneration(db),
-        signal: new AbortController().signal,
-      });
       const [account, sibling] = appleNotesAccounts(db);
       const count = (id: string) =>
         (

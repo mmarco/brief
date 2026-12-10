@@ -52,7 +52,6 @@ test('a stalled iMessage check is ended with run-stalled, keeps its pages, and t
         BRIEF_IMESSAGE_FIXTURE: '1',
         IMSG_STUB_NOW: String(anchor),
         IMSG_STUB_ATTACHMENTS_ROOT: attachments,
-        BRIEF_NOTESTORE_PATH: join(dir, 'absent'),
         BRIEF_BACKFILL_PROGRESS_DEADLINE_MS: '20000',
       },
     });

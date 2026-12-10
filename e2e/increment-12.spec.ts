@@ -1,27 +1,27 @@
 /**
- * Increment 12 — Gmail connector via the in-process API fixture.
+ * Increment 12 — Gmail connector on the browser session with fixture pages (add-browser-session-sources task 17.1).
  *
- * Scope 1 (BRIEF_GMAIL_FIXTURE=1): connect → connected; detached backfill
- * lands the fixture messages; source keyword search finds a subject;
- * derived-index rebuild preserves imports; disconnect with Delete removes
- * rows and returns Google's permissions page as revokeUrl.
+ * BRIEF_GMAIL_FIXTURE=1: Connect opens the fixture sign-in window; after the
+ * sign-in, Connect returns connected and the detached backfill lands the
+ * fixture messages; source keyword search finds a subject; derived-index
+ * rebuild preserves imports; disconnect with Delete removes rows, forgets the
+ * account's window and returns no OAuth-era revokeUrl (the Disconnect dialog
+ * links Google's own device list instead, browser-session-sources D11).
  *
- * Scope 2 (BRIEF_GMAIL_FIXTURE=oauth-pending): the sign-in never
- * completes on its own — Cancel returns not-connected immediately, and
- * the timeout (BRIEF_GMAIL_OAUTH_TIMEOUT_MS) surfaces "Sign-in timed out".
- *
- * Scope 3 (no fixture, credentials blanked): Connect reports
- * "Gmail not configured" instead of opening a browser.
- *
- * Everything drives the preload IPC directly (same as increment-11.spec)
+ * Everything else drives the preload IPC directly (same as increment-11.spec)
  * and keeps a zero console-error budget. No real Google calls anywhere.
  */
 
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ConnectorState } from '../src/shared/web/types.js';
+import { signInInWindow } from './helpers/browserSessionWindow';
+import { GOOGLE_FIXTURE_EMAIL } from './helpers/googleBrowserFixture';
+
+/** A subject word of the fixture mailbox: "Quarterly report" and its reply. */
+const SUBJECT_WORD = 'report';
 
 interface SearchResults {
   hits: { recordId: string; source: string; context: string }[];
@@ -117,37 +117,53 @@ test.describe('Gmail fixture wiring', () => {
     expect(state).toMatchObject({ id: 'gmail', status: 'not-connected' });
   });
 
-  test('Connect returns connected quickly; the detached backfill lands fixture content', async () => {
+  test('Connect returns connected quickly after the sign-in; the detached backfill lands fixture content', async () => {
+    test.setTimeout(120_000);
+    const connected = api(window).eval((b) => b.connectConnector('gmail', { backfillDays: 365 }));
+    // The fixture user signs in in the visible window, then closes it (browser-session D3).
+    await signInInWindow(realpathSync(userDataDir), () =>
+      app.evaluate(
+        (_electron, email) =>
+          (
+            globalThis as unknown as {
+              __briefBrowserFixture: { complete(provider: string, who: { email: string }): void };
+            }
+          ).__briefBrowserFixture.complete('google', { email }),
+        GOOGLE_FIXTURE_EMAIL,
+      ),
+    );
     const t0 = Date.now();
-    const state = await api(window).eval((b) => b.connectConnector('gmail', { backfillDays: 365 }));
+    const state = await connected;
     expect(state).toMatchObject({ id: 'gmail', status: 'connected' });
     // Detachment proof is weak by nature (the fixture backfill is instant); a
     // generous bound only catches the IPC blocking on the whole import.
     expect(Date.now() - t0).toBeLessThan(20_000);
-    const results = await waitForGmailRows(window, 'launch', true);
+    const results = await waitForGmailRows(window, SUBJECT_WORD, true, 60_000);
     const gmail = results.hits.filter((r) => r.source === 'gmail');
     expect(gmail.length).toBeGreaterThan(0);
-    // Anna's example.com is neither consumer nor declared work → ambiguous (Tier 0).
+    // Ben's example.org is neither consumer nor declared work → ambiguous (Tier 0).
     expect(gmail.some((r) => r.context === 'ambiguous')).toBe(true);
   });
 
   test('a second Connect of the same account while connected is idempotent (no duplicate rows)', async () => {
-    const state = await api(window).eval((b) => b.connectConnector('gmail', { accountKey: 'fixture-user@gmail.com' }));
+    // A connected account's Connect opens no sign-in window.
+    const state = await api(window).eval(
+      (b, key) => b.connectConnector('gmail', { accountKey: key }),
+      GOOGLE_FIXTURE_EMAIL,
+    );
     expect(state.status).toBe('connected');
-    const results = await waitForGmailRows(window, 'launch', true);
+    const results = await waitForGmailRows(window, SUBJECT_WORD, true);
     expect(new Set(results.hits.map((r) => r.recordId)).size).toBe(results.hits.length);
   });
 
-  test('derived keyword rebuild preserves Gmail records and credentials', async () => {
-    const before = await waitForGmailRows(window, 'launch', true);
+  test('derived keyword rebuild preserves Gmail records', async () => {
+    const before = await waitForGmailRows(window, SUBJECT_WORD, true);
     await api(window).eval((b) => b.sourceSearchRebuild());
-    const after = await waitForGmailRows(window, 'launch', true, 30_000);
+    const after = await waitForGmailRows(window, SUBJECT_WORD, true, 30_000);
     expect(after.hits.map((r) => r.recordId).sort()).toEqual(before.hits.map((r) => r.recordId).sort());
-    // Each Google account's credential is its own file (add-multiple-google-accounts).
-    expect(readdirSync(join(userDataDir, 'connector-state', 'google-accounts'))).toHaveLength(1);
   });
 
-  test("Disconnect with deletion wipes the account's gmail rows, credential, cursor and window and surfaces the Google permissions page", async () => {
+  test("Disconnect with deletion wipes the account's gmail rows and window and surfaces the Google permissions page", async () => {
     // Deletion is an explicit choice since keep/delete Disconnect (imessage-source-storage);
     // a Google Disconnect names its Google account (add-multiple-google-accounts).
     const accountId = await api(window).eval(
@@ -162,13 +178,10 @@ test.describe('Gmail fixture wiring', () => {
       accountId,
     );
     expect(result.status).toBe('not-connected');
-    expect(result.revokeUrl).toBe('https://myaccount.google.com/permissions');
-    const after = await waitForGmailRows(window, 'launch', false);
+    expect(result.revokeUrl ?? '').toBe('');
+    const after = await waitForGmailRows(window, SUBJECT_WORD, false);
     expect(after.hits.some((r) => r.source === 'gmail')).toBe(false);
-    for (const f of ['gmail-tokens.bin', 'gmail-backfill.json']) {
-      expect(existsSync(join(userDataDir, 'connector-state', f)), f).toBe(false);
-    }
-    expect(readdirSync(join(userDataDir, 'connector-state', 'google-accounts'))).toEqual([]);
+    // The browser session holds no Google credential file; Delete forgets the account's import window.
     const config = JSON.parse(readFileSync(join(userDataDir, 'connector-state', 'gmail-config.json'), 'utf8')) as {
       accounts: Record<string, number>;
     };
@@ -177,72 +190,5 @@ test.describe('Gmail fixture wiring', () => {
 
   test('console error budget: zero across the fixture-driven flow', () => {
     expect(consoleErrors).toEqual([]);
-  });
-});
-
-test.describe('Gmail sign-in that never completes (oauth-pending fixture)', () => {
-  let app: ElectronApplication;
-  let window: Page;
-  let userDataDir: string;
-  let consoleErrors: string[];
-
-  test.beforeAll(async () => {
-    ({ app, window, userDataDir, consoleErrors } = await launch(
-      { BRIEF_GMAIL_FIXTURE: 'oauth-pending', BRIEF_GMAIL_OAUTH_TIMEOUT_MS: '2500' },
-      'pending',
-    ));
-  });
-  test.afterAll(async () => teardown(app, userDataDir));
-
-  test('Cancel during sign-in returns not-connected and a second Connect is refused while pending', async () => {
-    await window.evaluate(() => {
-      const b = (window as unknown as { brief: BriefApi; __pending?: Promise<ConnectorState> }).brief;
-      (window as unknown as { __pending?: Promise<ConnectorState> }).__pending = b.connectConnector('gmail');
-    });
-    // Poll rather than sleep: the refusal proves the first call reached its
-    // in-flight guard, whatever the handler does before it in future.
-    let second: ConnectorState | undefined;
-    for (const deadline = Date.now() + 5_000; Date.now() < deadline;) {
-      second = await api(window).eval((b) => b.connectConnector('gmail'));
-      if (second.error && /already in progress/.test(second.error)) break;
-      await new Promise((r) => setTimeout(r, 50));
-    }
-    expect(second?.error).toMatch(/already in progress/);
-    const cancelled = await api(window).eval((b) => b.cancelConnect('gmail'));
-    expect(cancelled.status).toBe('not-connected');
-    const first = await window.evaluate(() => (window as unknown as { __pending: Promise<ConnectorState> }).__pending);
-    expect(first.status).toBe('not-connected');
-    expect(existsSync(join(userDataDir, 'connector-state', 'gmail-tokens.bin'))).toBe(false);
-  });
-
-  test('timeout surfaces "Sign-in timed out" as an error status', async () => {
-    const state = await api(window).eval((b) => b.connectConnector('gmail'));
-    expect(state.status).toBe('error');
-    expect(state.error).toMatch(/timed out/i);
-  });
-
-  test('console error budget: zero', () => {
-    expect(consoleErrors).toEqual([]);
-  });
-});
-
-test.describe('Gmail without credentials', () => {
-  let app: ElectronApplication;
-  let window: Page;
-  let userDataDir: string;
-
-  test.beforeAll(async () => {
-    // Empty strings are "defined" to process.loadEnvFile, so .env cannot refill them.
-    ({ app, window, userDataDir } = await launch(
-      { BRIEF_GMAIL_OAUTH_CLIENT_ID: '', BRIEF_GMAIL_OAUTH_CLIENT_SECRET: '' },
-      'nocreds',
-    ));
-  });
-  test.afterAll(async () => teardown(app, userDataDir));
-
-  test('Connect reports "Gmail not configured" without opening a browser', async () => {
-    const state = await api(window).eval((b) => b.connectConnector('gmail'));
-    expect(state.status).toBe('error');
-    expect(state.error).toMatch(/Gmail not configured/);
   });
 });

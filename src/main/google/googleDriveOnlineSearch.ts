@@ -4,7 +4,8 @@ import { googleDriveAccounts } from '../../db/google/googleDriveAccounts';
 import { ownAddressSet } from '../../db/searchPlace';
 import { getSourceConnection } from '../../db/source/sourceAccounts';
 import { onlineGoogleDriveRecordId } from '../../db/source/sourceRecords';
-import { GoogleDriveClient, type DriveFile } from '../../connectors/google-drive/api-client';
+import type { DriveFile } from '../../connectors/google-drive/source-client';
+import type { GoogleDriveLiveClientFactory } from './googleDriveLiveClient';
 import { mapDriveFile } from '../../connectors/google-drive/source-mapper';
 import type { DriveOnlineSearchResult, DriveOnlineHit } from '../../shared/web/googleDriveSearch';
 
@@ -34,7 +35,7 @@ export function driveQuery(input: string): string {
 export async function searchGoogleDriveOnline(
   db: Db,
   query: string,
-  makeClient: (accountKey: string, signal: AbortSignal) => GoogleDriveClient,
+  makeClient: GoogleDriveLiveClientFactory,
   signal: AbortSignal,
 ): Promise<DriveOnlineSearchResult> {
   const q = driveQuery(query);

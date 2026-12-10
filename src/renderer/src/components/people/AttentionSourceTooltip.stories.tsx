@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { AttentionSourceTooltip } from './AttentionSourceTooltip';
+import { Button } from '../ui/button';
 
 const meta = { title: 'Components/People/AttentionSourceTooltip', component: AttentionSourceTooltip } satisfies Meta<
   typeof AttentionSourceTooltip
@@ -10,6 +11,6 @@ export const Example: StoryObj<typeof meta> = {
     contactId: 'preview-contact-maya',
     displayName: 'Maya Chen',
     mode: 'current',
-    children: <button type="button">Attention source</button>,
+    children: <Button type="button">Attention source</Button>,
   },
 };

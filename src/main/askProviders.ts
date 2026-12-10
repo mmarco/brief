@@ -44,7 +44,7 @@ export function askProviders(
 export function backgroundAskStep(
   routerEnv: () => RouterEnv,
   localBaseUrl: () => string | null,
-  llmapiLimiter: LlmapiLimiter,
+  llmapiLimiter?: LlmapiLimiter,
 ): (route: LlmRoute) => ModelStep {
   const providers = askProviders(routerEnv, localBaseUrl, llmapiLimiter);
   return (route) => nativeStep(providers[route.backend](), route.reasoningEffort);

@@ -8,7 +8,7 @@ progress reads. Its WhatsApp coverage request is `getWhatsappHistory`, never
 
 `RetrievalClient` sends `source-facts`, `sync-status`, `whatsapp-history` and
 semantic `status` to the existing retrieval utility process. Counts come from
-`src/db/sourceStatusMetadata.ts` and `listSourceSyncSnapshots`; mail body
+`src/db/source/sourceStatusMetadata.ts` and `listSourceSyncSnapshots`; mail body
 summaries are unnecessary for Settings. Metadata work yields between accounts
 and waits for foreground queries. SQLite cannot yield inside one statement.
 
@@ -48,6 +48,53 @@ sender using the existing contract. There is no schema migration, new process,
 new provider API. The related WhatsApp eligibility repair updates Ask’s MCP surface.
 
 See validation and measured limitations.
+
+## Failure status from committed state
+
+Since `make-source-imports-resilient` (D10, D11), a row reads its failure from committed state only. Brief keeps no failure text of a source in memory.
+
+- Every run records its outcome on the source's schedule row (`recordSourceSyncOutcome`, `src/db/source/sourceSyncSchedule.ts`). This includes a run that Connect, Reimport or the start of Brief began, not only a scheduled check. The caller creates the schedule row first. A failure writes `error_code` and `failed_at`, and backs off. A failure of such an explicit run never sets the row to `blocked`: the browser account state shows a lost sign-in. A completed or yielded run clears both. The generation reset clears `failed_at`.
+- The ingestion owner writes `source_connections.last_committed_at` in the transaction of each committed page. `last_sequence` cannot serve, because each new operation resets it.
+- The sync status read (`src/db/source/sourceSyncStatus.ts`) gives a failure only while `last_committed_at` is null or not after `failed_at`. So a later run that commits a page ends the failure on the row, with no restart of Brief.
+- The in-memory failure notes are gone: `GoogleAccountRows.live` keeps the running state only, and the Outlook, Apple, iMessage, WhatsApp and Slack failure texts are removed. Apple Mail and Apple Notes no longer write `phase='error'`: the phase still says importing or complete, and `cleanup_error` is a log field that no page shows. Apple Calendar stores the safe code of a failed walk, not the class name of the error.
+
+**The code table.** `src/shared/web/sourceFailureCodes.ts` is the 1 table of failure codes that main, the connectors and the renderer read. Each code has a category and a scope:
+
+| Scope | Meaning | Effect on the row |
+| --- | --- | --- |
+| `account` | No source of the account can be read: a lost sign-in or a changed page. | The account's connection status line shows it. The source says that it waits for the account. |
+| `source` | This source could not be read in this run: no answer, a request to slow down, or a refused mailbox, calendar list or address book. | "Import stopped" with the reason, while the failure is current. |
+| `item` | 1 item or 1 container failed, and the run went on. | The source stays connected. The app row counts the set-aside parts. |
+
+An unknown code has the scope `source`. An item code can also have a fault (`form` or `transport`) for the run's tally. `stoppedForUser` and the "Import unfinished" labels (`settingsBrands.ts`, `googleAccountStates.ts`, `WhatsappAccountRows.tsx`) read the scope: only an `account` or `source` failure that is still current reads as stopped.
+
+**The text catalog.** `src/shared/web/sourceFailureCopy.ts` holds the plain text of every code. A test fails for a code that has no text, and for a text that holds a code. A code that has no text reads as the general failure.
+
+- `failureText(code, { provider, source })` builds the row text by scope. An `account` code gives "<Provider> stopped: <what>. <how to recover>." A `source` code gives "Importing <Source> stopped: <what>. Brief tries again at the next check."
+- `failureReason` and `statusReason` give the short reason of a status line (`syncReason` in `SourceFreshness.tsx`). A source of an account in `needs-update` says that it waits for the provider to be checked, not "sign in again". `icloud-data-protected` says that the data is protected and that Brief cannot read it.
+- `sourceFailureText(code, source)` gives the text for a stored code with the source's provider and name. Content and Inbox use it.
+- `setAsideFragment(counts, source)` counts the set-aside parts in the source's own nouns, for example "2 conversations set aside" for Outlook Mail.
+- `historyCountText` gives the counts of WhatsApp older history: a chat that waits for the phone, a chat whose history Brief could not read, and a chat that waits until the user reads it.
+
+No error code, class name, provider id or provider text reaches a page.
+
+**Set-aside counts and the list.** The status facts give the set-aside parts of each account by kind (`sourceSetAsideCounts`, `src/db/source/sourceSetAsideReads.ts`). The IPC read `sourceSetAside(accountId)` gives the list: kind, reason code, first failure and next try, with no provider id. Slack's own refused conversations and threads are in both reads.
+
+**Files.** A row reads "Files: 5 waiting to copy, 3 need attention" for every source (`SourceFreshness.tsx`). A file that failed for its own reason stays in the failed count while it waits for its next try. It does not stop the other files.
+
+## Connect block and account block
+
+Since `clarify-source-connection-settings`, every brand page uses the same 2 blocks. The visual rules are in [`docs/DESIGN.md`](../DESIGN.md).
+
+**Connect block** (`src/renderer/src/components/settings/ConnectBlock.tsx`). Google, Microsoft, Slack, WhatsApp and the Apple Account use it in Settings, Setup and Repair sign-ins. It shows the 4 steps of a sign-in and the phase that main reports. Main owns the progress (`src/main/browser-session/signInProgress.ts`). The renderer reads it with the IPC read `browserSignInProgress` on mount and on focus, and follows the event `onBrowserSignInProgress` (`useBrowserSignInProgress`). The outcomes and all their texts are in `src/shared/web/browserSession.ts`. [Browser-session sources](browser-session-sources.md#connect-block-and-sign-in-progress) has the phases and the outcomes. Under the block are 2 rows: "First import reaches back", with the import window, and "Sign-in alerts, passkeys, terms and limits", whose action "What to know" opens the facts in a Popover. The Google block shows the Drive disclosure at once. iMessage and Obsidian keep their own connect steps and have no connect block.
+
+**Account block** (`src/renderer/src/components/settings/AccountBlock.tsx`). Every connected account of every source is 1 account block: the account name, the Work / Personal / Both control, 1 connection status line with its 1 action, the labelled actions "View imported data" and "Disconnect…", and 1 row for each app. The connection status line and the app rows are separate lines:
+
+- `accountConnection` (`settingsBrands.ts`) reads the browser account state and the sync status only. It gives `connected` (with the last check), `sign-in-needed` (Sign in again), `needs-update` (Check again), `signed-in` (a session that Brief has not imported yet: Connect) or `kept` (Disconnected. Imported data kept: Connect). WhatsApp says "Linked" and "Link again". A set-aside part does not change this line.
+- `appRowText` gives what Brief holds on each app row. The label is the count in the source's own noun, for example "5,424 messages". The detail is the reach, where the source has an import window, and the last check. A count that the status facts have not given yet reads "Counting…", never 0. While an import runs, the label is "Importing" and the detail holds the count so far.
+- `accountDetailLine` gives the small line under the name: what the account is, for example "Work · contoso.com", and only what the status line does not say.
+
+**Set-aside parts.** An app row with set-aside parts says what Brief imported and what it set aside in 1 sentence, with the need mark: "5,424 messages imported. 2 conversations set aside." The connection status line stays "Connected". The action "Show the 2" ("Show it" for 1 part) opens a Sheet (`SetAsideSheet.tsx`, texts in `src/renderer/src/lib/sourceSetAside.ts`). The Sheet reads the list when it opens. It shows 1 line for each part: the kind in the source's own noun, the reason in plain words, the first failure and the next try. A part with no usable id says "Brief cannot try this one again. It leaves the list after 30 days." The Sheet shows no provider id and no code.
 
 ## WhatsApp deletion eligibility
 

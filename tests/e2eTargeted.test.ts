@@ -37,7 +37,7 @@ describe('focused Electron execution', () => {
 
   it('keeps the real project out of branch iteration and refuses an empty selection', () => {
     expect(() => planTargetedRuns({ full: false, specs: [] })).toThrow(/empty/i);
-    expect(() => planTargetedRuns({ full: false, specs: ['e2e/qa-real-gmail.spec.ts'] })).toThrow(/real/i);
+    expect(() => planTargetedRuns({ full: false, specs: ['e2e/qa-real-llm.spec.ts'] })).toThrow(/real/i);
     expect(() => planTargetedRuns({ full: false, specs: ['e2e/inbox-density-references.spec.ts'] })).toThrow(
       /BRIEF_REFERENCE_CAPTURE/,
     );

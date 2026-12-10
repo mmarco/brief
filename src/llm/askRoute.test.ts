@@ -35,7 +35,7 @@ describe('resolveAskRoute', () => {
     expect(route('openrouter', null, env)).toEqual({
       backend: 'openrouter',
       tier: 1,
-      modelId: 'z-ai/glm-5.3',
+      modelId: 'nvidia/nemotron-3.5-lightning:free',
       downgradeReason: null,
       reasoningEffort: null,
     });

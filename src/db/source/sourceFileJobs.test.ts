@@ -78,7 +78,7 @@ type Kind = 'gmail' | 'apple-mail' | 'imessage';
 interface Api<J extends FileJobRow> {
   job(db: Db, id: string): J | undefined;
   local(db: Db, id: string): LocalFile | undefined;
-  pending(db: Db, account: string): J | undefined;
+  pending(db: Db, account: string, now?: number): J | undefined;
   current(db: Db, claimed: J): boolean;
   claim(db: Db, id: string, generation: number, temp: string, path: string): J;
   preparePublication(db: Db, claimed: J, bytes: number, digest: string): void;
@@ -346,6 +346,9 @@ const imessage: Harness<ImessageFileJob> = {
 
 /** Every source's own failure code, so each harness checks the others' codes land in 'failed'. */
 const SPECIAL_FAIL_CODES = ['mail-file-not-downloaded', SOURCE_FILE_UNAVAILABLE];
+/** An item code with a fault: the engine tries such a job again by itself (make-source-imports-resilient D9). */
+const ITEM_CODE = 'apple-mail-part-missing';
+const HOUR = 3_600_000;
 
 // ---------------------------------------------------------------- the shared suite
 
@@ -662,6 +665,38 @@ function sharedSuite<J extends FileJobRow>(h: Harness<J>): void {
         expect(queued(f.db, cleanupTable).map((r) => r.relative_path)).toEqual(
           expect.arrayContaining([`${f.a.account}/old`, `${f.a.account}/old.tmp`]),
         );
+      } finally {
+        f.close();
+      }
+    });
+
+    // Value: protects=1 file that fails for a reason of its own goes behind the waiting files and is tried again by
+    // itself after the wait of D6; fails_when=the failed file stays failed for ever, or comes before a waiting file;
+    // why_new=make-source-imports-resilient 16.1 (D9); seam=none
+    it('puts a job that failed with an item code behind the waiting jobs, and gives it its next try after the D6 wait', () => {
+      const f = setup();
+      try {
+        const [first, second] = f.a.ids;
+        api.fail(f.db, claimFor(f.db, f.a, first, 'one'), ITEM_CODE);
+        const failedAt = rowOf(f.db, table, first)!.updated_at;
+        // The waiting job goes first, before and after the failed job's wait.
+        expect(api.pending(f.db, f.a.account, failedAt)?.id).toBe(second);
+        expect(api.pending(f.db, f.a.account, failedAt + HOUR)?.id).toBe(second);
+        api.change(f.db, second, 'cancel');
+        expect(api.pending(f.db, f.a.account, failedAt + HOUR - 1)).toBeUndefined();
+        expect(api.pending(f.db, f.a.account, failedAt + HOUR)?.id).toBe(first);
+
+        // Its next try is a claim like any other. A second failure waits 2 h.
+        api.fail(f.db, claimFor(f.db, f.a, first, 'two'), ITEM_CODE);
+        const again = rowOf(f.db, table, first)!;
+        expect(again).toMatchObject({ state: 'failed', attempts: 2, error_code: ITEM_CODE });
+        expect(api.pending(f.db, f.a.account, again.updated_at + 2 * HOUR - 1)).toBeUndefined();
+        expect(api.pending(f.db, f.a.account, again.updated_at + 2 * HOUR)?.id).toBe(first);
+
+        // A failure that is not a fault of 1 file waits for Retry, as before.
+        force(f.db, table, first, 'failed');
+        expect(api.pending(f.db, f.a.account, failedAt + 30 * 24 * HOUR)).toBeUndefined();
+        expect(() => claimFor(f.db, f.a, first, 'x')).toThrow(`${code}-file-not-pending`);
       } finally {
         f.close();
       }

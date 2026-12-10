@@ -3,39 +3,81 @@
  * Contact decisions off the main thread (refactoring-roadmap-2026-10 D8): a
  * merge and a split answer `{ pending: true }` at once, regroup in the backfill
  * worker and announce a Contacts change; a decision made while that worker is
- * down is applied by the worker the request forks.
+ * down is applied by the worker the request forks. Apple Contacts reads the fixture iCloud through the browser session
+ * (add-browser-session-sources task 17.9), with the cards of Sam and Jo Park, who share one home phone, added before the
+ * Apple sign-in; Messages keeps its stub.
  */
 import { test, expect, type Page } from '@playwright/test';
-import { mkdtempSync, rmSync, existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import Database from 'better-sqlite3';
-import { launchServices } from './helpers/launchServices';
 import { openContactDetails } from './helpers/contactDetails';
+import { createTestProfile } from './helpers/profileOwnership';
+import { launchStockElectron } from './helpers/stockElectronLaunch';
+import { APPLE_FIXTURE_EMAIL, holdAppleCalendarBack } from './helpers/appleBrowserFixture';
+import { signInInWindow } from './helpers/browserSessionWindow';
+
+/** The cards of Sam and Jo Park in the fixture iCloud Contacts: they share one home phone. */
+const PARK_CARDS = [
+  {
+    contactId: 'park-sam',
+    firstName: 'Sam',
+    lastName: 'Park',
+    phones: [{ field: '+1 617 555 0100', label: 'HOME' }],
+    emailAddresses: [{ field: 'sam.park@example.com', label: 'HOME' }],
+  },
+  {
+    contactId: 'park-jo',
+    firstName: 'Jo',
+    lastName: 'Park',
+    phones: [{ field: '+1 617 555 0100', label: 'HOME' }],
+    emailAddresses: [{ field: 'jo.park@example.com', label: 'HOME' }],
+  },
+];
 
 test('Contacts cards and Messages stay independent through reimport, Delete and relaunch', async () => {
-  test.skip(process.platform !== 'darwin', 'Apple Contacts is macOS-only');
-  test.setTimeout(180_000);
-  const dir = mkdtempSync(join(tmpdir(), 'brief-source-contacts-'));
-  let app: Awaited<ReturnType<typeof launchServices>> | undefined;
+  test.skip(process.platform !== 'darwin', 'Apple Contacts and the Messages stub run on macOS');
+  test.setTimeout(240_000);
+  const owned = createTestProfile();
+  const dir = owned.profileDir;
+  let app: Awaited<ReturnType<typeof launchStockElectron>> | undefined;
   const env = {
     BRIEF_CONTACTS_FIXTURE: '1',
     BRIEF_IMESSAGE_FIXTURE: '1',
     BRIEF_IMSG_BINARY: resolve('seeds/imsg-fixture/imsg-stub.sh'),
-    BRIEF_NOTESTORE_PATH: join(dir, 'absent'),
   };
   const launch = async () => {
-    app = await launchServices(dir, env);
+    app = await launchStockElectron(dir, env);
     const page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief);
     return page;
   };
   try {
     let page = await launch();
-    for (const source of ['apple-contacts', 'imessage'] as const) {
-      const state = await page.evaluate((id) => window.brief.connectConnector(id), source);
-      expect(state.status, `${source}: ${state.error ?? ''}`).toBe('connected');
-    }
+    // The user signs in to the fixture Apple Account; the Parks' cards are in its iCloud Contacts.
+    const running = app!;
+    const connected = page.evaluate(() => window.brief.connectConnector('apple-contacts'));
+    await signInInWindow(realpathSync(dir), () =>
+      running.evaluate(
+        (_electron, o) => {
+          const fixture = (
+            globalThis as unknown as {
+              __briefBrowserFixture: {
+                complete(provider: string, who: { email: string }): void;
+                icloud: { contacts: { put(card: unknown): void } };
+              };
+            }
+          ).__briefBrowserFixture;
+          for (const card of o.cards) fixture.icloud.contacts.put(card);
+          fixture.complete('apple', { email: o.email });
+        },
+        { cards: PARK_CARDS, email: APPLE_FIXTURE_EMAIL },
+      ),
+    );
+    expect((await connected).status).toBe('connected');
+    await holdAppleCalendarBack(page, dir, 'apple-contacts');
+    const messages = await page.evaluate(() => window.brief.connectConnector('imessage'));
+    expect(messages.status, `imessage: ${messages.error ?? ''}`).toBe('connected');
     const cards = async () =>
       page.evaluate(async () =>
         (await window.brief.sourceSearch({ query: 'Park', mode: 'lexical', k: 50 })).hits.filter(
@@ -139,7 +181,7 @@ test('Contacts cards and Messages stay independent through reimport, Delete and 
         ),
       )
       .toBeGreaterThan(0);
-    await app.close();
+    await app!.close();
     app = undefined;
     page = await launch();
     expect((await cards()).length).toBe(0);
@@ -172,7 +214,7 @@ test('Contacts cards and Messages stay independent through reimport, Delete and 
     }
   } finally {
     await app?.close();
-    rmSync(dir, { recursive: true, force: true });
+    owned.cleanup();
   }
 });
 

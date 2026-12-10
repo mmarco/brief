@@ -24,10 +24,7 @@ in either direction; Email only, Messaging only or one source/account can be
 chosen instead (see "Views, addresses and the source choice"). `src/db/inbox/inboxConversations.ts`
 owns source/account/native conversation identity (mail thread IDs, iMessage chat
 GUIDs, WhatsApp JIDs and Slack conversation IDs). Missing mail thread IDs are
-singletons, never grouped by sender or subject. The row's latest held preview is
-independent of its newest qualifying target. Standard retains `inboxMembership.ts`
-and `UNREAD_SQL`; Prioritized retains `inboxAttention.ts` and independently pages
-its three sections (see "Prioritized sections and the waiting rule"). Mixed groups may appear in more than one section. The All and
+singletons, never grouped by sender or subject. Standard previews the latest held message. Prioritized previews and opens the newest qualifying waiting message from the assigned group. Each waiting conversation appears once, under its first matching active priority or under Always. The All and
 Unread list heads, coverage and the sidebar's Inbox/Unread counts remain
 **message** counts; page controls and bucket headings explicitly name
 **conversations**, with separate qualifying-message totals. Search, Ask and MCP
@@ -58,17 +55,9 @@ Gmail does (its flag is the message star): migration 072 rebuilds
 
 ## Prioritized sections and the waiting rule
 
-Prioritized has three sections (prioritized-attention-by-turn,
-add-inbox-priorities): Needs your attention, For your information and Muted by
-rule, with the bucket ids `'attention'`, `'caught-up'` and `'muted'`
-(`AttentionBucket`, `src/shared/web/types/attention.ts`). The display name of
-`'caught-up'` is For your information; the id, the API value and the code names
-(`caughtUp`) do not change. A featured candidate is a Prioritized candidate that
-no effective Never vetoes. A featured candidate is in Needs your attention, in
-For your information, or, when a Done mark hides it, in no section; a vetoed
-candidate is in Muted by rule. Brief decides the section per message, before
-grouping, on each read. It stores no result: the stored priority answers are an
-input, not a section.
+Prioritized displays Needs your attention. It groups waiting conversations by their
+first matching active priority, followed by Always. For your information and Muted by rule stay pinned at the bottom of the list. Open either section to see its conversations. Brief classifies each message on read,
+using its effective attention settings, stored priority answers and Done marks.
 
 **The waiting rule.** `attentionSql` in `src/db/inbox/inboxAttention.ts`
 returns the per-row expressions `waiting` and `doneHidden` (from `turnSql`).
@@ -79,10 +68,7 @@ test (`recordAttentions`, through `attentionSection` in
 message waits when no Done mark covers it and one of 2 paths applies:
 
 - **The Always path.** It has an Always fact: the sender's setting, the
-  conversation's setting, an exact-message star, or a message type on Always.
-  The waiting rule evaluates message types for all six sources. With the
-  default Messages settings, a direct message or a mention waits, and a group
-  message waits only from an Always sender. In addition, it is not answered:
+  conversation's effective setting, or an exact-message star. A message-type Always rule alone puts an eligible message in For your information. An Always conversation also needs an unanswered incoming message. There is
   no held, live sent message of the user is in the same account and native
   conversation with a strictly later `timestamp`, and no reply mark of a reply
   sent in Brief covers it. A sent message in the same millisecond is not later.
@@ -195,11 +181,7 @@ uncertain or failed send clear nothing.
 - **iMessage:** a part clears the conversation when Messages history shows it as
   a held sent record. "Accepted by Messages" alone clears nothing.
 
-**Counts, pages and the reason.** `inboxAttentionCounts` returns `count` (Needs
-your attention), `caughtUp` and `muted` for each account. Each section pages on
-its own cursor and has its own message count; a conversation with messages in
-two sections shows once in each. For your information reads no page until the
-user opens it. A done-hidden message is in no count of the 3 sections. On the real profile, the counts read for all accounts has a median of
+**Counts, pages and the reason.** The rules preview uses all three classifications. Prioritized Inbox pages only Needs your attention. It shows the waiting conversation and message totals for the current filters. A done-hidden message is in no count of the 3 sections. On the real profile, the counts read for all accounts has a median of
 839.6 ms in its worst state, under its 1,000 ms budget, with no new index
 (`docs/validation/hot-reads.md`, "After prioritized-attention-by-turn").
 `recordAttentions` adds `deciding` (from `decidingReason`) and `sender` (the
@@ -207,7 +189,7 @@ holder Contacts and a name) to each row of the bounded page. The Inbox shows no
 reason (compact-inbox-density-and-controls D3): the Why control, the Why panel,
 the deciding sentence (`decidingSentence`, now deleted), the provenance line and
 "<Name> wrote last" are removed, with no replacement. The facts stay on the row
-data: the sender card uses `sender`, and the sections, counts and quick actions
+data: the sender card leads with the displayed person's profile, puts muted source and account details at the bottom right, and uses `sender`. The available Contact's avatar, name and identity form one profile link. A known unavailable profile has no link. The source details and actions remain outside it. A divider starts Attention rules for one editable Contact. Reset sits beside that heading only for an explicit override. Matched priority appears only when the target matches a priority while matching is on. The sections, counts and quick actions
 use the rest. Standard has no attention facts: there the card uses the Contact
 that the row's own Contact pass found for the name the trigger shows (`who.contact`
 or `who.shared`; on a channel or group row, the writer's `who.senderContact` or
@@ -234,6 +216,8 @@ steps above apply. If it still has one, the row and its card stay. Undo on that
 page brings the held-out row back once its target is in the section again. The
 next read of the page drops the rows that it held out.
 
+**Row summaries.** A waiting row shows its source preview immediately. A sparkles icon follows a generated summary. Each completed batch appears immediately. The first page after a restart restores saved wording for the same authorized message and summary model. Hover over the row or focus it with the keyboard to see one line of the original wording. The row keeps its height. Open the conversation for the complete message. See [Priorities](priorities.md#row-summaries) for eligibility and provider use.
+
 **Priority groups** (add-inbox-priorities D7). While Priority matching is on and
 at least one priority is active (`priorityGroupsInUse`), Needs your attention
 lists its conversations in groups, in this order:
@@ -250,12 +234,9 @@ The priorities owner keeps this order in `inbox_priorities.group_position`
 (`priorityGroupRankSql`). A conversation shows once, in the smallest group
 among its waiting messages. Inside a group the Sort choice orders the
 conversations. Each row carries its group (`priorityGroup`: a priority id, its
-text and its Today mark, or Always), and the renderer draws a subheader where
-the group changes (`InboxPriorityGroupHeader`). A Today-marked priority's
+text and its Today mark, or Always), and the renderer draws a static subheader for each qualifying group (`InboxPriorityGroupHeader`). A Today-marked priority's
 subheader starts with "Today:". When matching is off or no priority is active,
-Needs your attention shows no priority subheader and orders its conversations
-as before; the Always subheader shows only to reach its done conversations (see
-"Done counts and done rows").
+Always still labels the waiting conversations. Its Done disclosure remains available when the count is positive.
 
 **Paging with groups.** The page cursor carries the group rank before the time
 position, as Unread first's cursor carries its part. The scope key includes
@@ -265,8 +246,7 @@ else as `invalid-inbox-conversation-cursor`. When groups are in use, step 1 name
 every group of every account with its group rank (`accountGroups` with
 `nameAll`), and the page reads its headers from those named groups
 (`groupedHeaders`), never through the time-index walk (`walkedHeaders`). Pages keep the group order with no duplicate and no missing
-conversation. The list shows one page at a time, so the first row of each page
-names its group, also when the group began on the page before.
+conversation. Each group pages independently. Earlier groups do not consume a later group’s page budget.
 
 **Done counts and done rows** (add-inbox-priorities D8;
 `src/db/inbox/priorityDone.ts`, `hooks/usePriorityDone.ts`). A group's count is
@@ -310,9 +290,7 @@ Priorities page sets it to now.
   3. With no waiting row at all, every such group shows there, in rank order.
   4. A row with an unknown rank (no group, or a group that is not in the
      priorities snapshot) keeps its place and decides nothing.
-  5. With matching off or no active priority, rows carry no group, so the
-     Always subheader shows after the waiting rows on the last page, only with
-     a count above 0.
+  5. With matching off, Always labels both waiting and done conversations.
 
   Known limit: a group with only done conversations whose rank falls between
   the last row of one page and the first row of the next page shows on no
@@ -330,17 +308,7 @@ priorities write. `useInboxConversationPages` treats it like `attention-done`:
 it re-reads the counts and the shown pages in place, with no reload by the
 user.
 
-**Pinned headers** (add-inbox-priorities D11). `.brief-inbox__prioritized` is
-the scroll container. The For your information and Muted by rule headers stick
-to its bottom edge, stacked, Muted by rule last. Each header keeps its
-disclosure control and list summary. A header leaves its pin when the scroll reaches its own
-place, so it never covers its own rows. When the user opens one of the two
-lower sections from its header and its first row is not in view, the pane
-scrolls that header to the top once. Each open section with results shows its
-own page range and paging controls at the end of the header. A closed section shows
-its conversation count. Within the header, Tab reaches the disclosure first,
-then reaches any enabled paging controls. The layout is in
-[DESIGN.md](DESIGN.md), "Inbox toolbar and list head".
+**List layout.** The scroll pane contains Needs your attention, its priority groups, and Always as the last group. The section header holds its disclosure and page controls. Matching progress appears in the pane while the matcher runs. Existing rows stay available while new results arrive.
 
 ## Unread state
 
@@ -372,9 +340,8 @@ the starts (`chatUnreadBoundaries`), not on the time.
 Unread holds it (`hold`, `hooks/useInboxConversationPages.ts`), so the re-reads the user did not ask for (a committed
 sync, the choice's own read write and conversation-read job, other read-state changes, focus, timers) keep it at its
 shown place, drawn read. Only an explicit list read removes it: Refresh, Retry, a page turn, Mark all read, leaving and reopening the
-view, or a change of source choice, account, view or mode (a list switched off, such as a collapsed Muted bucket,
-releases its holds). A group whose records left Brief (an account's removal, a Delete from Brief) is never kept, and at
-most 25 are held, so page 1 stays within 50 rows. Each Prioritized bucket holds its own; counts, the page total and
+view, or a change of source choice, account, view or mode (a list that closes releases its holds). A group whose records left Brief (an account's removal, a Delete from Brief) is never kept, and at
+most 25 are held, so page 1 stays within 50 rows. Counts, the page total and
 warm pages stay the server's, so the total drops at once.
 
 ## Views, addresses and the source choice
@@ -415,12 +382,9 @@ name a message or conversation still open that target in Standard.
 
 **Title, Sources and Filters.** The first band shows the view title. Select **New message** in the sidebar to open the compose panel. The title is Inbox on All with any state of the Unread and Starred filters. The second band centers Sources, which reads "All sources" until a source choice narrows the list. All shows Prioritized and Standard at the left while Starred is off, with the Filters and Sort icon buttons at the right. Open Filters to reach, in this order, Unread, Starred, People, Attachments, the date range, and Clear filters. Threads, Drafts and Sent omit these filters. The Unread and Starred toggles show no count; the sidebar and the Sources menu show the counts (`useInboxFilterCounts`). While Starred is on, People and Attachments stay in the row, unavailable, with the reason "Not available with Starred". People includes the Attention settings action. The Filters button counts Unread and Starred like the other filters, also while the row is closed, and an address with a filter on does not open a closed row. Clear filters turns Unread and Starred off and opens All. The profile retains the source choice, Filters row expansion and Sort. All shows its scope in Sources and its totals in the list and pager. Unread, Drafts & Sent and Starred retain their dedicated summaries and notices.
 
-**Date range.** All, Unread, and Starred start at Last 30 days, including today. The date dropdown also offers the last 3 or 12 months, the previous calendar year, year to date, and a custom positive whole number of months. The selection stays in memory while Brief runs. Clear filters restores Last 30 days. Each range scopes the messages before Inbox counts or groups them, including in each collapsed Prioritized section and with People → Favorites selected. Reader history, sidebar totals, and the separate priority Done lists and counts keep their existing scopes. At the default range, the Unread bulk action applies to the entire source choice. Another range hides the bulk action.
+**Date range.** Prioritized starts at Last 14 days, including today. Standard and Starred start at Last 30 days. Each selection lasts for the app session, with a separate range for Prioritized. Clear filters restores the current mode’s default. A wider display range can include older saved matches. New model requests cover only the last seven dates. Bulk Mark all read is available in Standard Unread at its default range when other narrowing filters allow it.
 
-The three Prioritized sections are disclosures: Needs your attention starts
-open, For your information and Muted by rule closed; no state is saved. The
-`bucket` address parameter and the restore anchors accept all three. A done row
-opens with `bucket=done`.
+Needs your attention starts expanded. Waiting conversations appear under static gray priority subheadings, followed by Always. Each subheading shows its unread conversation count. Hover the subheading or focus its action to see Show done items when available. Hover preserves the text and background colors. Within each priority and Always, the default sort shows the newest qualifying message first, regardless of read state. An explicit sort overrides this order.
 
 **Row read actions.** A row on All, Unread or Starred offers Mark as read or
 Mark as unread in its More menu. The date stays visible while the menu is open. Mark as read saves Brief's choice for
@@ -520,7 +484,7 @@ repeat read use it again, and any commit reads it again.
   counts only. They do not change the sidebar counts (`inboxFilterCounts`),
   the source menu counts, Threads, Starred, Drafts, Sent, Search, Ask or MCP.
   Under a filter, the list head's messages come from the filtered list read's
-  own step-1 total (`messageCount`; Prioritized adds its three sections), never
+  own step-1 total (`messageCount`; Prioritized uses its waiting total), never
   from the sidebar counts. Unread withholds Mark all read while a filter is on
   (D9).
 - **Address.** All and Unread keep the filters in the address: `contact=<id>`
@@ -603,23 +567,7 @@ with new replies; Starred shows starred conversations; Drafts & Sent shows
 drafts. The source menu counts what the open view holds ("in Inbox", "unread",
 "with new replies", "starred", "drafts", "sent").
 
-**Unread says what it lists** (REV-34, complete-uat-ws02-inbox-unread-attention
-D8). Unread's list head reads `Only unread messages in Inbox · <mode> · <choice>
-· N conversations · N unread messages` (`components/inbox/InboxListHead.tsx`):
-the mode (Prioritized or Standard) is named on Unread only, the one filtered view
-it applies to. Under Prioritized the conversation part is `N conversations need
-attention`, the Needs your attention bucket's own total. Prioritized has no
-whole-mode distinct conversation count, because a mixed conversation sits in
-more than one section, and it labels its section counts separately. Prioritized
-All names one conversation total only: `N waiting for you`, the Needs your
-attention total. An empty Unread says
-"No unread messages in Inbox for this selection. Unread messages outside Inbox
-stay in their conversations.", since a held unread message outside Inbox
-membership (an archived Gmail message, an ordinary Slack channel) is never
-listed or counted there. Under Prioritized it says so only when no section
-holds an unread conversation; an Unread whose unread conversations are all in
-For your information or Muted by rule keeps "Nothing needs your attention for this
-selection."
+**Unread and Clear filters.** Unread filters the conversation list in place. The toolbar shows its pressed state and the sidebar shows the unread count. Standard keeps its bulk-read action when available. Prioritized shows matching progress. Select the × at the far right of Filters to clear active filters and return focus to the date picker.
 
 ## Starred
 
@@ -815,8 +763,7 @@ starts the conversation's Mark read job (`markChatConversationRead`, local read
 state only, which skips any message whose choice changed after its snapshot; a job
 paused by a worker crash is not resumed, so the window ends it like a failed one: choosing the row again
 starts a new one). The
-chosen row is drawn read from an overlay kept per bucket (Standard, Attention,
-For your information, Muted), fenced per choice and retired once a list read carries a new count (a chat
+chosen row is drawn read from an overlay kept per bucket (Standard or Needs your attention), fenced per choice and retired once a list read carries a new count (a chat
 row's holds until its job completes, then follows the same rule); a failed save or
 job clears it and shows Retry. An opening without a choice (Back, link,
 reload) marks the **qualifying target once displayed**, with no delay, never
@@ -849,12 +796,11 @@ notes, vaults and Drive remain in Content. See
 [`docs/designs/inbox-conversations.md`](designs/inbox-conversations.md).
 
 Warm first pages (`lib/warmPages.ts`, `useWarmPages` mounted once in `AppShell`)
-keep page 1 of Inbox All and Unread (Standard) for the saved source choice
-(`inboxWarmKey` includes the choice) in the window's memory, never browser storage,
+keep page 1 of All and Unread for both Standard and Needs your attention in window memory. Each page uses its mode's date range, sort and saved source choice,
 so a sidebar click draws at once: `useCursorPages`' `initial` page shows, then the
 usual quiet page-1 refresh runs. Nothing is read until the saved choice has
 loaded; a new choice drops the previous choice's unheld Inbox pages, discards
-their reads in flight (`keepInbox`) and warms its own two. Chat Unread is gone and
+their reads in flight (`keepInbox`) and prepares the four replacement pages. Priority edits invalidate the waiting pages. Chat Unread is gone and
 no Chat page is warmed; Threads, Starred and Drafts & Sent are not prepared. The
 warmer reads about 1 s after launch and again, debounced by 1 s with a 3 s cap
 from a burst's first trigger (so an import's continuous change notices cannot
@@ -945,12 +891,12 @@ their standalone behavior. Rules: [inbox-conversations](../openspec/specs/inbox-
 - **Email recipients.** The box shows To and, when present, Cc before the draft exists. The inline Inbox box shows Subject and puts From with formatting options. It has no summary line. `composeReplyPreview` computes To and Cc
   with the draft's own rule (Reply-To, the sender, the other recipients for Reply
   all, without the account's own addresses). The preview reads local data only. It
-  needs no compose grant and creates no draft, no session and no provider request.
+  creates no draft, no session and no provider request.
   Forward starts with an empty To. Until the preview answers, To and Cc show a
   loading state, and To, Cc and Subject accept no edits. If the target is a draft,
   the box moves to the next older message. When the box already holds text, the
-  refused open moves it with the text; while that open waits for the compose grant,
-  the box shows the refusal. Other refusals show the reason and no recipients.
+  refused open moves it with the text. Other refusals show the reason and no
+  recipients.
   - To, Cc and Bcc are chips (`compose/RecipientField.tsx`). Enter, comma,
     semicolon, Tab or leaving the field makes a chip. A pasted list makes one chip
     for each entry. An entry that is not an address stays as a marked chip and

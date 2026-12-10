@@ -1,27 +1,9 @@
 /**
- * Increment 6 — deep probe.
- *
- * The base e2e/increment-6.spec.ts validates IPC surface (Settings page
- * boot, connector list, prefs round-trip). This spec drives the renderer
- * through the explainer modal flow end-to-end — paths the unit tests
- * can't fully cover because they involve react state + window.confirm +
- * IPC chained writes.
- *
- *   ┌────────────────────────────────────────────────┐
- *   │  Boot                                          │
- *   ├────────────────────────────────────────────────┤
- *   │  1. /settings renders the connector list       │
- *   │  2. Click "Connect" on apple-contacts          │
- *   │  3. Explainer modal mounts with title          │
- *   │  4. Esc dismisses                              │
- *   │  5. Click "Connect" again                      │
- *   │  6. Backdrop click dismisses                   │
- *   │     Console error budget: zero throughout      │
- *   └────────────────────────────────────────────────┘
- *
- * The mode-switch round-trip this spec used to drive is gone with seed
- * mode (Inc 13). Real connectors don't run here — native
- * binding + FDA paths are covered by the unit tests via DI stubs.
+ * Increment 6: deep probe of the Settings IPC surface on an isolated profile. Settings renders the connector list
+ * with no inactive-mode gate; the Full Disk Access probe, boot banner, bundle path and watcher are callable; and
+ * Disconnect with Keep needs an account for an Apple source, which reads iCloud (add-browser-session-sources task
+ * 17.10), and returns the Full Disk Access pane for Messages, which reads this Mac.
+ * Console error budget: zero throughout.
  */
 
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
@@ -38,17 +20,6 @@ test.beforeAll(async () => {
   userDataDir = mkdtempSync(join(tmpdir(), 'brief-e2e-i6-deep-'));
   app = await electron.launch({
     args: ['.', `--user-data-dir=${userDataDir}`],
-    env: {
-      ...process.env,
-      // Pin NoteStore to a guaranteed-missing path so apple-notes
-      // backfill consistently fails with no-file → status flips to
-      // permission-denied regardless of whether the dev machine has
-      // FDA granted to Brief-Dev.app. Without this, the test flips
-      // between "connected" (FDA granted) and "permission-denied"
-      // (FDA not granted) and the Connect/Disconnect button identity
-      // changes accordingly.
-      BRIEF_NOTESTORE_PATH: join(tmpdir(), 'brief-e2e-i6-deep-nonexistent', 'NoteStore.sqlite'),
-    },
     timeout: 30_000,
   });
   window = await app.firstWindow();
@@ -138,30 +109,21 @@ test('FDA watcher start/stop is idempotent', async () => {
   await window.evaluate(() => window.brief.stopFdaWatcher());
 });
 
-test('Disconnect IPC: explicit keep flips status and returns revokeUrl', async () => {
-  // This isolated profile checks the keep-retention IPC and Settings links.
-  // Disconnect apple-contacts: validates IPC shape even when status is
-  // currently 'permission-denied' or 'not-connected'. The renderer
-  // doesn't gate this — disconnect is always safe to call.
-  const result = await window.evaluate(async () => {
-    return window.brief.disconnectConnector('apple-contacts', { retention: 'keep' });
-  });
-  expect(result.id).toBe('apple-contacts');
-  expect(result.status).toBe('not-connected');
-  expect(result.revokeUrl).toBe('x-apple.systempreferences:com.apple.preference.security?Privacy_Contacts');
-
-  // Notes path returns the FDA pane URL.
-  const notesResult = await window.evaluate(async () => {
-    return window.brief.disconnectConnector('apple-notes', { retention: 'keep' });
-  });
-  expect(notesResult.revokeUrl).toBe('x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles');
-
-  // Prefs flag flipped to 'unprompted' so re-Connect re-shows the explainer.
-  // Note: permissions are now keyed on TCC category (not connector name),
-  // so Apple Notes lives under full_disk_access.
-  const prefs = await window.evaluate(() => window.brief.getPreferences());
-  expect(prefs.permissions.contacts).toBe('unprompted');
-  expect(prefs.permissions.full_disk_access).toBe('unprompted');
+test('Disconnect IPC: explicit keep flips status and returns the revoke link of its source', async () => {
+  // An Apple source reads iCloud and disconnects 1 Apple Account at a time: with no account, Disconnect is refused.
+  await expect(
+    window.evaluate(() => window.brief.disconnectConnector('apple-contacts', { retention: 'keep' })),
+  ).rejects.toThrow('account-required');
+  if (process.platform !== 'win32') {
+    // Messages reads this Mac. Disconnect is safe to call when it is not connected, and its link is the Full Disk
+    // Access pane.
+    const messages = await window.evaluate(async () => {
+      return window.brief.disconnectConnector('imessage', { retention: 'keep' });
+    });
+    expect(messages.id).toBe('imessage');
+    expect(messages.status).toBe('not-connected');
+    expect(messages.revokeUrl).toBe('x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles');
+  }
 
   // openExternal allow-list refuses non-https, non-Settings schemes silently.
   // (Inc 12 widened the list to `https:` for the Google revoke page, so the
@@ -176,9 +138,5 @@ test('Disconnect IPC: explicit keep flips status and returns revokeUrl', async (
 test('console error budget: zero across all interactions in this spec', async () => {
   await navigate('#/');
   await window.waitForTimeout(100);
-  // Filter out the unavoidable native-binding warning that's a console.warn,
-  // not a console.error — and even when it does surface, it's a known
-  // dev-environment fingerprint, not a regression.
-  const rendererErrors = consoleErrors.filter((e) => !/native binding unavailable/i.test(e));
-  expect(rendererErrors).toEqual([]);
+  expect(consoleErrors).toEqual([]);
 });

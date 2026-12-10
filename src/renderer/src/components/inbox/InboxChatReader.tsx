@@ -260,7 +260,6 @@ function ChatWindow({
         opened.imessageService ?? null,
         opened.coverage?.phase ?? null,
         opened.coverage?.slack?.sessionLost ?? null,
-        opened.coverage?.linkLost ?? null,
       ])
     : null;
   useEffect(() => {

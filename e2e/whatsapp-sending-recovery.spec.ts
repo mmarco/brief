@@ -1,15 +1,25 @@
-import { test, expect, type Page } from '@playwright/test';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+/**
+ * WhatsApp send recovery on the browser path with fixture pages (add-browser-session-sources task 17.7;
+ * e2e/helpers/whatsappSending.ts). A send that WhatsApp does not acknowledge in the rendered chat is uncertain: Brief
+ * never sends it again, and only an explicit Check reads the chat for it.
+ */
+import { test, expect, type ElectronApplication, type Page } from '@playwright/test';
+import { realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
-import { conversationHref } from '../src/shared/web/chat';
-import { openSettings } from './helpers/settings';
-import { launchServices } from './helpers/launchServices';
+import { createTestProfile } from './helpers/profileOwnership';
+import {
+  ANA,
+  attachFiles,
+  count,
+  connectWhatsappFixture,
+  launchWhatsappFixture,
+  openConversation,
+  whatsappFixture,
+} from './helpers/whatsappSending';
 
-const ANCHOR = String(Math.floor(Date.now() / 86_400_000) * 86_400_000);
-const ACCOUNT_KEY = 'whatsapp:+14155552699';
-const ANA = '14155551234@s.whatsapp.net';
+// A write without an acknowledgement waits 30 s for WhatsApp's confirmation before it is uncertain.
+test.describe.configure({ timeout: 300_000 });
 
 function one<T>(profile: string, sql: string, ...args: unknown[]): T | undefined {
   const db = new Database(join(profile, 'brief.db'), { readonly: true });
@@ -20,126 +30,62 @@ function one<T>(profile: string, sql: string, ...args: unknown[]): T | undefined
   }
 }
 
-function sends(profile: string): number {
-  const stores = join(profile, 'whatsapp', 'stores');
-  if (!existsSync(stores)) return 0;
-  return readdirSync(stores).reduce((total, store) => {
-    const state = join(stores, store, '.fixture-state.json');
-    return (
-      total +
-      (existsSync(state) ? ((JSON.parse(readFileSync(state, 'utf8')) as { briefSends?: number }).briefSends ?? 0) : 0)
-    );
-  }, 0);
+const lastState = (profile: string): string | undefined =>
+  one<{ state: string }>(profile, 'SELECT state FROM whatsapp_send_operations ORDER BY created_at DESC LIMIT 1')?.state;
+
+async function send(page: Page, body: string): Promise<void> {
+  await page.getByRole('textbox', { name: 'Message', exact: true }).fill(body);
+  await expect(page.locator('.chat-composer__status')).toContainText('Saved locally');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
 }
 
-function creates(profile: string): number {
-  const stores = join(profile, 'whatsapp', 'stores');
-  if (!existsSync(stores)) return 0;
-  return readdirSync(stores).reduce((total, store) => {
-    const state = join(stores, store, '.fixture-state.json');
-    return (
-      total +
-      (existsSync(state)
-        ? ((JSON.parse(readFileSync(state, 'utf8')) as { briefCreates?: number }).briefCreates ?? 0)
-        : 0)
-    );
-  }, 0);
-}
-
-test('launch recovery confirms an acknowledged native send once, and Keep releases the helper store', async () => {
-  const profile = mkdtempSync(join(tmpdir(), 'brief-whatsapp-send-recovery-'));
-  let app: Awaited<ReturnType<typeof launchServices>> | undefined;
-  const launch = async (barrier: string): Promise<Page> => {
-    app = await launchServices(profile, {
-      ...process.env,
-      BRIEF_WHATSAPP_FIXTURE: '1',
-      WACLI_STUB_NOW: ANCHOR,
-      WACLI_STUB_QR_MS: '100',
-      WACLI_STUB_BARRIER: barrier,
-      BRIEF_NOTESTORE_PATH: join(profile, 'absent'),
-    });
-    const page = await app.firstWindow();
-    await page.waitForFunction(() => !!window.brief);
-    return page;
-  };
+test('Check confirms an unacknowledged send once WhatsApp acknowledges it, and Keep keeps the attempt', async () => {
+  const profile = createTestProfile();
+  const dir = profile.profileDir;
+  let app: ElectronApplication | undefined;
   try {
-    let page = await launch('after-ack');
-    await openSettings(page, 'whatsapp', { readyAction: 'add-whatsapp-account' });
-    await page.getByTestId('add-whatsapp-account').click();
-    await expect(page.getByTestId('whatsapp-linked')).toBeVisible({ timeout: 30_000 });
-    await page.getByTestId('whatsapp-pair-close').click();
-    await expect
-      .poll(() => one<{ id: string }>(profile, 'SELECT id FROM source_accounts WHERE account_key=?', ACCOUNT_KEY)?.id)
-      .toBeTruthy();
-    const account = one<{ id: string }>(profile, 'SELECT id FROM source_accounts WHERE account_key=?', ACCOUNT_KEY)!.id;
-    await expect
-      .poll(
-        () => one<{ n: number }>(profile, 'SELECT COUNT(*) n FROM whatsapp_messages WHERE account_id=?', account)?.n,
-      )
-      .toBeGreaterThan(0);
-    await page.evaluate(
-      (href) => {
-        location.hash = href;
-      },
-      conversationHref({ source: 'whatsapp', accountId: account, nativeConversationId: ANA }),
-    );
+    let page;
+    ({ app, page } = await launchWhatsappFixture(dir));
+    const account = await connectWhatsappFixture(app, page, dir);
+    await openConversation(page, account, ANA);
     const body = `Recovery fixture ${Date.now()}`;
-    await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeVisible();
-    await page.getByRole('textbox', { name: 'Message', exact: true }).fill(body);
-    await expect(page.locator('.chat-composer__status')).toContainText('Saved locally');
-    await page.getByRole('button', { name: 'Send', exact: true }).click();
-    await expect.poll(() => sends(profile), { timeout: 30_000 }).toBe(1);
-    await expect
-      .poll(
-        () =>
-          one<{ state: string }>(profile, 'SELECT state FROM whatsapp_send_operations ORDER BY created_at DESC LIMIT 1')
-            ?.state,
-      )
-      .toBe('uncertain');
+    await whatsappFixture(app).nextWrite('drop');
+    await send(page, body);
+    await expect.poll(() => lastState(dir), { timeout: 90_000 }).toBe('uncertain');
+    expect((await whatsappFixture(app).sends()).map((s) => s.text)).toEqual([body]);
+    expect(
+      count(
+        dir,
+        "SELECT COUNT(*) n FROM whatsapp_messages WHERE account_id=? AND body=? AND direction='outgoing'",
+        account,
+        body,
+      ),
+    ).toBe(0);
 
-    await app.close();
-    page = await launch('');
+    // WhatsApp acknowledges the message; Check reads the chat and confirms it without a second send.
+    await whatsappFixture(app).acknowledge();
+    await page.locator('.chat-send-status__batch').getByRole('button', { name: 'Check text delivery' }).click();
+    await expect.poll(() => lastState(dir), { timeout: 60_000 }).toBe('sent');
     await expect
-      .poll(
-        () =>
-          one<{ state: string }>(profile, 'SELECT state FROM whatsapp_send_operations ORDER BY created_at DESC LIMIT 1')
-            ?.state,
-        {
-          timeout: 30_000,
-        },
-      )
-      .toBe('sent');
-    await expect
-      .poll(
-        () =>
-          one<{ n: number }>(
-            profile,
-            "SELECT COUNT(*) n FROM whatsapp_messages WHERE account_id=? AND body=? AND direction='outgoing'",
-            account,
-            body,
-          )?.n,
+      .poll(() =>
+        count(
+          dir,
+          "SELECT COUNT(*) n FROM whatsapp_messages WHERE account_id=? AND body=? AND direction='outgoing'",
+          account,
+          body,
+        ),
       )
       .toBe(1);
-    expect(sends(profile)).toBe(1);
+    expect(await whatsappFixture(app).sends()).toHaveLength(1);
 
+    // Keep: the attempt and its receipt stay readable after Disconnect (complete-uat-ws08 W03-f).
     await page.evaluate(
       (id) => window.brief.disconnectConnector('whatsapp', { retention: 'keep', accountId: id }),
       account,
     );
-    const stores = join(profile, 'whatsapp', 'stores');
-    await expect.poll(() => (existsSync(stores) ? readdirSync(stores) : []), { timeout: 10_000 }).toEqual([]);
-    expect(
-      one<{ n: number }>(
-        profile,
-        'SELECT COUNT(*) n FROM whatsapp_messages WHERE account_id=? AND body=?',
-        account,
-        body,
-      )?.n,
-    ).toBe(1);
-    // complete-uat-ws08 W03-f: the attempt and its receipt stay readable after the helper store is released, with no
-    // reconnect.
+    expect(count(dir, 'SELECT COUNT(*) n FROM whatsapp_messages WHERE account_id=? AND body=?', account, body)).toBe(1);
     const kept = one<{ id: string; state: string; native_message_id: string | null }>(
-      profile,
+      dir,
       `SELECT o.id,o.state,o.native_message_id FROM whatsapp_send_operations o
        JOIN whatsapp_send_batches b ON b.id=o.batch_id WHERE b.account_id=?`,
       account,
@@ -147,14 +93,13 @@ test('launch recovery confirms an acknowledged native send once, and Keep releas
     expect(kept.state).toBe('sent');
     expect(kept.native_message_id).toBeTruthy();
     const receipt = one<{ receipt_json: string }>(
-      profile,
+      dir,
       'SELECT receipt_json FROM whatsapp_send_receipts WHERE operation_id=?',
       kept.id,
     );
-    expect(receipt?.receipt_json).toBeTruthy();
     expect(JSON.stringify(JSON.parse(receipt!.receipt_json))).toContain(kept.native_message_id!);
     expect(
-      one<{ enabled: number }>(profile, 'SELECT enabled FROM source_connections WHERE account_id=?', account)?.enabled,
+      one<{ enabled: number }>(dir, 'SELECT enabled FROM source_connections WHERE account_id=?', account)?.enabled,
     ).toBe(0);
     const readable = await page.evaluate((id) => window.brief.whatsappBatches({ accountId: id, limit: 50 }), account);
     expect(readable.rows).toHaveLength(1);
@@ -163,371 +108,131 @@ test('launch recovery confirms an acknowledged native send once, and Keep releas
     ]);
   } finally {
     await app?.close();
-    rmSync(profile, { recursive: true, force: true });
+    profile.cleanup();
   }
 });
 
-test('dispatch without a durable acknowledgement stays uncertain and never sends again on launch', async () => {
-  const profile = mkdtempSync(join(tmpdir(), 'brief-whatsapp-send-uncertain-'));
-  let app: Awaited<ReturnType<typeof launchServices>> | undefined;
-  const launch = async (barrier: string): Promise<Page> => {
-    app = await launchServices(profile, {
-      ...process.env,
-      BRIEF_WHATSAPP_FIXTURE: '1',
-      WACLI_STUB_NOW: ANCHOR,
-      WACLI_STUB_QR_MS: '100',
-      WACLI_STUB_BARRIER: barrier,
-      BRIEF_NOTESTORE_PATH: join(profile, 'absent'),
-    });
-    const page = await app.firstWindow();
-    await page.waitForFunction(() => !!window.brief);
-    return page;
-  };
+test('an unacknowledged send stays uncertain at Check and never sends again, also after a relaunch', async () => {
+  const profile = createTestProfile();
+  const dir = profile.profileDir;
+  let app: ElectronApplication | undefined;
   try {
-    let page = await launch('after-dispatch');
-    await openSettings(page, 'whatsapp', { readyAction: 'add-whatsapp-account' });
-    await page.getByTestId('add-whatsapp-account').click();
-    await expect(page.getByTestId('whatsapp-linked')).toBeVisible({ timeout: 30_000 });
-    await page.getByTestId('whatsapp-pair-close').click();
-    await expect
-      .poll(() => one<{ id: string }>(profile, 'SELECT id FROM source_accounts WHERE account_key=?', ACCOUNT_KEY)?.id)
-      .toBeTruthy();
-    const account = one<{ id: string }>(profile, 'SELECT id FROM source_accounts WHERE account_key=?', ACCOUNT_KEY)!.id;
-    await expect
-      .poll(
-        () => one<{ n: number }>(profile, 'SELECT COUNT(*) n FROM whatsapp_messages WHERE account_id=?', account)?.n,
-      )
-      .toBeGreaterThan(0);
-    await page.evaluate(
-      (href) => {
-        location.hash = href;
-      },
-      conversationHref({ source: 'whatsapp', accountId: account, nativeConversationId: ANA }),
-    );
+    let page;
+    ({ app, page } = await launchWhatsappFixture(dir));
+    const account = await connectWhatsappFixture(app, page, dir);
+    await openConversation(page, account, ANA);
     const body = `Uncertain fixture ${Date.now()}`;
-    await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeVisible();
-    await page.getByRole('textbox', { name: 'Message', exact: true }).fill(body);
-    await expect(page.locator('.chat-composer__status')).toContainText('Saved locally');
-    await page.getByRole('button', { name: 'Send', exact: true }).click();
-    await expect.poll(() => sends(profile), { timeout: 30_000 }).toBe(1);
-    await expect
-      .poll(
-        () =>
-          one<{ state: string }>(profile, 'SELECT state FROM whatsapp_send_operations ORDER BY created_at DESC LIMIT 1')
-            ?.state,
-      )
-      .toBe('uncertain');
+    await whatsappFixture(app).nextWrite('drop');
+    await send(page, body);
+    await expect.poll(() => lastState(dir), { timeout: 90_000 }).toBe('uncertain');
+
+    // WhatsApp still shows the clock: Check finds no acknowledged message and sends nothing.
+    await page.locator('.chat-send-status__batch').getByRole('button', { name: 'Check text delivery' }).click();
+    await expect(page.locator('.chat-send-status__batch')).toContainText('Delivery uncertain', { timeout: 60_000 });
+    // The status shows Delivery uncertain before the Check ends; the button is enabled again when it ends.
+    await expect(
+      page.locator('.chat-send-status__batch').getByRole('button', { name: 'Check text delivery' }),
+    ).toBeEnabled({ timeout: 60_000 });
+    expect(lastState(dir)).toBe('uncertain');
+    expect(await whatsappFixture(app).sends()).toHaveLength(1);
 
     await app.close();
-    page = await launch('');
-    await expect
-      .poll(
-        () =>
-          one<{ state: string }>(profile, 'SELECT state FROM whatsapp_send_operations ORDER BY created_at DESC LIMIT 1')
-            ?.state,
-        { timeout: 30_000 },
-      )
-      .toBe('uncertain');
-    expect(sends(profile)).toBe(1);
+    ({ app, page } = await launchWhatsappFixture(dir));
+    await openConversation(page, account, ANA);
+    await expect(page.locator('.chat-send-status__batch')).toHaveCount(1);
+    expect(lastState(dir)).toBe('uncertain');
+    expect(count(dir, 'SELECT COUNT(*) n FROM whatsapp_send_wire_requests')).toBe(1);
     expect(
-      one<{ n: number }>(
-        profile,
+      count(
+        dir,
         "SELECT COUNT(*) n FROM whatsapp_messages WHERE account_id=? AND body=? AND direction='outgoing'",
         account,
         body,
-      )?.n,
+      ),
     ).toBe(0);
   } finally {
     await app?.close();
-    rmSync(profile, { recursive: true, force: true });
+    profile.cleanup();
   }
 });
 
-test('acknowledged group creation recovers after a lost response without repeating the native create', async () => {
-  const profile = mkdtempSync(join(tmpdir(), 'brief-whatsapp-group-recovery-'));
-  let app: Awaited<ReturnType<typeof launchServices>> | undefined;
-  const launch = async (barrier: string): Promise<Page> => {
-    app = await launchServices(profile, {
-      ...process.env,
-      BRIEF_WHATSAPP_FIXTURE: '1',
-      WACLI_STUB_NOW: ANCHOR,
-      WACLI_STUB_QR_MS: '100',
-      WACLI_STUB_BARRIER: barrier,
-      BRIEF_NOTESTORE_PATH: join(profile, 'absent'),
-    });
-    const page = await app.firstWindow();
-    await page.waitForFunction(() => !!window.brief);
-    return page;
-  };
-  try {
-    let page = await launch('after-ack');
-    await openSettings(page, 'whatsapp', { readyAction: 'add-whatsapp-account' });
-    await page.getByTestId('add-whatsapp-account').click();
-    await expect(page.getByTestId('whatsapp-linked')).toBeVisible({ timeout: 30_000 });
-    await page.getByTestId('whatsapp-pair-close').click();
-    await expect
-      .poll(() => one<{ id: string }>(profile, 'SELECT id FROM source_accounts WHERE account_key=?', ACCOUNT_KEY)?.id)
-      .toBeTruthy();
-    await expect
-      .poll(() => one<{ n: number }>(profile, 'SELECT COUNT(*) n FROM whatsapp_messages')?.n)
-      .toBeGreaterThan(0);
-    await page.evaluate(() => {
-      location.hash = '/chat/new';
-    });
-    const recipients = page.getByRole('combobox', { name: 'Add recipients' });
-    await recipients.fill('Ana');
-    await page.getByRole('option', { name: /Ana/ }).first().click();
-    await recipients.fill('Ben');
-    await page.getByRole('option', { name: /Ben/ }).first().click();
-    await page.getByRole('checkbox', { name: 'Create a WhatsApp group' }).check();
-    await page.getByLabel('Group name').fill('Recovered fixture group');
-    await page.getByRole('button', { name: 'Continue', exact: true }).click();
-    expect(creates(profile)).toBe(0);
-    await page.getByRole('button', { name: 'Create group', exact: true }).click();
-    await expect.poll(() => creates(profile), { timeout: 30_000 }).toBe(1);
-    await expect
-      .poll(
-        () =>
-          one<{ state: string }>(
-            profile,
-            "SELECT state FROM whatsapp_send_operations WHERE kind='create-group' ORDER BY created_at DESC LIMIT 1",
-          )?.state,
-      )
-      .toBe('uncertain');
-
-    await app!.close();
-    page = await launch('');
-    await expect
-      .poll(
-        () =>
-          one<{ state: string }>(
-            profile,
-            "SELECT state FROM whatsapp_send_operations WHERE kind='create-group' ORDER BY created_at DESC LIMIT 1",
-          )?.state,
-        { timeout: 30_000 },
-      )
-      .toBe('sent');
-    await expect
-      .poll(() => one<{ n: number }>(profile, 'SELECT COUNT(*) n FROM whatsapp_created_group_catalog')?.n)
-      .toBe(1);
-    expect(creates(profile)).toBe(1);
-    expect(
-      one<{ n: number }>(profile, "SELECT COUNT(*) n FROM whatsapp_send_operations WHERE kind='create-group'")?.n,
-    ).toBe(1);
-  } finally {
-    await app?.close();
-    rmSync(profile, { recursive: true, force: true });
-  }
-});
-
-test('Delete with a discarded draft keeps the work account', async () => {
-  // Two links and a quit: budgeted like whatsapp-sending.spec.ts, whose two-account test does the same.
-  test.setTimeout(150_000);
-  const profile = mkdtempSync(join(tmpdir(), 'brief-whatsapp-send-delete-'));
-  let app: Awaited<ReturnType<typeof launchServices>> | undefined;
-  const launch = async (number: string, barrier: string): Promise<Page> => {
-    app = await launchServices(profile, {
-      ...process.env,
-      BRIEF_WHATSAPP_FIXTURE: '1',
-      WACLI_STUB_ACCOUNT: number,
-      WACLI_STUB_NOW: ANCHOR,
-      WACLI_STUB_QR_MS: '100',
-      WACLI_STUB_BARRIER: barrier,
-      BRIEF_NOTESTORE_PATH: join(profile, 'absent'),
-    });
-    const page = await app.firstWindow();
-    await page.waitForFunction(() => !!window.brief);
-    return page;
-  };
-  const linkAccount = async (page: Page, key: string): Promise<string> => {
-    await openSettings(page, 'whatsapp', { readyAction: 'add-whatsapp-account' });
-    await page.getByTestId('add-whatsapp-account').click();
-    await expect(page.getByTestId('whatsapp-linked')).toBeVisible({ timeout: 30_000 });
-    await page.getByTestId('whatsapp-pair-close').click();
-    await expect
-      .poll(() => one<{ id: string }>(profile, 'SELECT id FROM source_accounts WHERE account_key=?', key)?.id, {
-        timeout: 30_000,
-      })
-      .toBeTruthy();
-    const id = one<{ id: string }>(profile, 'SELECT id FROM source_accounts WHERE account_key=?', key)!.id;
-    await expect
-      .poll(
-        () =>
-          one<{ n: number }>(
-            profile,
-            'SELECT COUNT(*) n FROM whatsapp_chats WHERE account_id=? AND chat_jid=?',
-            id,
-            ANA,
-          )?.n,
-      )
-      .toBe(1);
-    return id;
-  };
-  const sendText = async (page: Page, account: string, body: string, file?: string): Promise<void> => {
-    await page.evaluate(
-      (href) => {
-        location.hash = href;
-      },
-      conversationHref({ source: 'whatsapp', accountId: account, nativeConversationId: ANA }),
-    );
-    await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeVisible();
-    if (file) {
-      await app!.evaluate(({ dialog }, path) => {
-        dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] });
-      }, file);
-      await page.getByRole('button', { name: 'Attach files', exact: true }).click();
-      await expect(page.locator('.chat-draft-files')).toContainText('Ready', { timeout: 30_000 });
-    }
-    await page.getByRole('textbox', { name: 'Message', exact: true }).fill(body);
-    await expect(page.locator('.chat-composer__status')).toContainText('Saved locally');
-    await page.getByRole('button', { name: 'Send', exact: true }).click();
-  };
+test('Delete removes the send work of the account, also after its draft was discarded', async () => {
+  const profile = createTestProfile();
+  const dir = profile.profileDir;
+  let app: ElectronApplication | undefined;
   const owned = (table: string, account: string): number =>
     one<{ n: number }>(
-      profile,
+      dir,
       `SELECT COUNT(*) n FROM ${table} t JOIN whatsapp_send_operations o ON o.id=t.operation_id
        JOIN whatsapp_send_batches b ON b.id=o.batch_id WHERE b.account_id=?`,
       account,
     )!.n;
   try {
-    // The personal account's text is dispatched without an acknowledgement, so its file part stays prepared and
-    // holds a file lease; then its draft is discarded.
-    let page = await launch('personal', 'after-dispatch');
-    const personal = await linkAccount(page, ACCOUNT_KEY);
-    const personalBody = `Delete personal fixture ${Date.now()}`;
-    const personalFile = join(realpathSync(profile), 'delete-personal.txt');
-    writeFileSync(personalFile, 'Personal account private document\n');
-    await sendText(page, personal, personalBody, personalFile);
-    await expect.poll(() => sends(profile), { timeout: 30_000 }).toBe(1);
+    let page;
+    ({ app, page } = await launchWhatsappFixture(dir));
+    const account = await connectWhatsappFixture(app, page, dir);
+    await openConversation(page, account, ANA);
+    // The text is dispatched without an acknowledgement, so its file part stays prepared and holds a file lease.
+    const file = join(realpathSync(dir), 'delete-account.txt');
+    writeFileSync(file, 'Account private document\n');
+    await attachFiles(app, page, [file]);
+    await whatsappFixture(app).nextWrite('drop');
+    await send(page, `Delete fixture ${Date.now()}`);
     const partState = (kind: string): string | undefined =>
       one<{ state: string }>(
-        profile,
+        dir,
         `SELECT o.state FROM whatsapp_send_operations o JOIN whatsapp_send_batches b ON b.id=o.batch_id
          WHERE b.account_id=? AND o.kind=?`,
-        personal,
+        account,
         kind,
       )?.state;
-    await expect.poll(() => partState('text')).toBe('uncertain');
+    await expect.poll(() => partState('text'), { timeout: 90_000 }).toBe('uncertain');
     expect(partState('file')).toBe('prepared');
     // An existing conversation's composer has no Discard control; the window's own discard request does it.
     const draft = one<{ id: string; revision: number }>(
-      profile,
+      dir,
       'SELECT id,revision FROM chat_drafts WHERE account_id=?',
-      personal,
+      account,
     )!;
     const preparations = (): number =>
-      one<{ n: number }>(profile, 'SELECT COUNT(*) n FROM whatsapp_draft_preparations WHERE draft_id=?', draft.id)!.n;
+      one<{ n: number }>(dir, 'SELECT COUNT(*) n FROM whatsapp_draft_preparations WHERE draft_id=?', draft.id)!.n;
     expect(preparations()).toBe(1);
     await page.evaluate(([id, revision]) => window.brief.discardChatDraft(id, revision), [
       draft.id,
       draft.revision,
     ] as const);
-    expect(one<{ n: number }>(profile, 'SELECT COUNT(*) n FROM chat_drafts WHERE id=?', draft.id)?.n).toBe(0);
+    expect(one<{ n: number }>(dir, 'SELECT COUNT(*) n FROM chat_drafts WHERE id=?', draft.id)?.n).toBe(0);
     // The draft's private preparation goes with the draft; the accepted attempt's own rows do not.
     expect(preparations()).toBe(0);
-    // The attempt outlives its discarded draft.
-    expect(
-      one<{ n: number }>(profile, 'SELECT COUNT(*) n FROM whatsapp_send_batches WHERE account_id=?', personal)?.n,
-    ).toBe(1);
-    await app!.close();
-
-    // The work account links and sends one acknowledged message.
-    page = await launch('work', '');
-    const work = await linkAccount(page, 'whatsapp:+14155552698');
-    expect(work).not.toBe(personal);
-    const workBody = `Delete work fixture ${Date.now()}`;
-    await sendText(page, work, workBody);
-    await expect
-      .poll(
-        () =>
-          one<{ n: number }>(
-            profile,
-            "SELECT COUNT(*) n FROM whatsapp_messages WHERE account_id=? AND body=? AND direction='outgoing'",
-            work,
-            workBody,
-          )?.n,
-        { timeout: 30_000 },
-      )
-      .toBe(1);
-    expect(sends(profile)).toBe(2);
-    const workBefore = {
-      batches: one<{ n: number }>(profile, 'SELECT COUNT(*) n FROM whatsapp_send_batches WHERE account_id=?', work)!.n,
-      authorizations: owned('whatsapp_send_authorizations', work),
-      receipts: owned('whatsapp_send_receipts', work),
-      wire: owned('whatsapp_send_wire_requests', work),
-    };
-    expect(workBefore.batches).toBe(1);
-    expect(workBefore.receipts).toBe(1);
-    // Rows the Delete must remove exist before it, so each check below can fail.
-    const personalTables = [
+    expect(one<{ n: number }>(dir, 'SELECT COUNT(*) n FROM whatsapp_send_batches WHERE account_id=?', account)?.n).toBe(
+      1,
+    );
+    const tables = [
       'whatsapp_send_authorizations',
       'whatsapp_send_wire_requests',
       'whatsapp_send_file_leases',
     ] as const;
-    for (const table of personalTables) expect(owned(table, personal), table).toBeGreaterThan(0);
+    // Rows the Delete must remove exist before it, so each check below can fail.
+    for (const table of tables) expect(owned(table, account), table).toBeGreaterThan(0);
 
-    // Delete the personal account: its owned work goes; the work account's stays.
     await page.evaluate(
       (id) => window.brief.disconnectConnector('whatsapp', { retention: 'delete', accountId: id }),
-      personal,
+      account,
     );
     await expect
-      .poll(
-        () =>
-          one<{ n: number }>(profile, 'SELECT COUNT(*) n FROM whatsapp_send_batches WHERE account_id=?', personal)?.n,
-        { timeout: 30_000 },
-      )
+      .poll(() => one<{ n: number }>(dir, 'SELECT COUNT(*) n FROM whatsapp_send_batches')?.n, { timeout: 30_000 })
       .toBe(0);
-    for (const table of [...personalTables, 'whatsapp_send_receipts'])
-      // Every remaining row belongs to the work account: none of the personal account's is left behind.
-      expect(one<{ n: number }>(profile, `SELECT COUNT(*) n FROM ${table}`)!.n, table).toBe(owned(table, work));
-    expect(one<{ n: number }>(profile, 'SELECT COUNT(*) n FROM whatsapp_send_operations')!.n).toBe(
-      one<{ n: number }>(
-        profile,
-        'SELECT COUNT(*) n FROM whatsapp_send_operations o JOIN whatsapp_send_batches b ON b.id=o.batch_id WHERE b.account_id=?',
-        work,
-      )!.n,
-    );
+    for (const table of [...tables, 'whatsapp_send_receipts', 'whatsapp_send_operations'])
+      expect(one<{ n: number }>(dir, `SELECT COUNT(*) n FROM ${table}`)!.n, table).toBe(0);
     await expect
-      .poll(
-        () => one<{ n: number }>(profile, 'SELECT COUNT(*) n FROM whatsapp_messages WHERE account_id=?', personal)?.n,
-        {
-          timeout: 30_000,
-        },
-      )
+      .poll(() => one<{ n: number }>(dir, 'SELECT COUNT(*) n FROM whatsapp_messages WHERE account_id=?', account)?.n, {
+        timeout: 30_000,
+      })
       .toBe(0);
-    expect({
-      batches: one<{ n: number }>(profile, 'SELECT COUNT(*) n FROM whatsapp_send_batches WHERE account_id=?', work)!.n,
-      authorizations: owned('whatsapp_send_authorizations', work),
-      receipts: owned('whatsapp_send_receipts', work),
-      wire: owned('whatsapp_send_wire_requests', work),
-    }).toEqual(workBefore);
-    expect(
-      one<{ state: string }>(
-        profile,
-        `SELECT o.state FROM whatsapp_send_operations o JOIN whatsapp_send_batches b ON b.id=o.batch_id
-         WHERE b.account_id=?`,
-        work,
-      )?.state,
-    ).toBe('sent');
-    expect(
-      one<{ n: number }>(
-        profile,
-        "SELECT COUNT(*) n FROM whatsapp_messages WHERE account_id=? AND body=? AND direction='outgoing'",
-        work,
-        workBody,
-      )?.n,
-    ).toBe(1);
-    expect(
-      one<{ enabled: number }>(profile, 'SELECT enabled FROM source_connections WHERE account_id=?', work)?.enabled,
-    ).toBe(1);
-    // Only the work store remains, and nothing was sent again: its one acknowledged send is the only count left.
-    const stores = join(profile, 'whatsapp', 'stores');
-    await expect.poll(() => readdirSync(stores).length, { timeout: 30_000 }).toBe(1);
-    expect(sends(profile)).toBe(1);
-    expect(creates(profile)).toBe(0);
+    // Nothing was sent again: the one unacknowledged text is the only send.
+    expect(await whatsappFixture(app).sends()).toHaveLength(1);
   } finally {
     await app?.close();
-    rmSync(profile, { recursive: true, force: true });
+    profile.cleanup();
   }
 });

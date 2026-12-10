@@ -13,12 +13,11 @@ import { RETRIEVAL_REPOSITORIES } from '../db/source/sourceRetrieval';
 import { readSourceRecords } from '../db/source/sourceRecords';
 import { getSourceLifecycle } from '../db/source/sourceLifecycle';
 import { getCurrentSourceVersion, readSourceVersion } from '../db/source/sourceVersions';
-import { getSourceConnection } from '../db/source/sourceAccounts';
+import { beginSourceOperation, getSourceAccount, getSourceConnection } from '../db/source/sourceAccounts';
 import { canonical } from '../source/fingerprint';
 import { OBSIDIAN_MISSING_REASON, SNAPSHOT_ABSENCE_REASON, SOURCE_DELETION_REASON } from '../source/sourceDeletion';
 import { deletedWhatsappPayload } from '../connectors/whatsapp/source-mapper';
-import { AppleContactsSourceConnector } from '../connectors/apple-contacts/source-connector';
-import { createContactsFixture } from '../connectors/apple-contacts/test-fixtures';
+import { ICLOUD_CONTACTS_STREAM, IcloudContactsSourceConnector } from '../connectors/apple-contacts/browser/connector';
 import type { SourceKind, SourcePayloads } from '../source/contract';
 
 const NOW = 1_800_000_000_000;
@@ -307,34 +306,33 @@ describe('distinct source semantics are not deletion', () => {
 });
 
 describe('an empty snapshot proves nothing', () => {
-  it('Apple Contacts refuses to declare an empty native snapshot complete, so no card is deleted', async () => {
+  it('Apple Contacts: an empty iCloud read deletes no card', async () => {
     const h = fixture('apple-contacts');
     const card = h.deliver('a', 'card');
-    const empty = createContactsFixture();
-    empty.fetchBoundedSnapshot = async () => ({
-      cards: [],
-      complete: true,
-      changed: false,
-      authorization: 'authorized',
-    });
-    const c = getSourceConnection(h.db, h.accountId);
-    const connector = new AppleContactsSourceConnector({
-      native: empty,
+    const key = getSourceAccount(h.db, h.accountId).account_key;
+    const c = beginSourceOperation(h.db, h.accountId, ICLOUD_CONTACTS_STREAM);
+    const tokens = { syncToken: 's1', prefToken: 'p1' };
+    const connector = new IcloudContactsSourceConnector({
+      client: {
+        account: async () => key,
+        cards: async () => ({ cards: [], listed: 0, ...tokens }),
+        removedSince: async () => ({ removed: [], ...tokens }),
+      },
       accountId: h.accountId,
+      accountKey: key,
       generation: c.generation,
-      ingestionOperationId: c.ingestion_operation_id!,
+      operationId: c.ingestion_operation_id!,
       phoneRegion: 'US',
+      signal: new AbortController().signal,
+      ports: { progress: () => ({ checkpoint: null, sequence: c.last_sequence }), held: () => new Set() },
     });
     const ingest = new SourceIngestion(
       h.db,
       { 'apple-contacts': RETRIEVAL_REPOSITORIES['apple-contacts'] },
       { limits: { records: 100, bytes: 1_000_000 }, now: () => NOW },
     );
-    await expect(
-      (async () => {
-        for await (const envelope of connector.backfill()) ingest.accept(envelope, 'available');
-      })(),
-    ).rejects.toThrow('contacts-empty-unverified');
+    await connector.initialize();
+    for await (const envelope of connector.backfill()) ingest.accept(envelope, 'available');
     expect(h.status(card.recordId)).toMatchObject({ state: 'current', epoch: 0 });
     expect(h.versionText(card)).toBe('card');
   });

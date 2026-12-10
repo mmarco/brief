@@ -36,9 +36,10 @@ context: |
 
   Reuse existing process, Connector, repository, typed IPC, shared-rule and
   renderer owners; exact boundaries and libraries are linked from AGENTS.md.
-  One AI provider in Settings serves Ask, priority matching and group
-  suggestions, each provider with its own key: a missing cloud key is
-  refused, never downgraded to another provider. Privacy contexts are stored
+  Ask and group suggestions use the selected AI provider. Priority matching
+  selects its reranker and classifier independently. Each cloud route needs
+  its own Settings-saved key and matching consent. A missing key is refused,
+  never downgraded to another provider. Privacy contexts are stored
   and reported, never used to route. Briefs, Topics and QMD are retired;
   local Contacts Groups are current. Hindsight memory remains parked.
 

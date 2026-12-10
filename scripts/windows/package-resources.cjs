@@ -39,7 +39,6 @@ function verifyWindowsResources(root) {
   }
   for (const [name, hash] of Object.entries(read(manifest.pdfHostLock).files))
     verified.push(checkedFile(root, 'pdfjs-host/' + name, hash, 'utf8-lf'));
-  for (const helper of ['wacli', 'slacrawl']) verified.push(checkedFile(root, helper + '/LICENSE.txt'));
   for (const name of fs.readdirSync(path.join(ROOT, 'resources/media-notices'))) {
     const expected = crypto
       .createHash('sha256')

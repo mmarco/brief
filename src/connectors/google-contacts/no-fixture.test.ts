@@ -10,7 +10,7 @@ it('keeps People doubles out of production and has no Google Contacts fixture sw
     'src/main/sourceControl.ts',
     'src/main/ipc/compose.ts',
     'src/main/workers/backfill-worker.ts',
-    'src/connectors/google-contacts/api-client.ts',
+    'src/connectors/google-contacts/browser/client.ts',
     'src/connectors/google-contacts/source-connector.ts',
   ]) {
     const source = readFileSync(join(process.cwd(), file), 'utf8');

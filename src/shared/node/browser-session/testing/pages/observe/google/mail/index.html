@@ -1,0 +1,43 @@
+<!doctype html>
+<html>
+  <head>
+    <title>observe fixture</title>
+  </head>
+  <body>
+    <button id="load-fetch">Load with fetch</button>
+    <button id="load-xhr">Load with XHR</button>
+    <button id="load-form">Load a form post</button>
+    <button id="load-array">Load an array post</button>
+    <pre id="out"></pre>
+    <script>
+      // The web app's own session secret. It exists only in this page, as a provider's token does.
+      const TOKEN = 'fixture-secret-7c1d9e';
+      const out = document.getElementById('out');
+      document.getElementById('load-fetch').addEventListener('click', async () => {
+        const res = await fetch('/api/list?page=1&size=2', { headers: { 'x-token': TOKEN, accept: 'application/json' } });
+        out.textContent = await res.text();
+      });
+      document.getElementById('load-xhr').addEventListener('click', () => {
+        const xhr = new XMLHttpRequest();
+        xhr.open('GET', '/api/list?page=1&size=2');
+        xhr.setRequestHeader('x-token', TOKEN);
+        xhr.onload = () => (out.textContent = xhr.responseText);
+        xhr.send();
+      });
+      document.getElementById('load-form').addEventListener('click', async () => {
+        const body = new URLSearchParams({ token: TOKEN, channel: 'C1', limit: '2' });
+        const res = await fetch('/api/history?_x_id=abc', { method: 'POST', body });
+        out.textContent = await res.text();
+      });
+      // An array body, as Gmail's sync calls send it.
+      document.getElementById('load-array').addEventListener('click', () => {
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', '/api/echo?c=1');
+        xhr.setRequestHeader('x-token', TOKEN);
+        xhr.setRequestHeader('content-type', 'application/json');
+        xhr.onload = () => (out.textContent = xhr.responseText);
+        xhr.send(JSON.stringify([[79, 51, null, 'in:inbox', [0], 'view', 1], null, [0, 5]]));
+      });
+    </script>
+  </body>
+</html>

@@ -3,9 +3,8 @@
 <!--
   Brief.app's hardened-runtime entitlements (self-contained-mac-install D1), set
   in electron-builder.yml as both entitlements and entitlementsInherit so the
-  helpers get them too. The first three are electron-builder's defaults; the
-  personal-information keys let macOS prompt for Calendars and Contacts instead
-  of denying them before any prompt. Pinned by tests/macEntitlements.test.ts.
+  helpers get them too. They are electron-builder's 3 defaults. Pinned by
+  tests/macEntitlements.test.ts.
 -->
 <plist version="1.0">
   <dict>
@@ -14,10 +13,6 @@
     <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
     <true/>
     <key>com.apple.security.cs.disable-library-validation</key>
-    <true/>
-    <key>com.apple.security.personal-information.calendars</key>
-    <true/>
-    <key>com.apple.security.personal-information.addressbook</key>
     <true/>
   </dict>
 </plist>

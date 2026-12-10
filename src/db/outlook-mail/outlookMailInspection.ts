@@ -228,6 +228,7 @@ export function inspectOutlookMail(db: Db, id: string, account: SourceAccount): 
     name: clean(x.name),
     address: clean(x.address),
     contact: contacts.contactOf(x.address),
+    shared: contacts.sharedOf(x.address) ?? undefined,
   }));
   const attachments = (
     stmt(

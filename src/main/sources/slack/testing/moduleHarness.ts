@@ -1,18 +1,26 @@
 /**
- * Test-only: Slack in main wired as src/main/index.ts wires it, with a fake
- * sign-in window, the identity cipher, the in-process slacrawl fake
- * (fakeSlacrawl) for main's own helper runs and the real driver in process
- * for the worker's. The caller mocks `electron` (app.getPath → `userData`).
+ * Test-only: Slack in main wired as src/main/runtime.ts wires it, with a fake browser port (sign-in, run spec and page
+ * state of each workspace) and the real driver in process for the worker's runs, over a fake workspace source of each
+ * account (src/connectors/slack/testing/fakeWorkspaceSource.ts). The caller mocks `electron` (app.getPath →
+ * `userData`).
  */
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { vi } from 'vitest';
 import { open, type Db } from '../../../../db/index';
-import { fakeSlacrawl } from '../../../../connectors/slack/test-fixtures';
-import type { SlacrawlSpawnFn } from '../../../../connectors/slack/slacrawl-client';
+import {
+  createFakeWorkspaceSource,
+  fakeSlackUser,
+  type FakeSlackWorkspace,
+} from '../../../../connectors/slack/testing/fakeWorkspaceSource';
+import type { SlackWorkspaceSource } from '../../../../connectors/slack/workspace-source';
+import { parseSlackAccountKey, slackAccountKey } from '../../../../db/slack/slackAccounts';
+import type { BrowserAccountState } from '../../../../shared/web/browserSession';
 import type { ConnectorState } from '../../../../shared/web/types';
 import type { SlackSignInEvent } from '../../../../shared/web/slack';
+import { PROVIDER_ORIGINS } from '../../../../shared/node/browser-session/providerOrigins';
+import type { BrowserSignInRequest, BrowserSignInResult } from '../../../browser-session/signIn';
 import { createConnectorStatusNotifier, createConnectorStatusSetter } from '../../../connectorStatusNotifier';
 import type { BackfillSpec } from '../../../workers/backfill-protocol';
 import { runSlackSpec } from '../../../slackSourceDriver';
@@ -21,72 +29,68 @@ import { ImportProgressStore } from '../../../importProgressStore';
 import { RunSlots } from '../../runSlots';
 import type { SourceContext } from '../../context';
 import { createSlackSource, type SlackSourceDeps } from '../module';
-import { identitySlackCipher, type SlackCipher } from '../credential';
-import { isRedeemPage, type SignInSurface } from '../signIn';
-import type { WebAuth, WebAuthResult } from '../webAuth';
 
-/**
- * A session whose parts are easy to find anywhere they must not be. The
- * fixture accepts any token starting `xoxc-fixture`.
- */
-export const SECRET_SESSION = { token: 'xoxc-fixture-SECRETTOKEN-7f3a19', cookie: 'xoxd-SECRETCOOKIE-91bc44' } as const;
-export const SECRET_PARTS = ['SECRETTOKEN', 'SECRETCOOKIE'] as const;
+/** The workspace `T0001` of the user `U0001`. */
+export const ACME_KEY = slackAccountKey('T0001', 'U0001');
 
-/** What the fake window does once Slack's page is loaded. */
-export type WindowBehaviour = 'sign-in' | 'user-closes' | 'wait';
-
-/** The key of the fake sheet's hand-off: easy to find anywhere it must not be. */
-export const SECRET_HANDOFF_KEY = 'k-SECRETKEY-55';
-
-/** macOS's sign-in sheet, faked: records what it was asked and resolves with `next` (or waits, for 'pending'). */
-export interface FakeWebAuth extends WebAuth {
-  started: Array<Parameters<WebAuth['start']>[0]>;
-  cancelled: number;
-  /** False: the binding did not load (deps.webAuth() is null). */
-  available: boolean;
-  next: WebAuthResult | 'pending';
-  /** Settle a 'pending' start. */
-  resolve(result: WebAuthResult): void;
+/** The signed-in result of the visible window for a workspace and user. */
+export function signedIn(
+  team = 'T0001',
+  user = 'U0001',
+  label = 'Acme',
+): Extract<BrowserSignInResult, { kind: 'signed-in' }> {
+  return {
+    kind: 'signed-in',
+    identity: { provider: 'slack', accountKey: slackAccountKey(team, user), label, tenant: null },
+  };
 }
 
-export interface FakeSignInWindow {
-  /** False for the hidden window that redeems a browser hand-off. */
-  shown: boolean;
-  loads: string[];
-  pasted: string[];
-  closedByBrief: boolean;
-  /** Slack's web client opens for `team` (the user finished signing in). */
-  signIn(team?: string): void;
-  userCloses(): void;
+/** A small workspace: #general with 2 messages and a DM with Ana with 1, as Slack holds them. */
+export function fakeWorkspace(team: string, user: string, now: number): FakeSlackWorkspace {
+  const ts = (ageSeconds: number) => `${Math.floor(now / 1000) - ageSeconds}.000100`;
+  return {
+    self: {
+      team_id: team,
+      team_name: 'Acme',
+      team_domain: 'acme',
+      team_url: 'https://acme.slack.com/',
+      enterprise_id: '',
+      user_id: user,
+      user_name: 'me',
+    },
+    conversations: [
+      { id: 'C1001', kind: 'channel', name: 'general' },
+      { id: 'D1001', kind: 'im', name: '', dmUser: 'U0002' },
+    ],
+    messages: {
+      C1001: [
+        { ts: ts(7200), user: 'U0002', text: 'Welcome' },
+        { ts: ts(3600), user, text: 'Thanks' },
+      ],
+      D1001: [{ ts: ts(1800), user: 'U0002', text: 'Lunch?' }],
+    },
+    users: [fakeSlackUser(user, 'Me', team), fakeSlackUser('U0002', 'Ana Costa', team)],
+  };
 }
 
 export interface SlackHarness {
-  /** Brief's clock (main and the driver); the fixture's corpus stays anchored at the harness's `now`. */
+  /** Brief's clock (main and the driver). */
   clock: { now: number };
   source: ReturnType<typeof createSlackSource>;
   deps: SlackSourceDeps;
   db: Db;
   ctx: SourceContext;
   runs: RunSlots;
-  /** Fixture knobs every helper run sees (SLACRAWL_STUB_SCENARIO, SLACRAWL_STUB_ACCOUNT, …). */
-  env: Record<string, string>;
-  /** Every helper process main or the driver started, with its arguments and environment. */
-  helperCalls: Array<{ args: string[]; env: NodeJS.ProcessEnv }>;
   backfill: ReturnType<typeof vi.fn>;
   events: SlackSignInEvent[];
-  windows: FakeSignInWindow[];
-  /** What the next sign-in window does, and the team and session Slack's page holds. */
-  behaviour: {
-    next: WindowBehaviour;
-    team: string;
-    session: { token: string; cookie: string };
-    /** What Slack answers when the hidden window redeems a browser hand-off; `silent` never answers. */
-    handoff: 'accepted' | 'refused' | 'silent';
+  /** The fake browser: what the next sign-in answers, each sign-in request, and each workspace's page state. */
+  browser: {
+    next: (request: BrowserSignInRequest) => BrowserSignInResult;
+    requests: BrowserSignInRequest[];
+    states: Map<string, BrowserAccountState>;
   };
-  webAuth: FakeWebAuth;
-  cipher: { current: SlackCipher | null };
-  proxy: { current: string | undefined };
-  openWindow: ReturnType<typeof vi.fn>;
+  /** The fake workspace source of each account, as the worker holds it across runs. */
+  sources: Map<string, ReturnType<typeof createFakeWorkspaceSource>>;
   storesRoot: string;
   rows(): ReadonlyArray<readonly [string, string, string | null]>;
   idle(): Promise<void>;
@@ -97,13 +101,17 @@ export interface SlackHarness {
 export function slackHarness(o: { userData: string; now: number }): SlackHarness {
   const root = mkdtempSync(join(tmpdir(), 'brief-slack-module-'));
   const db: Db = open(join(root, 'brief.db'));
-  const env: Record<string, string> = { SLACRAWL_STUB_NOW: String(o.now) };
-  /** Brief's clock for main and the driver; tests move it (the fixture's corpus stays anchored at `o.now`). */
+  /** Brief's clock for main and the driver; tests move it. */
   const clock = { now: o.now };
-  const helperCalls: Array<{ args: string[]; env: NodeJS.ProcessEnv }> = [];
-  const spawnFn: SlacrawlSpawnFn = (file, args, options) => {
-    helperCalls.push({ args: [...args], env: { ...(options.env ?? {}) } });
-    return fakeSlacrawl({ ...env }).spawnFn(file, args, options);
+  const sources = new Map<string, ReturnType<typeof createFakeWorkspaceSource>>();
+  const sourceFor = (account: { id: string; key: string }): SlackWorkspaceSource => {
+    let held = sources.get(account.id);
+    if (!held) {
+      const ids = parseSlackAccountKey(account.key)!;
+      held = createFakeWorkspaceSource(fakeWorkspace(ids.teamId, ids.userId, o.now));
+      sources.set(account.id, held);
+    }
+    return held.source;
   };
   const connectorStatus = new Map<string, ConnectorState>();
   const statusChanged = vi.fn();
@@ -122,9 +130,9 @@ export function slackHarness(o: { userData: string; now: number }): SlackHarness
           filesRoot: join(o.userData, 'source-files', 'slack'),
           emojiRoot: join(o.userData, 'slack-emoji'),
           // The pace's waits (D119) return at once: tests move the clock themselves.
-          spawnFn,
           now: () => clock.now,
           sleep: async () => {},
+          workspaceSource: sourceFor(spec.sourceAccount),
         }),
       );
     } finally {
@@ -150,100 +158,30 @@ export function slackHarness(o: { userData: string; now: number }): SlackHarness
     statusChanged,
   };
   const events: SlackSignInEvent[] = [];
-  const windows: FakeSignInWindow[] = [];
-  const behaviour: SlackHarness['behaviour'] = {
-    handoff: 'accepted',
-    next: 'sign-in',
-    team: 'T0FIXTURE',
-    session: { ...SECRET_SESSION },
+  const browser: SlackHarness['browser'] = {
+    next: () => signedIn(),
+    requests: [],
+    states: new Map(),
   };
-  const cipher: { current: SlackCipher | null } = { current: identitySlackCipher };
-  const proxy: { current: string | undefined } = { current: undefined };
-  let settlePending: ((r: WebAuthResult) => void) | null = null;
-  const webAuth: FakeWebAuth = {
-    started: [],
-    cancelled: 0,
-    available: true,
-    next: { kind: 'callback', url: `slack://T0FIXTURE/magic-login/${SECRET_HANDOFF_KEY}?id=1` },
-    start(o) {
-      webAuth.started.push(o);
-      if (webAuth.next !== 'pending') return Promise.resolve(webAuth.next);
-      return new Promise<WebAuthResult>((resolve) => {
-        settlePending = resolve;
-      });
-    },
-    cancel() {
-      webAuth.cancelled++;
-    },
-    resolve(result) {
-      settlePending?.(result);
-      settlePending = null;
-    },
-  };
-  const openWindow = vi.fn((o: { show?: boolean } = {}) => {
-    let navigate: (url: string) => void = () => {};
-    let closed: () => void = () => {};
-    let localConfig: string | null = null;
-    const w: FakeSignInWindow = {
-      shown: o.show ?? true,
-      loads: [],
-      pasted: [],
-      closedByBrief: false,
-      signIn(team = behaviour.team) {
-        localConfig = JSON.stringify({ teams: { [team]: { id: team, token: behaviour.session.token } } });
-        navigate(`https://app.slack.com/client/${team}/C1`);
-      },
-      userCloses: () => closed(),
-    };
-    const mode = behaviour.next;
-    const surface: SignInSurface = {
-      load: (url) => {
-        w.loads.push(url);
-        // The redeem page answers at once; the client it then opens behaves as `mode` says.
-        if (isRedeemPage(url)) {
-          if (behaviour.handoff !== 'silent') setTimeout(() => navigate(url), 0);
-          return;
-        }
-        if (mode === 'sign-in') setTimeout(() => w.signIn(), 0);
-        if (mode === 'user-closes') setTimeout(() => w.userCloses(), 0);
-      },
-      onNavigate: (l) => {
-        navigate = l;
-      },
-      cookie: async (name) => (name === 'd' && localConfig ? behaviour.session.cookie : null),
-      localConfig: async () => localConfig,
-      pageText: async () =>
-        behaviour.handoff === 'accepted'
-          ? `{"ok":true,"token_results":{"z-app-${behaviour.team}-${SECRET_HANDOFF_KEY}":{"ok":true}}}`
-          : '{"ok":false,"error":"invalid_magic_token"}',
-      close: () => {
-        w.closedByBrief = true;
-      },
-      onClosed: (l) => {
-        closed = l;
-      },
-    };
-    windows.push(w);
-    return {
-      surface,
-      navigate: (url: string) => {
-        w.pasted.push(url);
-      },
-    };
-  });
   const storesRoot = join(root, 'slack', 'stores');
   const deps: SlackSourceDeps = {
     sendSignIn: (e) => events.push(e),
-    openWindow,
-    webAuth: () => (webAuth.available ? webAuth : null),
-    webAuthAnchor: () => undefined,
-    redeemTimeoutMs: 300,
-    cipher: () => cipher.current,
-    resolveProxy: async () => proxy.current,
-    spawnFn,
     storesRoot: () => storesRoot,
-    binaryPath: () => '/fake/slacrawl',
     now: () => clock.now,
+    browser: {
+      signIn: async (request) => {
+        browser.requests.push(request);
+        const result = browser.next(request);
+        if (result.kind === 'signed-in') browser.states.set(result.identity.accountKey, 'connected');
+        return result;
+      },
+      spec: async (accountKey) => ({
+        endpoint: 'ws://127.0.0.1:1/devtools/browser/x',
+        account: { provider: 'slack', accountKey },
+        origins: PROVIDER_ORIGINS.slack,
+      }),
+      state: (accountKey) => browser.states.get(accountKey) ?? null,
+    },
   };
   const source = createSlackSource(ctx, deps);
   const rows = () =>
@@ -262,22 +200,16 @@ export function slackHarness(o: { userData: string; now: number }): SlackHarness
     source,
     deps,
     db,
-    env,
-    helperCalls,
-    backfill,
+    ctx,
     runs,
+    backfill,
     events,
-    windows,
-    behaviour,
-    webAuth,
-    cipher,
-    proxy,
-    openWindow,
+    browser,
+    sources,
     storesRoot,
     rows,
     idle,
     count,
     dispose,
-    ctx,
   };
 }

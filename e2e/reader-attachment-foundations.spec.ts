@@ -1,17 +1,20 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type ElectronApplication, type Page } from '@playwright/test';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
-import {
-  assertOwnedTestProfile,
-  createTestProfile,
-  launchBriefForTest,
-  launchSlackFixtureForTest,
-} from './helpers/platformLaunch';
+import { assertOwnedTestProfile, createTestProfile, launchBriefForTest } from './helpers/platformLaunch';
 import { acquiredMediaRecord, publishMediaFixture } from './helpers/mediaFixtures';
 import { captureFinder, finderPaths } from './helpers/attachmentNames';
 import { captureFoundationControls } from './helpers/foundationCapture';
-import { openSettings } from './helpers/settings';
+import { connectGoogleFixture } from './helpers/googleBrowserFixture';
+import { addGmailMessages, fixtureFile } from './helpers/gmailFixtureMail';
+import {
+  chooseSlackConversations,
+  connectSlackFixture,
+  launchSlackFixture,
+  SLACK_ACME,
+  slackAccountId,
+} from './helpers/slackBrowserFixture';
 
 async function reopen(page: Page, id: string): Promise<void> {
   await page.evaluate(() => {
@@ -42,24 +45,42 @@ for (const source of ['gmail', 'slack'] as const) {
   test(`${source} attachment rows preserve native file actions and disconnected recovery`, async ({}, info) => {
     test.setTimeout(240_000);
     const owned = createTestProfile();
-    const app = await (source === 'slack' ? launchSlackFixtureForTest : launchBriefForTest)({
-      profileDir: owned.profileDir,
-      fixtureEnv: {
-        BRIEF_SETUP_FIXTURE: 'skipped',
-        ...(source === 'gmail' ? { BRIEF_GMAIL_FIXTURE: '1' } : { BRIEF_SLACK_FIXTURE: '1' }),
-      },
-    });
+    // The fixture pages (add-browser-session-sources tasks 17.1, 17.5): stock Electron on macOS and Linux, the Windows
+    // launcher on Windows.
+    const env = {
+      BRIEF_SETUP_FIXTURE: 'skipped',
+      ...(source === 'gmail' ? { BRIEF_GMAIL_FIXTURE: '1' } : { BRIEF_SLACK_FIXTURE: '1' }),
+    };
+    const app: ElectronApplication =
+      process.platform === 'win32'
+        ? ((await launchBriefForTest({
+            profileDir: owned.profileDir,
+            fixtureEnv: env,
+          })) as unknown as ElectronApplication)
+        : (await launchSlackFixture(owned.profileDir, [], env)).app;
     try {
       const page = await app.firstWindow();
       await expect(page.getByTestId('app-shell')).toBeVisible();
       await page.setViewportSize({ width: 1440, height: 1000 });
-      if (source === 'gmail') await page.evaluate(() => window.brief.connectConnector('gmail'));
+      if (source === 'gmail')
+        // A message with a text file, which the import downloads.
+        await connectGoogleFixture(app, page, owned.profileDir, undefined, {
+          beforeSignIn: () =>
+            addGmailMessages(app, [
+              {
+                id: '18c0000000a77a01',
+                from: 'Anna Lopez <anna@example.com>',
+                subject: 'Release notes attached',
+                text: 'The release notes are attached.',
+                minutesAgo: 30,
+                files: [fixtureFile('release-notes.txt', 'text/plain', 'Release notes')],
+              },
+            ]),
+        });
       else {
-        await openSettings(page, 'slack');
-        await page.getByTestId('add-slack-workspace').click();
-        await page.getByTestId('slack-sign-in-start').click();
-        await page.getByTestId('slack-sign-in-choose').click({ timeout: 30_000 });
-        await page.getByTestId('slack-picker-save').click();
+        // Acme's #general holds Ana Costa's welcome message with notes.txt.
+        await connectSlackFixture(app, page, owned.profileDir, SLACK_ACME);
+        await chooseSlackConversations(page, slackAccountId(owned.profileDir, SLACK_ACME), ['C1001']);
       }
       await expect
         .poll(

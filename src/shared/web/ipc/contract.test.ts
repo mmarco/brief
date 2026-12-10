@@ -51,7 +51,6 @@ const COMPOSE_REQUESTS = [
   'composePickAttachments',
   'composeRemoveAttachment',
   'composeAccounts',
-  'enableMailSending',
   'composeQuitAnswer',
 ] as const;
 
@@ -591,8 +590,6 @@ describe('provider-neutral email compose', () => {
     expect(REQUESTS.composeRemoveAttachment.args.safeParse(['c1', 1, 'att-1']).success).toBe(true);
     expect(REQUESTS.composeRemoveAttachment.args.safeParse(['c1', 1, { path: '/tmp/a' }]).success).toBe(false);
     expect(REQUESTS.composeAccounts.args.safeParse([]).success).toBe(true);
-    expect(REQUESTS.enableMailSending.args.safeParse(['a1']).success).toBe(true);
-    expect(REQUESTS.enableMailSending.args.safeParse(['']).success).toBe(false);
   });
   // Value: protects=the lossy-draft choice crossing IPC as exactly Convert or a separate copy, bound to a revision;
   // fails_when=the request is missing, is not an effect, or accepts another choice, a provider id or no revision;
@@ -672,5 +669,27 @@ describe('the Ask key channels', () => {
     expect(remove.safeParse([{ backend: 'llmapi', key: 'sk' }]).success).toBe(false);
     expect(REQUESTS.saveAskKey.execution).toBe('effect');
     expect(REQUESTS.removeAskKey.execution).toBe('effect');
+  });
+});
+
+// Value: protects=add-browser-session-sources D1 "endpoint passed only in the run spec": the DevTools endpoint of
+// the Brief-owned Chrome never reaches the renderer; fails_when=a renderer-facing type gains an `endpoint` field;
+// seam=the renderer-facing sources (src/shared/web and the preload)
+describe('the browser session endpoint stays out of the renderer', () => {
+  const declaresEndpoint = (text: string): boolean => /(^|[\s{;,(])['"]?endpoint['"]?\??\s*:/m.test(text);
+
+  it('finds a declared endpoint field in a type or a schema', () => {
+    expect(declaresEndpoint('interface X { endpoint: string }')).toBe(true);
+    expect(declaresEndpoint('type X = { a: 1; endpoint?: string }')).toBe(true);
+    expect(declaresEndpoint("z.object({ 'endpoint': z.string() })")).toBe(true);
+    expect(declaresEndpoint('// serves no decisions endpoint, so')).toBe(false);
+  });
+
+  it('no renderer-facing type or schema has an endpoint field', () => {
+    const rendererFacing = ['shared/web', 'preload']
+      .flatMap((dir) => sources(join(ROOT, 'src', dir)))
+      .filter((path) => declaresEndpoint(stripComments(readFileSync(path, 'utf8'))))
+      .map((path) => relative(ROOT, path).replaceAll('\\', '/'));
+    expect(rendererFacing).toEqual([]);
   });
 });

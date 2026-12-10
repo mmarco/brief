@@ -11,7 +11,6 @@ test('Windows Search retains lexical results across restart and removes deleted 
   const launch = () =>
     launchServices(profile.profileDir, {
       BRIEF_GMAIL_FIXTURE: '1',
-      BRIEF_NOTESTORE_PATH: join(profile.root, 'absent'),
       BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
     });
   try {

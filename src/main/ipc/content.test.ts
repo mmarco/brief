@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ReadName, ReadArgs, ReaderPort } from '../workers/reader-protocol';
 import { open, type Db } from '../../db';
-import { createContentIpc } from './content';
+import { createContentIpc, type ContentIpcDeps } from './content';
 import { registered, withForwards } from './testing/registered';
 import { inProcessReader } from './testing/reader';
 import { IpcArgumentError } from './registry';
@@ -12,6 +12,7 @@ import { setSourceEnabled } from '../../db/source/sourceAccounts';
 import type { SlackAttachment, WhatsappAttachment } from '../../source/contract';
 import type { OutlookMailAttachment } from '../../source/payloads/outlook-mail';
 import { catalogEntry, party, slackHarness, slackMessage, slackTs } from '../../db/testing/slack';
+import { setConversationAttention } from '../../db/inbox/attentionConversationRules';
 import { setDefaultLevels } from '../../db/contacts/contactGroups';
 
 let db: Db;
@@ -22,7 +23,10 @@ beforeEach(() => {
   revealed = [];
   retries = [];
 });
-afterEach(() => db.close());
+afterEach(() => {
+  vi.useRealTimers();
+  db.close();
+});
 
 it('reads both Content detail snapshots through the readonly port around file verification', async () => {
   const record = seedRecord(db, 'gmail', 'readonly-detail');
@@ -52,7 +56,7 @@ it('reads both Content detail snapshots through the readonly port around file ve
   expect(detail?.id).toBe(record.id);
   expect(reads).toEqual(['inspectContent', 'inspectContent']);
 });
-const invoke = () =>
+const invoke = (overrides: Partial<ContentIpcDeps> = {}) =>
   registered(
     withForwards(createContentIpc, {
       db: () => db,
@@ -68,10 +72,26 @@ const invoke = () =>
         slack: (id) => retries.push(`slack:${id}`),
         outlookMail: (id) => retries.push(`outlook-mail:${id}`),
       },
+      ...overrides,
     }),
   );
+it('passes the authorized summary model to a waiting-page read and drops stale wording when the model changes in flight', async () => {
+  let model = 'model-a';
+  const read = vi.fn(async () => {
+    model = 'model-b';
+    return { rows: [], cachedSummaries: [{ id: 'r', version: 'v', summary: 'Saved wording' }] };
+  });
+  const call = invoke({ summaryModelKey: () => model, reader: () => ({ read }) as unknown as ReaderPort });
+  const request = { mode: 'prioritized', bucket: 'attention', limit: 25 };
+  const page = await call('listInboxConversations', request);
+  expect(read).toHaveBeenCalledWith('listInboxConversations', request, 'model-a');
+  expect(page).not.toHaveProperty('cachedSummaries');
+  await call('listInboxConversations', { limit: 25 });
+  expect(read).toHaveBeenLastCalledWith('listInboxConversations', { limit: 25 });
+});
 
 it('Prioritized opens promoted held Slack through its reader while Standard keeps it outside', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] }).setSystemTime(1_700_000_200_000);
   setDefaultLevels(db, { unknown: 'usual' }, 1);
   const h = slackHarness([catalogEntry('C1', 'channel')], db);
   h.send([slackMessage({ conversation: 'C1', ts: slackTs(1700000000), from: party('U1') })]);
@@ -81,6 +101,13 @@ it('Prioritized opens promoted held Slack through its reader while Standard keep
   db.prepare(
     `INSERT INTO slack_chat_mentions SELECT m.record_id,m.account_id,m.conversation_id,m.ts,r.revision,r.input_hash,1,1,1 FROM slack_messages m JOIN source_records r ON r.id=m.record_id WHERE m.record_id=?`,
   ).run(r.id);
+  // Keep the promoted channel in Needs your attention under the current Always rules.
+  setConversationAttention(
+    db,
+    { source: 'slack', accountId: h.account, identity: { kind: 'native', id: 'C1' } },
+    'always',
+    Date.now(),
+  );
   const call = invoke();
   await expect(call('inspectInboxContent', r.id)).resolves.toMatchObject({ state: 'outside', contentAvailable: true });
   await expect(call('inspectInboxContent', r.id, 'prioritized')).resolves.toMatchObject({
@@ -92,10 +119,17 @@ it('Prioritized opens promoted held Slack through its reader while Standard keep
 });
 // Value: protects=Prioritized counts and pages finish while sources change (refactoring-roadmap-2026-10 D4): a check that commits while a read is queued or running no longer rejects it; the result carries the generation of the snapshot it was read from; fails_when=main compares the scope before and after again, or the generation is read outside the read's snapshot; seam=IPC response over the in-process reader
 it('returns each Inbox list and count read with the older generation when a source check commits during it', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] }).setSystemTime(1_700_000_200_000);
   setDefaultLevels(db, { unknown: 'usual' }, 1);
   const first = seedRecord(db, 'gmail', 'first', { accountKey: 'first@example.test' });
   const h = slackHarness([catalogEntry('D1', 'im')], db);
   h.send([slackMessage({ conversation: 'D1', kind: 'im', ts: slackTs(1700000000), from: party('U1') })]);
+  setConversationAttention(
+    db,
+    { source: 'slack', accountId: h.account, identity: { kind: 'native', id: 'D1' } },
+    'always',
+    Date.now(),
+  );
   let ts = 1700000100;
   // A scheduled Slack check commits a page, and the account's generation moves, after the reader read and before main answers.
   const check = () => {

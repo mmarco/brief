@@ -1,5 +1,5 @@
 -- add-slack-source: Slack as a twelfth source, read through Brief-owned
--- slacrawl stores signed in with the user's own web session (D115, D116).
+-- Slack helper stores signed in with the user's own web session (D115, D116).
 -- One source_kinds row and new tables, plus two documented rebuilds at the end
 -- so a Slack profile can be a card (D117). No precheck; the runner turns
 -- foreign keys off for the rebuilds and checks them before commit. No existing

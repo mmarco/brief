@@ -31,6 +31,18 @@ export interface WalkResult {
   complete: boolean;
   /** A folder listing was refused for permission (EPERM, EACCES). */
   blocked: boolean;
+  /**
+   * The folders below the root that the disk did not list, with the error code (make-source-imports-resilient 15.5). A
+   * folder that went during the walk (ENOENT, ENOTDIR) is not here: the next check sees what is there.
+   */
+  failedFolders: Array<{ path: string; code: string }>;
+  /** The folders below the root that were listed, vault-relative and NFC. */
+  listedFolders: Set<string>;
+}
+
+export interface WalkOptions {
+  /** A folder that the walk does not list now (a set-aside folder that is not due). The walk is then partial. */
+  skipFolder?: (path: string) => boolean;
 }
 
 const hidden = (name: string): boolean => name.startsWith('.');
@@ -39,8 +51,10 @@ const hidden = (name: string): boolean => name.startsWith('.');
  * Walk the vault at `root`. The root itself must be listable: its errors
  * propagate, so the caller can tell a missing vault from a blocked one.
  */
-export function walkVault(root: string, fs: ObsidianFs): WalkResult {
+export function walkVault(root: string, fs: ObsidianFs, options: WalkOptions = {}): WalkResult {
   const entries: WalkEntry[] = [];
+  const failedFolders: WalkResult['failedFolders'] = [];
+  const listedFolders = new Set<string>();
   let complete = true;
   let blocked = false;
   const visit = (relFs: string, relNfc: string, isRoot: boolean): void => {
@@ -52,8 +66,10 @@ export function walkVault(root: string, fs: ObsidianFs): WalkResult {
       complete = false;
       const code = fsErrorCode(error);
       if (code === 'EPERM' || code === 'EACCES') blocked = true;
+      if (code !== 'ENOENT' && code !== 'ENOTDIR') failedFolders.push({ path: relNfc, code: code ?? 'read-failed' });
       return;
     }
+    if (!isRoot) listedFolders.add(relNfc);
     for (const name of [...names].sort()) {
       if (hidden(name)) continue;
       const childFs = relFs ? `${relFs}/${name}` : name;
@@ -67,7 +83,8 @@ export function walkVault(root: string, fs: ObsidianFs): WalkResult {
       }
       if (stat.isSymbolicLink()) continue;
       if (stat.isDirectory()) {
-        visit(childFs, childNfc, false);
+        if (options.skipFolder?.(childNfc)) complete = false;
+        else visit(childFs, childNfc, false);
         continue;
       }
       if (!stat.isFile()) continue;
@@ -95,7 +112,7 @@ export function walkVault(root: string, fs: ObsidianFs): WalkResult {
     }
   };
   visit('', '', true);
-  return { entries, complete, blocked };
+  return { entries, complete, blocked, failedFolders, listedFolders };
 }
 
 /** Whether a path names a note: a `.md` file (any case). */

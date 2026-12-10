@@ -3,6 +3,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite';
 import { ResetContactDialog } from './ResetContactDialog';
 import { PEOPLE } from '../../../preview/data/cast';
 import { contactDetail } from '../../../preview/data/details';
+import { Button } from '../ui/button';
 const meta = { title: 'Components/Contacts/ResetContactDialog', component: ResetContactDialog } satisfies Meta<
   typeof ResetContactDialog
 >;
@@ -11,9 +12,9 @@ function ControlledDialog(args: ComponentProps<typeof ResetContactDialog>): JSX.
   const [open, setOpen] = useState(true);
   return (
     <>
-      <button type="button" onClick={() => setOpen(true)}>
+      <Button type="button" onClick={() => setOpen(true)}>
         Reset contact
-      </button>
+      </Button>
       <ResetContactDialog {...args} open={open} onOpenChange={setOpen} onReset={() => setOpen(false)} />
     </>
   );

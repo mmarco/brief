@@ -21,6 +21,11 @@ export interface AppleCalendarCheckpoint {
   sawEvents: boolean;
   firstWalkCompletedAt: number | null;
   lastSuccessAt: number | null;
+  /**
+   * This walk set aside an occurrence with no usable key (make-source-imports-resilient review M5). The completion pass
+   * then marks nothing: the occurrence may be a held one.
+   */
+  unkeyedAside?: true;
 }
 
 export function parseAppleCalendarCheckpoint(value: JsonValue): AppleCalendarCheckpoint | null {

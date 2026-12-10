@@ -26,7 +26,7 @@ import { assertDevProfileName } from './devProfileName.js';
 import { removeLegacyDerivedFiles } from './legacyFiles.js';
 import { nativeAppleBoot } from './platform/capabilities';
 import { evaluateBootFda } from './fda.js';
-import { fdaProbePath } from './sources/apple-notes/module.js';
+import { imessageChatDbPath } from './sources/imessage/module.js';
 import { createMainWindowLifecycle, createUpdatingWindow, ipcSenderCheck } from './window.js';
 import { installMediaProtocol } from './media/sourceMediaProtocol.js';
 import { describeSyncError } from './sourceSyncErrors.js';
@@ -140,7 +140,7 @@ async function bootstrap(): Promise<void> {
   // Brief's own llama-server, when Bonsai is selected and its verified model is here (D5); a user-run one wins.
   runtime.localAsk.boot();
 
-  nativeAppleBoot(process.platform, () => runtime.setBootBanner(evaluateBootFda(prefsPath(), fdaProbePath())));
+  nativeAppleBoot(process.platform, () => runtime.setBootBanner(evaluateBootFda(prefsPath(), imessageChatDbPath())));
 
   // The embedding model is restored above. Lexical search remains available
   // when local model verification fails.
@@ -178,8 +178,20 @@ async function bootstrap(): Promise<void> {
  * connectors before Gmail preserves the ordering bootstrap used to give.
  */
 async function startBackfillAfterWindow(): Promise<void> {
+  // A Chrome that a Brief which did not quit cleanly left on the Brief-owned profile ends before any use (D4).
+  await runtime.browserSession
+    .stopOrphan()
+    .catch((error: unknown) => console.warn('[boot] earlier Chrome check failed:', describeSyncError(error)));
   // Deletions a previous launch accepted finish before anything acquires.
   await runtime.sources.control.replayRetention();
+  // Accounts connected before the browser session sign in again, before anything acquires (D9 step 2).
+  await runtime
+    .browserUpgrade()
+    .catch((error: unknown) => console.warn('[boot] browser session upgrade failed:', describeSyncError(error)));
+  // The earlier local Apple data goes after Settings showed the upgrade notice (D9 step 5); boot never waits for it.
+  void runtime
+    .appleLocalRemoval()
+    .catch((error: unknown) => console.warn('[boot] Apple upgrade removal paused:', describeSyncError(error)));
   // Delete from Brief jobs a previous launch accepted resume before anything acquires; a pending one never blocks boot.
   await runtime.sources.control
     .replayRecordPurges()
@@ -216,6 +228,8 @@ async function startBackfillAfterWindow(): Promise<void> {
       .catch((error: unknown) => console.error(`[boot] ${kind} resume failed:`, describeSyncError(error))),
   );
   runtime.scheduler.start();
+  // An account that shows "Brief needs an update" is checked again after the start and on a slow timer (D7).
+  runtime.browserUpdateCheck.start();
   await Promise.all(resumed);
 }
 
@@ -275,7 +289,10 @@ void app.whenReady().then(async () => {
     // Capture eligibility before the window can Connect a source. Slow cleanup
     // or conversion must not schedule a second import of a newly connected source.
     runtime.lifecycle.captureBootSources();
-    runtime.registerIpc((handlers) => registerAll(ipcMain, handlers, senderCheck));
+    // A request that arrives after the quit started is not run: the database closes (registerAll).
+    runtime.registerIpc((handlers) =>
+      registerAll(ipcMain, handlers, senderCheck, undefined, undefined, runtime.lifecycle.quitStarted),
+    );
     mainWindow.open();
     runtime.lifecycle.windowCreated();
     runtime.storage.start();
@@ -324,6 +341,29 @@ app.on('window-all-closed', () => {
   if (process.platform !== 'darwin' && runtime.lifecycle.firstWindowCreated()) app.quit();
 });
 
+/**
+ * A signal quits as the menu's Quit does, so the quit sequence stops the Brief-owned Chrome. A second signal, or a quit
+ * that is not done in 30 s, ends Chrome at once and exits. The exit of main always ends Chrome at once.
+ */
+const QUIT_SIGNAL_BOUND_MS = 30_000;
+let quitSignalled = false;
+for (const name of ['SIGTERM', 'SIGINT'] as const)
+  process.on(name, () => {
+    if (quitSignalled) {
+      runtime.browserSession.killNow();
+      app.exit(0);
+      return;
+    }
+    quitSignalled = true;
+    console.log(`[quit] ${name}`);
+    setTimeout(() => {
+      runtime.browserSession.killNow();
+      app.exit(0);
+    }, QUIT_SIGNAL_BOUND_MS).unref();
+    app.quit();
+  });
+process.on('exit', () => runtime.browserSession.killNow());
+
 app.on('before-quit', (event) => {
   if (runtime.lifecycle.quitSettled()) return;
   event.preventDefault();
@@ -360,6 +400,7 @@ function beginQuit(): void {
     runtime.storage.stop();
     runtime.scheduler.stop();
     runtime.scheduler.abortScheduled();
+    runtime.browserUpdateCheck.stop();
     runtime.projection.stop();
     // The active Group suggestion request is aborted and recorded Interrupted, before the reader stops.
     groupSuggestionsStopped = runtime.groupSuggestions.stop().catch(() => undefined);
@@ -395,6 +436,8 @@ function beginQuit(): void {
         () => groupSuggestionsStopped,
         () => prioritiesStopped,
         () => readerStopped,
+        // After the source runs settled: the one Chrome stops only when a use started it.
+        () => runtime.browserSession.shutdown(),
       ],
       launchLocation: () => runtime.launch.recorder.drain(),
       close: () => {

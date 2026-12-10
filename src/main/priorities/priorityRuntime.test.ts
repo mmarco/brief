@@ -12,12 +12,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { open, type Db } from '../../db/index';
 import { seedRecord } from '../../db/rag/testing';
 import { setDefaultLevels } from '../../db/contacts/contactGroups';
-import { addPriority, priorityState } from '../../db/inbox/priorities';
+import { writePriorityAnswers } from '../../db/inbox/priorityAnswers';
+import type { SummaryRoute } from './priorityRowSummaryCoordinator';
+import { addPriority, priorityState, setPriorityMatchingOn } from '../../db/inbox/priorities';
 import { createLlmapiLimiter } from '../../llm/llmapiLimiter';
 import { createProviderGate } from '../../llm/matchingGate';
 import type { AskBackendId, AskModelList } from '../../shared/web/askBackends';
 import { decisionModelOf, type DecisionProviderId } from '../../shared/web/decisionProviders';
 import type { PriorityMatchingStatus } from '../../shared/web/types/priorities';
+import { DEFAULT_LLM_SETTINGS } from '../../shared/web/types/settings';
 import type { AskKeyStatus } from '../askKeys';
 import type { SchedulerClock } from '../contacts/groupSuggestionScheduler';
 import { installDevFixtures } from '../devFixturePort';
@@ -87,6 +90,7 @@ interface Harness {
   /** The LLM API key's status and key. */
   keyStatus: AskKeyStatus;
   preference: boolean;
+  ranked: boolean;
   apiKey: string | undefined;
   /** The OpenRouter and OpenAI keys; missing when absent. */
   otherKeys: Partial<Record<'openrouter' | 'openai', { status: AskKeyStatus; key: string | undefined }>>;
@@ -128,6 +132,7 @@ beforeEach(() => {
     provider: 'llmapi' as AskBackendId,
     keyStatus: 'saved' as AskKeyStatus,
     preference: true,
+    ranked: false,
     apiKey: 'saved-key' as string | undefined,
     otherKeys: {} as Harness['otherKeys'],
     decisionModels: {} as Harness['decisionModels'],
@@ -146,13 +151,25 @@ beforeEach(() => {
 });
 
 /** Main's composition over the harness, with the dev fixture port as it is installed at the call. */
-function compose(): PriorityRuntime {
+function compose(summaryRoute?: () => SummaryRoute): PriorityRuntime {
   const gates = {
     llmapi: createLlmapiLimiter({ now: () => NOW }),
     openrouter: createProviderGate({ now: () => h.clock.now() }),
     openai: createProviderGate({ now: () => h.clock.now() }),
   };
   const runtime = createPriorityRuntime({
+    ...(summaryRoute && { summaryRoute }),
+    ...(h.ranked
+      ? {
+          rankedRoutes: () => ({
+            reranker: DEFAULT_LLM_SETTINGS.priorityReranker,
+            classifier: { provider: 'openrouter' as const, kind: 'chat' as const, model: 'test-chat' },
+            consent: true,
+          }),
+          rankedKey: () => 'test-key',
+          rankedGate: () => createProviderGate({ now: () => h.clock.now() }),
+        }
+      : {}),
     db: () => h.db,
     reader: () => h.reader,
     provider: () => h.provider,
@@ -202,6 +219,81 @@ const answerRows = (): Array<{ record_id: string; probability: number }> =>
   }>;
 
 describe('createPriorityRuntime', () => {
+  it('returns wording saved by the previous runtime with the first Inbox page', async () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(NOW);
+    try {
+      await h.runtime.stop();
+      const generate = vi.fn<SummaryRoute['generate']>(
+        async () => new Map([[0, { summary: 'Review the budget.', compact: 'Review budget.' }]]),
+      );
+      const gate = createProviderGate({ now: () => NOW });
+      const route = () => ({ fingerprint: 'test-summary-model', generate, gate });
+      h.runtime = compose(route);
+      setPriorityMatchingOn(h.db, true);
+      const priority = addPriority(h.db, 1, PRIORITY, NOW - DAY);
+      const id = message('durable-summary', 'Please review the budget. '.repeat(8));
+      writePriorityAnswers(
+        h.db,
+        [{ recordId: id, priorityId: priority.id, textUpdatedAt: priority.textUpdatedAt, probability: 1 }],
+        NOW,
+      );
+      const request = { mode: 'prioritized', bucket: 'attention', limit: 25 } as const;
+      const first = await h.reader!.read('listInboxConversations', request, h.runtime.summaries.modelKey()!);
+      expect(first.rows.map((row) => row.targetId)).toContain(id);
+      const wording = await h.runtime.summaries.summarize(request, first.generation, priority.id, []);
+      expect(wording).toMatchObject([{ id, summary: 'Review the budget.', compact: 'Review budget.' }]);
+      await h.runtime.stop();
+      h.runtime = compose(route);
+      const fresh = await h.reader!.read('listInboxConversations', request, h.runtime.summaries.modelKey()!);
+      expect(fresh.cachedSummaries).toEqual(wording);
+      expect(await h.runtime.summaries.summarize(request, fresh.generation, priority.id, [])).toEqual(wording);
+      expect(generate).toHaveBeenCalledTimes(1);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+  it('reuses ranked decisions and rankings from the profile after a runtime restart', async () => {
+    h.ranked = true;
+    await h.runtime.stop();
+    h.runtime = compose();
+    addPriority(h.db, 1, PRIORITY, NOW - DAY);
+    const id = message('ranked-restart');
+    h.fetch.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/rerank')) return Response.json({ results: [{ index: 0, relevance_score: 0.9 }] });
+      const request = JSON.parse(String(init?.body)) as { messages: { content: string }[] };
+      const payload = JSON.parse(request.messages[1]!.content) as { targets: { id: string }[] };
+      return Response.json({
+        choices: [
+          {
+            finish_reason: 'stop',
+            message: {
+              content: JSON.stringify({
+                coveredTargetIds: payload.targets.map((target) => target.id),
+                pairs: [{ targetId: payload.targets[0]!.id, priorityId: '1', score: 0.9 }],
+              }),
+            },
+          },
+        ],
+      });
+    });
+    await h.runtime.start();
+    await h.runtime.matcher.idle();
+    expect(h.fetch).toHaveBeenCalledTimes(2);
+    expect(answerRows()).toEqual([{ record_id: id, probability: 0.9 }]);
+    const firstAnsweredAt = h.db
+      .prepare('SELECT answered_at FROM inbox_priority_answers WHERE record_id=?')
+      .pluck()
+      .get(id);
+    await h.runtime.stop();
+    h.fetch.mockClear();
+    h.runtime = compose();
+    await h.runtime.start();
+    await h.runtime.matcher.idle();
+    expect(h.fetch).not.toHaveBeenCalled();
+    expect(h.db.prepare('SELECT answered_at FROM inbox_priority_answers WHERE record_id=?').pluck().get(id)).toBe(
+      firstAnsweredAt,
+    );
+  });
   it('mirrors on at start, then matches through the reader, llmapi.ai and the write path', async () => {
     addPriority(h.db, 1, PRIORITY, NOW - 2 * DAY);
     const recordId = message();
@@ -780,8 +872,10 @@ describe('BRIEF_PRIORITY_MATCH_FIXTURE (task 4.6, D13)', () => {
   it('in a dev build, refuses a link in the profile directory that points outside it', () => {
     const target = join(outside, 'answers.json');
     writeFileSync(target, JSON.stringify([{ contains: 'secret-text', answers: {} }]));
-    const link = join(dir, 'answers.json');
-    symlinkSync(target, link);
+    // A directory junction exercises the same resolved-path check on unprivileged Windows.
+    const linkedDir = join(dir, 'elsewhere');
+    symlinkSync(outside, linkedDir, process.platform === 'win32' ? 'junction' : 'dir');
+    const link = join(linkedDir, 'answers.json');
     installDevFixtures(createDevFixtures({ [VARIABLE]: link }));
     expect(composeError()?.message).toBe(OUTSIDE_PROFILE);
   });

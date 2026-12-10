@@ -100,6 +100,12 @@ it('counts distinct live records, excludes future timestamps from last interacti
         expect.objectContaining({ value: 'unknown@example.test', matchCount: 1, matchedHere: false }),
       ]),
     );
+    expect(first.items[0]?.parties).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ value: 'same@example.test', contactId }),
+        expect.objectContaining({ value: 'unknown@example.test', contactId: expect.any(String) }),
+      ]),
+    );
     const second = listContactInteractions(db, contactId!, { limit: 1, cursor: first.nextCursor! });
     expect(second.items).toHaveLength(1);
     expect(second.nextCursor).toBeNull();

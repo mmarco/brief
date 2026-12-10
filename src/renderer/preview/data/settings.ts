@@ -6,8 +6,6 @@ export const settingsHandlers: PreviewHandlers = {
   getPreferences: () => ({
     ...DEFAULT_PREFERENCES,
     permissions: {
-      contacts: 'granted',
-      calendars: 'granted',
       full_disk_access: 'granted',
       automation: 'unprompted',
     },
@@ -23,6 +21,7 @@ export const settingsHandlers: PreviewHandlers = {
   ],
   getAppBundlePath: () => '/Applications/Brief.app',
   getLlmSettings: () => DEFAULT_LLM_SETTINGS,
+  getPriorityContextSettings: () => ({ historyEnabled: false, includeSentReplies: false, modeRevision: 0 }),
   getAskBackendReadiness: () => ({
     anthropic: true,
     llmapi: false,

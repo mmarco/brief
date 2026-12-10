@@ -3,7 +3,7 @@ import { open } from '../../db/index';
 import { seedRecord } from '../../db/rag/testing';
 import { setSourceEnabled } from '../../db/source/sourceAccounts';
 import { createDrivePreview } from './googleDrivePreview';
-import type { GoogleDriveClient } from '../../connectors/google-drive/api-client';
+import type { GoogleDriveLiveClient } from '../../connectors/google-drive/live-client';
 
 describe('ephemeral Drive preview', () => {
   // Value: protects=failed Slides preview falls back to a temporary provider thumbnail; fails_when=a Slides API error prevents a usable thumbnail from appearing; why_new=existing preview test covers a direct thumbnail but no provider fallback; seam=none
@@ -22,7 +22,7 @@ describe('ephemeral Drive preview', () => {
       const thumbnail = vi.fn(async () => ({ bytes: Uint8Array.of(1, 2), mimeType: 'image/png' as const }));
       const store = createDrivePreview({
         db: () => db,
-        client: () => ({ firstSlideImage, thumbnail }) as unknown as GoogleDriveClient,
+        client: () => ({ firstSlideImage, thumbnail }) as unknown as GoogleDriveLiveClient,
       });
       const owner = { window: 1, frame: '1:2' };
       const preview = await store.prepare(owner, record.id, () => true);
@@ -46,7 +46,7 @@ describe('ephemeral Drive preview', () => {
         client: () =>
           ({
             thumbnail: async () => ({ bytes: Uint8Array.of(1, 2, 3), mimeType: 'image/png' }),
-          }) as unknown as GoogleDriveClient,
+          }) as unknown as GoogleDriveLiveClient,
       });
       const owner = { window: 1, frame: '1:2' },
         other = { window: 2, frame: '1:2' };

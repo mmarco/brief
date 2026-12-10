@@ -90,6 +90,49 @@ it('refreshes the active account after a committed change without switching sour
   ).toContain('Messages');
 });
 
+// Value: protects=the Content header of an account says a failure in plain words, never its code
+// (make-source-imports-resilient 9.4, D11); fails_when=the header prints the failure code; why_new=task 9.4; seam=none
+it('says the failure of a scoped Slack account in plain words in the Content header', async () => {
+  const scoped = vi.fn(async () => ({
+    state: 'available' as const,
+    accounts: [{ key: 'T0001', label: 'Acme' }],
+    members: [{ source: 'slack' as const, accountId: 'acme' }],
+    sources: ['slack' as const],
+    cards: [],
+    summaries: [
+      {
+        source: 'slack' as const,
+        accountId: 'acme',
+        label: 'Acme',
+        count: 3,
+        enabled: true,
+        phase: 'complete',
+        lastSuccess: null,
+        errorCode: 'slack-offline',
+      },
+    ],
+    total: 3,
+    page: { rows: [], nextCursor: null },
+  }));
+  setBriefForTests({ readAccountContent: scoped, listInspectedContent: vi.fn() });
+  container = document.createElement('div');
+  document.body.append(container);
+  root = createRoot(container);
+  await act(async () =>
+    root!.render(
+      React.createElement(
+        MemoryRouter,
+        { initialEntries: ['/content?scopeBrand=slack&scopeAccount=T0001'] },
+        React.createElement(ContentBrowserPage),
+      ),
+    ),
+  );
+  await act(async () => {});
+  const header = container.querySelector('.content-scope__coverage')!.textContent!;
+  expect(header).toContain('3 stored items · Slack did not answer ·');
+  expect(header).not.toContain('slack-offline');
+});
+
 it('uses an exact scoped read on first paint and never loads the global list', async () => {
   const global = vi.fn(async () => ({ rows: [], nextCursor: null }));
   const scoped = vi.fn(async () => ({
@@ -361,23 +404,6 @@ it('shows Google Calendar coverage: window, cancelled count and the calendars wi
   );
   expect(container.querySelector('[data-testid="reconnect-google-calendar"]')).toBeNull();
 });
-it('says Calendar access is not granted and offers Add Google Calendar', async () => {
-  const connect = mountCalendar({
-    source: 'google-calendar',
-    accountId: null,
-    label: 'Google Calendar',
-    count: 0,
-    enabled: false,
-    phase: 'access-not-granted',
-    ...calendarBase,
-    lowerBound: null,
-  });
-  await act(async () => {});
-  expect(container.textContent).toContain('Calendar access not granted');
-  await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="add-google-calendar"]')!.click());
-  expect(connect).toHaveBeenCalledWith('google-calendar');
-});
-
 it('directs Google Drive account management to Settings', async () => {
   const connect = vi.fn();
   setBriefForTests({
@@ -521,6 +547,9 @@ it("Slack coverage names the conversations Slack refuses, in plain words with Sl
     /^Slack refuses 5 chosen conversations \(#eng: .*\(team_access_not_granted\); Anna: .*\(ekm_access_denied\); #x: Slack answered “weird_new_code”; and 2 more\)\./,
   );
   expect(slackRefusalWords('restricted_action')).toContain('restricted_action');
+  // A failure of Brief's own read of the conversation (make-source-imports-resilient 9.2) is in plain words, with no code.
+  expect(slackRefusalWords('slack-conversation-unavailable')).toBe('Slack did not answer for it');
+  expect(slackRefusalWords('slack-conversation-unreadable')).toBe('Slack gave the same page of it again');
   const s = {
     selected: 5,
     importing: 0,

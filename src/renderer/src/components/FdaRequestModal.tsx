@@ -1,8 +1,8 @@
 /**
- * FdaRequestModal — the shared "grant Full Disk Access" flow for every
- * FDA-gated connector (Apple Notes, future iMessage and Mail).
+ * FdaRequestModal — the "grant Full Disk Access" flow of Messages, the only
+ * source that reads this Mac. The Apple sources read iCloud and need no
+ * macOS access.
  *
- * Different from ExplainerModal in three ways:
  *   1. macOS has no programmatic FDA prompt — the user MUST go to
  *      System Settings, drag Brief in, and toggle. We give them the
  *      deep-link and step-by-step instructions.
@@ -10,9 +10,6 @@
  *      toggles the switch, Brief needs to relaunch. The modal exposes
  *      a "Restart Brief" button that sets fda_check_pending and calls
  *      app.relaunch() + app.quit() via main IPC.
- *   3. The modal is shared across connectors. Same FDA flow whether
- *      the user clicked Connect on Notes, iMessage (Inc 9), or Mail
- *      (Inc 11+) — one grant covers all three.
  *
  * Logging: every state transition writes a `[FDA]`-prefixed
  * console.log so dev-mode troubleshooting is greppable in DevTools.
@@ -22,12 +19,6 @@ import { Button } from './ui/button.js';
 import { useEffect, useRef } from 'react';
 
 interface FdaRequestModalProps {
-  /**
-   * Which connector triggered this — used only for the heading copy
-   * ("Required for Apple Notes" vs "Required for iMessage"). The
-   * actual flow is identical.
-   */
-  triggeringConnector: 'apple-notes' | 'apple-mail' | 'imessage';
   /** Absolute path to the bundled .app so the user can find it in System Settings. */
   appBundlePath?: string;
   onOpenSettings: () => void;
@@ -35,14 +26,7 @@ interface FdaRequestModalProps {
   onCancel: () => void;
 }
 
-const CONNECTOR_LABEL: Record<FdaRequestModalProps['triggeringConnector'], string> = {
-  'apple-notes': 'Apple Notes',
-  'apple-mail': 'Apple Mail',
-  imessage: 'iMessage',
-};
-
 export function FdaRequestModal({
-  triggeringConnector,
   appBundlePath,
   onOpenSettings,
   onRestart,
@@ -51,7 +35,7 @@ export function FdaRequestModal({
   const primaryRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
-    console.log('[FDA] FdaRequestModal mounted (triggered by ' + triggeringConnector + ')');
+    console.log('[FDA] FdaRequestModal mounted');
     primaryRef.current?.focus();
     function onKey(e: KeyboardEvent): void {
       if (e.key === 'Escape') onCancel();
@@ -61,7 +45,7 @@ export function FdaRequestModal({
       window.removeEventListener('keydown', onKey);
       console.log('[FDA] FdaRequestModal unmounted');
     };
-  }, [onCancel, triggeringConnector]);
+  }, [onCancel]);
 
   return (
     <div className="explainer-modal__backdrop" role="presentation" onClick={onCancel} data-testid="fda-backdrop">
@@ -77,8 +61,8 @@ export function FdaRequestModal({
           Grant Full Disk Access
         </h2>
         <p className="explainer-modal__body">
-          {CONNECTOR_LABEL[triggeringConnector]} stores its data inside macOS's protected Library, so Brief needs Full
-          Disk Access to read it. The same grant unlocks Apple Notes, iMessage, and Apple Mail — you only do this once.
+          Messages stores its data inside macOS's protected Library, so Brief needs Full Disk Access to read it. You
+          only do this once.
         </p>
         <ol className="explainer-modal__steps">
           <li>

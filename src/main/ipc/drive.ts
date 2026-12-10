@@ -5,7 +5,7 @@ import { verifiedGoogleFileUrl } from '../../source/googleDriveUrl';
 import { mediaOwner } from '../media/sourceMediaProtocol';
 import type { DrivePreviewStore } from '../google/googleDrivePreview';
 import { resolveDriveHit } from '../google/googleDriveResolveHit';
-import type { GoogleDriveClient } from '../../connectors/google-drive/api-client';
+import type { GoogleDriveLiveClientFactory } from '../google/googleDriveLiveClient';
 import type { DomainHandlers } from './registry';
 
 /** The requests this module answers, derived from its handler object (no hand-kept list). */
@@ -15,7 +15,7 @@ export function createDriveIpc(deps: {
   db: () => Db | undefined;
   preview: DrivePreviewStore;
   openExternal: (url: string) => Promise<void>;
-  client: (key: string, signal: AbortSignal) => GoogleDriveClient;
+  client: GoogleDriveLiveClientFactory;
   announce: (accountId: string) => void;
 }) {
   const active = new Map<string, AbortController>();

@@ -1,5 +1,7 @@
 # Contact documents: real contact info, one person per contact
 
+> **Task 17.10 of `add-browser-session-sources` (2026-12) removed the Contacts binding (§4.10) and the fake address book (§4.11) that this document describes.** Apple Contacts reads the iCloud address book in the Brief-owned Chrome, and `BRIEF_CONTACTS_FIXTURE` selects the fixture iCloud Contacts pages; see [Apple Contacts](../sources/apple-contacts.md).
+
 > **Historical target decisions superseded (SQLite master M4, 2026-09-18):** [The source foundation](new-model-source-contract.md) replaces QMD-only storage/search and Markdown collection ownership as the target. Search R2/D14/D44/D60/D69/D73 and Calendar D26/D27 no longer prohibit SQLite source tables, reconciliation or the later shared watch driver. Existing runtime details remain valid until cutover; D42, D50, source/card identity and safety behavior remain unchanged. This pointer does not claim QMD removal has shipped.
 
 >
@@ -279,6 +281,8 @@ Recent conversations:
 
 ### 4.10 Contacts binding extension (D21.3)
 
+> Task 17.10 of `add-browser-session-sources` removed this binding. The text records the earlier design.
+
 `src/connectors/apple-contacts/native/src/contacts.mm`:
 
 - **§2 readers:**
@@ -295,6 +299,8 @@ Recent conversations:
 - **Out:** the Notes field, which needs the `com.apple.developer.contacts.notes` entitlement, and labels on addresses and URLs.
 
 ### 4.11 Contacts fixture and e2e (D21.2)
+
+> Task 17.10 of `add-browser-session-sources` removed this fake address book. `BRIEF_CONTACTS_FIXTURE` now selects the fixture iCloud Contacts pages (`src/connectors/apple-contacts/browser/__fixtures__/contactsWeb.ts`). The text records the earlier design.
 
 **Fake address book:** `src/connectors/apple-contacts/test-fixtures.ts` exports `createContactsFixture(): NativeContacts`.
 

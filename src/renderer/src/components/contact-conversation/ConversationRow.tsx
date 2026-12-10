@@ -1,7 +1,9 @@
 import { ChatMessageActions } from '../chat/ChatMessageActions.js';
 import { ChatMessageView } from '../chat/ChatMessageView.js';
+import { ContactProfileHover } from '../ContactProfileHover.js';
 import { DrilldownLink as Link } from '../NavigationLink.js';
 import type { ConversationEntry } from '../../lib/conversationLayout.js';
+import type { ConversationParty } from '../../../../shared/web/types.js';
 import type { ConversationRow as Row } from '../../lib/useConversationPages.js';
 import type { Thumbnail } from '../../lib/useConversationMedia.js';
 import { contentHref } from '../../lib/openContent.js';
@@ -24,7 +26,6 @@ import {
   attachmentSummary,
   eventPeople,
   eventWhen,
-  recipientSummary,
   senderLabel,
   sharedSenderNote,
   sourceName,
@@ -57,6 +58,66 @@ export interface RowContext {
 const EMAIL = new Set(['gmail', 'apple-mail', 'outlook-mail']);
 const MESSAGES = new Set(['imessage', 'whatsapp', 'slack']);
 const EVENTS = new Set(['google-calendar', 'apple-calendar']);
+
+const partyContacts = (party: ConversationParty | undefined): Array<{ id: string; displayName: string }> => {
+  if (!party || party.self || party.resource) return [];
+  if (party.shared) return party.shared.holders.map((holder) => ({ id: holder.id, displayName: holder.name }));
+  return party.contactId ? [{ id: party.contactId, displayName: party.name ?? party.value }] : [];
+};
+
+function PartyLabel({ party, contactName }: { party: ConversationParty; contactName: string }): JSX.Element {
+  const name = party.self ? 'you' : party.matchedHere ? contactName : (party.name ?? party.value);
+  const contacts = partyContacts(party);
+  return contacts.length ? (
+    <ContactProfileHover contacts={contacts} identity={party.value}>
+      {name}
+    </ContactProfileHover>
+  ) : (
+    <>{name}</>
+  );
+}
+
+function RecipientLine({
+  parties,
+  contactName,
+}: {
+  parties: readonly ConversationParty[];
+  contactName: string;
+}): JSX.Element | null {
+  const unique = (roles: string[]): ConversationParty[] => [
+    ...new Map(
+      parties
+        .filter((party) => !party.resource && roles.includes(party.role))
+        .map((party) => [party.self ? 'self' : party.value, party]),
+    ).values(),
+  ];
+  const to = unique(['to']);
+  const cc = unique(['cc', 'bcc']);
+  const all = [...to, ...cc];
+  if (all.every((party) => party.self || party.matchedHere)) return null;
+  const list = (people: ConversationParty[]) =>
+    people.map((party, index) => (
+      <span key={`${party.role}-${party.value}-${index}`}>
+        {index ? ', ' : null}
+        <PartyLabel party={party} contactName={contactName} />
+      </span>
+    ));
+  return (
+    <p className="contact-conversation__recipients">
+      {all.length > 3 ? (
+        <>
+          To {list(all.slice(0, 2))} and {all.length - 2} others
+        </>
+      ) : (
+        <>
+          {to.length ? <>To {list(to)}</> : null}
+          {to.length && cc.length ? ' · ' : null}
+          {cc.length ? <>Cc {list(cc)}</> : null}
+        </>
+      )}
+    </p>
+  );
+}
 
 function when(row: Row, locale?: string): string {
   if (row.timestamp === null) return 'Date not recorded';
@@ -213,7 +274,7 @@ export function ConversationEntryView({
         ) : null}
         <ChatMessageView
           message={message}
-          actionLayout="above-body"
+          actionLayout="contact"
           runPosition={runStart ? (runEnd ? 'single' : 'first') : runEnd ? 'last' : 'middle'}
           current={row.source === 'slack' && context.selectedSlackRecordId === row.recordId}
           onOpenRecord={context.onOpen}
@@ -275,6 +336,8 @@ export function ConversationEntryView({
       </article>
     );
 
+  const senderParty = row.parties.find((party) => party.role === 'sender' && party.value === row.sender.identity);
+  const senderContacts = partyContacts(senderParty);
   const mine = row.sender.kind === 'self',
     other = row.sender.kind === 'other';
   const side = mine ? 'mine' : other ? 'other' : 'theirs';
@@ -298,9 +361,7 @@ export function ConversationEntryView({
   const bubble = EMAIL.has(row.source) ? (
     <div className="contact-conversation__bubble contact-conversation__bubble--mail">
       <h3>{row.title || '(No subject)'}</h3>
-      {recipientSummary(row.parties, context.contactName) ? (
-        <p className="contact-conversation__recipients">{recipientSummary(row.parties, context.contactName)}</p>
-      ) : null}
+      <RecipientLine parties={row.parties} contactName={context.contactName} />
       <Body row={row} context={context} lines={4} />
       {media}
     </div>
@@ -327,16 +388,45 @@ export function ConversationEntryView({
           <div className="contact-conversation__avatar">
             {runStart ? (
               other ? (
-                <Avatar name={row.sender.name ?? ''} uri={null} round />
+                senderContacts.length ? (
+                  <ContactProfileHover
+                    contacts={senderContacts}
+                    identity={row.sender.identity ?? undefined}
+                    label={`View ${senderLabel(row.sender, context.contactName)} profile`}
+                  >
+                    <Avatar name={row.sender.name ?? ''} uri={null} round />
+                  </ContactProfileHover>
+                ) : (
+                  <Avatar name={row.sender.name ?? ''} uri={null} round />
+                )
+              ) : senderContacts.length ? (
+                <ContactProfileHover
+                  contacts={senderContacts}
+                  identity={row.sender.identity ?? undefined}
+                  label={`View ${senderLabel(row.sender, context.contactName)} profile`}
+                >
+                  <Avatar name={context.contactName} uri={context.avatarUri} nameKnown={context.nameKnown} round />
+                </ContactProfileHover>
               ) : (
                 <Avatar name={context.contactName} uri={context.avatarUri} nameKnown={context.nameKnown} round />
               )
             ) : null}
           </div>
         ) : null}
-        <div className={`contact-conversation__stack${MESSAGES.has(row.source) ? ' chat-action-message' : ''}`}>
+        <div
+          className={`contact-conversation__stack${MESSAGES.has(row.source) ? ' chat-action-message chat-message--contact-actions' : ''}`}
+          data-contact-body-first={(MESSAGES.has(row.source) && !(other && runStart)) || undefined}
+        >
           {other && runStart ? (
-            <p className="contact-conversation__sender">{senderLabel(row.sender, context.contactName)}</p>
+            <p className="contact-conversation__sender">
+              {senderContacts.length ? (
+                <ContactProfileHover contacts={senderContacts} identity={row.sender.identity ?? undefined}>
+                  {senderLabel(row.sender, context.contactName)}
+                </ContactProfileHover>
+              ) : (
+                senderLabel(row.sender, context.contactName)
+              )}
+            </p>
           ) : null}
           {(row.source === 'slack' || row.source === 'imessage' || row.source === 'whatsapp') && (
             <ChatMessageActions

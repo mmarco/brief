@@ -6,7 +6,7 @@ import { open } from '../db';
 import { activateGoogleContacts } from '../db/google/googleContactsAccounts';
 import { sourceCheckpoint } from '../db/source/sourceSync';
 import { GOOGLE_CONTACTS_STREAM, parseGoogleContactsCheckpoint } from '../connectors/google-contacts/source-connector';
-import type { PeoplePage } from '../connectors/google-contacts/api-client';
+import type { PeoplePage } from '../connectors/google-contacts/source-client';
 import type { GoogleContactGroupsPage } from '../connectors/google-contacts/groups-client';
 import { runGoogleContactsSource } from './googleContactsSourceDriver';
 

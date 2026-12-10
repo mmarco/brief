@@ -8,7 +8,7 @@ import {
 } from '../../source/payloads/outlook-mail';
 import type { SourceParticipant } from '../../source/payloads/mailFields';
 import { classifyParticipants } from '../../index/classify-context';
-import type { GraphAttachmentMeta, GraphMessage, GraphRecipient } from './graph-client';
+import type { GraphAttachmentMeta, GraphMessage, GraphRecipient } from './types';
 
 export interface MapOutlookOptions {
   selfEmail: string;

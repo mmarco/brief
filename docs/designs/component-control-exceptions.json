@@ -304,5 +304,35 @@
     "shape": "{\"owner\":\"KnowledgePage\",\"tag\":\"button\",\"attributes\":{\"className\":\"\\\"knowledge-row__open\\\"\",\"data-testid\":\"{`knowledge-row-${index + 1}`}\"},\"text\":\"\"}",
     "count": 1,
     "reason": "Row button: a Knowledge row with title, date and source opens the item and carries aria-current; it is not a Button."
+  },
+  {
+    "path": "src/renderer/src/components/contact-conversation/ContactUpcomingEvents.tsx",
+    "shape": "{\"owner\":\"UpcomingEvents\",\"tag\":\"button\",\"attributes\":{\"className\":\"\\\"contact-upcoming__disclosure\\\"\",\"type\":\"\\\"button\\\"\"},\"text\":\"\"}",
+    "count": 1,
+    "reason": "Disclosure heading: the full-width event summary expands the upcoming-events region."
+  },
+  {
+    "path": "src/renderer/src/components/ContactMentionPicker.tsx",
+    "shape": "{\"owner\":\"ContactMentionChip\",\"tag\":\"button\",\"attributes\":{\"aria-label\":\"{`Remove ${fullLabel ?? label}`}\",\"className\":\"\\\"contact-mention-chip__remove\\\"\",\"type\":\"\\\"button\\\"\"},\"text\":\"\"}",
+    "count": 1,
+    "reason": "Inline mention chip removal keeps its 16px target inside the 22px chip and prevents field selection."
+  },
+  {
+    "path": "src/renderer/src/components/content-detail/MessageMediaStrip.tsx",
+    "shape": "{\"owner\":\"MessageMediaStrip\",\"tag\":\"button\",\"attributes\":{\"aria-label\":\"{`Preview ${label}`}\",\"className\":\"\\\"message-media-strip__preview\\\"\",\"type\":\"\\\"button\\\"\"},\"text\":\"\"}",
+    "count": 1,
+    "reason": "Media thumbnail opens the stored attachment preview without starting a transfer."
+  },
+  {
+    "path": "src/renderer/src/components/settings/SettingsList.tsx",
+    "shape": "{\"owner\":\"Health\",\"tag\":\"button\",\"attributes\":{\"aria-label\":\"{`${name}: ${text}`}\",\"className\":\"\\\"settings-health\\\"\",\"data-testid\":\"{testId}\",\"type\":\"\\\"button\\\"\"},\"text\":\"\"}",
+    "count": 1,
+    "reason": "Status mark is a tooltip trigger, with no general action-button appearance."
+  },
+  {
+    "path": "src/renderer/src/pages/ContentBrowserPage.tsx",
+    "shape": "{\"owner\":\"ScopedContentBrowserPage\",\"tag\":\"button\",\"attributes\":{\"aria-label\":\"{`${choice.label}, ${choice.key === accountKey ? 'selected' : 'select'}, account key ${choice.key}`}\",\"className\":\"{ choice.key === accountKey ? 'content-scope__choice content-scope__choice--active' : 'content-scope__choice' }\",\"type\":\"\\\"button\\\"\"},\"text\":\"\"}",
+    "count": 1,
+    "reason": "Account choice is a named selection control with its own selected state and account-key label."
   }
 ]

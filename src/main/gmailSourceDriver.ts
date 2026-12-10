@@ -9,13 +9,14 @@ import { publishGmailThreadMutes } from '../db/gmail/gmailThreadMutes';
 import { budgetAndBarriers, runExclusive, runSourceStream } from '../index/sourceStream';
 import { hydrateDownloadedBodies } from './sourceBodies';
 import { sourceCheckpoint } from '../db/source/sourceSync';
+import { setAsidePorts } from '../db/source/sourceSetAside';
 import { readSourceRecords } from '../db/source/sourceRecords';
 import { gmailRepository } from '../db/gmail/gmail';
+import { gmailDraftMessagesGone } from '../db/email-compose/goneDraftEvidence';
 import { GmailSourceConnector, GMAIL_SOURCE_STREAM } from '../connectors/gmail/source-connector';
 import { gmailMailboxKey } from '../source/accountKeys';
 import { requireSource, type SourceEnvelope } from '../source/contract';
-import type { GogGmailClient } from '../connectors/gmail/gog-client';
-import { GmailAuthRevokedError } from '../connectors/gmail/auth';
+import type { GmailSourceClient } from '../connectors/gmail/source-client';
 import { GmailReadHeldError } from '../shared/node/gmailReadHold';
 import type { RunBackfillResult } from './workers/backfill-protocol.js';
 import type { GmailSourceAccount } from '../db/gmail/gmailAccounts';
@@ -37,7 +38,7 @@ export interface GmailDriverOptions {
 }
 export function runGmailSource(
   db: Db,
-  client: GogGmailClient,
+  client: GmailSourceClient,
   account: GmailSourceAccount,
   opts: GmailDriverOptions,
 ): Promise<GmailRunResult> {
@@ -63,7 +64,7 @@ export function runGmailSource(
 }
 async function importGmailSource(
   db: Db,
-  client: GogGmailClient,
+  client: GmailSourceClient,
   account: GmailSourceAccount,
   opts: GmailDriverOptions,
 ): Promise<GmailRunResult> {
@@ -93,6 +94,8 @@ async function importGmailSource(
     // The user's own addresses, once per run: a later change reaches the next run.
     const ownAddresses = ownWorkAddresses(db),
       personalAddresses = ownAppleMailAddresses(db);
+    // The messages that earlier runs set aside, which the connector reads again first (make-source-imports-resilient D6).
+    const setAside = setAsidePorts(db, account.id, opts.now ?? Date.now);
     const walk = await runSourceStream({
       db,
       account,
@@ -128,8 +131,11 @@ async function importGmailSource(
               gmailRepository
                 .enumerateScope(db, account.id, { kind: 'account' }, after, limit)
                 .map((r) => ({ id: r.id, nativeKey: r.native_key })),
+            draftMessagesGone: () => gmailDraftMessagesGone(db, account.id),
+            dueSetAside: setAside.dueSetAside,
           },
         }),
+      ...(opts.now ? { now: opts.now } : {}),
       // The connector's first envelope saves the pre-enumeration history anchor;
       // it is not a provider page and must not consume the per-run budget.
       consumesBudget: (_envelope, index) => index > 1,
@@ -178,7 +184,7 @@ function gmailRequestCurrent(db: Db, account: GmailSourceAccount): boolean {
 /** A complete IDs-only walk is the sole authority for replacing held mute facts. */
 async function acquireGmailThreadMutes(
   db: Db,
-  client: GogGmailClient,
+  client: GmailSourceClient,
   account: GmailSourceAccount,
   signal: AbortSignal,
 ): Promise<boolean> {
@@ -211,7 +217,7 @@ async function acquireGmailThreadMutes(
     // D10: a held read ends the run (as yielded) and leaves the held mute facts as they are.
     if (error instanceof GmailReadHeldError) throw error;
     const changed = incomplete();
-    if (signal.aborted || error instanceof GmailAuthRevokedError) throw error;
+    if (signal.aborted) throw error;
     // Permission, transport and malformed-page failures leave acquired facts intact.
     return changed;
   }
@@ -219,7 +225,7 @@ async function acquireGmailThreadMutes(
 }
 async function drainGmailFiles(
   db: Db,
-  client: GogGmailClient,
+  client: GmailSourceClient,
   account: GmailSourceAccount,
   opts: GmailDriverOptions,
 ): Promise<void> {
@@ -231,7 +237,7 @@ async function drainGmailFiles(
   const follow = (): void => pass.abort(opts.signal.reason);
   if (opts.signal.aborted) follow();
   else opts.signal.addEventListener('abort', follow, { once: true });
-  const files: Pick<GogGmailClient, 'downloadSourceAttachment'> = {
+  const files: Pick<GmailSourceClient, 'downloadSourceAttachment'> = {
     downloadSourceAttachment: async (...args) => {
       try {
         return await client.downloadSourceAttachment(...args);

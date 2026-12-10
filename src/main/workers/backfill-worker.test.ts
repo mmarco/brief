@@ -11,10 +11,10 @@
  * import time and `parentPort` exists only inside a real utilityProcess. So the
  * test installs a fake parentPort on `process` FIRST, then dynamic-imports the
  * module, and afterwards speaks the wire protocol to it directly. The spec
- * under test is Apple Contacts with its fixture address book, which runs the
- * real source driver in the worker with nothing on disk but brief.db. (Until
- * refactor-reliability-foundation this file drove the legacy Apple Notes
- * connector, which is gone.)
+ * under test is Apple Contacts over an in-memory iCloud address book on a fake
+ * page lease, which runs the real source driver in the worker with nothing on
+ * disk but brief.db. (Until refactor-reliability-foundation this file drove the
+ * legacy Apple Notes connector, which is gone.)
  *
  * ONE DB, ONE MODULE. `database()` memoizes its connection (`db ??= openDb`),
  * so every test shares one brief.db and asserts on deltas or its own ids.
@@ -45,8 +45,36 @@ vi.mock('../../db/index.js', async (importOriginal) => {
   };
 });
 import { ensureSourceAccount, getSourceConnection, setSourceEnabled } from '../../db/source/sourceAccounts.js';
-import { APPLE_CONTACTS_FIXTURE_ACCOUNT } from '../appleContactsSourceDriver.js';
+import { markUpgradeStep } from '../../db/browser/browserUpgradeSteps.js';
+import { PROVIDER_ORIGINS } from '../../shared/node/browser-session/providerOrigins.js';
+import type { IcloudContactsReads } from '../../connectors/apple-contacts/source-client.js';
+import { appleRemovalStep } from '../browser-session/appleUpgrade.js';
+import { LOCAL_CONTACTS_CARDS } from '../testing/appleContactsSeed.js';
 import type { BackfillPaths, BackfillSpec, MainToWorker, WorkerToMain } from './backfill-protocol.js';
+
+/** The in-memory iCloud address book's account; `error` fails its card read, `slow` answers after 2 seconds. */
+const ADDRESS = 'ada@icloud.example';
+type Scenario = 'default' | 'error' | 'slow';
+vi.mock('./browserLeaseClient.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./browserLeaseClient.js')>()),
+  withWorkerAccountPage: async (spec: { account: { accountKey: string } }, run: (page: unknown) => Promise<unknown>) =>
+    run(spec.account.accountKey),
+}));
+vi.mock('../../connectors/apple-contacts/browser/client.js', () => ({
+  createIcloudContactsBrowserClient: (page: string): IcloudContactsReads => {
+    const [address, scenario] = page.split('#') as [string, Scenario];
+    const tokens = { syncToken: 's1', prefToken: 'p1' };
+    return {
+      account: async () => address,
+      cards: async () => {
+        if (scenario === 'error') throw new Error('contacts-unavailable');
+        if (scenario === 'slow') await new Promise((resolve) => setTimeout(resolve, 2_000));
+        return { cards: [...LOCAL_CONTACTS_CARDS], listed: LOCAL_CONTACTS_CARDS.length, ...tokens };
+      },
+      removedSince: async () => ({ removed: [], ...tokens }),
+    };
+  },
+}));
 
 const DAY = 86_400_000;
 const NOW = Date.now();
@@ -58,7 +86,7 @@ let deliver: (msg: MainToWorker) => void = () => {
 
 let root: string;
 let paths: BackfillPaths;
-let contactsSpec: (scenario?: 'default' | 'error' | 'slow') => BackfillSpec;
+let contactsSpec: (scenario?: Scenario, generation?: number) => BackfillSpec;
 
 /** Send one message and resolve with the worker's reply for that id. */
 function request(msg: MainToWorker, id: number): Promise<WorkerToMain> {
@@ -120,12 +148,19 @@ beforeAll(async () => {
   mkdirSync(join(root, 'state'), { recursive: true });
   paths = { dbPath: join(root, 'brief.db'), stateDir: join(root, 'state') };
   const db = openIndex();
-  const account = ensureSourceAccount(db, 'apple-contacts', APPLE_CONTACTS_FIXTURE_ACCOUNT);
+  const account = ensureSourceAccount(db, 'apple-contacts', ADDRESS);
   const connection = setSourceEnabled(db, account.id, true);
+  markUpgradeStep(db, appleRemovalStep('apple-contacts'), Date.now());
   db.close();
-  contactsSpec = (scenario: 'default' | 'error' | 'slow' = 'default') => ({
+  // The fake lease hands the client the account key as its page; the scenario rides on it.
+  contactsSpec = (scenario: Scenario = 'default', generation = connection.generation) => ({
     kind: 'apple-contacts',
-    sourceModel: { accountId: account.id, generation: connection.generation, fixture: true, fixtureScenario: scenario },
+    sourceModel: { accountId: account.id, generation },
+    browser: {
+      endpoint: 'ws://127.0.0.1:1/devtools/browser/none',
+      account: { provider: 'apple', accountKey: `${ADDRESS}#${scenario}` },
+      origins: PROVIDER_ORIGINS.apple,
+    },
   });
 
   // Install the fake port BEFORE importing the module under test — it wires
@@ -200,7 +235,7 @@ describe('backfill-worker — a source spec, end to end', () => {
   });
 });
 
-// Value: protects=the last import progress a run noted reaches main before its done, so Settings never loses the final count to the throttle (show-import-progress D1); fails_when=the worker stops flushing before settling, or sends progress after done; why_new=progress carried no typed snapshot before; seam=none (fixture Apple Contacts run)
+// Value: protects=the last import progress a run noted reaches main before its done, so Settings never loses the final count to the throttle (show-import-progress D1); fails_when=the worker stops flushing before settling, or sends progress after done; why_new=progress carried no typed snapshot before; seam=none (in-memory iCloud Contacts run)
 describe('backfill-worker — import progress', () => {
   it('sends a final snapshot before done', async () => {
     const seen = posted.length;
@@ -244,11 +279,7 @@ describe('backfill-worker — failures are reported, never thrown', () => {
     const accountId = (contactsSpec() as Extract<BackfillSpec, { kind: 'apple-contacts' }>).sourceModel.accountId;
     const generation = getSourceConnection(db, accountId).generation;
     db.close();
-    const stale: BackfillSpec = {
-      kind: 'apple-contacts',
-      sourceModel: { accountId, generation: generation + 99, fixture: true },
-    };
-    const reply = await backfill(5, stale);
+    const reply = await backfill(5, contactsSpec('default', generation + 99));
     expect(reply.type).toBe('error');
   });
 
@@ -270,7 +301,7 @@ describe('backfill-worker — cancel', () => {
   });
 
   it('a cancel for a request still running aborts it and reports the abort', async () => {
-    // The slow fixture waits two seconds before reading the address book.
+    // The slow address book waits two seconds before it answers the card read.
     const seen = posted.length;
     deliver({
       id: 9,
@@ -374,7 +405,7 @@ describe("backfill-worker — a Contact decision's clustering pass (refactoring-
   // Value: protects=a decision made during an import regroups before the import's next page (contact-consolidation delta); fails_when=the pass is queued behind the worker's pending pages or the sync coordinator's lanes; why_new=the pass moved off main; seam=the worker's wire protocol with a page waiting
   it('answers before an import page that was already waiting in the worker', async () => {
     const seen = posted.length;
-    // The slow fixture waits two seconds before reading the address book: a page that is queued, not yet committed.
+    // The slow address book waits two seconds before it answers the card read: a page that is queued, not yet committed.
     deliver({
       id: 71,
       type: 'backfill',

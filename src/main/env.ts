@@ -45,8 +45,7 @@ export function isDevBuild(): boolean {
 }
 
 /** The environment names that point a helper at another binary. Slack's has its own, stricter rule. */
-export type HelperBinaryOverrideName =
-  'BRIEF_GOG_BINARY' | 'BRIEF_IMSG_BINARY' | 'BRIEF_WACLI_BINARY' | 'BRIEF_OLLAMA_BINARY';
+export type HelperBinaryOverrideName = 'BRIEF_IMSG_BINARY' | 'BRIEF_OLLAMA_BINARY';
 
 /**
  * The one gate for a helper binary override: its value in a development build,

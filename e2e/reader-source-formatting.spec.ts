@@ -1,32 +1,32 @@
 /**
- * Reader source formatting (preserve-source-formatting 6.1) on an owned fixture profile. Each source fixture adds one
- * formatted body only in its `source-formatting` scenario (Slack, WhatsApp, iMessage) or store option (Apple Notes),
- * so no other spec's counts change. The stored text stays as the fixture wrote it; the reader converts it by the body
- * dialect of its source:
+ * Reader source formatting (preserve-source-formatting 6.1) on an owned fixture profile. The spec adds one formatted
+ * body to the fixture Slack web client and the fixture WhatsApp Web before their first import; the Messages fixture
+ * adds its own in its `source-formatting` scenario. The stored text stays as the fixture wrote it; the reader converts
+ * it by the body dialect of its source:
  * - Slack: a nested list and a 2-line code block, in the Inbox chat thread and in the Content record.
  * - Slack custom emoji (add-slack-custom-emoji-images 9.2): saved images in the body and on a reaction chip, in the
  *   Content record, in Chat and in the Inbox reader; copied text holds the codes; the view makes no web request.
  * - WhatsApp: bold text and a 2-item list.
  * - iMessage: 3 lines as typed, with no list and no heading.
- * - Apple Notes: one line per stored line.
  *
- * The Apple Notes fixture store is built in the owned profile before launch, at the path where the dev fixture
- * (BRIEF_APPLE_NOTES_FIXTURE=1) finds it, so that store holds the formatted note.
+ * Apple Notes reads iCloud now (add-browser-session-sources task 17.10); its fixture page has no formatted note.
  */
 import { test, expect, _electron as electron, type Locator, type Page } from '@playwright/test';
-import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { createTestProfile } from './helpers/profileOwnership';
 import { openSettings } from './helpers/settings';
 import { settledInboxFixtures } from './helpers/inbox';
 import { readonlyRows } from './helpers/readonlySql';
-import {
-  FIXTURE_EMOJI_TEXT as SLACK_EMOJI_TEXT,
-  FIXTURE_FORMATTED as SLACK_TEXT,
-} from '../src/connectors/slack/fixture-core.mjs';
-import { FIXTURE_FORMATTED as WHATSAPP_TEXT } from '../src/connectors/whatsapp/fixture-core.mjs';
 import { FIXTURE_FORMATTED as IMESSAGE_TEXT } from '../src/connectors/imessage/fixture-core.mjs';
-import { FORMATTED_NOTE, makeSourceNoteStore } from '../src/connectors/apple-notes/source-fixtures';
+import { SLACK_ACME, signInSlackFixture, slackFixture } from './helpers/slackBrowserFixture';
+import { ANA_PAGE, pairWhatsappFixture, whatsappFixture } from './helpers/whatsappSending';
+
+/** A Slack body from Ana: a two-item list whose first item holds a nested list, and a 2-line code block. */
+const SLACK_TEXT = 'Offsite plan:\n• Venue\n    ◦ Room A\n    ◦ Room B\n• Food\n```git pull\nnpm test```';
+/** A Slack body from Ana with 2 custom emoji, an alias of a standard emoji, and a code the workspace does not list. */
+const SLACK_EMOJI_TEXT = 'Nice :chef-kiss: :party-blob: :shipit-now: :unknown-one:';
+/** A WhatsApp body from Ana: WhatsApp's bold and a two-item list. */
+const WHATSAPP_TEXT = '*Saturday plan*\n- Bring snacks\n- Bring cash';
 
 const apple = process.platform === 'darwin';
 const go = (page: Page, route: string) =>
@@ -63,11 +63,6 @@ test('reader panes show each source body with its source formatting', async ({},
   const owned = createTestProfile();
   const profile = owned.profileDir;
   const brief = join(profile, 'brief.db');
-  if (apple) {
-    const folder = join(profile, 'fixtures', 'apple-notes');
-    mkdirSync(folder, { recursive: true });
-    makeSourceNoteStore(join(folder, 'NoteStore.sqlite'), { formattedNote: true }).close();
-  }
   // Stock Electron, as slack.spec.ts and chat-threads.spec.ts: these fixtures need no TCC grant.
   const app = await electron.launch({
     args: ['.', `--user-data-dir=${profile}`],
@@ -75,13 +70,9 @@ test('reader panes show each source body with its source formatting', async ({},
     env: {
       ...process.env,
       BRIEF_SLACK_FIXTURE: '1',
-      SLACRAWL_STUB_SCENARIO: 'source-formatting',
       BRIEF_WHATSAPP_FIXTURE: '1',
-      WACLI_STUB_SCENARIO: 'source-formatting',
-      WACLI_STUB_QR_MS: '100',
       BRIEF_IMESSAGE_FIXTURE: '1',
       IMSG_STUB_SCENARIO: 'source-formatting',
-      BRIEF_APPLE_NOTES_FIXTURE: '1',
       BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
     },
   });
@@ -105,18 +96,47 @@ test('reader panes show each source body with its source formatting', async ({},
     page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief);
     await page.setViewportSize({ width: 1440, height: 900 });
-    if (apple)
-      for (const source of ['imessage', 'apple-notes'] as const)
-        await page.evaluate((value) => window.brief.connectConnector(value), source);
+    if (apple) await page.evaluate(() => window.brief.connectConnector('imessage'));
+    // Slack: the user signs in to the fixture workspace Acme. The sign-in reads the catalog only, so Ana's formatted
+    // direct message, added before Save, comes in with the first import.
     await openSettings(page, 'slack');
-    await page.getByTestId('add-slack-workspace').click();
-    await page.getByTestId('slack-sign-in-start').click();
-    await page.getByTestId('slack-sign-in-choose').click({ timeout: 30_000 });
-    await page.getByTestId('slack-picker-save').click();
+    await signInSlackFixture(app, profile, SLACK_ACME, () => page!.getByTestId('add-slack-workspace').click());
+    const ts = (secondsAgo: number) => `${Math.floor(Date.now() / 1000) - secondsAgo}.000100`;
+    await slackFixture(app).add(SLACK_ACME.team, 'D1001', { ts: ts(1800), user: 'U0002', text: SLACK_TEXT });
+    // The workspace's custom emoji: a PNG, an animated GIF and an alias of a standard emoji.
+    await app.evaluate(({}, team) => {
+      const fixture = (
+        globalThis as unknown as {
+          __briefBrowserFixture: {
+            slack: { addEmoji(team: string, name: string, value: 'png' | 'gif' | { alias: string }): void };
+          };
+        }
+      ).__briefBrowserFixture.slack;
+      fixture.addEmoji(team, 'chef-kiss', 'png');
+      fixture.addEmoji(team, 'party-blob', 'gif');
+      fixture.addEmoji(team, 'shipit-now', { alias: 'rocket' });
+    }, SLACK_ACME.team);
+    await slackFixture(app).add(SLACK_ACME.team, 'D1001', {
+      ts: ts(1700),
+      user: 'U0002',
+      text: SLACK_EMOJI_TEXT,
+      reactions: [
+        { name: 'chef-kiss', users: ['U0002', 'U0001'], count: 2 },
+        { name: 'tada', users: ['U0002'], count: 1 },
+      ],
+    } as Parameters<ReturnType<typeof slackFixture>['add']>[2]);
+    await page.getByTestId('slack-picker-save').click({ timeout: 30_000 });
+    // WhatsApp: Ana's formatted message is in her chat before the user links WhatsApp.
     await openSettings(page, 'whatsapp');
-    await page.getByTestId('add-whatsapp-account').click();
-    await expect(page.getByTestId('whatsapp-linked')).toBeVisible({ timeout: 30_000 });
-    await page.getByTestId('whatsapp-pair-close').click();
+    await pairWhatsappFixture(app, profile, () => page!.getByTestId('add-whatsapp-account').click(), {
+      beforePairing: () =>
+        whatsappFixture(app).add(ANA_PAGE, {
+          id: 'FMT1',
+          at: Date.now() - 30 * 60_000,
+          text: WHATSAPP_TEXT,
+          senderName: 'Ana',
+        }),
+    });
     await settledInboxFixtures(page, ['slack', 'whatsapp']);
     if (apple)
       await expect
@@ -124,13 +144,13 @@ test('reader panes show each source body with its source formatting', async ({},
           () =>
             page!.evaluate(async () => {
               const rows = (await window.brief.inspectionSummaries()).filter(
-                (s) => (s.source === 'imessage' || s.source === 'apple-notes') && s.count > 0,
+                (s) => s.source === 'imessage' && s.count > 0,
               );
               return rows.every((s) => s.phase === 'complete') ? [...new Set(rows.map((s) => s.source))].sort() : [];
             }),
           { timeout: 60_000 },
         )
-        .toEqual(['apple-notes', 'imessage']);
+        .toEqual(['imessage']);
 
     // Slack: the same nested list and code block in the Inbox chat thread and in the Content record.
     const slack = await record('SELECT record_id id FROM slack_messages WHERE body=?', SLACK_TEXT);
@@ -150,7 +170,7 @@ test('reader panes show each source body with its source formatting', async ({},
         () =>
           readonlyRows<{ n: number }>(
             brief,
-            "SELECT count(*) n FROM slack_emoji WHERE state='held' AND url IS NOT NULL",
+            "SELECT count(*) n FROM slack_emoji WHERE state='held' AND name IN ('chef-kiss','party-blob')",
           )[0]?.n,
         { timeout: 60_000 },
       )
@@ -191,13 +211,13 @@ test('reader panes show each source body with its source formatting', async ({},
       const tooltip = page.getByRole('tooltip');
       await expect(first).not.toContainText('You');
       await first.hover();
-      await expect(tooltip).toHaveText('You and anna');
+      await expect(tooltip).toHaveText('You and Ana');
       await page.keyboard.press('Escape');
       await expect(tooltip).toHaveCount(0);
       await first.focus();
       await page.keyboard.press('Tab');
       await expect(second).toBeFocused();
-      await expect(tooltip).toHaveText('anna');
+      await expect(tooltip).toHaveText('Ana');
       await page.keyboard.press('Escape');
       await expect(tooltip).toHaveCount(0);
     };
@@ -297,20 +317,6 @@ test('reader panes show each source body with its source formatting', async ({},
       await expect(imessageViewer).toContainText('Put <your name> on the booking');
       await expectLiteral(imessageViewer, IMESSAGE_TEXT);
       await capture('imessage-content');
-
-      // Apple Notes: one line per stored line.
-      const note = await record('SELECT record_id id FROM apple_notes_notes WHERE title=?', FORMATTED_NOTE.title);
-      const stored = readonlyRows<{ body: string }>(
-        brief,
-        'SELECT normalized_body body FROM apple_notes_notes WHERE record_id=?',
-        note,
-      )[0]!.body;
-      expect(stored).toContain('# 2 bags\n* passport\n1) charger');
-      await go(page, `/content/${encodeURIComponent(note)}`);
-      const noteViewer = page.getByTestId('content-body-md').locator('.markdown-viewer');
-      await expect(noteViewer).toContainText('==soon==');
-      await expectLiteral(noteViewer, stored);
-      await capture('apple-notes-content');
     }
   } catch (error) {
     if (page) await capture('reader-source-formatting-failure').catch(() => {});

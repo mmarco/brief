@@ -38,7 +38,7 @@ export interface WhatsappParticipant {
 export interface WhatsappAttachment {
   /** Stable within its message (one media item per WhatsApp message). */
   key: string;
-  /** wacli's media type: image, video, gif, audio, document, sticker. */
+  /** The media type: image, video, gif, audio, document, sticker. */
   mediaType: string;
   mimeType: string | null;
   filename: string | null;
@@ -79,6 +79,18 @@ export type WhatsappPayload = BasePayload & {
 };
 export function whatsappNativeKey(chatJid: string, messageId: string): string {
   return JSON.stringify([chatJid, messageId]);
+}
+/** The chat and the message id of a `whatsappNativeKey`, or null for a key of another form. */
+export function parseWhatsappNativeKey(key: string): { chatJid: string; messageId: string } | null {
+  let value: unknown;
+  try {
+    value = JSON.parse(key);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(value) || value.length !== 2) return null;
+  const [chatJid, messageId] = value as unknown[];
+  return typeof chatJid === 'string' && typeof messageId === 'string' ? { chatJid, messageId } : null;
 }
 /** The `whatsapp` payload's own checks; `validatePayload` runs them after `validateBasePayload`. */
 export function validateWhatsappPayload(value: PayloadFields): asserts value is PayloadFields & WhatsappPayload {

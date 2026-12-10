@@ -1,5 +1,5 @@
 import { it, expect } from 'vitest';
-import { sourceFailureReason } from './gog-client';
+import { sourceFailureReason } from './errors';
 it('retains only closed diagnostic categories from provider failures', () => {
   expect(sourceFailureReason({ error: { message: 'Request had insufficient authentication scopes.' } })).toBe(
     'missing-scope',

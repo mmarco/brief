@@ -1,5 +1,6 @@
 import { it, expect, vi } from 'vitest';
 import { open } from '../db';
+import { PROVIDER_ORIGINS } from '../shared/node/browser-session/providerOrigins';
 import { ensureSourceAccount, getSourceConnection, setSourceEnabled } from '../db/source/sourceAccounts';
 import {
   initializeSourceSyncSchedule,
@@ -10,6 +11,9 @@ import { recordExplicitSyncResult, sourceSyncPort as hostSourceSyncPort, syncRun
 import { SourceSyncScheduler, retryDelayMs } from './sourceSyncScheduler';
 import { runStalledError } from './workers/backfill-client';
 import { listSourceSyncSnapshots } from '../db/source/sourceSyncStatus';
+import { activateGoogleDrive } from '../db/google/googleDriveAccounts';
+import { GoogleDriveError, type GoogleDriveSourceClient } from '../connectors/google-drive/source-client';
+import { runGoogleDriveSource } from './googleDriveSourceDriver';
 
 // These existing scheduler scenarios describe Mac source acquisition.
 const sourceSyncPort = (
@@ -41,10 +45,14 @@ for (const outcome of ['completed', 'yielded', 'file-only', 'stale', 'disabled']
         db,
         {
           kind: 'apple-mail',
-          mailIndexPath: '/owned/Envelope Index',
           backfillDays: 365,
           workDomains: [],
           sourceModel: { activate: false, controlGeneration: 0, step: outcome === 'file-only' ? 'files' : 'metadata' },
+          browser: {
+            endpoint: 'ws://127.0.0.1:1/devtools/browser/none',
+            account: { provider: 'apple', accountKey: 'me@icloud.example' },
+            origins: PROVIDER_ORIGINS.apple,
+          },
         },
         {
           batchesProcessed: 1,
@@ -127,17 +135,12 @@ it('records only terminal manual metadata checks, never a file batch or yielded 
     const spec = {
       kind: 'gmail' as const,
       sourceAccount: { id: a.id, key: a.account_key, generation: c.generation },
-      credentials: { clientId: 'c', clientSecret: 's' },
-      tokens: {
-        accessToken: 'a',
-        refreshToken: 'r',
-        expiresAtMs: 1000,
-        refreshTokenExpiresAtMs: null,
-        scope: 'gmail.readonly',
-      },
-      gogBinaryPath: '/gog',
-      gogHome: '/private',
       workDomains: [],
+      browser: {
+        endpoint: 'ws://127.0.0.1:1/devtools/browser/none',
+        account: { provider: 'google' as const, accountKey: a.account_key },
+        origins: PROVIDER_ORIGINS.google,
+      },
     };
     const result = { batchesProcessed: 1, contentSeen: 0, contactsSeen: 0, durationMs: 1 };
     recordExplicitSyncResult(db, { ...spec, step: 'files' }, result, 100);
@@ -159,9 +162,12 @@ it('an Outlook Mail file batch never records a check; its walk does (add-microso
       kind: 'outlook-mail' as const,
       sourceAccount: { id: a.id, key: a.account_key, generation: c.generation },
       address: 'me@outlook.com',
-      accessToken: 'at',
-      expiresAtMs: 1000,
       workDomains: [],
+      browser: {
+        endpoint: 'ws://127.0.0.1:9/devtools/browser/fixture',
+        account: { provider: 'microsoft' as const, accountKey: a.account_key },
+        origins: { signIn: 'http://signin.microsoft.localhost:9', app: {}, siteDataDomains: [] },
+      },
     };
     const result = { batchesProcessed: 1, contentSeen: 0, contactsSeen: 0, durationMs: 1 };
     recordExplicitSyncResult(db, { ...spec, step: 'files' }, result, 100);
@@ -184,16 +190,11 @@ it('records a blocked check as its reason, keeps it out of automatic timing, and
     const key = port.due()[0]!;
     expect(port.attempt({ ...key, generation: c.generation + 1 }, 10)).toBe(false);
     expect(port.attempt(key, 10)).toBe(true);
-    port.settle(
-      key,
-      { state: 'blocked', reason: 'reconnect-required', errorCode: 'google-contacts-scope-missing' },
-      999,
-      20,
-    );
+    port.settle(key, { state: 'blocked', reason: 'reconnect-required', errorCode: 'sign-in-needed' }, 999, 20);
     expect(port.due()[0]).toMatchObject({ blockedReason: 'reconnect-required', nextEligibleAt: 0, lane: 'google' });
     expect(listSourceSyncSnapshots(db, 30)[0]).toMatchObject({
       status: 'reconnect-required',
-      errorCode: 'google-contacts-scope-missing',
+      errorCode: 'sign-in-needed',
       lastAttemptAt: 10,
     });
     port.settle(key, { state: 'completed' }, 500, 40);
@@ -246,7 +247,15 @@ it('records explicit Contacts and iMessage completions with their own cadence an
     const result = { batchesProcessed: 1, contentSeen: 0, contactsSeen: 0, durationMs: 1 };
     recordExplicitSyncResult(
       db,
-      { kind: 'apple-contacts', sourceModel: { accountId: contacts.id, generation: cc.generation, fixture: false } },
+      {
+        kind: 'apple-contacts',
+        sourceModel: { accountId: contacts.id, generation: cc.generation },
+        browser: {
+          endpoint: 'ws://127.0.0.1:1/devtools/browser/none',
+          account: { provider: 'apple', accountKey: contacts.account_key },
+          origins: PROVIDER_ORIGINS.apple,
+        },
+      },
       result,
       1_000,
     );
@@ -459,7 +468,11 @@ it('WhatsApp: only a finished messages check is recorded, with its reconciliatio
     const spec = {
       kind: 'whatsapp' as const,
       sourceAccount: { id: a.id, key: a.account_key, generation: c.generation },
-      binaryPath: '/wacli',
+      browser: {
+        endpoint: '',
+        account: { provider: 'whatsapp' as const, accountKey: a.account_key },
+        origins: PROVIDER_ORIGINS.whatsapp,
+      },
       storeDir: '/store',
       storeEpoch: 'e',
       ownJid: '14155552699@s.whatsapp.net',
@@ -573,10 +586,13 @@ it("records a Slack check as the account's sync outcome, and never its catalog, 
     const spec = {
       kind: 'slack' as const,
       sourceAccount: { id: a.id, key: a.account_key, generation: c.generation },
-      binaryPath: '/slacrawl',
       storeDir: '/store',
       storeEpoch: 'e1',
-      session: { token: 'xoxc-fixture', cookie: 'fixture' },
+      browser: {
+        endpoint: '',
+        account: { provider: 'slack' as const, accountKey: a.account_key },
+        origins: PROVIDER_ORIGINS.slack,
+      },
     };
     const result = { batchesProcessed: 1, contentSeen: 0, contactsSeen: 0, durationMs: 1 };
     for (const step of ['catalog', 'suggest', 'files', 'free-files'] as const)
@@ -656,10 +672,10 @@ it('maps a thrown scheduled run to yielded, blocked (by reason) or failed, keepi
     accountOutcomes: outcomes,
   });
   expect(syncRunFailure(thrown('aborted'))).toEqual({ state: 'yielded' });
-  expect(syncRunFailure(thrown('apple-calendar-access-denied'))).toEqual({
+  expect(syncRunFailure(thrown('google-drive-permission-denied'))).toEqual({
     state: 'blocked',
     reason: 'permission-required',
-    errorCode: 'apple-calendar-access-denied',
+    errorCode: 'google-drive-permission-denied',
   });
   expect(syncRunFailure(thrown('slack-invalid-auth', { accountOutcomes: outcomes }))).toEqual({
     state: 'blocked',
@@ -682,4 +698,52 @@ it('maps a thrown scheduled run to yielded, blocked (by reason) or failed, keepi
     state: 'failed',
     errorCode: 'source-check-failed',
   });
+});
+
+// Value: protects=a refusal of 1 shared drive no longer blocks the whole Drive schedule as permission-required, while a
+// refusal of the whole Drive still does (make-source-imports-resilient 7.5, D7); fails_when=1 shared drive's 403 stops
+// every Drive check until the user acts; why_new=7.5; seam=the Drive driver with a fake client
+it('blocks the Drive schedule for a denial of the whole Drive, and not for a denial of 1 shared drive', async () => {
+  const db = open(':memory:');
+  try {
+    const account = activateGoogleDrive(db, 'drive-user@example.com');
+    const client = (denied: 'shared' | 'whole') =>
+      ({
+        listDrives: async () => ({ drives: [{ id: 'closed', name: 'Closed' }], nextPageToken: null }),
+        startPageToken: async (driveId?: string) => {
+          if (denied === 'whole' || driveId === 'closed') throw new GoogleDriveError('permission-denied', 403);
+          return 'start';
+        },
+        listFiles: async () => {
+          if (denied === 'whole') throw new GoogleDriveError('permission-denied', 403);
+          return { files: [], nextPageToken: null, incompleteSearch: false };
+        },
+        listChanges: async () => {
+          if (denied === 'whole') throw new GoogleDriveError('permission-denied', 403);
+          return { changes: [], nextPageToken: null, newStartPageToken: 'after' };
+        },
+        getFile: async () => {
+          throw new GoogleDriveError('not-found', 404);
+        },
+      }) as unknown as GoogleDriveSourceClient;
+    const run = (denied: 'shared' | 'whole') =>
+      runGoogleDriveSource(db, client(denied), account, { signal: new AbortController().signal }).then(
+        () => ({ state: 'completed' as const }),
+        (error: unknown) => syncRunFailure(error),
+      );
+
+    // 1 shared drive refused: the run completes, and the drive is set aside.
+    expect(await run('shared')).toEqual({ state: 'completed' });
+    expect(
+      db.prepare('SELECT kind, reason_code FROM source_set_aside_items WHERE account_id=?').all(account.id),
+    ).toEqual([{ kind: 'drive', reason_code: 'google-drive-drive-denied' }]);
+    // The whole Drive refused: the schedule waits for the user.
+    expect(await run('whole')).toEqual({
+      state: 'blocked',
+      reason: 'permission-required',
+      errorCode: 'google-drive-permission-denied',
+    });
+  } finally {
+    db.close();
+  }
 });

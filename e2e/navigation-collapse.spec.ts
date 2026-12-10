@@ -13,11 +13,22 @@ import {
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { createTestProfile } from './helpers/profileOwnership';
-import { openSettings } from './helpers/settings';
+import { connectGoogleFixture } from './helpers/googleBrowserFixture';
+import {
+  addGmailMessages,
+  clearFixtureMailbox,
+  defaultSixGmailMessages,
+  gmailImportComplete,
+} from './helpers/gmailFixtureMail';
+import {
+  chooseSlackConversations,
+  connectSlackFixture,
+  SLACK_ACME,
+  slackAccountId,
+} from './helpers/slackBrowserFixture';
 import { settledInboxFixtures } from './helpers/inbox';
 import { waitForQuietRequests } from './helpers/quietRequests';
 
-const anchor = String(Math.floor(Date.now() / 86_400_000) * 86_400_000);
 /** More than one 50-row page of Favorites (REV-19 pages Favorites by 50). */
 const FAVORITES = 60;
 const favoriteName = (index: number) => `Saved search ${String(index).padStart(2, '0')}`;
@@ -63,8 +74,6 @@ test('the navigation collapses to a rail that keeps the page, survives relaunch 
     ...process.env,
     BRIEF_GMAIL_FIXTURE: '1',
     BRIEF_SLACK_FIXTURE: '1',
-    SLACRAWL_STUB_NOW: anchor,
-    BRIEF_NOTESTORE_PATH: join(profile, 'absent-notes'),
   };
   const launch = async (): Promise<Page> => {
     app = await electron.launch({ args: ['.', `--user-data-dir=${profile}`], env });
@@ -84,14 +93,18 @@ test('the navigation collapses to a rail that keeps the page, survives relaunch 
   };
   try {
     let page = await launch();
-    expect((await page.evaluate(() => window.brief.connectConnector('gmail'))).status).toBe('connected');
-    await openSettings(page, 'slack', { readyAction: 'add-slack-workspace' });
-    await page.getByTestId('add-slack-workspace').click();
-    await page.getByTestId('slack-sign-in-start').click();
-    await page.getByTestId('slack-sign-in-choose').click({ timeout: 30_000 });
-    await expect(page.getByTestId('slack-picker')).toBeVisible({ timeout: 30_000 });
-    for (const id of ['C2RANDOM', 'C3ENG']) await page.getByTestId(`slack-picker-${id}`).check();
-    await page.getByTestId('slack-picker-save').click();
+    // The fixture pages (add-browser-session-sources tasks 17.1, 17.5): Google over the removed gog fixture's default
+    // six, and the fixture Slack workspace Acme with its channel #general and its starred #general as a favorite.
+    const launched = app!;
+    await connectGoogleFixture(launched, page, profile, undefined, {
+      beforeSignIn: async () => {
+        await clearFixtureMailbox(launched);
+        await addGmailMessages(launched, defaultSixGmailMessages());
+      },
+    });
+    await gmailImportComplete(page);
+    await connectSlackFixture(launched, page, profile, SLACK_ACME);
+    await chooseSlackConversations(page, slackAccountId(profile, SLACK_ACME), ['C1001']);
     await settledInboxFixtures(page, ['gmail']);
     await expect
       .poll(

@@ -77,6 +77,13 @@ it('natively disables recipient Remove and the chat input when disabled', async 
   expect(changes).not.toHaveBeenCalled();
   expect(host.querySelectorAll('.chat-recipient-chip')).toHaveLength(1);
 });
+it('offers the selected Contact profile on a recipient chip without wrapping its Remove button', async () => {
+  await mount('slack', [{ ...row('slack'), contactId: 'ana' }]);
+  const chip = host.querySelector('.chat-recipient-chip')!;
+  expect(chip.querySelector('[data-contact-profile-trigger="ana"]')).not.toBeNull();
+  expect(chip.querySelector('[data-contact-profile-trigger="ana"] button')).toBeNull();
+  expect(chip.querySelector('button[aria-label="Remove Anna"]')).not.toBeNull();
+});
 async function type(value: string) {
   const input = host.querySelector('input')!;
   await act(async () => {

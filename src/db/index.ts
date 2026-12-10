@@ -126,7 +126,15 @@ import migration099 from './migrations/099_account_modes.sql?raw';
 import migration100 from './migrations/100_knowledge_library.sql?raw';
 import migration101 from './migrations/101_ask_contact_mentions.sql?raw';
 import migration102 from './migrations/102_message_attachment_requests.sql?raw';
+import migration103 from './migrations/103_explicit_inbox_sort.sql?raw';
+import migration104 from './migrations/104_slack_priority_context.sql?raw';
+import migration105 from './migrations/105_ranked_priority_cache.sql?raw';
+import migration106 from './migrations/106_priority_row_summaries.sql?raw';
+import migration107 from './migrations/107_browser_session.sql?raw';
+import migration108 from './migrations/108_browser_session_cleanup.sql?raw';
+import migration109 from './migrations/109_source_set_aside.sql?raw';
 import { legacyDropPrecheck } from './legacyDrop';
+import { browserSessionCleanupPrecheck, browserSessionTablesPrecheck } from './browserSessionPrecheck';
 import { memoryTablesPrecheck } from './memoryPrecheck';
 
 export type { IndexStats };
@@ -288,6 +296,26 @@ export const MIGRATIONS: readonly Migration[] = [
   { version: 100, name: '100_knowledge_library', sql: migration100 },
   { version: 101, name: '101_ask_contact_mentions', sql: migration101 },
   { version: 102, name: '102_message_attachment_requests', sql: migration102 },
+  { version: 103, name: '103_explicit_inbox_sort', sql: migration103 },
+  { version: 104, name: '104_slack_priority_context', sql: migration104 },
+  { version: 105, name: '105_ranked_priority_cache', sql: migration105 },
+  { version: 106, name: '106_priority_row_summaries', sql: migration106 },
+  // add-browser-session-sources D9 step 1: browser account state, site-data removal journal, upgrade steps and the
+  // WhatsApp dispatch evidence. Its precheck refuses a profile of a branch build that numbered it 102 or 104.
+  { version: 107, name: '107_browser_session', sql: migration107, precheck: browserSessionTablesPrecheck },
+  // add-browser-session-sources D9 step 2: rebuild slack_accounts, whatsapp_stores and microsoft_accounts without the
+  // helper and MSAL columns, and drop the consent and release-proof tables. Parent rebuilds, so foreign keys go off.
+  // Its precheck refuses a profile of a branch build that numbered it 105.
+  {
+    version: 108,
+    name: '108_browser_session_cleanup',
+    sql: migration108,
+    foreignKeysOff: true,
+    precheck: browserSessionCleanupPrecheck,
+  },
+  // make-source-imports-resilient D5: the set-aside items of each account, the time of a failure and the time of the
+  // last committed page. Additive, so no precheck and no foreignKeysOff.
+  { version: 109, name: '109_source_set_aside', sql: migration109 },
 ];
 
 /** A build refuses to start on a migration list with a repeated version or name. */
@@ -372,16 +400,57 @@ function precheckPendingMigrations(path: string): void {
   const pending = (applied: Set<number>) => MIGRATIONS.filter((m) => m.precheck && !applied.has(m.version));
   const probe = new Database(path, { readonly: true, fileMustExist: true });
   try {
-    const table = probe.prepare(`SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migrations'`).get();
-    const applied = new Set(
-      table
-        ? (probe.prepare('SELECT version FROM schema_migrations').all() as { version: number }[]).map((r) => r.version)
-        : [],
-    );
-    for (const migration of pending(applied)) migration.precheck!(probe);
+    // Keep the version stamps, lineage evidence, and prechecks on one WAL snapshot.
+    probe.transaction(() => {
+      const table = probe.prepare(`SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migrations'`).get();
+      const recorded = new Set(
+        table
+          ? (probe.prepare('SELECT version FROM schema_migrations').all() as { version: number }[]).map(
+              (r) => r.version,
+            )
+          : [],
+      );
+      const legacy = legacyBrowserVersionMap(probe, recorded);
+      const applied = new Set([...recorded].map((version) => legacy.get(version) ?? version));
+      for (const migration of pending(applied)) migration.precheck!(probe);
+    })();
   } finally {
     probe.close();
   }
+}
+
+/**
+ * The browser branch stamped 105–107 before main shipped different 105–106 migrations.
+ * Browser tables and the absence of main's decision cache identify that lineage.
+ * Project its stamps for read-only prechecks, then remap them under one write lock.
+ */
+function legacyBrowserVersionMap(db: Db, recorded: ReadonlySet<number>): Map<number, number> {
+  if (!recorded.has(105)) return new Map();
+  const hasTable = (name: string): boolean =>
+    !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name);
+  if (!hasTable('browser_accounts') || hasTable('inbox_priority_decision_cache')) return new Map();
+  const aliases: ReadonlyArray<readonly [number, number]> = [
+    [105, 107],
+    [106, 108],
+    [107, 109],
+  ];
+  return new Map(aliases.filter(([from]) => recorded.has(from)));
+}
+
+function reconcileLegacyBrowserVersions(db: Db): void {
+  const recordedVersions = (): Set<number> =>
+    new Set(
+      (db.prepare('SELECT version FROM schema_migrations').all() as { version: number }[]).map((row) => row.version),
+    );
+  // Current profiles take no extra write lock. A legacy hint must be checked
+  // again after BEGIN IMMEDIATE because another opener can finish first.
+  if (legacyBrowserVersionMap(db, recordedVersions()).size === 0) return;
+  db.transaction(() => {
+    const mapping = legacyBrowserVersionMap(db, recordedVersions());
+    for (const [from, to] of [...mapping].reverse()) {
+      db.prepare('UPDATE schema_migrations SET version=? WHERE version=?').run(to, from);
+    }
+  }).immediate();
 }
 
 export type Db = Database.Database;
@@ -495,6 +564,10 @@ export function applyMigrations(db: Db, migrations: readonly Migration[]): numbe
       applied_at INTEGER NOT NULL
     );
   `);
+
+  // Only the integrated list contains 109. Historical test slices must keep
+  // their own migration stamps until they are opened by the current build.
+  if (migrations.some((migration) => migration.version === 109)) reconcileLegacyBrowserVersions(db);
 
   const applied = new Set(
     db

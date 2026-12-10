@@ -1,5 +1,4 @@
-import { requireSourceOperation, sourceCapabilities } from './platform/capabilities';
-import { homedir } from 'node:os';
+import { requireSourceOperation } from './platform/capabilities';
 import { join } from 'node:path';
 import type { Db } from '../db';
 import { emailAccountFacts } from '../db/email-compose/accounts';
@@ -13,18 +12,17 @@ import type {
   EmailComposeProvider,
   ProviderDraftBinding,
 } from '../shared/node/emailComposeProvider';
-import type { ComposeCapabilities, EnableSendingResult } from '../shared/web/emailCompose';
-import { defaultMailIndexPath } from '../connectors/apple-mail/path';
-import { createMailAutomation } from '../connectors/apple-mail/mail-automation';
-import { createOutlookGraphWriter } from '../connectors/outlook-mail/graph-writer';
-import { createOutlookGraph } from '../connectors/outlook-mail/graph-client';
-import { buildGmailWriter, buildGmailClient, gmailCredentials, googleConnection } from './sources/google/group';
-import { microsoftConnection, outlookMailFixtureMode } from './sources/microsoft/connection';
-import { devFixtures, requireDevFixtures } from './devFixturePort';
-import { countingFetch } from './qaRequestLog';
+import type { ComposeCapabilities } from '../shared/web/emailCompose';
+import {
+  microsoftBrowserPort,
+  outlookBrowserDownload,
+  outlookBrowserDraftWriter,
+} from './sources/microsoft/browserOutlook';
+import { buildGmailWriter, gmailBrowserDownload, googleBrowserPort } from './sources/google/browserGmail';
+import { devFixtures } from './devFixturePort';
 import { createEmailComposeProviders } from './emailCompose/providers';
-import { createAppleMailContext } from './emailCompose/appleMailContext';
-import { loadNativeMailQaAuthorization, type NativeMailQaAuthorization } from './emailCompose/appleMailQa';
+import { ICLOUD_MAIL_FIDELITY_VERIFIED, icloudMailCapabilities } from './emailCompose/icloudMail';
+import { appleComposePort, icloudBrowserComposeWriter } from './sources/apple/icloudCompose';
 import type { EmailMarkupService } from './emailCompose/markup';
 import type { createComposeFileStore } from './emailCompose/files';
 
@@ -33,11 +31,6 @@ interface BindingDeps {
   db(): Db;
   profileRoot: string;
   markup: Pick<EmailMarkupService, 'import' | 'render'>;
-  outlookWrite: {
-    ensureMailWrite(key: string, signal?: AbortSignal): Promise<EnableSendingResult>;
-    mailWriteStatus(key: string): string;
-  };
-  googleConsent(accountId: string, key: string): Promise<EnableSendingResult>;
   changed(): void;
 }
 const supported = (): ComposeCapabilities => ({
@@ -48,119 +41,37 @@ const supported = (): ComposeCapabilities => ({
   editDraft: true,
   unavailableReason: null,
 });
-// Enabled only after the real native fidelity gate is recorded for this implementation.
-const APPLE_MAIL_FIDELITY_VERIFIED = false;
 
 /**
- * Dev-only `check-fail` (BRIEF_GMAIL_FIXTURE_COMPOSE / BRIEF_OUTLOOK_MAIL_FIXTURE_COMPOSE, complete-uat-ws08-compose-sending
- * D8), through the fixture port only: Check again's Sent-evidence read fails. Nothing is installed in a packaged build.
+ * Dev-only `check-fail` (BRIEF_GMAIL_FIXTURE_COMPOSE, complete-uat-ws08-compose-sending D8), through the fixture port
+ * only: Check again's Sent-evidence read fails. Nothing is installed in a packaged build.
  */
 const fixtureCheckFails = (owner: ComposeAccountFence): boolean => {
   const fixture = devFixtures();
   if (!fixture) return false;
   if (owner.provider === 'gmail') return fixture.gmailComposeOutcomes().has('check-fail');
-  if (owner.provider === 'outlook-mail') return fixture.outlookComposeOutcomes().has('check-fail');
   return false;
 };
 
 export function createEmailComposeBindings(deps: BindingDeps) {
   const platform = deps.platform ?? process.platform;
-  const automation = createMailAutomation();
-  let qaAuthorization: NativeMailQaAuthorization | null = null;
-  let qaLoading: Promise<void> | null = null;
-  const ready = (): Promise<void> => {
-    if (!sourceCapabilities(platform).nativeApple) return Promise.resolve();
-    qaLoading ??= loadNativeMailQaAuthorization({ profileRoot: deps.profileRoot })
-      .then((authorization) => {
-        qaAuthorization = authorization;
-      })
-      .catch(() => {
-        qaAuthorization = null;
-      });
-    return qaLoading;
-  };
   const facts = (owner: ComposeAccountFence) => {
     requireEmailAccount(deps.db(), owner);
     return emailAccountFacts(deps.db(), owner.accountId);
   };
-  const indexPath = () => process.env.BRIEF_APPLE_MAIL_INDEX_PATH ?? defaultMailIndexPath(homedir());
-  const qaAllowed = (owner: ComposeAccountFence): boolean => {
-    if (APPLE_MAIL_FIDELITY_VERIFIED) return true;
-    if (!qaAuthorization || owner.provider !== 'apple-mail') return false;
-    try {
-      const account = facts(owner);
-      return !!account.nativeAccountId && qaAuthorization.permitsAccount(account.nativeAccountId, account.address);
-    } catch {
-      return false;
-    }
-  };
-  const guardedAutomation = (owner: ComposeAccountFence): typeof automation => ({
-    runMailCommand: async (command, signal) => {
-      requireSourceOperation(platform, 'apple-mail', 'send');
-      if (!APPLE_MAIL_FIDELITY_VERIFIED) {
-        try {
-          const account = facts(owner);
-          if (
-            !qaAllowed(owner) ||
-            !account.nativeAccountId ||
-            command.account.accountId !== owner.accountId ||
-            command.account.nativeAccountId !== account.nativeAccountId ||
-            (command.kind === 'create' && command.from !== account.address) ||
-            (command.kind === 'dispatch' && !qaAuthorization?.permitsDispatch(command))
-          )
-            return { kind: 'unavailable', code: 'email-compose-qa-denied' };
-        } catch {
-          return { kind: 'unavailable', code: 'email-compose-qa-denied' };
-        }
-      }
-      return automation.runMailCommand(command, signal);
-    },
-  });
-  const apple = (path: string, owner: ComposeAccountFence) =>
-    createAppleMailContext({ db: deps.db, indexPath: path, automation: guardedAutomation(owner), now: Date.now });
   const writeGranted = (owner: ComposeAccountFence): boolean => {
-    const account = facts(owner);
-    if (owner.provider === 'gmail') {
-      const granted = googleConnection().granted(account.key);
-      return granted.has('gmail') && granted.has('gmailCompose');
-    }
-    return owner.provider !== 'outlook-mail' || deps.outlookWrite.mailWriteStatus(account.key) === 'granted';
-  };
-  const graphFetch = () =>
-    outlookMailFixtureMode() ? requireDevFixtures().outlookGraphFetch() : countingFetch('outlook-mail');
-  const graphToken = async (owner: ComposeAccountFence) => {
-    const account = facts(owner);
-    if (!account.microsoft) throw new Error('email-compose-account-changed');
-    return deps.outlookWrite.mailWriteStatus(account.key) === 'granted'
-      ? microsoftConnection().mailWriteAccessToken(account.microsoft)
-      : microsoftConnection().accessToken(account.microsoft, 'outlook-mail');
+    // The fence: a changed or removed account throws here.
+    facts(owner);
+    // No provider needs a write grant here (gmail-compose and email-compose deltas): the writer refuses an account
+    // that needs sign-in.
+    return true;
   };
   return {
-    ready,
-    mailWriteGranted: writeGranted,
+    // Apple Mail composes through the iCloud Mail session (add-browser-session-sources 10.4).
     capabilities: (owner: ComposeAccountFence) =>
-      owner.provider === 'apple-mail' &&
-      (!sourceCapabilities(platform).nativeApple || (!devFixtures()?.appleMailOn() && !qaAllowed(owner)))
-        ? {
-            newMessage: false,
-            reply: false,
-            replyAll: false,
-            forward: false,
-            editDraft: false,
-            unavailableReason: 'Apple Mail native draft fidelity has not been verified on this runtime',
-          }
-        : supported(),
-    enableMailSending: async (accountId: string): Promise<EnableSendingResult> => {
-      const account = emailAccountFacts(deps.db(), accountId);
-      requireSourceOperation(platform, account.provider, 'send');
-      if (account.provider === 'gmail') return deps.googleConsent(accountId, account.key);
-      if (account.provider === 'outlook-mail') return deps.outlookWrite.ensureMailWrite(account.key);
-      // macOS Automation asks only when the user actually prepares a provider draft or explicitly sends.
-      return { allowed: true };
-    },
+      owner.provider === 'apple-mail' ? icloudMailCapabilities(ICLOUD_MAIL_FIDELITY_VERIFIED) : supported(),
     initialBinding: async (held: HeldEmailTarget, signal: AbortSignal): Promise<ProviderDraftBinding> => {
       requireSourceOperation(platform, held.provider, 'send');
-      await ready();
       const owner = { provider: held.provider, accountId: held.accountId, generation: held.generation },
         account = facts(owner);
       if (held.provider === 'gmail') {
@@ -170,33 +81,12 @@ export function createEmailComposeBindings(deps: BindingDeps) {
       }
       if (held.provider === 'outlook-mail')
         return { ...owner, provider: 'outlook-mail', messageId: held.payload.messageId };
-      const fixture = devFixtures();
-      if (fixture?.appleMailOn()) {
-        const binding = fixture.appleMailComposeBinding(deps.profileRoot, owner, held.payload.messageId);
-        if (!binding) throw new Error('email-compose-draft-gone');
-        return binding;
-      }
-      if (held.payload.source !== 'apple-mail') throw new Error('email-compose-target-changed');
-      if (!qaAllowed(owner)) throw new Error('email-compose-native-account-unavailable');
-      const native = await apple(indexPath(), owner).resolveAccount(owner.accountId, owner.generation, signal);
-      if (
-        !native ||
-        (!APPLE_MAIL_FIDELITY_VERIFIED && !qaAuthorization?.permitsAccount(native.nativeAccountId, account.address))
-      )
-        throw new Error('email-compose-native-account-unavailable');
-      return {
-        ...owner,
-        provider: 'apple-mail',
-        storeEpoch: native.storeEpoch,
-        nativeAccountId: native.nativeAccountId,
-        mailboxId: held.payload.mailboxKey,
-        messageId: held.payload.messageId,
-      };
+      // An imported iCloud draft has no proven identity: it is not edited in place (email-compose delta).
+      throw new Error('email-compose-icloud-draft-not-editable');
     },
     providers(files: ReturnType<typeof createComposeFileStore>) {
-      const make = (owner: ComposeAccountFence) => {
-        const path = owner.provider === 'apple-mail' ? indexPath() : '<not-selected>';
-        return createEmailComposeProviders({
+      const make = () =>
+        createEmailComposeProviders({
           db: deps.db,
           files: () => files,
           stagingRoot: join(deps.profileRoot, 'email-provider-staging'),
@@ -207,36 +97,41 @@ export function createEmailComposeBindings(deps: BindingDeps) {
               !draft ||
               draft.accountId !== fileOwner.accountId ||
               draft.generation !== fileOwner.generation ||
-              draft.revision !== fileOwner.revision
+              // A provider's read-back (ComposeFileOwner.observation) passes once the user typed a newer revision.
+              (fileOwner.observation ? draft.revision < fileOwner.revision : draft.revision !== fileOwner.revision)
             )
               throw new Error('email-compose-stale-draft');
             requireEmailAccount(deps.db(), draft);
           },
           gmailWriterFor: (account, signal) => buildGmailWriter(facts(account).key, signal),
           gmailDownload: async (account, messageId, attachmentId, destination, signal) => {
-            const selected = facts(account),
-              credentials = gmailCredentials(),
-              tokens = googleConnection().load(selected.key);
-            if (!credentials || !tokens) throw new Error('reconnect-needed');
-            // An owned draft read is not an acquisition walk and must not wait on its own D10 hold.
-            await buildGmailClient(credentials, tokens, signal, selected.key).downloadSourceAttachment(
+            // The original's bytes from the account's page (add-browser-session-sources D15).
+            const port = googleBrowserPort();
+            if (!port) throw new Error('reconnect-needed');
+            await gmailBrowserDownload(port, facts(account).key, messageId, attachmentId, destination, signal);
+            facts(account);
+          },
+          outlookWriterFor: async (account, signal) => {
+            // Writes in the account's Outlook page (add-browser-session-sources task 7.5).
+            const port = microsoftBrowserPort();
+            if (!port) throw new Error('reconnect-needed');
+            const selected = facts(account);
+            return outlookBrowserDraftWriter(port, selected.key, selected.address, signal);
+          },
+          outlookDownload: async (account, messageId, attachment, destination, signal) => {
+            // The original's bytes from the account's page (D15).
+            const port = microsoftBrowserPort();
+            if (!port) throw new Error('reconnect-needed');
+            const selected = facts(account);
+            await outlookBrowserDownload(
+              port,
+              selected.key,
+              selected.address,
               messageId,
-              attachmentId,
+              attachment.id,
               destination,
               signal,
             );
-            facts(account);
-          },
-          outlookWriterFor: async (account, signal) =>
-            createOutlookGraphWriter({
-              ...(await graphToken(account)),
-              accountAddress: facts(account).address,
-              fetchImpl: graphFetch(),
-              signal,
-            }),
-          outlookDownload: async (account, messageId, attachment, destination, signal) => {
-            const graph = createOutlookGraph({ ...(await graphToken(account)), fetchImpl: graphFetch(), signal });
-            await graph.downloadAttachment(messageId, attachment.id, 'file', destination, signal);
             facts(account);
           },
           recordObserved: async (draft, operationId, snapshot) => {
@@ -252,15 +147,16 @@ export function createEmailComposeBindings(deps: BindingDeps) {
               }),
             );
           },
-          apple: {
-            ...apple(path, owner),
-            indexPath: path,
-            automation: guardedAutomation(owner),
-            nativeFidelityVerified: qaAllowed(owner),
-            readSentEvidence: async () => null,
+          icloud: {
+            writerFor: (account, signal) => {
+              const port = appleComposePort();
+              if (!port) throw new Error('reconnect-needed');
+              return icloudBrowserComposeWriter(port, facts(account).key, signal);
+            },
+            accountAddress: (account) => facts(account).key,
+            fidelityVerified: ICLOUD_MAIL_FIDELITY_VERIFIED,
           },
         });
-      };
       return {
         adoptProviderSnapshot: (draft, snapshot) => {
           requireEmailAccount(deps.db(), draft);
@@ -278,25 +174,7 @@ export function createEmailComposeBindings(deps: BindingDeps) {
         },
         providerFor: async (owner, draft, signal): Promise<EmailComposeProvider> => {
           requireSourceOperation(platform, owner.provider, 'send');
-          await ready();
-          if (owner.provider === 'apple-mail') {
-            const fixture = devFixtures();
-            if (fixture?.appleMailOn()) {
-              const port = fixture.appleMailCompose(deps.profileRoot, owner);
-              if (!port) throw new Error('email-compose-fixture-unavailable');
-              return port;
-            }
-            if (!qaAllowed(owner)) throw new Error('email-compose-native-account-unavailable');
-            const account = facts(owner);
-            const native = await apple(indexPath(), owner).resolveAccount(owner.accountId, owner.generation, signal);
-            if (
-              !native ||
-              (!APPLE_MAIL_FIDELITY_VERIFIED &&
-                !qaAuthorization?.permitsAccount(native.nativeAccountId, account.address))
-            )
-              throw new Error('email-compose-native-account-unavailable');
-          }
-          const port = await make(owner).providerFor(owner, draft, signal);
+          const port = await make().providerFor(owner, draft, signal);
           return {
             ...port,
             saveDraft: (input, abort) =>

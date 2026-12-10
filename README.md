@@ -17,7 +17,7 @@ Start with the person to pick up where you left off. When you need to decide wha
 
 Brief uses Electron, TypeScript and SQLite. macOS has the established development workflow. Windows ARM64 is in validation.
 
-Start with [platform setup and connector access](https://mmarco.github.io/brief/platform-setup.html). Desktop setup downloads the pinned WhatsApp and Slack helpers from public releases. No GitHub sign-in is required. For your first app run, use an [isolated development profile](https://mmarco.github.io/brief/isolated-profile.html).
+Start with [platform setup and connector access](https://mmarco.github.io/brief/platform-setup.html). Slack and WhatsApp connect through Google Chrome. Desktop setup downloads the remaining pinned helpers from public releases without GitHub sign-in. For your first app run, use an [isolated development profile](https://mmarco.github.io/brief/isolated-profile.html).
 
 Follow a note from import to search in the [codebase tour](https://mmarco.github.io/brief/codebase.html). Find shipped UI components and full-screen examples in the [Storybook guide](https://mmarco.github.io/brief/contribute/storybook.html). See the [technical guides](https://mmarco.github.io/brief/technical/features.html) for ingestion, indexing, priorities and Ask’s read-only MCP tools.
 

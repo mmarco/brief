@@ -4,14 +4,27 @@ import { waitForQuietRequests } from './helpers/quietRequests';
 import { chooseInboxSource, inboxViewCount } from './helpers/inbox';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
-import { openSettings } from './helpers/settings';
 import { createTestProfile } from './helpers/profileOwnership';
 import { seedRetainedAppleFixtures } from './helpers/retainedAppleFixtures';
 import { launchServices } from './helpers/launchServices';
 import { conversationHref } from '../src/shared/web/chat';
-import { FIXTURE_WS03 } from '../src/connectors/slack/fixture-core.mjs';
+import { SLACK_ACME, slackAccountId, slackFixture } from './helpers/slackBrowserFixture';
+import {
+  addSlackConversation,
+  addSlackCorpus,
+  connectSlackFixtureWith,
+  slackFirstImportDone,
+} from './helpers/slackFixtureConversations';
+import {
+  chatThreadsCorpus,
+  chooseDefaultSlackCorpus,
+  SLACK_WS03,
+  ws03Corpus,
+  ws03LateMention,
+} from './helpers/slackFixtureDefaultCorpus';
 test('Threads count is independent, relevant pages replace 20 rows, excerpts expand bounded replies and toggles reuse counts', async ({}, info) => {
-  test.setTimeout(180000);
+  // The browser path paces the first walk at 40 history reads a minute: the 136 discussions take minutes.
+  test.setTimeout(600_000);
   const ownedProfile = createTestProfile();
   const profile = ownedProfile.profileDir;
   if (process.platform === 'win32') await seedRetainedAppleFixtures(profile, { imessage: true });
@@ -23,8 +36,6 @@ test('Threads count is independent, relevant pages replace 20 rows, excerpts exp
             BRIEF_SLACK_FIXTURE: '1',
             BRIEF_IMESSAGE_FIXTURE: '1',
             BRIEF_WHATSAPP_FIXTURE: '1',
-            SLACRAWL_STUB_SCENARIO: 'chat-threads',
-            BRIEF_NOTESTORE_PATH: join(profile, 'absent'),
           })
         : await electron.launch({
             args: ['.', `--user-data-dir=${profile}`],
@@ -33,8 +44,6 @@ test('Threads count is independent, relevant pages replace 20 rows, excerpts exp
               BRIEF_SLACK_FIXTURE: '1',
               BRIEF_IMESSAGE_FIXTURE: '1',
               BRIEF_WHATSAPP_FIXTURE: '1',
-              SLACRAWL_STUB_SCENARIO: 'chat-threads',
-              BRIEF_NOTESTORE_PATH: join(profile, 'absent'),
             },
           });
     const page = await app.firstWindow();
@@ -45,13 +54,14 @@ test('Threads count is independent, relevant pages replace 20 rows, excerpts exp
         'source-platform-unsupported',
       );
     else await page.evaluate(() => window.brief.connectConnector('imessage'));
-    await openSettings(page, 'slack');
-    await page.getByTestId('add-slack-workspace').click();
-    await page.getByTestId('slack-sign-in-start').click();
-    // The picker opens when the user chooses it (show-import-progress D7).
-    await page.getByTestId('slack-sign-in-choose').click({ timeout: 30000 });
-    await expect(page.getByTestId('slack-picker')).toBeVisible({ timeout: 30000 });
-    await page.getByTestId('slack-picker-save').click();
+    // The fixture Slack web client (task 17.6) with the removed `chat-threads` corpus; the picker saved as it came:
+    // the DM, the group DM and #design.
+    const fixtureApp = app as ElectronApplication;
+    await connectSlackFixtureWith(fixtureApp, page, profile, () =>
+      addSlackCorpus(fixtureApp, SLACK_ACME.team, chatThreadsCorpus(Date.now())),
+    );
+    await chooseDefaultSlackCorpus(page, slackAccountId(profile, SLACK_ACME), ['D1ANA', 'G1TRIO', 'C1DESIGN']);
+    await slackFirstImportDone(profile, 480_000);
     await expect
       .poll(
         async () =>
@@ -60,22 +70,6 @@ test('Threads count is independent, relevant pages replace 20 rows, excerpts exp
         { timeout: 60000 },
       )
       .toBeGreaterThanOrEqual(126);
-    await expect
-      .poll(
-        () => {
-          const db = new Database(join(profile, 'brief.db'), { readonly: true });
-          try {
-            return db
-              .prepare('SELECT count(*) FROM slack_accounts WHERE first_import_done_at IS NOT NULL')
-              .pluck()
-              .get();
-          } finally {
-            db.close();
-          }
-        },
-        { timeout: 60000 },
-      )
-      .toBe(1);
     // Instrument the real registered IPC handlers, after acquisition has settled.
     await page.evaluate(() =>
       window.brief.setChatNavigation({
@@ -323,7 +317,7 @@ test.describe('WS-03 Slack Threads membership', () => {
   const R3 = tsAgo(4 * 3600),
     R4 = tsAgo(3 * 3600),
     LATE_MENTION = tsAgo(1800);
-  const W = FIXTURE_WS03;
+  const W = SLACK_WS03;
   const sql = <T>(profile: string, query: string, ...args: unknown[]): T[] => {
     const db = new Database(join(profile, 'brief.db'), { readonly: true });
     try {
@@ -333,28 +327,19 @@ test.describe('WS-03 Slack Threads membership', () => {
     }
   };
   const launch = (profile: string) => {
-    const env = {
-      ...process.env,
-      BRIEF_SLACK_FIXTURE: '1',
-      SLACRAWL_STUB_SCENARIO: 'ws03-threads',
-      SLACRAWL_STUB_NOW: String(ANCHOR),
-      BRIEF_NOTESTORE_PATH: join(profile, 'absent'),
-    };
+    const env = { ...process.env, BRIEF_SLACK_FIXTURE: '1' };
     return process.platform === 'win32'
       ? launchServices(profile, env)
       : electron.launch({ args: ['.', '--user-data-dir=' + profile], env });
   };
-  async function connect(page: Page, profile: string): Promise<string> {
+  /** Signs in to the fixture Slack web client (task 17.6), whose Acme holds #design-ws03, and chooses it. */
+  async function connect(app: FixtureApp, page: Page, profile: string): Promise<string> {
     await page.waitForFunction(() => !!window.brief);
     await page.setViewportSize({ width: 1500, height: 900 });
-    await openSettings(page, 'slack');
-    await page.getByTestId('add-slack-workspace').click();
-    await page.getByTestId('slack-sign-in-start').click();
-    // The picker opens when the user chooses it (show-import-progress D7).
-    await page.getByTestId('slack-sign-in-choose').click({ timeout: 30000 });
-    await expect(page.getByTestId('slack-picker')).toBeVisible({ timeout: 30000 });
-    await page.getByTestId(`slack-picker-${W.channel}`).check();
-    await page.getByTestId('slack-picker-save').click();
+    await connectSlackFixtureWith(app as ElectronApplication, page, profile, () =>
+      addSlackConversation(app, SLACK_ACME.team, ws03Corpus(ANCHOR)),
+    );
+    await chooseDefaultSlackCorpus(page, slackAccountId(profile, SLACK_ACME), [W.channel]);
     await expect
       .poll(
         () =>
@@ -363,6 +348,7 @@ test.describe('WS-03 Slack Threads membership', () => {
         { timeout: 60000 },
       )
       .toBeGreaterThanOrEqual(8);
+    await slackFirstImportDone(profile);
     const account = sql<{ id: string }>(profile, 'SELECT account_id id FROM slack_accounts')[0]!.id;
     // Message pages can commit before the initial import publishes its completion and count refresh.
     // Establish acquisition readiness before testing the effect and timing of an explicit Unfollow.
@@ -393,6 +379,7 @@ test.describe('WS-03 Slack Threads membership', () => {
       } while (cursor);
       return items;
     }, W.channel);
+  type FixtureApp = Pick<ElectronApplication, 'firstWindow' | 'evaluate' | 'close'>;
   const subscriptions = (profile: string) =>
     JSON.stringify(sql(profile, 'SELECT conversation_id,thread_ts,subscribed FROM slack_threads ORDER BY 1,2'));
 
@@ -404,7 +391,7 @@ test.describe('WS-03 Slack Threads membership', () => {
     try {
       app = await launch(profile);
       const page = await app.firstWindow();
-      await connect(page, profile);
+      await connect(app, page, profile);
       const r2 = tsAgo(5 * 3600);
       await expect.poll(() => listed(page), { timeout: 30000 }).toContainEqual([r2, ['authored']]);
       // The original nobody answered is held but not listed.
@@ -432,7 +419,7 @@ test.describe('WS-03 Slack Threads membership', () => {
     try {
       app = await launch(profile);
       let page = await app.firstWindow();
-      const account = await connect(page, profile);
+      const account = await connect(app, page, profile);
       await expect.poll(() => listed(page), { timeout: 30000 }).toContainEqual([R4, ['mention']]);
       expect((await listed(page)).map(([parent]) => parent)).not.toContain(R3);
       const acquired = subscriptions(profile);
@@ -523,7 +510,7 @@ test.describe('WS-03 Slack Threads membership', () => {
     try {
       app = await launch(profile);
       const page = await app.firstWindow();
-      const account = await connect(page, profile);
+      const account = await connect(app, page, profile);
       await expect.poll(() => listed(page), { timeout: 30000 }).toContainEqual([R4, ['mention']]);
       await page.evaluate(() => {
         location.hash = '/inbox/threads';
@@ -543,6 +530,7 @@ test.describe('WS-03 Slack Threads membership', () => {
       // Its unread replies leave the badge with it.
       await expect.poll(count).toBe(before - 1);
       // Refresh: the next check brings a reply in R4 that mentions the user.
+      await slackFixture(app as ElectronApplication).add(SLACK_ACME.team, W.channel, ws03LateMention(ANCHOR));
       await page.evaluate(async (accountId) => {
         const picker = await window.brief.getSlackPicker(accountId);
         await window.brief.setSlackSelection(

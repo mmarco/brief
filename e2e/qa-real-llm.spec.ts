@@ -452,7 +452,6 @@ test.describe('Tier 1 — Claude over a note Deleted at source, then Deleted fro
     ctx = await bootElectron({
       ANTHROPIC_API_KEY: apiKey,
       BRIEF_OBSIDIAN_FIXTURE: vault,
-      BRIEF_NOTESTORE_PATH: join(dir, 'absent'),
     });
   });
 

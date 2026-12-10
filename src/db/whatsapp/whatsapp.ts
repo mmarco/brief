@@ -83,7 +83,7 @@ const party = (r: PartyRow): WhatsappParty => ({ jid: r.jid, kind: r.kind, value
 
 /** WhatsApp stops serving old media; that is an unavailable download, not a failure. */
 export const WHATSAPP_MEDIA_EXPIRED = 'whatsapp-media-expired';
-/** Larger than the pinned helper can download (wacli's 100 MiB cap). */
+/** Larger than WhatsApp lets a linked device download (100 MiB). */
 export const WHATSAPP_MEDIA_OVER_LIMIT = 'whatsapp-media-over-limit';
 /** WhatsApp gave no download reference for this media. */
 export const WHATSAPP_MEDIA_NOT_DOWNLOADABLE = 'whatsapp-media-not-downloadable';

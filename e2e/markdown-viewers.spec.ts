@@ -7,17 +7,24 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
-import { launchServices } from './helpers/launchServices';
 import { createTestProfile } from './helpers/profileOwnership';
 import { seedRetainedAppleFixtures } from './helpers/retainedAppleFixtures';
 import { stableInboxRead } from './helpers/inbox';
 import { openSettings } from './helpers/settings';
+import { connectGoogleFixture } from './helpers/googleBrowserFixture';
+import { addGmailMessages, fixtureFile } from './helpers/gmailFixtureMail';
+import { readFileSync } from 'node:fs';
+import { APPLE_FIXTURE_EMAIL, connectAppleFixture, holdAppleCalendarBack } from './helpers/appleBrowserFixture';
+import { launchStockElectron } from './helpers/stockElectronLaunch';
 
 const sources =
   process.platform === 'win32'
     ? (['gmail', 'apple-mail', 'imessage'] as const)
     : (['gmail', 'apple-mail', 'apple-notes', 'imessage'] as const);
 const revealLabel = process.platform === 'win32' ? 'Show in File Explorer' : 'Reveal in Finder';
+/** The controls that reveal a file in `scope`: a Reveal button, or a mail chip's File actions menu. */
+const fileControls = (scope: Page | Locator): Locator =>
+  scope.getByRole('button', { name: new RegExp(`^(${revealLabel}|File actions)$`) });
 const tables = {
   gmail: 'gmail_messages',
   'apple-mail': 'apple_mail_messages',
@@ -183,16 +190,50 @@ test('Markdown is shared by retained source Content, Inbox and frozen Ask reader
   const ownedProfile = createTestProfile();
   const dir = ownedProfile.profileDir;
   if (process.platform === 'win32') await seedRetainedAppleFixtures(dir, { imessage: true, appleMail: true });
-  let app: Awaited<ReturnType<typeof launchServices>> | undefined;
+  let app: Awaited<ReturnType<typeof launchStockElectron>> | undefined;
   let observed: Page | undefined;
   try {
-    app = await launchServices(dir, env);
+    app = await launchStockElectron(dir, env);
     let page = await app.firstWindow();
     observed = page;
     await page.waitForFunction(() => !!window.brief);
     for (const source of sources) {
       if (process.platform === 'win32' && source !== 'gmail') continue;
-      await page.evaluate((id) => window.brief.connectConnector(id), source);
+      // Gmail and Apple Mail sign in through their visible fixture windows; Messages keeps its stub. After the Apple
+      // Mail Disconnect the Apple Account is still signed in in Brief's browser, so Apple Notes connects it from the
+      // signed-in chooser, with no window.
+      const running = app;
+      // Gmail: an Inbox message with 2 files (a text file and a photo), so the reader lists files that need no PDF
+      // preview.
+      if (source === 'gmail')
+        await connectGoogleFixture(running, page, dir, undefined, {
+          beforeSignIn: () =>
+            addGmailMessages(running, [
+              {
+                id: '18c00000000007a1',
+                from: '"Ana Silva" <ana@example.com>',
+                subject: 'Files for the reader',
+                text: 'Two files for the reader.\n',
+                minutesAgo: 10,
+                labelIds: ['INBOX'],
+                files: [
+                  fixtureFile('notes.txt', 'text/plain', 'Reader notes\n'),
+                  fixtureFile('photo.png', 'image/png', readFileSync('src/connectors/testing/media/photo.png')),
+                ],
+              },
+            ]),
+        });
+      else if (source === 'apple-mail' || source === 'apple-notes') {
+        const result =
+          source === 'apple-mail'
+            ? await connectAppleFixture(running, page, dir, source)
+            : await page.evaluate(
+                (o) => window.brief.connectConnector(o.source, { accountKey: o.key, chooseSignedIn: true }),
+                { source, key: APPLE_FIXTURE_EMAIL },
+              );
+        expect(result.status, result.error).toBe('connected');
+        await holdAppleCalendarBack(page, dir, source);
+      } else await page.evaluate((id) => window.brief.connectConnector(id), source);
       await expect
         .poll(
           () =>
@@ -333,7 +374,7 @@ test('Markdown is shared by retained source Content, Inbox and frozen Ask reader
     } finally {
       db.close();
     }
-    app = await launchServices(dir, env);
+    app = await launchStockElectron(dir, env);
     page = await app.firstWindow();
     observed = page;
     await page.waitForFunction(() => !!window.brief);
@@ -374,8 +415,10 @@ test('Markdown is shared by retained source Content, Inbox and frozen Ask reader
       // A plain-text body: the Markdown characters show as typed (preserve-source-formatting).
       await literalShape(page.getByTestId('content-body-md').locator('.markdown-viewer'), false);
       const full = await page.locator('.markdown-viewer').innerText();
-      const attachmentButtons = await page.getByRole('button', { name: revealLabel, exact: true }).count();
-      if (row.source === 'gmail') expect(attachmentButtons).toBeGreaterThan(0);
+      // A file's Reveal is a button, or the item of its chip's File actions menu (MailAttachmentChips): count the
+      // controls that lead to it. The Gmail message's 2 files list once the reader has read their downloads.
+      if (row.source === 'gmail') await expect.poll(() => fileControls(page).count(), { timeout: 15_000 }).toBe(2);
+      const attachmentButtons = await fileControls(page).count();
       if (row.source === 'apple-notes') continue; // Notes have a Content reader, not an Inbox scope.
       await page.evaluate(({ source, account, id }) => {
         location.hash = `/inbox?source=${source}&account=${encodeURIComponent(account)}&record=${encodeURIComponent(id)}`;
@@ -394,9 +437,7 @@ test('Markdown is shared by retained source Content, Inbox and frozen Ask reader
         row.source === 'imessage'
           ? page.locator(`[data-chat-record="${row.id}"]`)
           : page.locator(`[data-inbox-email="${row.id}"]`);
-      await expect(selectedReader.getByRole('button', { name: revealLabel, exact: true })).toHaveCount(
-        attachmentButtons,
-      );
+      await expect(fileControls(selectedReader)).toHaveCount(attachmentButtons);
       await expect(page.getByTestId('inbox-close-reader')).toBeVisible();
       // Entry through the actual retained record button uses that same reader.
       const target = await stableInboxRead(() =>
@@ -514,7 +555,8 @@ test('Markdown is shared by retained source Content, Inbox and frozen Ask reader
         await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.setZoomFactor(2));
         await expect.poll(() => page.evaluate(() => innerWidth)).toBe(430);
         // The Inbox shows the plain-text mail; Content (the Obsidian note), Saved and Ask read Markdown.
-        if (name === 'Inbox') await literalShape(page.locator('.markdown-viewer').first());
+        if (name === 'Inbox')
+          await literalShape(page.locator('.markdown-viewer:visible').filter({ hasText: '# Reader heading' }).first());
         else await bodyShape(page, name === 'Content');
         await page.locator('.markdown-viewer').first().scrollIntoViewIfNeeded();
         await page.screenshot({ path: testInfo.outputPath(`${name}-${appearance}-zoom200.png`) });

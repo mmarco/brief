@@ -2,8 +2,8 @@
  * The grouped Inbox page (refactoring-roadmap-2026-10 R3) against v1.63's read,
  * kept here as the oracle: one grouping statement per account that looked up
  * every group's representative, and one latest-qualifying statement per row.
- * Every page of every scope must come back the same: the same groups in the
- * same order, representatives, targets, counts, totals and generation, and a
+ * Where Focus leaves the legacy row contract in place, every page must have
+ * the same groups, order, representatives, targets, counts, totals and generation, and a
  * next page exactly where the oracle has one. The fixture holds more than 500
  * Gmail threads, so the newest-first mail walk runs, beside a mail account
  * with few threads, chats, Slack, archived and deleted newer messages,
@@ -81,7 +81,9 @@ function pageHeaders(
     table = INBOX_TABLE[source],
     native = INBOX_NATIVE_COLUMN[source],
     cte = groupCte(db, account, scope, now);
-  const representative = `CASE WHEN g.kind='record' THEN g.identity ELSE (SELECT m.record_id FROM ${table} m WHERE m.account_id=@account AND m.${native}=g.identity AND ${inboxHeldWhere(source)} ORDER BY ${inboxOrderSql(source)} LIMIT 1) END`;
+  const eligible =
+    scope.mode === 'prioritized' ? inboxQualification(db, account, scope, now).where : inboxHeldWhere(source);
+  const representative = `CASE WHEN g.kind='record' THEN g.identity ELSE (SELECT m.record_id FROM ${table} m WHERE m.account_id=@account AND m.${native}=g.identity AND ${eligible} ORDER BY ${inboxOrderSql(source)} LIMIT 1) END`;
   return db
     .prepare(
       `${cte.sql}, representatives AS (SELECT g.*,${representative} representativeId FROM groups g), ordered AS (
@@ -168,7 +170,7 @@ function oracle(db: Db, request: InboxConversationRequest, now: number): InboxCo
         // v1.63 had no stars; this corpus holds none (inboxStarred.test.ts covers them).
         stars: [],
         starred: false,
-        // Added with add-inbox-priorities D7: this corpus has no active priority, so no list is grouped.
+        // The historical oracle predates the Always group in Prioritized.
         priorityGroup: null,
       };
     });
@@ -303,7 +305,19 @@ function comparePages(scope: InboxConversationScope, limit: number): number {
         return { ...row, representative: { ...item, who: { ...who, name: '<Inbox sender label>' } } };
       }),
     });
-    expect(groupingPage(actualPage), `${JSON.stringify(scope)} page ${pages + 1}`).toEqual(groupingPage(expectedPage));
+    // Focus always groups waiting rows under Always, including when matching is off.
+    // Compare the historical fields while the dedicated group tests own that new label.
+    const legacyPage = (page: typeof actualPage) => {
+      const grouped = groupingPage(page);
+      return {
+        ...grouped,
+        rows: grouped.rows.map((row) => ({
+          ...row,
+          priorityGroup: scope.mode === 'prioritized' && scope.bucket === 'attention' ? null : row.priorityGroup,
+        })),
+      };
+    };
+    expect(legacyPage(actualPage), `${JSON.stringify(scope)} page ${pages + 1}`).toEqual(legacyPage(expectedPage));
     expect(actualNext === null).toBe(expectedNext === null);
     ours = actualNext ?? undefined;
     theirs = expectedNext ?? undefined;
@@ -327,9 +341,21 @@ function everyPage(scope: InboxConversationScope, limit: number) {
   expect(cursor).toBeUndefined();
   return { pages, rows: pages.flatMap((p) => p.rows) };
 }
+
+/** The oracle's conversation identities, independent of its obsolete waiting-row order and preview. */
+function oracleKeys(scope: InboxConversationScope, limit: number): string[] {
+  const keys: string[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = oracle(db, { ...scope, limit, ...(cursor ? { cursor } : {}) }, now);
+    keys.push(...page.rows.map((row) => row.key));
+    cursor = page.nextCursor ?? undefined;
+  } while (cursor);
+  return keys;
+}
 /**
- * Oldest first and Unread first (harmonize-inbox-view-controls D4) against Newest first, which comparePages proves
- * against v1.63: Oldest first is its exact reverse; Unread first is its groups with an unread qualifying message, then
+ * Oldest first and Unread first (harmonize-inbox-view-controls D4) against Newest first:
+ * Oldest first is its exact reverse; Unread first is its groups with an unread qualifying message, then
  * the others, each part in its order. The rows and every page's totals are Newest first's.
  */
 function compareSorted(scope: InboxConversationScope, limit: number): void {
@@ -350,7 +376,7 @@ function compareSorted(scope: InboxConversationScope, limit: number): void {
   }
 }
 
-it('returns every page of every scope as v1.63 did, through the mail walk and the named groups', () => {
+it('preserves legacy page fields through the mail walk and named groups', () => {
   seed();
   const accounts = visibleInboxAccounts(db);
   // Value: protects=each mailbox alone (the >500-thread walk and the few-thread named groups) pages as v1.63 did; fails_when=a single-account walk or named page differs; why_new=account ids are random UUIDs, so the old substring pick chose either mailbox at random; seam=none
@@ -397,7 +423,7 @@ function walks(run: () => void): number {
 }
 
 // Value: protects=the >500-thread mail walk under Unread and Prioritized filters returns v1.63's pages; fails_when=the walk loses the filter's params, tests the filter on the representative instead of any thread message, or mis-pages ties; why_new=the first fixture walks only unfiltered scopes (its unread scopes hold 110 groups, the named path); seam=none
-it('walks a mailbox of more than 500 unread threads under Unread and both Prioritized buckets as v1.63 did', () => {
+it('pages more than 500 unread threads through legacy and grouped paths', () => {
   const pad = (i: number) => String(i).padStart(3, '0');
   // 540 threads with an unread Inbox message; thread ids sort opposite to record ids. Every third has a newer read
   // message (the representative, which does not qualify under Unread), every fourth a newer archived one, every
@@ -435,7 +461,7 @@ it('walks a mailbox of more than 500 unread threads under Unread and both Priori
     expect(
       walks(() => listInboxConversations(db, { ...scope, limit: 50 }, now)),
       JSON.stringify(scope),
-    ).toBe(1);
+    ).toBe(scope.mode === 'prioritized' ? 0 : 1);
     for (const limit of [7, 50]) expect(comparePages(scope, limit)).toBeGreaterThan(500);
     compareSorted(scope, 25);
   }
@@ -447,11 +473,26 @@ it('walks a mailbox of more than 500 unread threads under Unread and both Priori
     { mode: 'prioritized', bucket: 'attention', unread: true },
   ];
   for (const scope of waitingScopes) {
+    // Focus uses the named group path for waiting rows, even with no active priority.
     expect(
       walks(() => listInboxConversations(db, { ...scope, limit: 50 }, now)),
       JSON.stringify(scope),
-    ).toBe(1);
-    for (const limit of [7, 50]) expect(comparePages(scope, limit)).toBeGreaterThan(500);
+    ).toBe(0);
+    for (const limit of [7, 50]) {
+      const { pages, rows } = everyPage(scope, limit);
+      const keys = rows.map((row) => row.key);
+      expect(keys.length).toBeGreaterThan(500);
+      expect(new Set(keys).size).toBe(keys.length);
+      expect([...keys].sort()).toEqual(oracleKeys(scope, limit).sort());
+      expect(rows.every((row) => row.priorityGroup?.id === 'always')).toBe(true);
+      expect(rows.every((row) => row.representative.id === row.targetId)).toBe(true);
+      expect(rows.every((row) => row.targetAttention?.bucket === 'attention')).toBe(true);
+      if (scope.unread) expect(rows.every((row) => row.targetUnread)).toBe(true);
+      for (const page of pages) {
+        expect(page.conversationCount).toBe(rows.length);
+        expect(page.messageCount).toBe(rows.reduce((count, row) => count + row.messageCount, 0));
+      }
+    }
     compareSorted(scope, 25);
   }
   // The corpus is unknown under the current recognition policy. Choose its default explicitly.
@@ -464,7 +505,7 @@ it('walks a mailbox of more than 500 unread threads under Unread and both Priori
     expect(
       walks(() => listInboxConversations(db, { ...scope, limit: 50 }, now)),
       JSON.stringify(scope),
-    ).toBe(1);
+    ).toBe(scope.mode === 'prioritized' ? 0 : 1);
     for (const limit of [7, 50]) expect(comparePages(scope, limit)).toBeGreaterThan(500);
     compareSorted(scope, 25);
   }

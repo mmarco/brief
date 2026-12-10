@@ -36,8 +36,8 @@ export interface BriefGroup {
 }
 
 /**
- * The user's own reaction on one held message (add-emoji-reactions-and-picker D4, wacli brief-v0.19.0.6). `targetJid`
- * is the chat. `senderJid` is the message's bare sender JID in a group chat and null in a direct chat. An empty
+ * The user's own reaction on one held message (add-emoji-reactions-and-picker D4). `targetJid` is the
+ * chat. `senderJid` is the message's bare sender JID in a group chat and null in a direct chat. An empty
  * `emoji` removes the user's reaction.
  */
 export interface BriefReaction {
@@ -89,6 +89,12 @@ const resultSchema = z.object({
   envelope: z.unknown().optional(),
   reason: z.string().optional(),
 });
+
+/**
+ * The reason of a refused group creation on the browser path: Brief does not create WhatsApp groups there (owner
+ * decision 2026-12-06). Nothing is dispatched.
+ */
+export const WHATSAPP_GROUP_CREATION_UNAVAILABLE = 'group-creation-unavailable';
 
 /** Private helper wire result. Only a domain mapper may choose public fields. */
 export type BriefOperationResult = z.infer<typeof resultSchema>;
@@ -214,7 +220,7 @@ const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
 /** With the `u` flag a paired surrogate is one code point, so only a lone one (invalid UTF-8) matches. */
 const LONE_SURROGATE = /[\uD800-\uDFFF]/u;
 /**
- * The helper's rule for a message ID (wacli `validateReaction` with `invalidName`): not blank, at most 256 UTF-8 bytes,
+ * The rule for a message ID (the earlier helper's `validateReaction` with `invalidName`): not blank, at most 256 UTF-8 bytes,
  * well-formed (no lone surrogate), and no `/`, `\` or control character.
  */
 function helperName(value: unknown): value is string {

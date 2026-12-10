@@ -41,21 +41,31 @@ function context(database?: Db): SourceContext {
   };
 }
 
+/** A browser port that no test here reaches: each refusal comes before the window. */
+const browser = {
+  signIn: vi.fn(async () => {
+    throw new Error('unexpected-sign-in');
+  }),
+  spec: vi.fn(),
+  state: () => null,
+  contextSpec: () => null,
+} as unknown as WhatsappRuntime['deps']['browser'];
+
 function runtime(ctx: SourceContext): WhatsappRuntime {
   return {
     ctx,
     runs: ctx.runs,
     account: () => account,
-    spec: (sourceAccount, step, extra) => ({ kind: 'whatsapp', sourceAccount, step, ...extra }) as WhatsappSourceSpec,
+    spec: async (sourceAccount, step, extra) =>
+      ({ kind: 'whatsapp', sourceAccount, step, ...extra }) as WhatsappSourceSpec,
     settle: () => ({ id: 'whatsapp', status: 'not-connected' }),
-    helper: () => ({ binaryPath: 'unused', storesRoot: 'unused' }),
-    unlinkUnconfirmed: new Set<string>(),
-    bootstrapping: new Set<string>(),
+    storeDirFor: (storeId) => join('/owned', storeId),
     connectorStatus: ctx.connectorStatus,
     setStatus: ctx.setStatus,
-    deps: { sendPairing: vi.fn() },
+    deps: { browser },
     accountRows: () => [],
     sendingContext: () => null as never,
+    browserState: () => null,
   };
 }
 
@@ -68,11 +78,10 @@ function heldRun(ctx: SourceContext, key: string): AbortController {
 }
 
 describe('WhatsApp collaborators', () => {
-  it('runtime uses the injected helper and settles an unopened database as disconnected', () => {
+  it('runtime keeps account folders under the injected root and settles an unopened database as disconnected', () => {
     const ctx = context();
-    const helper = { binaryPath: 'fixture', storesRoot: '/owned' };
-    const r = createWhatsappRuntime(ctx, { sendPairing: vi.fn(), helper: () => helper });
-    expect(r.helper()).toBe(helper);
+    const r = createWhatsappRuntime(ctx, { browser, storesRoot: '/owned' });
+    expect(r.storeDirFor('store-1')).toBe(join('/owned', 'store-1'));
     expect(r.settle()).toMatchObject({ id: 'whatsapp', status: 'not-connected' });
   });
 
@@ -103,7 +112,7 @@ describe('WhatsApp collaborators', () => {
 
   it('disconnect quiesces both account lanes and stop aborts pairing', async () => {
     const ctx = context();
-    const disconnect = createWhatsappDisconnect(runtime(ctx), { prepareWhatsappStoreRelease: vi.fn() } as never);
+    const disconnect = createWhatsappDisconnect(runtime(ctx));
     const importAbort = heldRun(ctx, slot(account.id));
     const fileAbort = heldRun(ctx, filesSlot(account.id));
     await disconnect.retention.quiesce(account.id);
@@ -114,21 +123,17 @@ describe('WhatsApp collaborators', () => {
     expect(pairAbort.signal.aborted).toBe(true);
   });
 
-  it('connection refuses another pairing before calling the helper or import', async () => {
+  it('connection refuses another pairing before opening a window or an import', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'wa-collaborators-'));
     dirs.push(dir);
     db = open(join(dir, 'brief.db'));
     const ctx = context(db);
-    const r = runtime(ctx);
-    const helper = vi.fn(r.helper);
-    const sendPairing = vi.fn();
-    const connect = createWhatsappConnection({ ...r, helper, deps: { sendPairing } }, vi.fn(), vi.fn(), {
-      prepareWhatsappStoreRelease: vi.fn(),
-    } as never).connect;
+    const runImport = vi.fn();
+    const connect = createWhatsappConnection(runtime(ctx), runImport, vi.fn()).connect;
     heldRun(ctx, PAIR_SLOT);
     const result = await connect({});
     expect(result.error).toMatch(/Another WhatsApp account is being linked/);
-    expect(sendPairing).toHaveBeenCalledWith(expect.objectContaining({ state: 'failed', error: 'already-pairing' }));
-    expect(helper).not.toHaveBeenCalled();
+    expect(browser.signIn).not.toHaveBeenCalled();
+    expect(runImport).not.toHaveBeenCalled();
   });
 });

@@ -191,7 +191,7 @@ it('makes a small conversation thumbnail from native and converted images withou
 
 // add-slack-custom-emoji-images D6: the first frame of an animated emoji, for a reader that asked for reduced motion.
 it('writes the first frame of an animated image as a PNG, and refuses a link, a large input and other content', async () => {
-  const { FIXTURE_EMOJI } = await import('../../connectors/slack/fixture-core.mjs');
+  const { FIXTURE_EMOJI } = await import('../../connectors/slack/testing/emojiImages');
   const sharp = (await import('sharp')).default;
   const dir = await mkdtemp(join(tmpdir(), 'brief-still-worker-test-'));
   try {

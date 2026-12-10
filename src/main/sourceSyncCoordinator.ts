@@ -117,7 +117,7 @@ export class SourceSyncCoordinator {
 
 /**
  * The ONE execution key of a store-wide source: every account of the Mail
- * store, or of the Notes store, runs under it. The scheduler
+ * store, or the Notes store of the Apple Account, runs under it. The scheduler
  * (`SourceModule.scheduledKey`), the coordinator (`backfillExecutionKey`) and
  * the module's `stopScheduled` all use it, so one exact key drops queued,
  * scheduled and running work alike. Brief reads one store per source, and the
@@ -129,11 +129,10 @@ export function storeExecutionKey(kind: 'apple-mail' | 'apple-notes'): string {
 }
 
 export function backfillExecutionKey(spec: BackfillSpec): { key: string; lane: LaneQueue } {
-  // The runs that are not a source kind's own carry their own lane: Apple
-  // Calendar's account discovery, and WhatsApp's and Slack's downloads (their
-  // own key and lane, so they never wait behind a check or an older-history
-  // request). Slack's lanes are one queue per workspace (laneQueue).
-  if (spec.kind === 'apple-calendar-accounts') return { key: 'apple-calendar-discovery', lane: 'local' };
+  // The runs that are not a source kind's own carry their own lane: WhatsApp's
+  // and Slack's downloads (their own key and lane, so they never wait behind a
+  // check or an older-history request). Slack's lanes are one queue per
+  // workspace (laneQueue).
   if (spec.kind === 'whatsapp' && spec.step === 'files')
     return { key: `whatsapp:files:${spec.sourceAccount.id}`, lane: 'whatsapp-files' };
   if (spec.kind === 'slack' && (spec.step === 'files' || spec.step === 'free-files'))
@@ -147,7 +146,7 @@ export function backfillExecutionKey(spec: BackfillSpec): { key: string; lane: L
   };
 }
 
-function sourceExecutionKey(spec: Exclude<BackfillSpec, { kind: 'apple-calendar-accounts' }>): string {
+function sourceExecutionKey(spec: BackfillSpec): string {
   switch (spec.kind) {
     case 'apple-mail':
     case 'apple-notes':

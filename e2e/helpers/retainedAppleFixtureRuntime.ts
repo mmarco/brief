@@ -1,20 +1,21 @@
+/**
+ * Test-only offline records for retained Apple readers; never enables Apple acquisition. The Apple Mail and Apple
+ * Contacts records are the earlier local data that the removed readers of this Mac left (add-browser-session-sources
+ * task 17.10), written straight into brief.db by the seed helpers in src/main/testing.
+ */
 import { createChatWithFirstTurn, insertAssistantMessage, finishAssistantMessage } from '../../src/db/ask/chats';
-/** Test-only offline records for retained Apple readers on Windows; never enables Apple acquisition. */
 import { existsSync, realpathSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { open, type Db } from '../../src/db';
 import { disconnectSource, type RetentionPorts } from '../../src/main/sourceRetention';
-import { createDevFixtures } from '../../src/main/devFixtures';
-import { runAppleMailSource } from '../../src/main/appleMailSourceDriver';
-import { advanceMailControl } from '../../src/db/apple/appleMailAccounts';
 import { activateImessage, IMESSAGE_FIXTURE_STORE } from '../../src/db/imessage/imessageAccounts';
-import { ensureSourceAccount, setSourceEnabled } from '../../src/db/source/sourceAccounts';
+import { ensureSourceAccount } from '../../src/db/source/sourceAccounts';
 import { createImessageFixture } from '../../src/connectors/imessage/test-fixtures';
 import type { ImsgFixtureScenario } from '../../src/connectors/imessage/fixture-core.mjs';
 import { ImsgClient } from '../../src/connectors/imessage/imsg-client';
 import { runImessageSource } from '../../src/main/imessageSourceDriver';
-import { createContactsFixture } from '../../src/connectors/apple-contacts/test-fixtures';
-import { APPLE_CONTACTS_FIXTURE_ACCOUNT, runAppleContactsSource } from '../../src/main/appleContactsSourceDriver';
+import { seedLocalAppleContacts } from '../../src/main/testing/appleContactsSeed';
+import { seedLocalAppleMail, type LocalMailMessage } from '../../src/main/testing/appleMailSeed';
 import { stepContactProjection } from '../../src/db/contacts/contactProjection';
 import { fixturePayload } from '../../src/index/testing/sourceFixture';
 import { normalizeContent } from '../../src/shared/node/contentNormalization';
@@ -82,31 +83,51 @@ async function seedMessages(
     await client.kill();
   }
 }
-async function seedMail(db: Db, profile: string, signal: AbortSignal): Promise<void> {
-  const indexPath = await createDevFixtures({ BRIEF_APPLE_MAIL_FIXTURE: '1' }).appleMailIndex(
-    join(profile, 'fixtures/apple-mail'),
-  );
-  await runAppleMailSource(db, {
-    indexPath,
-    activate: true,
-    controlGeneration: advanceMailControl(db),
-    days: 365,
-    workDomains: [],
-    filesRoot: join(profile, 'source-files/apple-mail'),
-    signal,
+/** The 3 messages of the earlier local Mail store, received in the last day before `now`. */
+function localMailMessages(now: number): LocalMailMessage[] {
+  const file = { name: 'test.pdf', mimeType: 'application/pdf', bytes: 'pdf' };
+  const message = (
+    key: string,
+    subject: string,
+    sender: LocalMailMessage['sender'],
+    to: string,
+    agoMs: number,
+  ): LocalMailMessage => ({
+    key,
+    subject,
+    sender,
+    to: [to],
+    rfcMessageId: `<fixture-${sender.value.split(/[.@]/)[0]}-1@example.com>`,
+    receivedAt: now - agoMs,
+    body: 'Fixture message body',
+    file,
   });
+  return [
+    message(
+      '1',
+      'Q3 launch sync',
+      { value: 'anna.lopez@example.com', name: 'Anna Lopez' },
+      'team@example.com',
+      3_600_000,
+    ),
+    message(
+      '2',
+      'Lunch this week?',
+      { value: 'tomas.pereira@example.com', name: 'Tomas Pereira' },
+      'me@example.com',
+      7_200_000,
+    ),
+    message(
+      '3',
+      'Re: Quarterly check-in agenda',
+      { value: 'priya@example.com', name: 'Priya Singh' },
+      'me@example.com',
+      86_400_000,
+    ),
+  ];
 }
-async function seedCards(db: Db, signal: AbortSignal): Promise<void> {
-  const account = ensureSourceAccount(db, 'apple-contacts', APPLE_CONTACTS_FIXTURE_ACCOUNT);
-  const connection = setSourceEnabled(db, account.id, true);
-  await runAppleContactsSource(db, {
-    accountId: account.id,
-    generation: connection.generation,
-    fixture: true,
-    native: createContactsFixture(),
-    phoneRegion: 'US',
-    signal,
-  });
+async function seedMail(db: Db, profile: string, now: number): Promise<void> {
+  await seedLocalAppleMail(db, join(profile, 'source-files/apple-mail'), localMailMessages(now));
 }
 
 function seedUpcomingContactEvents(
@@ -188,8 +209,8 @@ export async function seedRetainedAppleFixtures(profile: string, options: Fixtur
       throw Error('retained-fixture-already-seeded');
     const signal = new AbortController().signal;
     if (options.imessage) await seedMessages(db, profile, options, attachmentsRoot, signal);
-    if (options.appleMail) await seedMail(db, profile, signal);
-    if (options.contacts) await seedCards(db, signal);
+    if (options.appleMail) await seedMail(db, profile, options.now ?? Date.now());
+    if (options.contacts) seedLocalAppleContacts(db);
     if (options.upcomingContactEvents)
       seedUpcomingContactEvents(db, options.now ?? Date.now(), options.eventTitles, options.eventSeriesIds);
     for (const { question, timestamp } of options.savedChats ?? []) {

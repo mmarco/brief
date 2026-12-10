@@ -11,7 +11,6 @@ import type { BackfillSpec, RunBackfillResult } from '../workers/backfill-protoc
 import type { RunIntent } from '../sourceSyncCoordinator.js';
 import type { RunSlots } from './runSlots.js';
 import type { SyncRunResult } from '../sourceSyncScheduler.js';
-import type { ConnectorStatusFlags } from '../connectorStatusNotifier.js';
 
 export interface SourceContext {
   /** The open database, or undefined before boot opens it and after quit closes it. */
@@ -24,9 +23,9 @@ export interface SourceContext {
   readonly connectorStatus: Map<string, ConnectorState>;
   /**
    * Set a row's state and tell the window when it changed. Every row write goes
-   * through here, `scopeMissing` included, never `connectorStatus.set` (task 14.1).
+   * through here, never `connectorStatus.set` (task 14.1).
    */
-  setStatus(id: string, status: ConnectorStatus, error?: string, flags?: ConnectorStatusFlags): ConnectorState;
+  setStatus(id: string, status: ConnectorStatus, error?: string): ConnectorState;
   /** Run a source spec through the coordinator, in the worker or in process. */
   backfill(
     spec: BackfillSpec,

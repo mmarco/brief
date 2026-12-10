@@ -10,15 +10,16 @@
  * is the one thing the user sets, and it survives a relaunch; a local group
  * of the same name stays its own row.
  *
- * Owned temp profile, launched through the TCC wrapper like the other
- * Contacts specs. Under the fixture main never asks macOS for Contacts access.
+ * Owned temp profile on stock Electron. Apple Contacts reads the fixture iCloud through the browser session
+ * (add-browser-session-sources task 17.9); `BRIEF_CONTACTS_FIXTURE=groups` serves the 2 groups there.
+ * `browser-session-icloud-contact-groups.spec.ts` covers a group that is removed at iCloud.
  */
 import { test, expect, type Page } from '@playwright/test';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
-import { launchServices } from './helpers/launchServices';
+import { createTestProfile } from './helpers/profileOwnership';
+import { launchStockElectron } from './helpers/stockElectronLaunch';
+import { connectAppleFixture, holdAppleCalendarBack } from './helpers/appleBrowserFixture';
 
 type GroupFacts = {
   id: string;
@@ -34,13 +35,13 @@ type GroupFacts = {
 test('acquired Apple Contact Groups are read-only Groups whose level the user sets, kept through relaunch', async () => {
   test.skip(process.platform !== 'darwin', 'Apple Contacts is macOS-only');
   test.setTimeout(240_000);
-  const dir = mkdtempSync(join(tmpdir(), 'brief-contact-groups-acquired-'));
+  const owned = createTestProfile();
+  const dir = owned.profileDir;
   const env = {
     BRIEF_CONTACTS_FIXTURE: 'groups',
-    BRIEF_NOTESTORE_PATH: join(dir, 'absent'),
     BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
   };
-  let app: Awaited<ReturnType<typeof launchServices>> | undefined;
+  let app: Awaited<ReturnType<typeof launchStockElectron>> | undefined;
   const read = <T>(sql: string, ...args: unknown[]): T => {
     const db = new Database(join(dir, 'brief.db'), { readonly: true });
     try {
@@ -50,7 +51,7 @@ test('acquired Apple Contact Groups are read-only Groups whose level the user se
     }
   };
   const launch = async (): Promise<Page> => {
-    app = await launchServices(dir, env);
+    app = await launchStockElectron(dir, env);
     const page = await app.firstWindow();
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.waitForFunction(() => !!window.brief);
@@ -96,8 +97,10 @@ test('acquired Apple Contact Groups are read-only Groups whose level the user se
 
   try {
     let page = await launch();
-    const state = await page.evaluate(() => window.brief.connectConnector('apple-contacts'));
+    // The user signs in to the fixture Apple Account; the Apple Calendar run is held back.
+    const state = await connectAppleFixture(app!, page, dir, 'apple-contacts');
     expect(state.status, `apple-contacts: ${state.error ?? ''}`).toBe('connected');
+    await holdAppleCalendarBack(page, dir, 'apple-contacts');
 
     // Both acquired groups arrive, source-owned and read-only, with their resolved members counted.
     await expect
@@ -247,6 +250,6 @@ test('acquired Apple Contact Groups are read-only Groups whose level the user se
     );
   } finally {
     await app?.close();
-    rmSync(dir, { recursive: true, force: true });
+    owned.cleanup();
   }
 });

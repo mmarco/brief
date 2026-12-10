@@ -102,7 +102,7 @@ deliberate difference, and a new one is added there. Rules:
   person, and folds cards unless its `sources` ask for a card source. The dev
   preview (`SourceSearchPreview`, `src/main/ipc/debug.ts`) still returns card
   hits and forces a mode.
-- **Contact selection in Search.** Type `@` and select a Contact. Search applies the selected Contact's participant scope to the results and keyword counts. Source tabs apply within that scope. Contact-scoped Search uses local results. Choose Ask to carry the selected Contact into the question.
+- **Contact selection in Search.** Type `@` and select a Contact. Search applies the selected Contact's participant scope to the results and keyword counts. Source tabs apply within that scope. Contact-scoped Search uses local results. Hover the selected mention to see the Contact and open their profile. Choose Ask to carry the selected Contact into the question.
 - **Source tabs on the Search page** (add-search-source-filters, D112–D114):
   All, Mail, Messages (iMessage, WhatsApp and Slack messages; Slack's profile
   cards count in no tab), Calendar, Notes and Drive, owned by

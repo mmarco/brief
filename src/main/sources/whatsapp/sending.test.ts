@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { open, type Db } from '../../../db/index';
-import { activateWhatsapp, createPairingStore } from '../../../db/whatsapp/whatsappAccounts';
+import { activateWhatsapp, whatsappStoreFor } from '../../../db/whatsapp/whatsappAccounts';
 import { listWhatsappRecoveryPage, whatsappRecoveryHighWater } from '../../../db/whatsapp/whatsappSendExecution';
 import { createWhatsappSending } from './sending';
 import { removeChatAccountState } from '../../../db/chat/chatRetention';
@@ -11,14 +11,14 @@ afterEach(() => db?.close());
 
 function heldOperations(count: number) {
   db = open(':memory:');
-  const store = createPairingStore(db, 1);
   const account = activateWhatsapp(db, {
     e164: '+14155552699',
-    storeId: store.store_id,
+    rebind: true,
     ownJid: '14155552699@s.whatsapp.net',
     lowerBound: 0,
     now: 1,
   });
+  const store = whatsappStoreFor(db, account.id)!;
   const insertBatch = db.prepare(`INSERT INTO whatsapp_send_batches
     (id,account_id,draft_id,draft_revision,action,account_jid,account_generation,store_binding,
      target_jid,snapshot_json,created_at,recipient_proofs_json,recipient_target_kind)
@@ -36,7 +36,7 @@ function heldOperations(count: number) {
         'send',
         '14155552699@s.whatsapp.net',
         account.generation,
-        store.store_epoch,
+        store.epoch,
         '14155552671@s.whatsapp.net',
         '{}',
         10 + i,
@@ -53,7 +53,7 @@ function heldOperations(count: number) {
       accountId: account.id,
       accountJid: '14155552699@s.whatsapp.net',
       accountGeneration: account.generation,
-      storeBinding: store.store_epoch,
+      storeBinding: store.epoch,
       storeDir: '/owned/store',
       binaryPath: '/owned/helper',
       draftFileRoot: '/owned/files',
@@ -100,7 +100,6 @@ it('pages all launch-held work once and caps automatic checks at four', async ()
     )
     .run();
   const checked: string[] = [];
-  const mirror = vi.fn(async () => undefined);
   const recovered = await recoverWhatsappLaunch(
     held.db,
     held.context,
@@ -111,7 +110,6 @@ it('pages all launch-held work once and caps automatic checks at four', async ()
       networkChecksPerAccount: 4,
     },
     {
-      mirror,
       check: async (id) => {
         checked.push(id);
       },
@@ -124,18 +122,14 @@ it('pages all launch-held work once and caps automatic checks at four', async ()
     db: () => held.db,
     accounts: () => [held.accountId],
     activeContext: () => ({ accountId: held.accountId, storeDir: '/owned/store' }) as never,
-    preservationContext: () => null,
-    mirror,
     recoverAccount: async () => undefined,
-    retire: async () => undefined,
   });
   await sending.recoverWhatsappSending({ cutoff: 100, batchLimit: 50, networkChecksPerAccount: 4 });
-  expect(mirror).toHaveBeenCalledOnce();
   expect(checked).toHaveLength(4);
   expect(checked).not.toContain('new-operation');
 });
 
-it('uses the helper status route for 51 launch-held operations without dispatching a send or creation', async () => {
+it('uses the status route for 51 launch-held operations without dispatching a send or creation', async () => {
   const held = heldOperations(51);
   held.db
     .transaction(() => {
@@ -172,7 +166,6 @@ it('uses the helper status route for 51 launch-held operations without dispatchi
       networkChecksPerAccount: 4,
     },
     {
-      mirror: async () => undefined,
       client: { operationStatus: status, executeOperation: execute, verifyRecipients },
     },
   );
@@ -190,10 +183,9 @@ it('uses the helper status route for 51 launch-held operations without dispatchi
 
 it('starts another account recovery while the first account remains blocked', async () => {
   const held = heldOperations(0);
-  const otherStore = createPairingStore(held.db, 2);
   const other = activateWhatsapp(held.db, {
     e164: '+14155552700',
-    storeId: otherStore.store_id,
+    rebind: true,
     ownJid: '14155552700@s.whatsapp.net',
     lowerBound: 0,
     now: 2,
@@ -207,13 +199,10 @@ it('starts another account recovery while the first account remains blocked', as
     db: () => held.db,
     accounts: () => [held.accountId, other.id],
     activeContext: (id) => ({ ...held.context, accountId: id }),
-    preservationContext: () => null,
-    mirror: async () => undefined,
     recoverAccount: async (context) => {
       started.push(context.accountId);
       if (context.accountId === held.accountId) await first;
     },
-    retire: async () => undefined,
   });
   const recovery = sending.recoverWhatsappSending({ cutoff: 100, batchLimit: 50, networkChecksPerAccount: 4 });
   await new Promise((resolve) => setImmediate(resolve));
@@ -224,10 +213,9 @@ it('starts another account recovery while the first account remains blocked', as
 
 it('reports a fixed failure count while another account still completes recovery', async () => {
   const held = heldOperations(0);
-  const otherStore = createPairingStore(held.db, 2);
   const other = activateWhatsapp(held.db, {
     e164: '+14155552700',
-    storeId: otherStore.store_id,
+    rebind: true,
     ownJid: '14155552700@s.whatsapp.net',
     lowerBound: 0,
     now: 2,
@@ -239,13 +227,10 @@ it('reports a fixed failure count while another account still completes recovery
       db: () => held.db,
       accounts: () => [held.accountId, other.id],
       activeContext: (id) => ({ ...held.context, accountId: id }),
-      preservationContext: () => null,
-      mirror: async () => undefined,
       recoverAccount: async (context) => {
         if (context.accountId === held.accountId) throw new Error(`private-${held.accountId}`);
         completed.push(context.accountId);
       },
-      retire: async () => undefined,
     });
     await sending.recoverWhatsappSending({ cutoff: 100, batchLimit: 50, networkChecksPerAccount: 4 });
     expect(completed).toEqual([other.id]);
@@ -260,14 +245,14 @@ it('reports a fixed failure count while another account still completes recovery
 
 it('deletes accepted work without an origin draft in bounded account pages and preserves another account', async () => {
   const held = heldOperations(51);
-  const otherStore = createPairingStore(held.db, 200);
   const other = activateWhatsapp(held.db, {
     e164: '+14155552700',
-    storeId: otherStore.store_id,
+    rebind: true,
     ownJid: '14155552700@s.whatsapp.net',
     lowerBound: 0,
     now: 200,
   });
+  const otherStore = whatsappStoreFor(held.db, other.id)!;
   held.db
     .prepare(
       `INSERT INTO whatsapp_send_batches
@@ -276,7 +261,7 @@ it('deletes accepted work without an origin draft in bounded account pages and p
     VALUES('other-batch',?,'discarded-other',1,'send','14155552700@s.whatsapp.net',?,? ,
       '14155552671@s.whatsapp.net','{}',201,'[]','existing-conversation')`,
     )
-    .run(other.id, other.generation, otherStore.store_epoch);
+    .run(other.id, other.generation, otherStore.epoch);
   held.db
     .prepare(
       `INSERT INTO whatsapp_send_operations

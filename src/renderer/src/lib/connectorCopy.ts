@@ -1,8 +1,8 @@
 /**
- * Per-connector Settings copy (Inc 12). Apple connectors are keyed on a macOS
- * TCC grant; Gmail on a Google OAuth token. The generic strings assumed TCC
- * vocabulary ("permission denied", "revoke macOS access"), which reads wrong
- * for an OAuth connector. Pure module so the copy is unit-testable without a DOM.
+ * Per-connector Settings copy (Inc 12). Messages is keyed on a macOS TCC
+ * grant; the other sources sign in to an account. The generic strings assume
+ * TCC vocabulary ("permission denied", "revoke macOS access"), which reads
+ * wrong for a sign-in. Pure module so the copy is unit-testable without a DOM.
  */
 import type { ConnectorState } from '../../../shared/web/types.js';
 import { DESCRIPTOR_CONNECTOR_LABELS } from '../../../shared/web/sourceDescriptors.js';
@@ -20,16 +20,8 @@ export interface ConnectorCopy {
 
 /** What a connector says differently from the generic macOS copy. */
 const CONNECTOR_COPY: Record<string, Partial<ConnectorCopy>> = {
-  'apple-contacts': {
-    disconnectConfirm:
-      'Disconnect Apple Contacts? Brief deletes imported Apple source cards. Contacts.app, older Brief Contacts and saved chat copies remain untouched. The macOS grant stays until you revoke it in System Settings.',
-    hint: 'Existing cards need an explicit Reimport Contacts. Imported Apple cards appear under Apple cards and contribute to consolidated Contacts, Search and Ask.',
-  },
   gmail: {
     deniedPill: 'Reconnect needed',
-    disconnectConfirm:
-      'Disconnect Gmail? Brief deletes its local copy of your Gmail data and revokes its Google access token.',
-    revokeLink: 'Review or revoke Google access',
     hint: 'If Gmail and Apple Mail sync the same account, every email shows up twice. Keep only one of them for that account — either skip Gmail here or disconnect Apple Mail.',
     hintWhen: { connectorId: 'apple-mail', status: 'connected' },
   },
@@ -37,24 +29,15 @@ const CONNECTOR_COPY: Record<string, Partial<ConnectorCopy>> = {
   // Contacts (add-multiple-google-accounts).
   'google-calendar': {
     deniedPill: 'Reconnect needed',
-    revokeLink: 'Review or revoke Google access',
     hint: "Uses each Google account's sign-in. Imports every calendar you can read in that account: the past 2 years and the next 12 months. Disconnecting an account stops its Gmail, Google Calendar, Google Contacts and Google Drive; other accounts keep importing.",
   },
   'google-contacts': {
     deniedPill: 'Reconnect needed',
-    revokeLink: 'Review or revoke Google access',
     hint: "Uses each Google account's sign-in. Only saved Google contacts are imported, as separate source cards.",
   },
   'google-drive': {
     deniedPill: 'Reconnect needed',
-    revokeLink: 'Review or revoke Google access',
     hint: 'Drive access is separate for each Google account. Granting it lets Brief list files you can access, including shared files and shared drives. Brief stores only names and metadata locally, sends Search queries to Google while you type to find text inside files, and can request a short-lived preview. It does not import file bodies: Ask reads a file’s text only when you ask about that file, and Brief keeps that text until the file changes or you delete it from Brief.',
-  },
-  // Only Full Access reads events: a write-only, denied or orphaned grant all
-  // read nothing (docs/designs/calendar-data.md, Findings). The pill's tooltip
-  // carries main's exact reason.
-  'apple-calendar': {
-    deniedPill: 'Allow Full Access',
   },
   // add-obsidian-source: each vault folder is read directly, never written.
   obsidian: {
@@ -64,7 +47,7 @@ const CONNECTOR_COPY: Record<string, Partial<ConnectorCopy>> = {
   // add-whatsapp-source: each number links as a WhatsApp linked device.
   whatsapp: {
     deniedPill: 'Link again needed',
-    hint: 'Each number links as a WhatsApp linked device through wacli, an unofficial client (not affiliated with WhatsApp or Meta). Brief imports direct and group chats in the chosen window and asks your phone for older history while it is online. Import never sends; messages and new groups require your explicit action in Chat.',
+    hint: 'Each number links as a WhatsApp linked device: you scan WhatsApp Web’s own code in the Brief-owned Chrome window. Brief imports direct and group chats in the chosen window and loads older history while your phone is online. Import never sends; messages require your explicit action in Chat.',
   },
   // add-slack-source: each workspace signs in as the user, with their own web session.
   slack: {
@@ -91,12 +74,10 @@ export function connectorCopy(id: string): ConnectorCopy {
 
 /**
  * The Connect button of a row that is not connected: Reconnect after a revoked
- * grant, "Add Google Calendar" (or "Add Gmail") when the shared Google sign-in
- * lacks this row's scope, Reimport where an Apple source asks for it, else Connect.
+ * grant, Reimport where an Apple source asks for it, else Connect.
  */
 export function connectButtonLabel(state: ConnectorState): string {
   if (state.status === 'permission-denied') return 'Reconnect';
-  if (state.scopeMissing) return `Add ${connectorLabel(state.id)}`;
   if (state.id === 'apple-contacts' && state.error?.includes('Reimport')) return 'Reimport Contacts';
   if ((state.id === 'apple-mail' || state.id === 'apple-notes') && state.error?.includes('Reimport'))
     return `Reimport ${connectorLabel(state.id)}`;

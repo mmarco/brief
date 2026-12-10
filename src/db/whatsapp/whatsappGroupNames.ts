@@ -4,7 +4,7 @@ import { getSourceConnection } from '../source/sourceAccounts';
 import { whatsappStoreFor, type WhatsappSourceAccount } from './whatsappAccounts';
 import { requireSource } from '../../source/contract';
 
-/** A group chat's subject as wacli's groups row holds it; null when blank or missing. */
+/** A group chat's subject as the source holds it; null when blank or missing. */
 export interface WhatsappGroupName {
   jid: string;
   name: string | null;
@@ -18,7 +18,7 @@ function fenced(db: Db, account: WhatsappSourceAccount, epoch: string, aborted: 
       !aborted &&
         connection.enabled &&
         connection.generation === account.generation &&
-        whatsappStoreFor(db, account.id)?.store_epoch === epoch,
+        whatsappStoreFor(db, account.id)?.epoch === epoch,
       'stale-whatsapp-request',
     );
     write();

@@ -1,5 +1,5 @@
 /**
- * WhatsApp accounts and their Brief-owned wacli stores (add-whatsapp-source).
+ * WhatsApp accounts and their binding rows (add-whatsapp-source).
  *
  * An account is the paired phone number, keyed `whatsapp:<E.164>`. Several
  * run side by side: activating one never touches another (`activateAccount`).
@@ -7,10 +7,11 @@
  * an explicit Add WhatsApp account or Link again whose pairing named the
  * number.
  *
- * whatsapp_stores binds an account to the private store directory Brief runs
- * wacli against. `store_epoch` changes whenever a NEW store backs the account
- * (reconnect after a Disconnect deleted the old one), which is what makes the
- * walk's row cursor start over: row ids belong to one store.
+ * whatsapp_stores holds one row per account: the account's browser binding.
+ * Its work folder is named by the account. `epoch` changes whenever a NEW
+ * binding backs the account (a first sign-in on the browser path, or a sign-in
+ * after a Disconnect removed the old binding), which is what makes the walk's
+ * cursor start over and fences sends and reactions of the old binding.
  */
 import { randomUUID } from 'node:crypto';
 import type { Db } from '../index';
@@ -26,11 +27,11 @@ export interface WhatsappSourceAccount {
   key: string;
   generation: number;
 }
-export type WhatsappLinkState = 'pairing' | 'linked' | 'logged-out';
+export type WhatsappLinkState = 'linked' | 'logged-out';
 export interface WhatsappStoreRow {
-  store_id: string;
-  account_id: string | null;
-  store_epoch: string;
+  account_id: string;
+  /** The binding's epoch (migration 106 kept store_epoch's value). */
+  epoch: string;
   own_jid: string | null;
   own_lid: string | null;
   link_state: WhatsappLinkState;
@@ -63,103 +64,65 @@ export function whatsappAccountByKey(db: Db, key: string): SourceAccount | undef
     SourceAccount | undefined;
 }
 
-// ─── stores ────────────────────────────────────────────────────────────────
+// ─── bindings ──────────────────────────────────────────────────────────────
 
-/** A new store directory about to pair; no account yet. */
-export function createPairingStore(db: Db, now: number): WhatsappStoreRow {
-  const row: WhatsappStoreRow = {
-    store_id: randomUUID(),
-    account_id: null,
-    store_epoch: randomUUID(),
-    own_jid: null,
-    own_lid: null,
-    link_state: 'pairing',
-    created_at: now,
-    linked_at: null,
-  };
-  stmt(
-    db,
-    'INSERT INTO whatsapp_stores(store_id,account_id,store_epoch,own_jid,own_lid,link_state,created_at,linked_at) VALUES(?,?,?,?,?,?,?,?)',
-  ).run(
-    row.store_id,
-    row.account_id,
-    row.store_epoch,
-    row.own_jid,
-    row.own_lid,
-    row.link_state,
-    row.created_at,
-    row.linked_at,
-  );
-  return row;
-}
-export function whatsappStore(db: Db, storeId: string): WhatsappStoreRow | undefined {
-  return stmt(db, 'SELECT * FROM whatsapp_stores WHERE store_id=?').get(storeId) as WhatsappStoreRow | undefined;
-}
 export function whatsappStoreFor(db: Db, accountId: string): WhatsappStoreRow | undefined {
   return stmt(db, 'SELECT * FROM whatsapp_stores WHERE account_id=?').get(accountId) as WhatsappStoreRow | undefined;
 }
-/**
- * Stores bound to no account: left pairing by a crash or a cancelled pairing,
- * or replaced by a new link and not yet removed. Boot unlinks and removes them.
- */
-export function unboundWhatsappStores(db: Db): WhatsappStoreRow[] {
-  return stmt(
-    db,
-    'SELECT * FROM whatsapp_stores WHERE account_id IS NULL ORDER BY created_at',
-  ).all() as WhatsappStoreRow[];
-}
-/** Forget a store row (its directory is gone, or the pairing was abandoned). */
-export function forgetWhatsappStore(db: Db, storeId: string): void {
-  stmt(db, 'DELETE FROM whatsapp_stores WHERE store_id=?').run(storeId);
-}
-/**
- * WhatsApp revoked the store a worker was reading. Scoped to that store's
- * epoch: a late report from a replaced store never marks a new link lost.
- */
-export function markWhatsappLinkLost(db: Db, accountId: string, storeEpoch: string): void {
-  stmt(db, "UPDATE whatsapp_stores SET link_state='logged-out' WHERE account_id=? AND store_epoch=?").run(
-    accountId,
-    storeEpoch,
+/** The account ids that have a binding: the names of the work folders Brief still knows. */
+export function boundWhatsappAccountIds(db: Db): Set<string> {
+  return new Set(
+    (stmt(db, 'SELECT account_id FROM whatsapp_stores').all() as Array<{ account_id: string }>).map(
+      (r) => r.account_id,
+    ),
   );
+}
+/** Forget an account's binding (its work folder is gone). */
+export function forgetWhatsappStore(db: Db, accountId: string): void {
+  stmt(db, 'DELETE FROM whatsapp_stores WHERE account_id=?').run(accountId);
 }
 
 /**
- * Enable the account for `e164` and bind `storeId` to it, after a pairing that
- * named that number. An account already backed by another store keeps its
- * records; the new store gets a new epoch. The old store is unbound, not
- * forgotten: its row stays until its directory (session keys and mirror) is
- * gone, so a crash before removal leaves it for boot's cleanup
- * (unboundWhatsappStores). Refused while the account's deletion is pending.
+ * Enable the account for `e164` and bind it, after a sign-in that named that
+ * number. `rebind` makes a new binding: an account already bound keeps its
+ * records, and the new binding gets a new epoch and a new generation. Without
+ * `rebind` an existing binding is kept, with its epoch and generation. Refused
+ * while the account's deletion is pending.
  */
 export function activateWhatsapp(
   db: Db,
-  o: { e164: string; storeId: string; ownJid: string; ownLid?: string; lowerBound: number; now: number },
+  o: { e164: string; rebind: boolean; ownJid: string; ownLid?: string; lowerBound: number; now: number },
 ): WhatsappSourceAccount {
   return db
     .transaction(() => {
-      const store = whatsappStore(db, o.storeId);
-      requireSource(store, 'unknown-whatsapp-store');
-      requireSource(
-        !o.ownLid || (/^[0-9]+@lid$/.test(o.ownLid) && (!store.own_lid || store.own_lid === o.ownLid)),
-        'whatsapp-own-lid-conflict',
-      );
       const key = whatsappAccountKey(o.e164);
       const { account, connection } = activateAccount(db, 'whatsapp', key, o.e164, 'whatsapp-cleanup-pending');
-      requireSource(store.account_id === null || store.account_id === account.id, 'whatsapp-store-bound-elsewhere');
       const previous = whatsappStoreFor(db, account.id);
-      const newStore = !!previous && previous.store_id !== o.storeId;
-      if (newStore) stmt(db, 'UPDATE whatsapp_stores SET account_id=NULL WHERE store_id=?').run(previous.store_id);
-      // A new store fences every run still reading the old one, as Disconnect does: its next write fails the generation check.
+      const newStore = !!previous && o.rebind;
+      const kept = newStore ? undefined : previous;
+      requireSource(
+        !o.ownLid || (/^[0-9]+@lid$/.test(o.ownLid) && (!kept?.own_lid || kept.own_lid === o.ownLid)),
+        'whatsapp-own-lid-conflict',
+      );
+      // A new binding fences every run still reading the old one, as Disconnect does: its next write fails the generation check.
       const live = newStore ? setSourceEnabled(db, account.id, true) : connection;
-      stmt(
-        db,
-        "UPDATE whatsapp_stores SET account_id=?,own_jid=?,own_lid=COALESCE(?,own_lid),link_state='linked',linked_at=? WHERE store_id=?",
-      ).run(account.id, o.ownJid, o.ownLid ?? null, o.now, o.storeId);
+      if (kept)
+        stmt(
+          db,
+          "UPDATE whatsapp_stores SET own_jid=?,own_lid=COALESCE(?,own_lid),link_state='linked',linked_at=? WHERE account_id=?",
+        ).run(o.ownJid, o.ownLid ?? null, o.now, account.id);
+      else
+        stmt(
+          db,
+          `INSERT INTO whatsapp_stores(account_id,epoch,own_jid,own_lid,link_state,created_at,linked_at) VALUES(?,?,?,?,'linked',?,?)
+          ON CONFLICT(account_id) DO UPDATE SET epoch=excluded.epoch,own_jid=excluded.own_jid,own_lid=excluded.own_lid,
+            link_state='linked',created_at=excluded.created_at,linked_at=excluded.linked_at`,
+        ).run(account.id, randomUUID(), o.ownJid, o.ownLid ?? null, o.now, o.now);
       // Linking again with a wider window: chats that reached the old start must ask for the newly included history.
       const before = whatsappAccountCoverage(db, account.id)?.lower_bound;
       const widened = before != null && o.lowerBound < before;
       if (widened) reopenChatCoverage(db, account.id, o.now);
-      // A new store walks again, and a wider window reaches further: neither is complete until that walk finishes.
+      // A new binding walks again, and a wider window reaches further: neither is complete until that walk finishes.
       if (newStore || widened)
         stmt(db, 'UPDATE whatsapp_account_coverage SET walk_completed_at=NULL WHERE account_id=?').run(account.id);
       stmt(
@@ -174,7 +137,7 @@ export function activateWhatsapp(
     .immediate();
 }
 
-/** Helper-authenticated own LID, accepted only for the still-linked exact account and store epoch. */
+/** Own LID that a send proved, accepted only for the still-linked exact account and binding epoch. */
 export function captureWhatsappOwnLid(
   db: Db,
   input: { accountId: string; accountGeneration: number; storeBinding: string; accountJid: string; linkedLid: string },
@@ -191,7 +154,7 @@ export function captureWhatsappOwnLid(
         connection.generation !== input.accountGeneration ||
         !store ||
         store.link_state !== 'linked' ||
-        store.store_epoch !== input.storeBinding ||
+        store.epoch !== input.storeBinding ||
         store.own_jid !== input.accountJid
       )
         return false;
@@ -199,8 +162,8 @@ export function captureWhatsappOwnLid(
       return (
         stmt(
           db,
-          'UPDATE whatsapp_stores SET own_lid=? WHERE store_id=? AND account_id=? AND store_epoch=? AND own_jid=? AND own_lid IS NULL',
-        ).run(input.linkedLid, store.store_id, input.accountId, input.storeBinding, input.accountJid).changes === 1
+          'UPDATE whatsapp_stores SET own_lid=? WHERE account_id=? AND epoch=? AND own_jid=? AND own_lid IS NULL',
+        ).run(input.linkedLid, input.accountId, input.storeBinding, input.accountJid).changes === 1
       );
     })
     .immediate();
@@ -287,18 +250,35 @@ export interface HistorySummary {
   reached: number;
   exhausted: number;
   pending: number;
+  /** Chats whose request the phone did not answer yet: they wait for the phone. */
   unanswered: number;
+  /** Chats whose older history Brief could not read (`whatsapp-history-unavailable`, make-source-imports-resilient 10.5). */
+  failed: number;
+  /** Chats that show an unread count, so Brief does not open them before the user reads them (`whatsapp-chat-unread`). */
+  unread: number;
 }
+/** The codes of a request that did not wait for the phone: they count apart from `unanswered` (10.5). */
+const HISTORY_FAILED = 'whatsapp-history-unavailable';
+const HISTORY_UNREAD = 'whatsapp-chat-unread';
 export function whatsappHistorySummary(db: Db, accountId: string): HistorySummary {
-  const rows = stmt(db, 'SELECT state, count(*) n FROM whatsapp_chat_coverage WHERE account_id=? GROUP BY state').all(
-    accountId,
-  ) as Array<{ state: ChatCoverageState; n: number }>;
-  const by = Object.fromEntries(rows.map((r) => [r.state, r.n])) as Partial<Record<ChatCoverageState, number>>;
+  const rows = stmt(
+    db,
+    `SELECT CASE WHEN state='unanswered' AND error_code=? THEN 'failed'
+                 WHEN state='unanswered' AND error_code=? THEN 'unread'
+                 ELSE state END AS bucket, count(*) n
+     FROM whatsapp_chat_coverage WHERE account_id=? GROUP BY bucket`,
+  ).all(HISTORY_FAILED, HISTORY_UNREAD, accountId) as Array<{ bucket: string; n: number }>;
+  const by = Object.fromEntries(rows.map((r) => [r.bucket, r.n])) as Partial<Record<string, number>>;
   const summary = {
     reached: by.reached ?? 0,
     exhausted: by.exhausted ?? 0,
     pending: by.pending ?? 0,
     unanswered: by.unanswered ?? 0,
+    failed: by.failed ?? 0,
+    unread: by.unread ?? 0,
   };
-  return { chats: summary.reached + summary.exhausted + summary.pending + summary.unanswered, ...summary };
+  return {
+    chats: summary.reached + summary.exhausted + summary.pending + summary.unanswered + summary.failed + summary.unread,
+    ...summary,
+  };
 }

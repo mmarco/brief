@@ -1,18 +1,19 @@
 /**
- * Gmail compose end to end (add-gmail-compose 7.1, 7.2) over the Gmail and Apple Mail fixtures on owned temporary
- * profiles: Reply and Send from the Inbox reader to Inbox › Sent and the thread, Undo keeping the draft for Inbox ›
- * Drafts, Forward with a picked file, Edit draft updating that same draft, Discard removing it, a draft deleted in
- * Gmail while open, New message from the Inbox title, Apple Mail's shared actions, and Enable sending under
- * `BRIEF_GMAIL_FIXTURE=oauth-no-compose`.
+ * Gmail compose end to end (add-gmail-compose 7.1, 7.2) over the fixture Gmail web app and the Apple Mail fixture on
+ * owned temporary profiles (add-browser-session-sources task 17.1): Reply and Send from the Inbox reader to Inbox ›
+ * Sent and the thread, Undo keeping the draft for Inbox › Drafts, Forward with a picked file, Edit draft updating that
+ * same draft, Discard removing it, a draft deleted in Gmail while open, New message from the Inbox title, Apple Mail's
+ * shared actions, compose before a busy first import, a quit during Undo, and a draft that Brief cannot keep whole.
  *
- * The fixture's writer answers from main's in-process Gmail fake, so each save and send is real through
- * GogGmailWriter's argv. That fake and every check's fake share one draft model in the profile's gog home
- * (`gmail-fixture-drafts.json`, 3.4), so what the composer writes reaches the Inbox at the next Gmail check; a send asks
- * for that check at once, otherwise the account's cadence runs it. The file picker is main's `dialog.showOpenDialog`,
- * replaced from main with `app.evaluate`.
+ * Gmail goes through the browser session: the writer uses Gmail's own compose form in the fixture page, and each
+ * Gmail check reads the same fixture mailbox, so what the composer writes reaches the Inbox at the next Gmail check; a
+ * send asks for that check at once, otherwise the account's cadence runs it. `BRIEF_GMAIL_FIXTURE_STATE` keeps the
+ * fixture's Gmail in the profile's state file, where the spec reads its drafts and its send count, also after a quit.
+ * A change made in Gmail outside Brief goes through `globalThis.__briefBrowserFixture.gmail` in main. The file picker
+ * is main's `dialog.showOpenDialog`, replaced from main with `app.evaluate`.
  */
 import { test, expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test';
-import { existsSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { UNDO_SEND_MS } from '../src/shared/web/gmailCompose';
@@ -23,7 +24,7 @@ import {
   gmailFixtureDrafts as fixtureDrafts,
   gmailFixtureSendCalls as fixtureSendCalls,
   gmailFixtureState as readFixtureState,
-  gmailFixtureStateFile as fixtureStateFile,
+  gmailFixtureStateEnv,
   installComposeStatusDiagnostics,
   readerReplyBox as readerBox,
   addRecipient,
@@ -31,8 +32,30 @@ import {
   reportComposeStatusFailure,
   toolbarReply,
 } from './helpers/emailComposeFixture';
+import Database from 'better-sqlite3';
+import { APPLE_FIXTURE_EMAIL, connectAppleFixture, holdAppleCalendarBack } from './helpers/appleBrowserFixture';
+import { connectGoogleFixture, GOOGLE_FIXTURE_EMAIL, reconnectGoogleFixture } from './helpers/googleBrowserFixture';
 import { expectEmailText } from './helpers/inbox';
-import { openSettings } from './helpers/settings';
+
+/** The fixture's Gmail as main's fixture control changes it (dev-only, fixture mode only). */
+type GmailControl = {
+  removeDraft(draftId: string): boolean;
+  reviseDraft(draftId: string, change: { text: string; html?: string }): boolean;
+  addDraft(input: {
+    draftSync: string;
+    threadSync: string;
+    messageId: string;
+    to: string[];
+    subject: string;
+    text: string;
+    html: string;
+  }): { draftId: string };
+};
+/** `globalThis.__briefBrowserFixture` in main. A function given to `app.evaluate` names it itself: it runs in main. */
+type Control = {
+  gmail: GmailControl;
+  addGmailMessage(email: string, o: { id: string; subject: string; minutesAgo?: number }): void;
+};
 
 async function launch(
   name: string,
@@ -43,7 +66,11 @@ async function launch(
   const logs: string[] = [];
   const app = await electron.launch({
     args: ['.', `--user-data-dir=${profile}`],
-    env: { ...process.env, ...env, BRIEF_NOTESTORE_PATH: join(profile, 'absent') },
+    env: {
+      ...process.env,
+      ...gmailFixtureStateEnv(profile),
+      ...env,
+    },
   });
   app.process().stdout?.on('data', (b: Buffer) => logs.push(b.toString()));
   app.process().stderr?.on('data', (b: Buffer) => logs.push(b.toString()));
@@ -67,6 +94,41 @@ async function importComplete(page: Page, source: 'gmail' | 'apple-mail'): Promi
       { timeout: 60_000 },
     )
     .toBe('complete');
+}
+
+/**
+ * The Apple Account usable for compose (add-browser-session-sources task 17.9). Apple Calendar has no fixture (D10): its
+ * first run moves the Apple Account to needs-update, and the compose writer then refuses the account. So this holds the
+ * Calendar check back with a block of its own cause (Check again runs the read of the source that stopped the account,
+ * D7) and does the user's Check again on Apple Mail until the Apple Account is connected. Connect itself waits for the
+ * first Calendar run with `holdAppleCalendarBack`.
+ */
+async function appleAccountConnected(page: Page, profile: string): Promise<void> {
+  await expect
+    .poll(
+      async () => {
+        const db = new Database(join(profile, 'brief.db'));
+        let state: string | undefined, account: string | undefined;
+        try {
+          db.prepare(
+            "UPDATE source_sync_schedule SET blocked_reason='unavailable',error_code='held-by-test',next_eligible_at=? WHERE account_id IN (SELECT id FROM source_accounts WHERE source='apple-calendar')",
+          ).run(Date.now() + 86_400_000);
+          state = db
+            .prepare("SELECT state FROM browser_accounts WHERE provider='apple' AND account_key=?")
+            .pluck()
+            .get(APPLE_FIXTURE_EMAIL) as string | undefined;
+          account = db.prepare("SELECT id FROM source_accounts WHERE source='apple-mail'").pluck().get() as
+            string | undefined;
+        } finally {
+          db.close();
+        }
+        if (state !== 'connected' && account)
+          await page.evaluate((id) => window.brief.checkBrowserAccount('apple-mail', id), account);
+        return state;
+      },
+      { timeout: CHECK_MS, intervals: [5_000] },
+    )
+    .toBe('connected');
 }
 
 const go = (page: Page, hash: string) =>
@@ -103,6 +165,9 @@ async function chooseInBox(page: Page, choice: 'Reply' | 'Reply all' | 'Forward'
 }
 const status = (region: ReturnType<typeof composer>) => region.locator('.mail-composer__status [role="status"]');
 
+/** A save through Gmail's compose form: the form, then Gmail's own reads of the saved draft, paced at 1 s. */
+const SAVE_MS = 30_000;
+
 /** Types into the rich editor and waits for autosave to reach Gmail. */
 async function writeAndSave(
   page: Page,
@@ -127,9 +192,9 @@ async function writeAndSave(
     // The previous revision can still say "Saved to Gmail" immediately after typing. Confirm this revision's
     // actual provider draft before the test sends or changes it again.
     await expect
-      .poll(() => fixtureDrafts(profile).some((draft) => draft.body.includes(text)), { timeout: 15_000 })
+      .poll(() => fixtureDrafts(profile).some((draft) => draft.body.includes(text)), { timeout: SAVE_MS })
       .toBe(true);
-    await expect(status(region)).toHaveText('Saved to Gmail', { timeout: 15_000 });
+    await expect(status(region)).toHaveText('Saved to Gmail', { timeout: SAVE_MS });
   } catch (error) {
     await reportComposeStatusFailure(page, 'gmail');
     throw error;
@@ -180,8 +245,14 @@ async function openOutbox(page: Page, tab: 'drafts' | 'sent'): Promise<void> {
   await expect(page.getByTestId('inbox-outbox-list')).toBeVisible();
 }
 
-/* The fixture's Gmail draft model (3.4), what main's fake and every check's fake read before each command, is read
- * through helpers/emailComposeFixture (gmailFixtureState and the readers built on it). */
+/* The fixture's Gmail, as main keeps it in the profile's state file, is read through helpers/emailComposeFixture
+ * (gmailFixtureState and the readers built on it). */
+
+/** Connect Gmail: the user signs in to Google in the visible window, and the first import completes. */
+async function connectGmail(app: ElectronApplication, page: Page, profile: string): Promise<void> {
+  await connectGoogleFixture(app, page, profile);
+  await importComplete(page, 'gmail');
+}
 
 /**
  * A normal Quit (Command-Q's `app.quit()`), twice: the second, during the send drain, is ignored (REV-32). It waits for
@@ -204,23 +275,17 @@ async function quitDuringUndo(app: ElectronApplication, page: Page): Promise<{ c
   return { closed };
 }
 
-/**
- * Deletes, in the fixture's Gmail, the draft whose text holds `text`, as another device would. Written whole, as the
- * fixture writes it.
- */
-function deleteFixtureDraft(profile: string, text: string): void {
-  const file = fixtureStateFile(profile);
-  const state = readFixtureState(profile);
-  let deleted = 0;
-  for (const box of Object.values(state.mailboxes)) {
-    const gone = box.drafts.filter((d) => d.body.includes(text));
-    box.drafts = box.drafts.filter((d) => !gone.includes(d));
-    box.messages = box.messages.filter((m) => !gone.some((d) => d.messageId === m.id));
-    deleted += gone.length;
-  }
-  expect(deleted).toBe(1);
-  writeFileSync(`${file}.e2e.tmp`, JSON.stringify(state), { mode: 0o600 });
-  renameSync(`${file}.e2e.tmp`, file);
+/** Deletes, in the fixture's Gmail, the one draft whose text holds `text`, as another device would. */
+async function deleteFixtureDraft(app: ElectronApplication, profile: string, text: string): Promise<void> {
+  const gone = fixtureDrafts(profile).filter((d) => d.body.includes(text));
+  expect(gone).toHaveLength(1);
+  expect(
+    await app.evaluate(
+      (_electron, id) =>
+        (globalThis as unknown as { __briefBrowserFixture: Control }).__briefBrowserFixture.gmail.removeDraft(id),
+      gone[0]!.draftId,
+    ),
+  ).toBe(true);
 }
 
 test('Gmail compose: reply to Sent and the thread, Undo to Drafts, Forward with a file, Edit draft, Discard, a draft gone while open, New message; Apple Mail shares actions', async () => {
@@ -243,20 +308,24 @@ test('Gmail compose: reply to Sent and the thread, Undo to Drafts, Forward with 
     apple: 'An Apple Mail reply to discard.',
   };
   try {
-    const sources = process.platform === 'win32' ? (['gmail'] as const) : (['gmail', 'apple-mail'] as const);
-    for (const id of sources) {
-      await page.evaluate((c) => window.brief.connectConnector(c), id);
-      await importComplete(page, id);
-    }
+    await connectGmail(app, page, profile);
     if (process.platform === 'win32')
       await expect(page.evaluate(() => window.brief.connectConnector('apple-mail'))).rejects.toThrow(
         'source-platform-unsupported',
       );
+    else {
+      // Apple Mail reads the fixture iCloud (add-browser-session-sources task 17.10).
+      const apple = await connectAppleFixture(app, page, profile);
+      expect(apple.status, apple.error).toBe('connected');
+      await holdAppleCalendarBack(page, profile);
+      await importComplete(page, 'apple-mail');
+    }
 
     // 1. Reply from the reader's reply box (the toolbar Reply targets it): recipients and subject filled, autosave,
     // Send past Undo. The send asks for the account's check, which brings the sent reply into Inbox › Sent; it opens
-    // in its thread.
-    await openFirstConversation(page, 'gmail');
+    // in its thread. "Weekly digest" is a read thread: a reply in a thread with unread mail marks that thread read
+    // (accepted on 2026-12-08), so the newest conversation, "Friday" (unread), is not used.
+    await openFirstConversation(page, 'gmail', 'Weekly digest');
     await replyFromToolbar(page);
     const reply = readerBox(page).getByRole('region', { name: 'Reply', exact: true });
     await expect(reply).toBeVisible();
@@ -286,7 +355,7 @@ test('Gmail compose: reply to Sent and the thread, Undo to Drafts, Forward with 
     await drawHistoryMessage(page, page.locator('[data-inbox-email]').filter({ hasNotText: T.reply }));
 
     // 2. Undo within the 5 s window keeps the draft: the composer is back to its saved text and nothing is sent.
-    await openFirstConversation(page, 'gmail');
+    await openFirstConversation(page, 'gmail', 'Weekly digest');
     await replyFromToolbar(page);
     const undone = readerBox(page).getByRole('region', { name: 'Reply', exact: true });
     await writeAndSave(page, undone, T.kept, profile);
@@ -316,7 +385,7 @@ test('Gmail compose: reply to Sent and the thread, Undo to Drafts, Forward with 
     await forward.getByRole('button', { name: 'Attach files', exact: true }).click();
     await expect(
       forward.getByRole('list', { name: 'Attachments' }).getByText('agenda.txt', { exact: true }),
-    ).toBeVisible();
+    ).toBeVisible({ timeout: SAVE_MS });
     await writeAndSave(page, forward, T.forward, profile);
     await sendPastUndo(page, forward, T.forward);
     await openOutbox(page, 'drafts');
@@ -342,24 +411,24 @@ test('Gmail compose: reply to Sent and the thread, Undo to Drafts, Forward with 
 
     // 5. A draft deleted in Gmail while open: the next save says so and offers Keep as new draft, which writes the
     // text as a new draft that can then be sent. Another conversation: a Reply to the first one would resume the
-    // draft step 4 edited (one draft per reply target).
-    await openFirstConversation(page, 'gmail', 'Ramen on Friday?');
+    // draft step 4 edited (one draft per reply target). "Quarterly report" is a read thread.
+    await openFirstConversation(page, 'gmail', 'Quarterly report');
     await replyFromToolbar(page);
     const orphan = readerBox(page).getByRole('region', { name: 'Reply', exact: true });
     await writeAndSave(page, orphan, T.gone, profile);
     const deleted = fixtureDrafts(profile).find((draft) => draft.body.includes(T.gone));
     expect(deleted).toBeDefined();
-    deleteFixtureDraft(profile, T.gone);
+    await deleteFixtureDraft(app, profile, T.gone);
     const orphanEditor = orphan.getByRole('textbox', { name: 'editable markdown' });
     await orphanEditor.getByText(T.gone, { exact: true }).click();
     await orphanEditor.press(process.platform === 'win32' ? 'End' : 'Meta+ArrowRight');
     await page.keyboard.insertText(T.goneMore);
     await expect(orphanEditor).toContainText(T.gone + T.goneMore);
     await expect(orphan.getByRole('alert')).toContainText('This draft is no longer at the provider.', {
-      timeout: 15_000,
+      timeout: SAVE_MS,
     });
     await orphan.getByRole('button', { name: 'Keep as separate draft', exact: true }).click();
-    await expect(status(orphan)).toHaveText('Saved to Gmail', { timeout: 15_000 });
+    await expect(status(orphan)).toHaveText('Saved to Gmail', { timeout: SAVE_MS });
     const recovered = fixtureDrafts(profile).filter((draft) => draft.body.startsWith(T.gone));
     expect(recovered).toHaveLength(1);
     expect(recovered[0]?.body).toContain(T.goneMore);
@@ -379,7 +448,8 @@ test('Gmail compose: reply to Sent and the thread, Undo to Drafts, Forward with 
     const discarding = composer(page, 'Edit draft');
     await expect(discarding.getByRole('textbox', { name: 'editable markdown' })).toContainText(T.edited);
     await discarding.getByRole('button', { name: 'Discard', exact: true }).click();
-    await expect(discarding).toHaveCount(0);
+    // Discard reads the draft and deletes it through Gmail's page, which takes seconds on the browser path.
+    await expect(discarding).toHaveCount(0, { timeout: SAVE_MS });
     expect(fixtureDrafts(profile)).toEqual([]);
 
     // 7. New message from the Inbox title: the composer fills the reader pane with To focused, and a
@@ -391,12 +461,12 @@ test('Gmail compose: reply to Sent and the thread, Undo to Drafts, Forward with 
     await expect(fresh.getByLabel('To', { exact: true })).toBeFocused();
     await addRecipient(fresh, 'To', 'dana@example.com');
     await fresh.getByRole('textbox', { name: 'editable markdown' }).fill(T.fresh);
-    await expect(status(fresh)).toContainText('Saved locally', { timeout: 15_000 });
+    await expect(status(fresh)).toContainText('Saved locally', { timeout: SAVE_MS });
     await fresh.getByLabel('Subject', { exact: true }).fill(T.subject);
     await page.locator('aside.sidebar').getByRole('link', { name: 'New message', exact: true }).click();
     await expect(fresh.getByLabel('Subject', { exact: true })).toHaveValue(T.subject);
     await expect(page.getByRole('region', { name: 'New message', exact: true })).toHaveCount(1);
-    await expect(status(fresh)).toHaveText('Saved to Gmail', { timeout: 15_000 });
+    await expect(status(fresh)).toHaveText('Saved to Gmail', { timeout: SAVE_MS });
     await sendPastUndo(page, fresh);
     await openOutbox(page, 'sent');
     await expect(outboxRows(page, T.subject)).toHaveCount(1, { timeout: CHECK_MS });
@@ -406,6 +476,7 @@ test('Gmail compose: reply to Sent and the thread, Undo to Drafts, Forward with 
 
     if (process.platform === 'darwin') {
       // 8. Apple Mail uses the shared composer under its own account.
+      await appleAccountConnected(page, profile);
       await openFirstConversation(page, 'apple-mail');
       await page.locator('[data-selected-email-actions]').hover();
       await expect(
@@ -433,14 +504,13 @@ test('Gmail compose: reply to Sent and the thread, Undo to Drafts, Forward with 
 });
 
 test('Gmail deleted draft can become a separate owned draft', async () => {
-  test.setTimeout(120_000);
+  test.setTimeout(180_000);
   const { app, page, profile } = await launch('gmail-keep-separate', { BRIEF_GMAIL_FIXTURE: '1' });
   let completed = false;
   const text = 'A fixture reply to keep separately.';
   try {
-    await page.evaluate(() => window.brief.connectConnector('gmail'));
-    await importComplete(page, 'gmail');
-    await openFirstConversation(page, 'gmail', 'Ramen on Friday?');
+    await connectGmail(app, page, profile);
+    await openFirstConversation(page, 'gmail', 'Quarterly report');
     await replyFromToolbar(page);
     const reply = readerBox(page).getByRole('region', { name: 'Reply', exact: true });
     await writeAndSave(page, reply, text, profile);
@@ -458,11 +528,11 @@ test('Gmail deleted draft can become a separate owned draft', async () => {
     });
     const deleted = fixtureDrafts(profile).find((draft) => draft.body.includes(text));
     expect(deleted).toBeDefined();
-    deleteFixtureDraft(profile, text);
+    await deleteFixtureDraft(app, profile, text);
     const edited = `${text} Edited after deletion.`;
     await reply.getByRole('textbox', { name: 'editable markdown' }).fill(edited);
     await expect(reply.getByRole('alert')).toContainText('This draft is no longer at the provider.', {
-      timeout: 15_000,
+      timeout: SAVE_MS,
     });
     const old = await page.evaluate(() => {
       const owner = window as typeof window & {
@@ -483,7 +553,7 @@ test('Gmail deleted draft can become a separate owned draft', async () => {
     expect(copied?.composeId).not.toBe(old?.composeId);
     expect(copied?.state).toBe('local');
     await expect(reply.getByRole('textbox', { name: 'editable markdown' })).toContainText(edited);
-    await expect(status(reply)).toHaveText('Saved to Gmail', { timeout: 15_000 });
+    await expect(status(reply)).toHaveText('Saved to Gmail', { timeout: SAVE_MS });
     await expect.poll(() => fixtureDrafts(profile).filter((draft) => draft.body.includes(edited))).toHaveLength(1);
     expect(fixtureDrafts(profile).find((draft) => draft.body.includes(edited))?.draftId).not.toBe(deleted?.draftId);
     completed = true;
@@ -494,17 +564,12 @@ test('Gmail deleted draft can become a separate owned draft', async () => {
   }
 });
 
-// D10: under BRIEF_GMAIL_FIXTURE_CONTENTION both Gmail fakes refuse a draft write within a second of a read for the
-// same mailbox, as the real account did during an import, and BRIEF_GMAIL_FIXTURE_SLOW_WALK keeps the first import
-// reading for many seconds. The composer holds the account's acquisition: the import ends as yielded at its next
-// read, the save and send reach Gmail, and the import resumes once the composer ends.
+// D10: the composer holds the account's acquisition. The first import is busy: the fixture's Gmail holds 60 more
+// messages before the sign-in completes, and Google reads are paced at 1 s. The held import ends as yielded at its next
+// read, so the save and the send get the account's Gmail page; the import resumes once the composer ends.
 test('Compose takes precedence over acquisition: a New message saves and sends while the first import is busy', async () => {
-  test.setTimeout(180_000);
-  const { app, page, profile, logs } = await launch('gmail-compose-hold', {
-    BRIEF_GMAIL_FIXTURE: '1',
-    BRIEF_GMAIL_FIXTURE_CONTENTION: '1',
-    BRIEF_GMAIL_FIXTURE_SLOW_WALK: '1',
-  });
+  test.setTimeout(300_000);
+  const { app, page, profile, logs } = await launch('gmail-compose-hold', { BRIEF_GMAIL_FIXTURE: '1' });
   const subject = 'Busy import, quiet compose';
   const body = 'Sent while the first import was still reading.';
   const gmailPhase = () =>
@@ -512,7 +577,18 @@ test('Compose takes precedence over acquisition: a New message saves and sends w
       async () => (await window.brief.inspectionSummaries()).find((r) => r.source === 'gmail' && r.accountId)?.phase,
     );
   try {
-    await page.evaluate(() => window.brief.connectConnector('gmail'));
+    await connectGoogleFixture(app, page, profile, GOOGLE_FIXTURE_EMAIL, {
+      beforeSignIn: () =>
+        app.evaluate((_electron, email) => {
+          const fixture = (globalThis as unknown as { __briefBrowserFixture: Control }).__briefBrowserFixture;
+          for (let i = 1; i <= 60; i++)
+            fixture.addGmailMessage(email, {
+              id: `18f00000000000${i.toString(16).padStart(2, '0')}`,
+              subject: `Archive item ${i}`,
+              minutesAgo: 200 + i,
+            });
+        }, GOOGLE_FIXTURE_EMAIL),
+    });
     expect(await gmailPhase()).not.toBe('complete');
     await go(page, '/inbox/compose?source=gmail');
     const fresh = composer(page, 'New message');
@@ -520,7 +596,7 @@ test('Compose takes precedence over acquisition: a New message saves and sends w
     await addRecipient(fresh, 'To', 'dana@example.com');
     await fresh.getByLabel('Subject', { exact: true }).fill(subject);
     await writeAndSave(page, fresh, body, profile);
-    // The import is still under way: without the hold its reads would refuse this save and the send below.
+    // The import is still under way: without the hold it would keep the account's page from this save and the send.
     expect(await gmailPhase()).not.toBe('complete');
     await sendPastUndo(page, fresh);
     // Exact acquired Sent evidence may complete the resumed import before the composer closes.
@@ -540,53 +616,11 @@ test('Compose takes precedence over acquisition: a New message saves and sends w
   }
 });
 
-test('Enable sending: a read-only Gmail grant asks for compose before the first Reply, then Settings says Sending allowed', async () => {
-  test.setTimeout(180_000);
-  const { app, page, profile, logs } = await launch('gmail-compose-grant', {
-    BRIEF_GMAIL_FIXTURE: 'oauth-no-compose',
-  });
-  const body = 'Now I can answer from Brief.';
-  try {
-    // Gmail's is the first consent, which under oauth-no-compose grants gmail.readonly only.
-    await page.evaluate(() => window.brief.connectConnector('gmail'));
-    await importComplete(page, 'gmail');
-    await openSettings(page, 'google');
-    await expect(page.getByText('Sending not enabled', { exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Enable sending', exact: true })).toBeVisible();
-
-    // The reply box asks first, at its first edit (an untouched box asks nothing): the dialog names the account, and
-    // Enable sending's consent opens the draft with the typed text.
-    await openFirstConversation(page, 'gmail');
-    await replyFromToolbar(page);
-    const reply = readerBox(page).getByRole('region', { name: 'Reply', exact: true });
-    await expect(reply.getByRole('textbox', { name: 'editable markdown' })).toBeFocused();
-    await page.keyboard.insertText(body);
-    const dialog = page.getByRole('dialog', { name: 'Enable sending' });
-    await expect(dialog).toBeVisible();
-    await expect(dialog).toContainText('Sending from Brief needs permission for fixture-user@gmail.com.');
-    expect(existsSync(fixtureStateFile(profile))).toBe(false);
-    await dialog.getByRole('button', { name: 'Enable sending', exact: true }).click();
-    await expect(dialog).toHaveCount(0);
-    await expect
-      .poll(() => existsSync(fixtureStateFile(profile)) && fixtureDrafts(profile).some((d) => d.body.includes(body)), {
-        timeout: 20_000,
-      })
-      .toBe(true);
-    await expect(status(reply)).toHaveText('Saved to Gmail', { timeout: 15_000 });
-
-    await openSettings(page, 'google');
-    await expect(page.getByText('Sending allowed', { exact: true })).toBeVisible();
-    await expect(page.getByText('Sending not enabled', { exact: true })).toHaveCount(0);
-    expect(logs.join('')).not.toContain(body);
-  } finally {
-    await closeEmailFixture({ app, page });
-    rmSync(profile, { recursive: true, force: true });
-  }
-});
-
 // REV-32 (complete-uat-ws08-compose-sending D4): a normal Quit during the Undo countdown keeps the composer open with
-// Undo and the quitting note, lets the countdown finish, dispatches once and quits once the result is in. The fake's
-// `seq.sendCalls` proves the one dispatch; the relaunch finds the message in Inbox › Sent and sends nothing more.
+// Undo and the quitting note, lets the countdown finish, dispatches once and quits once the result is in. The fixture
+// Gmail's send count, kept in the profile's state file, proves the one dispatch; after the relaunch the user reconnects
+// (a new start has no signed-in fixture session), the import finds the message in Inbox › Sent, and nothing more is
+// sent.
 test('normal Quit during Undo sends once, then quits; relaunch shows the outcome', async () => {
   test.setTimeout(300_000);
   const subject = 'Sent while quitting';
@@ -597,8 +631,7 @@ test('normal Quit during Undo sends once, then quits; relaunch shows the outcome
   const { profile } = launched;
   try {
     const { app, page } = launched;
-    await page.evaluate(() => window.brief.connectConnector('gmail'));
-    await importComplete(page, 'gmail');
+    await connectGmail(app, page, profile);
     await go(page, '/inbox/compose?source=gmail');
     const fresh = composer(page, 'New message');
     await addRecipient(fresh, 'To', 'dana@example.com');
@@ -612,6 +645,7 @@ test('normal Quit during Undo sends once, then quits; relaunch shows the outcome
     expect(fixtureSendCalls(profile)).toBe(1);
 
     launched = await launch('gmail-compose-quit', { BRIEF_GMAIL_FIXTURE: '1' }, profile);
+    await reconnectGoogleFixture(launched.app, launched.page, profile);
     await openOutbox(launched.page, 'sent');
     await expect(outboxRows(launched.page, subject)).toHaveCount(1, { timeout: CHECK_MS });
     expect(fixtureSendCalls(profile)).toBe(1);
@@ -632,8 +666,7 @@ test('Undo while quitting sends nothing and the app quits', async () => {
   const { profile } = launched;
   try {
     const { app, page } = launched;
-    await page.evaluate(() => window.brief.connectConnector('gmail'));
-    await importComplete(page, 'gmail');
+    await connectGmail(app, page, profile);
     await go(page, '/inbox/compose?source=gmail');
     const fresh = composer(page, 'New message');
     await addRecipient(fresh, 'To', 'dana@example.com');
@@ -659,13 +692,41 @@ test('Undo while quitting sends nothing and the app quits', async () => {
 
 // ─── REV-08 (complete-uat-ws08-compose-sending 2.4, D5): a provider draft whose formatting cannot round-trip ─────────
 
-/** The fixture's `lossy-draft` draft (FIXTURE_LOSSY_DRAFT_ID) and its first revision's message id. */
-const LOSSY_DRAFT_ID = 'r900001';
-const LOSSY_MESSAGE_ID = 'fxd900001';
-const lossyFixtureDraft = (profile: string) =>
-  Object.values(readFixtureState(profile).mailboxes)
+/**
+ * A draft made in Gmail outside Brief with a remote image, a table and custom styling, which Brief cannot keep whole.
+ * The fixture's Gmail holds it before the first import. Its draft id stays through each save; its message id changes.
+ */
+const LOSSY_DRAFT = {
+  draftSync: 'msg-a:r900001',
+  threadSync: 'thread-a:r900002',
+  messageId: '18d00000000f0001',
+  to: ['priya@example.com'],
+  subject: 'Offsite plan',
+  text: 'Here is the offsite plan.\n\nDay 1: Workshops\nDay 2: Hike',
+  html:
+    '<p>Here is the offsite plan.</p><img alt="Venue" src="https://images.example.com/venue.png">' +
+    '<table style="width:100%"><tr><td>Day 1</td><td>Workshops</td></tr><tr><td>Day 2</td><td>Hike</td></tr></table>',
+};
+const LOSSY_DRAFT_ID = 'r900001_ar900002';
+const LOSSY_MESSAGE_ID = LOSSY_DRAFT.messageId;
+const lossyFixtureDraft = (profile: string) => {
+  const draft = Object.values(readFixtureState(profile).mailboxes)
     .flatMap((box) => box.drafts)
-    .find((draft) => draft.draftId === LOSSY_DRAFT_ID);
+    .find((d) => d.draftId === LOSSY_DRAFT_ID);
+  return draft && { ...draft, body: draft.text };
+};
+/** Connect Gmail with the lossy draft in the fixture's Gmail before the first import. */
+async function connectWithLossyDraft(app: ElectronApplication, page: Page, profile: string): Promise<void> {
+  await connectGoogleFixture(app, page, profile, GOOGLE_FIXTURE_EMAIL, {
+    beforeSignIn: () =>
+      app.evaluate(
+        (_electron, draft) =>
+          (globalThis as unknown as { __briefBrowserFixture: Control }).__briefBrowserFixture.gmail.addDraft(draft),
+        LOSSY_DRAFT,
+      ),
+  });
+  await importComplete(page, 'gmail');
+}
 const allDraftIds = (profile: string): string[] =>
   Object.values(readFixtureState(profile).mailboxes)
     .flatMap((box) => box.drafts.map((draft) => draft.draftId))
@@ -677,7 +738,8 @@ async function openLossyDraft(page: Page): Promise<ReturnType<typeof composer>> 
   await outboxRows(page, 'Offsite plan').click({ timeout: CHECK_MS });
   await page.getByTestId('inbox-edit-draft').click();
   const edit = composer(page, 'Edit draft');
-  await expect(edit.getByLabel('Subject', { exact: true })).toHaveValue('Offsite plan');
+  // Opening reads the draft from Gmail through the account's page.
+  await expect(edit.getByLabel('Subject', { exact: true })).toHaveValue('Offsite plan', { timeout: SAVE_MS });
   return edit;
 }
 const lossyPanel = (region: ReturnType<typeof composer>) =>
@@ -695,13 +757,9 @@ async function typeAtTop(page: Page, region: ReturnType<typeof composer>, text: 
 test('lossy draft waits past autosave without a provider write, then Convert replaces only that draft', async () => {
   test.setTimeout(300_000);
   const typed = 'Bring hiking boots. ';
-  const { app, page, profile } = await launch('gmail-compose-lossy', {
-    BRIEF_GMAIL_FIXTURE: '1',
-    BRIEF_GMAIL_FIXTURE_COMPOSE: 'lossy-draft',
-  });
+  const { app, page, profile } = await launch('gmail-compose-lossy', { BRIEF_GMAIL_FIXTURE: '1' });
   try {
-    await page.evaluate(() => window.brief.connectConnector('gmail'));
-    await importComplete(page, 'gmail');
+    await connectWithLossyDraft(app, page, profile);
     const ids = allDraftIds(profile);
     expect(lossyFixtureDraft(profile)?.messageId).toBe(LOSSY_MESSAGE_ID);
     const edit = await openLossyDraft(page);
@@ -715,7 +773,7 @@ test('lossy draft waits past autosave without a provider write, then Convert rep
 
     // Typing and waiting well past the 2 s autosave: the edit is saved on this Mac only, and Gmail is unchanged.
     await typeAtTop(page, edit, typed);
-    await expect(status(edit)).toHaveText('Saved locally · Not saved to Gmail', { timeout: 15_000 });
+    await expect(status(edit)).toHaveText('Saved locally · Not saved to Gmail', { timeout: SAVE_MS });
     await page.waitForTimeout(6_000);
     expect(lossyFixtureDraft(profile)?.messageId).toBe(LOSSY_MESSAGE_ID);
     expect(lossyFixtureDraft(profile)?.body).not.toContain(typed.trim());
@@ -726,7 +784,7 @@ test('lossy draft waits past autosave without a provider write, then Convert rep
     // Convert replaces exactly that Gmail draft with Brief's version; no other draft is created or changed.
     await panel.getByRole('button', { name: 'Convert this draft', exact: true }).click();
     try {
-      await expect(status(edit)).toHaveText('Saved to Gmail', { timeout: 15_000 });
+      await expect(status(edit)).toHaveText('Saved to Gmail', { timeout: SAVE_MS });
     } catch (error) {
       await reportComposeStatusFailure(page, 'gmail');
       throw error;
@@ -748,27 +806,33 @@ test('lossy draft waits past autosave without a provider write, then Convert rep
 test('Convert after an external edit shows the conflict', async () => {
   test.setTimeout(300_000);
   const typed = 'Brief-side note. ';
-  const { app, page, profile } = await launch('gmail-compose-lossy-changed', {
-    BRIEF_GMAIL_FIXTURE: '1',
-    BRIEF_GMAIL_FIXTURE_COMPOSE: 'lossy-draft,lossy-changed',
-  });
+  const { app, page, profile } = await launch('gmail-compose-lossy-changed', { BRIEF_GMAIL_FIXTURE: '1' });
   try {
-    await page.evaluate(() => window.brief.connectConnector('gmail'));
-    await importComplete(page, 'gmail');
+    await connectWithLossyDraft(app, page, profile);
     const ids = allDraftIds(profile);
     const edit = await openLossyDraft(page);
     const panel = lossyPanel(edit);
     await expect(panel).toBeVisible();
-    // The fixture revised the draft in Gmail right after the composer's read, as an edit on another device would.
+    // The draft is revised in Gmail after the composer's read, as an edit on another device would.
+    expect(
+      await app.evaluate(
+        (_electron, [id, html]) =>
+          (globalThis as unknown as { __briefBrowserFixture: Control }).__briefBrowserFixture.gmail.reviseDraft(id, {
+            text: 'Here is the offsite plan.\n\nEdited in Gmail.',
+            html: `${html}<p>Edited in Gmail.</p>`,
+          }),
+        [LOSSY_DRAFT_ID, LOSSY_DRAFT.html] as const,
+      ),
+    ).toBe(true);
     await expect.poll(() => lossyFixtureDraft(profile)?.messageId).not.toBe(LOSSY_MESSAGE_ID);
     const external = lossyFixtureDraft(profile);
     expect(external?.body).toContain('Edited in Gmail.');
     await typeAtTop(page, edit, typed);
-    await expect(status(edit)).toHaveText('Saved locally · Not saved to Gmail', { timeout: 15_000 });
+    await expect(status(edit)).toHaveText('Saved locally · Not saved to Gmail', { timeout: SAVE_MS });
 
     await panel.getByRole('button', { name: 'Convert this draft', exact: true }).click();
     const conflict = edit.getByRole('alert', { name: 'Draft changed outside Brief', exact: true });
-    await expect(conflict).toBeVisible({ timeout: 15_000 });
+    await expect(conflict).toBeVisible({ timeout: SAVE_MS });
     await expect(conflict.getByRole('button', { name: 'Load provider version', exact: true })).toBeVisible();
     await expect(conflict.getByRole('button', { name: 'Keep Brief as separate draft', exact: true })).toBeVisible();
     // Nothing was replaced: Gmail keeps the external revision, and Brief keeps its private text.

@@ -84,7 +84,10 @@ export function fitMentionPad({
   if (figureWidth <= 0 || tokenWidth <= 0 || neededWidth <= 0) return pad;
   const spare = tokenWidth - neededWidth;
   if (spare < 0) return pad + Math.ceil(-spare / figureWidth);
-  return Math.max(1, pad - Math.floor(spare / figureWidth));
+  // The chip reports integer client widths. Leave one CSS pixel before shrinking so rounding
+  // at a fractional display scale cannot make the next layout grow the token again.
+  const removable = Math.floor(Math.max(0, spare - 1) / figureWidth);
+  return Math.max(1, pad - removable);
 }
 
 /** The field's displayed value: the text with the selected Contact's token at its offset. */

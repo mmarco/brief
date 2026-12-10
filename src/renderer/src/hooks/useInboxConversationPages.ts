@@ -1,3 +1,4 @@
+import { InboxPageSummaries, type InboxSummarySnapshot } from './inboxPageSummaries';
 import { brief } from '../lib/brief.js';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -33,6 +34,7 @@ interface HeldGroup {
   index: number;
 }
 const NO_HOLDS: ReadonlyMap<string, HeldGroup> = new Map();
+const NO_SUMMARIES: InboxSummarySnapshot['byId'] = new Map();
 /** Page 1 asks for `INBOX_PAGE_SIZE` (25) rows; with at most 25 held it never shows more than the server bound of 50. */
 const MAX_HELD = 50 - INBOX_PAGE_SIZE;
 /** The server's page with each held group it no longer returns put back, read, at its shown place. */
@@ -60,14 +62,27 @@ export function useInboxConversationPages(
   const [count, setCount] = useState<{ key: string; page: InboxConversationPage } | null>(null),
     [countError, setCountError] = useState({ key: scopeKey, error: '', ticket: 0 });
   const generation = useRef<{ key: string; value: string } | null>(null);
-  const active = useRef({ key: scopeKey, enabled, alive: true });
-  active.current = { key: scopeKey, enabled, alive: true };
-  useEffect(
-    () => () => {
-      active.current.alive = false;
-    },
-    [],
+  const active = useRef({ key: scopeKey, enabled, pageEnabled, alive: true });
+  active.current = { key: scopeKey, enabled, pageEnabled, alive: true };
+  const [summaryState, setSummaryState] = useState<InboxSummarySnapshot | null>(null);
+  const [summaryDelivery] = useState(
+    () =>
+      new InboxPageSummaries(
+        (key) =>
+          active.current.alive && active.current.enabled && active.current.pageEnabled && active.current.key === key,
+        setSummaryState,
+      ),
   );
+  useEffect(() => {
+    active.current.alive = true;
+    return () => {
+      active.current.alive = false;
+    };
+  }, []);
+  useEffect(() => {
+    if (!enabled || !pageEnabled) summaryDelivery.clear();
+  }, [enabled, pageEnabled, summaryDelivery]);
+  const accessRevision = useRef(0);
   const request = useRef(0),
     accepted = useRef(0);
   const current = (requestedScope: string, ticket: number) =>
@@ -98,6 +113,7 @@ export function useInboxConversationPages(
   const read = useCallback(
     async (cursor: string | null, lane: 'foreground' | 'background' = 'foreground') => {
       const fetch = async () => {
+        const revision = accessRevision.current;
         const ticket = ++request.current;
         const page = await (lane === 'background' ? brief('background') : brief()).listInboxConversations({
           ...(JSON.parse(scopeKey) as InboxConversationScope),
@@ -105,6 +121,7 @@ export function useInboxConversationPages(
           ...(cursor ? { cursor } : {}),
         });
         return {
+          revision,
           page,
           overtaken:
             ticket < accepted.current &&
@@ -116,8 +133,26 @@ export function useInboxConversationPages(
       let result = await fetch();
       if (result.overtaken && cursor) throw new Error('inbox-conversations-changed');
       if (result.overtaken) result = await fetch();
+      // A purge or model change can arrive while the reader still holds an older SQLite snapshot.
+      while (result.revision !== accessRevision.current) {
+        if (cursor || !active.current.alive || active.current.key !== scopeKey || !active.current.enabled)
+          throw new Error('inbox-conversations-changed');
+        result = await fetch();
+      }
       // An accepted page 1 is the freshest this scope has: the next visit opens on it (speed-inbox-and-unread D2).
-      if (accept(result.page, scopeKey, result.ticket) && !cursor && warmPages.isPrepared(warmKey))
+      const acceptedPage = accept(result.page, scopeKey, result.ticket);
+      if (acceptedPage && scope.mode === 'prioritized' && scope.bucket === 'attention' && pageEnabled) {
+        summaryDelivery.accept(
+          scopeKey,
+          {
+            ...(JSON.parse(scopeKey) as InboxConversationScope),
+            limit: INBOX_PAGE_SIZE,
+            ...(cursor ? { cursor } : {}),
+          },
+          result.page,
+        );
+      }
+      if (acceptedPage && !cursor && warmPages.isPrepared(warmKey))
         warmPages.set(
           warmKey,
           { items: result.page.rows, nextCursor: result.page.nextCursor, meta: result.page },
@@ -125,7 +160,7 @@ export function useInboxConversationPages(
         );
       return { items: result.page.rows, nextCursor: result.page.nextCursor, meta: result.page };
     },
-    [scopeKey, warmKey],
+    [scopeKey, warmKey, scope.mode, scope.bucket, pageEnabled, summaryDelivery],
   );
   // While the list reads its own page 1 the warmer leaves this key alone.
   useEffect(() => (enabled && pageEnabled ? warmPages.hold(warmKey) : undefined), [warmKey, enabled, pageEnabled]);
@@ -173,7 +208,7 @@ export function useInboxConversationPages(
       let live = true;
       const ticket = ++request.current;
       void (lane === 'background' ? brief('background') : brief())
-        .listInboxConversations({ ...(JSON.parse(scopeKey) as InboxConversationScope), limit: 1 })
+        .listInboxConversations({ ...(JSON.parse(scopeKey) as InboxConversationScope), countsOnly: true, limit: 1 })
         .then(
           (page) => {
             if (!live || !current(scopeKey, ticket)) return;
@@ -213,27 +248,39 @@ export function useInboxConversationPages(
       return kept.length === previous.groups.size ? previous : { key: previous.key, groups: new Map(kept) };
     });
   }, []);
-  useSourceEvidencePurged((change) =>
+  useSourceEvidencePurged((change) => {
+    accessRevision.current++;
+    summaryDelivery.remove((id, account) => purgeReaches(change, id, account));
     releaseWhere(
       (group) =>
         purgeReaches(change, group.targetId, group.conversation.accountId) ||
         purgeReaches(change, group.representative.id),
-    ),
-  );
+    );
+  });
   // Committed facts include equal-total membership and local read changes. File progress alone cannot change the generation.
   useSourceDataChanged(
     useCallback(
       (change: SourceDataChange) => {
-        if (change.removal) releaseWhere((group) => group.conversation.accountId === change.accountId);
+        if (change.removal) {
+          accessRevision.current++;
+          summaryDelivery.remove((_id, account) => account === change.accountId);
+          releaseWhere((group) => group.conversation.accountId === change.accountId);
+        }
         refreshCounts();
       },
-      [refreshCounts, releaseWhere],
+      [refreshCounts, releaseWhere, summaryDelivery],
     ),
   );
   // Every row carries its stars (consolidate-inbox-filters): a Brief star announces only an Inbox change, and a
   // Chat rail Favorite (a chat's Brief star) only a Chat one. Each moves the generation, so the rows re-read.
   useEffect(() => {
     const offInbox = brief().onInboxLocalChanged?.((change) => {
+      if (change.kind === 'priority-summary-route') {
+        accessRevision.current++;
+        summaryDelivery.clear();
+        if (enabled && pageEnabled) grouped.refresh();
+        return;
+      }
       // A Done mark (prioritized-attention-by-turn) moves rows between Needs your attention and For your information; a
       // priorities write or a matching batch (add-inbox-priorities D9) moves and re-groups them, in place.
       if (
@@ -251,7 +298,7 @@ export function useInboxConversationPages(
       offInbox?.();
       offChat?.();
     };
-  }, [refreshCounts]);
+  }, [refreshCounts, enabled, pageEnabled, grouped.refresh, summaryDelivery]);
   // Only iMessage/WhatsApp unread membership ages without a committed change. Mail and Slack use stored read facts.
   useEffect(() => {
     const stop = pageEnabled ? undefined : refreshCounts('foreground');
@@ -344,7 +391,9 @@ export function useInboxConversationPages(
   return {
     groups,
     rows,
+    summaries: enabled && pageEnabled && summaryState?.key === scopeKey ? summaryState.byId : NO_SUMMARIES,
     pages,
+    priorityGroups: meta?.priorityGroups,
     total: meta?.conversationCount ?? null,
     messageTotal: meta?.messageCount ?? null,
     ready: grouped.loaded,

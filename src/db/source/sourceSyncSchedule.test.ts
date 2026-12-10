@@ -77,12 +77,14 @@ describe('source sync schedule', () => {
         nextEligibleAt: 600,
         errorCode: 'source-check-failed',
         failureCount: 3,
+        failedAt: 130,
       });
       expect(listSourceSyncHealth(db)[0]).toMatchObject({
         last_success_at: 120,
         last_attempt_at: 100,
         reconciliation_due_at: 900,
         failure_count: 3,
+        failed_at: 130,
       });
       setSourceEnabled(db, account.id, false);
       const next = setSourceEnabled(db, account.id, true);
@@ -95,9 +97,44 @@ describe('source sync schedule', () => {
         next_eligible_at: 0,
         failure_count: 0,
         error_code: null,
+        failed_at: null,
         blocked_reason: null,
         reconciliation_due_at: null,
       });
+    } finally {
+      db.close();
+    }
+  });
+
+  it('keeps a failure on yield until a later page commits or the check completes', () => {
+    const db = open(':memory:');
+    try {
+      const account = ensureSourceAccount(db, 'google-contacts', 'contacts@example.test');
+      const { generation } = setSourceEnabled(db, account.id, true);
+      initializeSourceSyncSchedule(db);
+      const row = () => listSourceSyncHealth(db)[0];
+      recordSourceSyncOutcome(db, account.id, generation, {
+        state: 'failed',
+        nextEligibleAt: 600,
+        errorCode: 'source-check-failed',
+        failureCount: 1,
+        failedAt: 500,
+      });
+      expect(row()).toMatchObject({ error_code: 'source-check-failed', failed_at: 500, blocked_reason: null });
+      recordSourceSyncOutcome(db, account.id, generation, { state: 'yielded', nextEligibleAt: 700 });
+      expect(row()).toMatchObject({ error_code: 'source-check-failed', failed_at: 500, next_eligible_at: 700 });
+      db.prepare('UPDATE source_connections SET last_committed_at=? WHERE account_id=?').run(650, account.id);
+      recordSourceSyncOutcome(db, account.id, generation, { state: 'yielded', nextEligibleAt: 750 });
+      expect(row()).toMatchObject({ error_code: null, failed_at: null });
+      recordSourceSyncOutcome(db, account.id, generation, {
+        state: 'blocked',
+        reason: 'unavailable',
+        errorCode: 'needs-update',
+        failedAt: 800,
+      });
+      expect(row()).toMatchObject({ error_code: 'needs-update', failed_at: 800, blocked_reason: 'unavailable' });
+      recordSourceSyncOutcome(db, account.id, generation, { state: 'completed', checkedAt: 900, nextEligibleAt: 950 });
+      expect(row()).toMatchObject({ error_code: null, failed_at: null, blocked_reason: null });
     } finally {
       db.close();
     }
@@ -164,6 +201,8 @@ describe('source sync schedule', () => {
       expect(names.map((name) => db.prepare(`SELECT * FROM ${name}`).all())).toEqual(before);
       expect(db.pragma('foreign_key_check')).toEqual([]);
       expect(db.prepare('SELECT count(*) n FROM source_sync_schedule').get()).toEqual({ n: 0 });
+      // The schedule owner writes the columns of the latest schema (failed_at, migration 107).
+      applyMigrations(db, MIGRATIONS);
       initializeSourceSyncSchedule(db);
       expect(listSourceSyncHealth(db)).toHaveLength(1);
     } finally {

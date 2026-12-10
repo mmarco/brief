@@ -125,6 +125,37 @@ describe('routeLabel', () => {
 });
 
 describe('AnswerMessage', () => {
+  it('offers a profile on an exact selected Contact tag in a streaming and saved answer', () => {
+    const contact = { id: 'c-ana', displayName: 'Ana Lopez' };
+    const content = 'Ask @Ana Lopez. **@Ana Lopez** agreed. `@Ana Lopez` and [@Ana Lopez](https://example.com).';
+    mount(message({ content, status: 'streaming', finish: null }), false, undefined, { contacts: [contact] });
+    expect(container.querySelectorAll('[data-contact-profile-trigger="c-ana"]')).toHaveLength(2);
+    expect(container.querySelector('code')?.closest('[data-contact-profile-trigger]')).toBeNull();
+    expect(container.querySelector('.markdown-link')?.closest('[data-contact-profile-trigger]')).toBeNull();
+    mount(message({ content }), false, undefined, { contacts: [contact] });
+    expect(container.querySelectorAll('[data-contact-profile-trigger="c-ana"]')).toHaveLength(2);
+  });
+
+  it('keeps unsupported and ambiguous names as inert Markdown', () => {
+    mount(message({ content: '@Ana Lopez and @Ana, plus Ana Lopez.' }), false, undefined, {
+      contacts: [
+        { id: 'c-ana', displayName: 'Ana Lopez' },
+        { id: 'c-other', displayName: 'Ana Lopez' },
+      ],
+    });
+    expect(container.querySelector('[data-contact-profile-trigger]')).toBeNull();
+    expect(container.textContent).toContain('@Ana Lopez and @Ana, plus Ana Lopez.');
+  });
+
+  it('keeps citations beside a grounded tag and leaves partial stream text inert', () => {
+    const contacts = [{ id: 'c-ana', displayName: 'Ana Lopez' }];
+    mount(message({ content: '@Ana Lo', status: 'streaming', finish: null }), false, undefined, { contacts });
+    expect(container.querySelector('[data-contact-profile-trigger]')).toBeNull();
+    mount(message({ content: '@Ana Lopez said so {{cite:content:gmail:18f3a9}}.' }), false, undefined, { contacts });
+    expect(container.querySelector('[data-contact-profile-trigger="c-ana"]')).not.toBeNull();
+    expect(container.querySelector('a.citation-chip')?.getAttribute('title')).toBe('Q3 launch sync');
+  });
+
   it('turns a cited id it was sent into a numbered chip linking to that source without a second sources list', () => {
     mount(message({ content: 'Anna moved it {{cite:content:gmail:18f3a9}}.' }));
     const link = container.querySelector('a.citation-chip');

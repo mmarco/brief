@@ -104,6 +104,8 @@ export function resolveAskBackendId(value: unknown): AskBackendId {
 
 /** A text model from a gateway's public list, as shown in Ask settings. */
 export interface AskModelOption {
+  /** Published context window, when supplied for decision models. */
+  contextTokens?: number;
   id: string;
   name: string;
   family: string;

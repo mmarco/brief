@@ -4,19 +4,11 @@ import { getSourceConnection } from '../../../db/source/sourceAccounts.js';
 import { statusRecordCount } from '../../../db/source/sourceStatusMetadata.js';
 import { slackAccount, slackAccounts, slackMessageCount } from '../../../db/slack/slackAccounts.js';
 import { slackSelectionConfirmed } from '../../../db/slack/slackConversations.js';
-import {
-  SLACK_NEEDS_SELECTION,
-  SLACK_SESSION_LEFT_SIGNED_IN,
-  SLACK_SESSION_LOST,
-  SLACK_SESSION_UNREADABLE,
-  SLACK_SIGNOUT_UNCONFIRMED,
-  SLACK_SIGNOUT_UNREADABLE,
-  slackPausedMessage,
-} from './status.js';
+import { SLACK_NEEDS_SELECTION, SLACK_SESSION_LOST, slackPausedMessage } from './status.js';
 import type { SlackRuntime } from './runtime.js';
 import { slot } from './runtime.js';
 export function createSlackAccountRows(r: SlackRuntime) {
-  const { ctx, runs, signoutUnconfirmed, signoutUnreadable, leftSignedIn, unreadable, originOf, now } = r;
+  const { ctx, runs, now } = r;
   function accountRows(facts?: SourceStatusFacts): NonNullable<ConnectorState['accounts']> {
     if (!ctx.db) return [];
     const d = ctx.db;
@@ -29,37 +21,30 @@ export function createSlackAccountRows(r: SlackRuntime) {
       const running = runs.running(slot(a.id)) !== null;
       const pausedUntil = row?.paused_until && row.paused_until > at ? row.paused_until : null;
       const needsSelection = !!row && !slackSelectionConfirmed(d, a.id);
+      const browser = r.browserState(a.account_key);
       const state: NonNullable<ConnectorState['accounts']>[number]['state'] =
         connection.phase === 'deleting'
           ? 'cleanup-pending'
           : !connection.enabled
             ? 'disconnected-retained'
-            : row?.session_lost_at || unreadable.has(a.id)
-              ? 'reconnect-needed'
-              : pausedUntil
-                ? 'interrupted'
-                : running || !row?.first_import_done_at
-                  ? 'importing'
-                  : 'connected';
-      // Slack ending the session and secure storage refusing Brief's copy of it both ask to Sign in again; the row says which.
+            : browser !== 'connected'
+              ? (browser ?? 'sign-in-needed')
+              : row?.session_lost_at
+                ? 'reconnect-needed'
+                : pausedUntil
+                  ? 'interrupted'
+                  : running || !row?.first_import_done_at
+                    ? 'importing'
+                    : 'connected';
+      // Slack ending the session asks to Sign in again.
       const message =
         state === 'reconnect-needed'
-          ? row?.session_lost_at
-            ? SLACK_SESSION_LOST
-            : SLACK_SESSION_UNREADABLE
+          ? SLACK_SESSION_LOST
           : state === 'interrupted' && pausedUntil
             ? slackPausedMessage(pausedUntil)
-            : needsSelection && connection.enabled
+            : needsSelection && connection.enabled && browser === 'connected'
               ? SLACK_NEEDS_SELECTION
-              : leftSignedIn.has(a.id) && !connection.enabled
-                ? SLACK_SESSION_LEFT_SIGNED_IN
-                : signoutUnreadable.has(a.id) && !connection.enabled
-                  ? SLACK_SIGNOUT_UNREADABLE
-                  : signoutUnconfirmed.has(a.id) && !connection.enabled
-                    ? SLACK_SIGNOUT_UNCONFIRMED
-                    : undefined;
-      // Only a workspace that imports has a session for Disconnect to sign out.
-      const origin = connection.enabled && row ? originOf(a.id, a.account_key) : null;
+              : undefined;
       return {
         id: a.id,
         key: a.account_key,
@@ -72,7 +57,6 @@ export function createSlackAccountRows(r: SlackRuntime) {
           needsSelection,
           windowDays: row?.window_days ?? 0,
           reclaim: facts?.[a.id]?.slackReclaim ?? null,
-          signsOut: origin === null ? null : origin === 'window',
         },
       };
     });

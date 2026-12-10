@@ -29,16 +29,13 @@ import { runContactClustering, resolveContactId } from './contacts/contactCluste
 import { mergeContacts } from './contacts/contactDecisions';
 import { listContacts, listContactsPage, getContact } from './contacts/contacts';
 import { inspectionSummaries, listInspectedContent, inspectContent } from './source/sourceInspection';
-import { appleNotesControlGeneration } from './apple/appleNotes';
 import { SourceIngestion } from '../index/sourceIngestion';
 import { fixturePayload } from '../index/testing/sourceFixture';
 import { normalizeContent } from '../shared/node/contentNormalization';
 import { INSPECTION_SOURCES } from '../shared/web/sourceInspection';
 import type { SourceKind } from '../source/contract';
-import { makeSourceNoteStore } from '../connectors/apple-notes/source-fixtures';
-import { runAppleNotesSource } from '../main/appleNotesSourceDriver';
-import { runAppleMailSource } from '../main/appleMailSourceDriver';
-import { appleMailDriverFixture } from '../main/testing/appleMailDriverFixture';
+import { seedLocalAppleNotes } from '../main/testing/appleNotesSeed';
+import { seedLocalAppleMail } from '../main/testing/appleMailSeed';
 import { disconnectSource, type RetentionPorts } from '../main/sourceRetention';
 
 /** iMessage activation as a 034 build ran it: today's also records an unread start, in a table 081 adds. */
@@ -191,23 +188,12 @@ async function build034(
     db.prepare(
       "UPDATE imessage_cutover_state SET phase='retiring',cleanup_error='legacy-store-unverified' WHERE account_id=?",
     ).run(im.id);
-    // Apple Mail and Apple Notes through their real drivers.
-    const mail = await appleMailDriverFixture();
-    mail.db.close();
-    dirs.push(mail.root);
-    // Build historical metadata through the real driver; today's file naming
-    // pipeline requires migrations 045–046, which this 034 fixture must not apply.
-    await runAppleMailSource(db, { ...mail.options, step: 'metadata' });
+    // Apple Mail and Apple Notes as the removed local readers left them. No Mail file is downloaded: today's file
+    // naming pipeline requires migrations 045–046, which this 034 fixture must not apply.
+    await seedLocalAppleMail(db);
     db.prepare("UPDATE apple_mail_cutover_state SET phase='retiring'").run();
     db.prepare('UPDATE apple_mail_control SET retirement_pending=1').run();
-    const notes = join(dir, 'NoteStore.sqlite');
-    makeSourceNoteStore(notes).close();
-    await runAppleNotesSource(db, {
-      path: notes,
-      activate: true,
-      controlGeneration: appleNotesControlGeneration(db),
-      signal: new AbortController().signal,
-    });
+    seedLocalAppleNotes(db);
     db.prepare('UPDATE apple_notes_control SET retirement_pending=1').run();
     // Contacts: two cards, one sharing Anna's address, then a user merge.
     card(db, 'anna-card', 'Anna Lima', 'anna@example.test');

@@ -38,17 +38,6 @@ function requiredDevOutputs({ root, platform, arch, env }) {
       });
     }
   } else if (platform === 'darwin') {
-    const { nativeBindingsFor, staleReason } = require('./native-bindings.cjs');
-    for (const binding of nativeBindingsFor(platform, arch))
-      check(
-        binding.name,
-        () =>
-          staleReason(path.join(root, binding.dir), binding.artifact, {
-            electron: json('node_modules/electron/package.json').version,
-            arch,
-          }) === null,
-      );
-    check('node-mac-permissions', () => exists('node_modules/node-mac-permissions/build/Release/permissions.node'));
     check('macOS dev bundle', () =>
       fs.existsSync(
         path.join(
@@ -59,10 +48,7 @@ function requiredDevOutputs({ root, platform, arch, env }) {
     );
   }
 
-  const helpers =
-    platform === 'darwin'
-      ? ['imsg', 'gog', 'wacli', 'slacrawl', 'reader-media']
-      : ['gog', 'wacli', 'slacrawl', 'reader-media'];
+  const helpers = platform === 'darwin' ? ['imsg', 'reader-media'] : ['reader-media'];
   const skipped = new Set();
   const locks = new Map();
   for (const name of helpers) {

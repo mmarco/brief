@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, realpath, rename, rm, rmdir, symlink, unlink,
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { open, type Db } from '../index';
-import { activateWhatsapp, createPairingStore } from './whatsappAccounts';
+import { activateWhatsapp, whatsappStoreFor } from './whatsappAccounts';
 import { saveWhatsappPreparation } from './whatsappSendPreparation';
 import { acceptWhatsappSend, claimWhatsappOperation, settleWhatsappOperation } from './whatsappSendAttempts';
 import { getWhatsappOperationExecution } from './whatsappSendExecution';
@@ -27,15 +27,14 @@ beforeEach(async () => {
   owned = await realpath(await mkdtemp(join(tmpdir(), 'brief-wa-send-')));
   root = join(owned, 'private');
   db = open(join(owned, 'owned.db'));
-  const store = createPairingStore(db, 1);
-  storeBinding = store.store_epoch;
   const account = activateWhatsapp(db, {
     e164: '+14155552699',
-    storeId: store.store_id,
+    rebind: true,
     ownJid: own,
     lowerBound: 0,
     now: 1,
   });
+  storeBinding = whatsappStoreFor(db, account.id)!.epoch;
   accountId = account.id;
   generation = account.generation;
   db.prepare(
@@ -188,9 +187,9 @@ it('copies acknowledged leased bytes into the exact source attachment reservatio
   db.prepare("UPDATE whatsapp_attachment_downloads SET state='downloading' WHERE attachment_id=?").run(failed.id);
   await expect(retryCopy()).rejects.toThrow('whatsapp-send-file-publication-busy');
   db.prepare("UPDATE whatsapp_attachment_downloads SET state='unavailable' WHERE attachment_id=?").run(failed.id);
-  db.prepare("UPDATE whatsapp_stores SET store_epoch='different-store' WHERE account_id=?").run(accountId);
+  db.prepare("UPDATE whatsapp_stores SET epoch='different-store' WHERE account_id=?").run(accountId);
   await expect(retryCopy()).rejects.toThrow('whatsapp-send-account-changed');
-  db.prepare('UPDATE whatsapp_stores SET store_epoch=? WHERE account_id=?').run(storeBinding, accountId);
+  db.prepare('UPDATE whatsapp_stores SET epoch=? WHERE account_id=?').run(storeBinding, accountId);
   db.prepare('UPDATE source_connections SET generation=generation+1 WHERE account_id=?').run(accountId);
   await expect(retryCopy()).rejects.toThrow('whatsapp-send-account-changed');
   db.prepare('UPDATE source_connections SET generation=? WHERE account_id=?').run(generation, accountId);

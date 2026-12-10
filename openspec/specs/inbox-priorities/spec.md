@@ -89,9 +89,18 @@ On the first visit to the Priorities page on a local civil day, when a Today mar
 - **THEN** Inbox uses yesterday's marks and counts as they are
 
 ### Requirement: Brief matches messages to priorities
-While Priority matching is on, Brief SHALL ask a decision model, for each candidate message, one yes/no question per priority: does acting on this message move this priority forward. A candidate message is a featured incoming Prioritized candidate (`inbox-attention`) whose held time is in the last 30 days. Brief SHALL NOT ask about a message that an effective Never vetoes, about a message of the user, or about an older message. An answer of 0.5 or more SHALL be a match. Brief SHALL store each answer with the message and the priority, and SHALL use stored answers only when it reads Inbox. A stored match SHALL stay in use when its message becomes older than 30 days. It SHALL end only when the text of its priority changes, when the priority is removed or when the message is deleted.
+Brief SHALL rank eligible incoming targets across the existing 14 local calendar dates independently for each active priority. Account visibility, effective Never, deletion and authorized history rules apply before outbound work and commit. Brief SHALL keep sanitized ranking and classification inputs within the approved evidence for each target. Brief SHALL use each target's best rank across active priorities to assign it to ranks 1–40 or 41–80. It SHALL dispatch the first wave before the second and publish each completed match while other work is pending. It SHALL classify only the union of these two waves. The model threshold is 0.50 inclusive.
 
-Brief SHALL ask about a new candidate message after it holds the message. After the text of a priority changes, Brief SHALL discard the stored answers of that priority and SHALL ask again for the candidate messages, newest first. A new priority SHALL be asked in the same way. A move, a rank change, a Today mark, a reset and the removal of a priority SHALL NOT cause a request. Brief SHALL ask about all priorities in every quadrant, so that a move or a Today mark takes effect on the next Inbox read. Inbox SHALL refresh as answers arrive, with no reload by the user.
+A selected target SHALL be eligible for new matches under any active priority. A complete negative SHALL replace a previous positive only when that pair ranks within 80 for this run. An omitted, refused, failed or obsolete decision SHALL preserve stored answers. A complete structured response SHALL identify all evaluated targets and all positive pairs. Removal of a target or priority, a priority text edit, or loss of consent or evidence SHALL retain their existing invalidation behavior.
+
+#### Scenario: Cross-priority selection
+- **WHEN** a message ranks 12th for one priority and 95th for another
+- **THEN** a positive for either priority can add a match
+- **AND** a negative for the second priority preserves a confirmed match for that priority
+
+#### Scenario: Wave boundaries
+- **WHEN** best ranks are 40, 41, 80 and 81
+- **THEN** the first target belongs to the first wave, the next two belong to the second wave, and the fourth receives no new target check
 
 #### Scenario: A new message
 - **WHEN** a By priority sender writes about a venue deposit, the priority "Decide my birthday party plans" is in Urgent and important, and the model answers 0.8 for it
@@ -103,11 +112,15 @@ Brief SHALL ask about a new candidate message after it holds the message. After 
 
 #### Scenario: A text edit
 - **WHEN** the user changes "Define pricing" to "Define pricing increments for the Pro tier"
-- **THEN** the stored answers of that priority are discarded, Brief asks again from the newest candidate message to the oldest, and the answers of the other priorities stay
+- **THEN** the stored answers of that priority are discarded, Brief rebuilds and checks the two waves, and the answers of the other priorities stay
 
 #### Scenario: A move needs no request
+- **WHEN** a priority moves within the active set and only its display order changes
+- **THEN** the existing results use the new order without new provider work
+
+#### Scenario: A move activates a priority
 - **WHEN** the user moves a priority from Neither to Urgent and important
-- **THEN** its stored matches make their messages wait on the next Inbox read, and no request goes to the model
+- **THEN** its stored matches make their messages wait on the next Inbox read, and Brief rebuilds ranking for the changed active set
 
 #### Scenario: Several matches
 - **WHEN** one message has answers of 0.7 and 0.6 for two priorities
@@ -119,49 +132,71 @@ Brief SHALL ask about a new candidate message after it holds the message. After 
 
 #### Scenario: A match that grows old
 - **WHEN** a message matched a priority 40 days ago, the user did not mark it done and did not change the priority's text
-- **THEN** the message still waits under that priority
+- **THEN** the stored match still qualifies when the selected display range includes the message
 
 #### Scenario: An edit and an old match
 - **WHEN** the user changes the text of a priority that a 40-day-old message matched
 - **THEN** that match ends, and Brief does not ask about the old message again
 
-### Requirement: Priority matching sends text only to the AI provider and only when it is on
-Priority matching SHALL be on only when the AI provider has decision models, a key for that provider is saved in Settings (`ask-backends`), and the matching switch on Search and Assistant › AI provider is on. A key that exists only in the environment SHALL NOT turn matching on. The switch SHALL be on by default. The AI provider tab SHALL show the switch and the decision model in the Inbox priority matching section, and SHALL state that Brief sends the text of Inbox messages and the user's priorities to the provider in the background. For LLM API and OpenRouter, it SHALL also say that the provider forwards them to the provider that serves the model. When matching is on, Brief SHALL send, for each request, the sanitized text of one message (its title, the start of its body and its participants) and the texts of the priorities. It SHALL send them only to the selected provider, with its saved key and the selected decision model. It SHALL NOT send them to another provider when the provider refuses or fails. Personal, work and ambiguous messages SHALL be treated the same.
+#### Scenario: First result while the next decision is pending
 
-When matching is off, Brief SHALL send nothing, SHALL keep the stored answers, and Prioritized Inbox SHALL behave as if no message had a match. The Priorities page SHALL stay usable and SHALL say that matching is off and where to turn it on. Its Settings link SHALL open the AI provider tab at the Inbox priority matching section.
+- **WHEN** the first eligible message matches and the provider delays the second decision
+- **THEN** Brief commits the first answer and refreshes Inbox without waiting for the second answer or the rest of the batch
+
+#### Scenario: Matcher and display windows
+
+- **WHEN** the user selects Last 30 days and a message from 14 local calendar days ago has no stored answer
+- **THEN** the date selection alone makes no model request for that message
+- **AND** the matcher counts, orders and checks eligibility using the same 14 dates
+
+#### Scenario: Oldest eligible local date
+
+- **WHEN** two otherwise eligible unanswered messages arrived at local midnight 13 dates ago and immediately before that midnight
+- **THEN** only the message at midnight falls inside the default Prioritized list and the matching window, including across a daylight-saving transition
+
+### Requirement: Priority matching sends text only to the AI provider and only when it is on
+Matching SHALL require the matching switch, authorized data flow and a Settings-saved key for each selected cloud route. Settings SHALL name the destinations for both stages, their inputs and gateway forwarding before background sharing starts. Brief SHALL send the active priority query and eligible message documents to the reranker, and shortlisted targets, active priorities and allowed earlier context to the classifier. Environment-only keys SHALL NOT enable matching. Turning matching off stops sends and keeps answers stored. Prioritized Inbox hides priority groups while off. The existing Settings link SHALL open the matching controls.
+
+#### Scenario: Independent destinations
+- **WHEN** Ask uses one provider and the user enables authorized matching using other configured routes
+- **THEN** each stage sends only to its selected route and an Ask provider change leaves both routes intact
+
+#### Scenario: Missing authorization
+- **WHEN** a required key or approval for the selected matching flow is missing
+- **THEN** no new matching data leaves the machine and Settings identifies the missing requirement
 
 #### Scenario: No key
-- **WHEN** the provider is LLM API and no LLM API key is saved
-- **THEN** no request is made, the Priorities page shows its description and no request for a key, Settings shows the LLM API key field, and Inbox shows no priority groups
+- **WHEN** either selected cloud stage has no key saved in Settings
+- **THEN** the missing credential prevents new sends and Settings identifies the route
 
 #### Scenario: A key only in the environment
-- **WHEN** `OPENAI_API_KEY` is set in the environment, OpenAI is the provider and no OpenAI key is saved in Settings
-- **THEN** no matching request is made, and the Priorities page shows its description and no request for a key
+- **WHEN** only an environment key is available
+- **THEN** background matching stays inactive
 
 #### Scenario: A key is saved
-- **WHEN** OpenAI is the provider, the user saves an OpenAI key and the switch is on
-- **THEN** matching starts for the candidate messages, newest first, with `gpt-6-luna` through OpenAI's Decisions API
+- **WHEN** both stages have valid saved keys, the matching flow has been approved and the switch is on
+- **THEN** Brief starts ranking and then classifying the two waves
 
 #### Scenario: The switch is turned off
-- **WHEN** the user turns the switch off while requests wait
-- **THEN** no further request is made, stored answers stay in the profile, and Inbox shows no priority groups
+- **WHEN** the user turns matching off
+- **THEN** pending work stops, prior answers remain stored and Inbox hides priority groups
 
 #### Scenario: Another Ask backend is selected
-- **WHEN** OpenRouter is the provider with a saved key, an LLM API key is also saved, and the switch is on
-- **THEN** matching runs through OpenRouter and nothing goes to llmapi.ai
+- **WHEN** the Ask provider changes during ranking
+- **THEN** the matching destinations and run remain the same
 
 #### Scenario: An old Settings link
-- **WHEN** the user opens a link to the former Inbox priority matching tab
-- **THEN** Settings opens the AI provider tab at the Inbox priority matching section
+- **WHEN** the user opens an existing link to priority matching settings
+- **THEN** Settings opens the independent matching controls
 
 ### Requirement: Matching stays inside the provider's limits and reports its state
-Brief SHALL keep its matching requests and its Ask requests together inside the selected provider's request limit when the provider has a known limit, and SHALL wait when the provider tells it to wait. For LLM API, the known limit is the account's limit for llmapi.ai. Matching SHALL leave part of that limit free for Ask and SHALL take no new work while an Ask answer is in progress on the same provider. Matching SHALL NOT delay, block or fail an Inbox read, a source check or an Ask answer. While candidate messages have no answer for a priority, the Priorities page SHALL show how many messages are matched and how many remain. Inbox SHALL use the answers that exist. A message with no answer SHALL NOT be a match.
+Brief SHALL keep its matching requests and its Ask requests together inside the selected provider's request limit when the provider has a known limit, and SHALL wait when the provider tells it to wait. For LLM API, the known limit is the account's limit for llmapi.ai. Matching SHALL leave part of that limit free for Ask and SHALL take no new work while an Ask answer is in progress on the same provider. Matching SHALL NOT delay, block or fail an Inbox read, a source check or an Ask answer. While ranking or classification is in progress, Priorities and Prioritized Inbox SHALL report ranking status followed by completed and total shortlisted messages. Inbox SHALL use the answers that exist. A message with no answer SHALL NOT be a match.
 
 When the provider refuses the key, Brief SHALL stop matching, SHALL say on the Priorities page and in Settings that the provider refused the key, and SHALL start again when the user saves a key, changes the provider or changes the switch. When a request fails for another reason (no network, a provider error, an answer Brief cannot read, or a refusal of one question), Brief SHALL try that message again later, SHALL NOT lose the other answers, and SHALL say on the Priorities page that matching is paused while it cannot reach the provider. Brief SHALL NOT show a match that the model did not give.
 
 #### Scenario: A long edit run
-- **WHEN** the user edits a priority and 1,200 candidate messages need a new answer
-- **THEN** the page shows the progress, the newest messages get their answers first, Inbox re-sorts as answers arrive, and other reads stay responsive
+- **WHEN** the user edits a priority and the eligible corpus fits the selected reranker’s supported limits
+- **THEN** the page shows the progress, the first wave has dispatch priority, Inbox re-sorts as answers arrive, and other reads stay responsive
 
 #### Scenario: Ask during a run
 - **WHEN** the user sends an Ask question on LLM API while a matching run on LLM API is in progress
@@ -185,12 +220,30 @@ When the provider refuses the key, Brief SHALL stop matching, SHALL say on the P
 
 #### Scenario: Quit during a run
 - **WHEN** the user quits Brief while messages still wait for an answer
-- **THEN** the stored answers stay, and Brief continues with the remaining messages after the next start
+- **THEN** Brief retains stored answers and verified rankings, rebuilds the shortlist from currently eligible messages, and resumes the missing decisions on the next start
+
+#### Scenario: Return while the matcher runs
+
+- **WHEN** the user returns from Priorities while the matcher has checked 3 of 12 messages
+- **THEN** Prioritized Inbox shows the current progress and available local rows as each read completes
+- **AND** later progress and matches appear in place without resetting the run or reloading Inbox
+
+#### Scenario: No matches yet
+
+- **WHEN** matching is in progress and no active priority has a stored match
+- **THEN** the view shows current progress and the Always heading and count when eligible conversations exist. Its rows appear immediately
+
+#### Scenario: Paused or complete
+
+- **WHEN** a run pauses or its key is refused
+- **THEN** Inbox shows the corresponding matcher state and keeps its available rows readable
+- **WHEN** the matcher becomes idle
+- **THEN** the progress line clears
 
 ### Requirement: Needs your attention is grouped by priority
 While Priority matching is on and at least one priority is active, Needs your attention SHALL list its conversations in groups. A priority is active when it is in Urgent and important, when it is in Important and not urgent, or when it has a Today mark. The groups SHALL show in this order: active priorities with a Today mark, by quadrant and then by rank; then the other priorities of Urgent and important by rank; then the other priorities of Important and not urgent by rank; then one group named Always for the waiting conversations that match no active priority. A conversation whose waiting messages match several active priorities SHALL show once, in the first of those groups. Inside a group the Inbox Sort choice SHALL order the conversations.
 
-Each group SHALL have a subheader that shows the text of the priority on one line. The subheader of a priority with a Today mark SHALL start with "Today:". A group with no waiting conversation and a done count of 0 SHALL NOT show. Paging SHALL keep the group order with no duplicate and no missing conversation across pages. When matching is off or no priority is active, Needs your attention SHALL show no priority subheader and SHALL list its conversations as `inbox-attention` defines. In that state the Always subheader SHALL show only when its done count is greater than 0, so that the done conversations stay reachable.
+Priority and Always subheadings SHALL use a light gray fill and show their conversations immediately. They SHALL remain static and preserve their text and background colors on hover. Each group SHALL have a subheader that shows the text of the priority on one line. The subheader of a priority with a Today mark SHALL start with "Today:". A group with no waiting conversation and a done count of 0 SHALL NOT show. Paging SHALL keep the group order with no duplicate and no missing conversation across pages. When matching is off or no priority is active, Needs your attention SHALL show no priority subheader and SHALL list its conversations as `inbox-attention` defines. In that state the Always subheader SHALL show when it has a waiting conversation or a done count greater than zero.
 
 #### Scenario: Group order
 - **WHEN** "Hire a platform lead" is in Important and not urgent with a Today mark, "Ship the release" is first in Urgent and important with no mark, and both have waiting conversations
@@ -216,6 +269,21 @@ Each group SHALL have a subheader that shows the text of the priority on one lin
 - **WHEN** a group holds more conversations than one page
 - **THEN** the next page continues that group with no repeated subheader text for a different group and no conversation shown twice
 
+#### Scenario: Always follows the last priority
+
+- **WHEN** conversations qualify only through Always and others match an active priority
+- **THEN** the Always heading follows the active priority headings. Its waiting rows appear immediately
+- **AND** a conversation that was in Always moves to its first matching group when a qualifying answer arrives
+
+#### Scenario: Static group headings
+- **WHEN** the user opens Prioritized Inbox
+- **THEN** each matching priority followed by Always shows its rows under a static heading with its unread conversation count
+- **AND** when the group has done conversations, pointer hover or keyboard focus replaces that count with its Done action without changing the heading colors
+
+#### Scenario: Independent paging
+- **WHEN** the user pages a group or receives a matching update
+- **THEN** each other group keeps its page, and returning from the reader restores the prior position
+
 ### Requirement: Each group counts its done conversations
 Each group in Needs your attention SHALL show a "Show done items (N)" button at the right of its subheader when N is greater than 0. N SHALL be the number of conversations of that group that a Done mark removed from the group since the last reset. A conversation SHALL count once, in the first group among its done messages. The count and the done list SHALL follow the same source, account and All/Unread selection as the section. A conversation with a newer waiting message and older done messages SHALL show in the waiting rows and in the done list. Activating the button SHALL show those done conversations directly below its subheader, before any waiting rows, and label the button "Hide done items (N)". Activating it again SHALL hide those rows and restore "Show done items (N)". The section heading SHALL align its chevron at the start of the band when its pager is present. Each shown done conversation SHALL offer a control that takes back its last Done and returns the messages of that Done to the waiting rows. Messages that an earlier Done of the same conversation covered SHALL stay done. The Always group SHALL count its done conversations in the same way. Reset in the new-day prompt SHALL set every count to 0. After a reset, the conversations that were done before SHALL stay out of Needs your attention and out of the done lists, and SHALL stay readable in Standard Inbox, Content and Search.
 
@@ -240,47 +308,129 @@ Each group in Needs your attention SHALL show a "Show done items (N)" button at 
 - **THEN** no group shows a done button, and a conversation done after the reset makes its group show "Show done items (1)"
 
 ### Requirement: The sender card lists the matching priorities
-While Priority matching is on, the sender card of an Inbox row (`inbox-attention`) SHALL list, under the attention setting, each priority that the row's target message matches, one per line, in the group order. A priority with a Today mark SHALL start with "Today:". The list SHALL include a matching priority that is not active. When the message matches no priority, or matching is off, the card SHALL show no list and no placeholder. The list SHALL NOT offer a control and SHALL NOT change what the setting control does.
+While Priority matching is on, the sender card of an Inbox row (`inbox-attention`) SHALL show "Matched priority" for one match or "Matched priorities" for multiple matches and list each priority that the row's target message matches, one per line, in the group order. A priority with a Today mark SHALL start with "Today:". The list SHALL include a matching priority that is not active. The label and list SHALL follow the setting when it exists. They SHALL also appear for a shared sender with matches but no editable setting. When the message matches no priority, or matching is off, the card SHALL show neither label nor list. The list SHALL NOT offer a control and SHALL NOT change what the setting control does.
 
 #### Scenario: Two matches
 - **WHEN** the user opens the sender card of a row whose message matches a priority with a Today mark and a priority in Important and not urgent
-- **THEN** the card shows 2 lines under the setting, the first starts with "Today:", and the setting control works as before
+- **THEN** the card shows the Matched priorities label and 2 text lines, the first starts with "Today:", and the setting control works as before
 
 #### Scenario: No match
 - **WHEN** the row's message matches no priority
-- **THEN** the card shows the header and the setting only
+- **THEN** the card shows no Matched priority label or list
+
+#### Scenario: Shared sender with matches
+- **WHEN** the row's sender identity belongs to 2 Contacts and the target message matches an active priority
+- **THEN** the card shows both profile links and the Matched priority label with its text
+- **AND** it offers no editable attention setting
 
 ### Requirement: The decision model comes from the AI provider
-Matching SHALL use the AI provider selected in Settings (`ask-backends`, "One AI provider") and a decision model of that provider. Settings SHALL let the user pick the decision model separately from the Ask model. The decision model list SHALL show only models that the provider serves through a decisions endpoint:
+Matching SHALL use independent reranker and classifier settings. The default reranker SHALL be Voyage 2.5 Lite through OpenRouter. The default classifier SHALL be Jev through OpenRouter. A classifier change SHALL start a fresh ranking and recheck current wave members even if answers exist. Existing matches SHALL remain visible pending valid replacements. Settings SHALL identify unsupported models or unavailable routes. Brief SHALL NOT substitute another provider automatically.
 
-- LLM API: the models that llmapi.ai's public model list marks as decision models.
-- OpenRouter: the models that OpenRouter's public model list gives for the decisions output.
-- OpenAI: the decision models that Brief knows (`gpt-6-luna`), each shown only when the account's model list holds it.
+#### Scenario: Decision classifier
+- **WHEN** Jev evaluates a wave of targets from one conversation
+- **THEN** it answers one independent Noul per active priority against the conversation and scores each target against the priorities that pass
+- **AND** a positive conversation decision alone never creates an Inbox match
 
-Each provider SHALL have a default decision model that Brief uses when the user picked none: `jev-latest` for LLM API, `~typesafe/jev-latest` for OpenRouter and `gpt-6-luna` for OpenAI. Brief SHALL keep the saved decision model of each provider separately. When the list cannot be read, Settings SHALL show the saved model or the default and SHALL say that the list is unavailable. A change of the decision model SHALL keep the stored answers. Brief SHALL ask the new model only about candidate messages that have no answer.
+#### Scenario: Chat classifier
+- **WHEN** Brief dispatches targets that fit one conversation request to a chat classifier
+- **THEN** a single structured call considers all active priorities and returns individual target–priority decisions using only each target's authorized evidence
 
-Anthropic and Bonsai have no decision models. When one of them is the provider, matching SHALL be unavailable. Settings SHALL disable the matching switch, keep its saved value and say that the provider has no decision models and which providers have them. The Priorities page SHALL say that matching is off because the provider has no decision models and SHALL link to the AI provider tab in Settings.
+#### Scenario: Classifier changes with work pending
+- **WHEN** the user changes the classifier and the previous classifier responds late
+- **THEN** Brief ignores the old response, rebuilds the rankings and progressively rechecks the union of the new top 80 per priority
+- **AND** confirmed matches outside that union remain visible
 
 #### Scenario: Only decision models are listed
-- **WHEN** OpenRouter is the provider and the user opens the decision model list
-- **THEN** the list shows models such as `~typesafe/jev-latest` and `google/gemini-decision-1`, and it shows no chat model such as `z-ai/glm-5.3`
+- **WHEN** the user browses classifiers in the decision category
+- **THEN** only supported decision models appear there, with supported chat models identified separately
 
 #### Scenario: OpenAI account without the model
-- **WHEN** OpenAI is the provider and the account's model list does not hold `gpt-6-luna`
-- **THEN** the decision model list is empty, Settings says that this OpenAI account has no decision model, and matching sends nothing
+- **WHEN** the account has no access to a selected OpenAI classifier
+- **THEN** Settings shows that it is unavailable and does not substitute another model
 
 #### Scenario: Separate models
-- **WHEN** the provider is LLM API, the Ask model is `gpt-6-sol` and the decision model is `gemini-decision-1`
-- **THEN** Ask answers with `gpt-6-sol` and matching asks `gemini-decision-1`
+- **WHEN** the user changes the Ask model
+- **THEN** the selected reranker and classifier remain the same
 
 #### Scenario: A new decision model
-- **WHEN** 500 candidate messages have answers from `jev-latest` and the user picks `gpt-6-luna-decisions` on LLM API
-- **THEN** the 500 answers stay in use, and only new candidate messages and changed priorities go to `gpt-6-luna-decisions`
+- **WHEN** the selected decision model changes
+- **THEN** the matcher rebuilds the shortlist and rechecks eligible targets even if a previous model supplied their answers
 
 #### Scenario: Anthropic is the provider
-- **WHEN** the provider is Anthropic and the matching switch is on
-- **THEN** no matching request is made, Settings shows the switch disabled with the note, the Priorities page says that matching is off because Anthropic has no decision models, and stored answers stay
+- **WHEN** direct Anthropic is selected for a supported chat classifier
+- **THEN** Brief uses the conversation classification route after the configured reranker
 
 #### Scenario: Model list unavailable
-- **WHEN** OpenRouter's model list does not answer
-- **THEN** Settings shows the saved decision model or `~typesafe/jev-latest`, says that the list is unavailable, and matching continues with that model
+- **WHEN** a provider catalog cannot be fetched
+- **THEN** Settings retains the saved selection or default and identifies the catalog error
+
+### Requirement: Control Slack history for priority matching
+
+Brief SHALL offer optional Slack history and a dependent option to include the user's sent replies. Both SHALL default off. Settings SHALL identify the selected provider and the scope of history.
+
+#### Scenario: A new profile
+- **WHEN** the user opens AI provider settings
+- **THEN** both history choices are off and Settings explains the provider, message scope, count and time window
+
+### Requirement: Select earlier Slack messages for a target
+
+For each eligible incoming target, Brief SHALL select at most the 20 latest permitted predecessors within the preceding 168 hours, including the lower boundary. A reply SHALL use its own native thread in the same account and conversation. An unthreaded one-to-one DM SHALL use only unthreaded turns in that DM. Other unthreaded targets SHALL use standalone input. The 14-date target window SHALL remain independent of the history window.
+
+#### Scenario: Both history limits apply
+- **WHEN** a target has 22 eligible predecessors within 168 hours and another predecessor 169 hours earlier
+- **THEN** the request includes the most recent 20 predecessors and the target when all text fits
+- **AND** a predecessor exactly 168 hours earlier qualifies when fewer than 20 newer messages take its place
+
+#### Scenario: Backfill and sent replies
+- **WHEN** an incoming question, a sent reply and a later incoming request occur in one DM
+- **THEN** a request for the question cannot see either later turn
+- **AND** a request for the later target can use the question and, with sent replies enabled, the sent reply
+- **AND** only the later target receives scores in that request
+
+#### Scenario: A context turn precedes the target selection window
+- **WHEN** an eligible target near the start of the 14-date window has a permitted thread parent 5 days earlier
+- **THEN** the parent can supply context even though it cannot be selected as a new target
+
+### Requirement: Use earlier Slack messages to interpret a target
+
+Before sending context, Brief SHALL check visibility, deletion, effective Never and permitted direction. It SHALL send sanitized earlier text oldest first, then the separately labeled target. Brief SHALL reserve space for questions and the target, and trim the oldest context first. Only the target SHALL receive scores and stored answers. An eligible incoming predecessor MAY be a separate target. The existing threshold and provider gate SHALL apply.
+
+#### Scenario: A decision refers to a feature mentioned earlier
+- **WHEN** an earlier eligible DM identifies a backup itinerary feature and the target asks which of two products should own it
+- **THEN** the request identifies the feature as context and the ownership question as the target
+- **AND** the expected decision matches the priority to decide the product boundary
+
+#### Scenario: A short confirmation has a specific subject
+- **WHEN** an eligible DM asks which brands can print PDFs and the target asks whether one brand is covered
+- **THEN** the expected decision matches the printing priority and rejects the product-boundary priority
+
+#### Scenario: The topic changes
+- **WHEN** a release decision precedes a message about an unrelated meeting
+- **THEN** the earlier release discussion alone does not qualify the target for the release priority
+
+#### Scenario: Earlier text is unavailable
+- **WHEN** all earlier turns are outside the permitted scope, or the only available turns are outgoing and sent replies are off
+- **THEN** Brief uses the eligible target alone
+
+#### Scenario: Decisions from an earlier run already exist
+- **WHEN** the user enables context and eligible Slack targets have existing answers
+- **THEN** Brief rebuilds the shortlist and rechecks selected in-window targets through the normal provider gate, suppressing results that use disallowed evidence regardless of rank
+- **AND** Inbox accepts committed replacements while matching continues
+
+#### Scenario: Eligibility changes during a request
+- **WHEN** an included excerpt becomes ineligible or the user disables context while a request is in flight
+- **THEN** Brief discards the obsolete response and excludes disallowed evidence from subsequent requests
+
+### Requirement: Reuse unchanged decision inputs
+
+The matcher SHALL reuse a complete decision across syncs and launches when the authorized classifier inputs are unchanged. It SHALL check changed or incomplete inputs and apply the current shortlist write rules.
+
+#### Scenario: Unrelated arrival
+
+- **WHEN** a background sync changes the ranked corpus
+- **THEN** decisions with the same classifier, priorities, target and supplied conversation context remain reusable
+
+#### Scenario: Restart
+
+- **WHEN** Brief starts with previously completed work
+- **THEN** it verifies the inputs and resumes only the work that still needs a result

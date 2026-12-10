@@ -3,7 +3,13 @@ import { open } from '../db';
 import { activateGoogleDrive } from '../db/google/googleDriveAccounts';
 import { runGoogleDriveSource } from './googleDriveSourceDriver';
 import { getSourceRecord } from '../db/source/sourceRecords';
-import { GoogleDriveError, type GoogleDriveClient, type DriveFile } from '../connectors/google-drive/api-client';
+import { recordSetAside, SET_ASIDE_MAX_WAIT_MS } from '../db/source/sourceSetAside';
+import { advanceGoogleDriveCorpus } from '../db/google/googleDriveAccounts';
+import {
+  GoogleDriveError,
+  type GoogleDriveSourceClient,
+  type DriveFile,
+} from '../connectors/google-drive/source-client';
 
 const file = (id: string, name: string): DriveFile => ({
   id,
@@ -42,7 +48,7 @@ describe('Google Drive metadata stream', () => {
           if (id === 'forbidden') throw new GoogleDriveError('permission-denied');
           return { ...file(id, 'Old plan'), trashed: true };
         },
-      } as unknown as GoogleDriveClient;
+      } as unknown as GoogleDriveSourceClient;
       const run = () => runGoogleDriveSource(db, client, account, { signal: new AbortController().signal });
       await run();
       await run();
@@ -71,7 +77,7 @@ describe('Google Drive metadata stream', () => {
         },
         listChanges: async () => ({ changes: [], nextPageToken: null, newStartPageToken: 'after' }),
         getFile: async () => file('resumed', 'Resumed'),
-      } as unknown as GoogleDriveClient;
+      } as unknown as GoogleDriveSourceClient;
       await runGoogleDriveSource(db, paged, second, { signal: new AbortController().signal, maxCommittedPages: 2 });
       let resumed = false;
       try {
@@ -114,7 +120,7 @@ describe('Google Drive metadata stream', () => {
         getFile: async () => {
           throw new GoogleDriveError('not-found');
         },
-      } as unknown as GoogleDriveClient;
+      } as unknown as GoogleDriveSourceClient;
       const run = () => runGoogleDriveSource(db, client, account, { signal: new AbortController().signal });
       await run();
       await run();
@@ -147,7 +153,7 @@ describe('Google Drive metadata stream', () => {
           return { changes: [], nextPageToken: null, newStartPageToken: 'after' };
         },
         getFile: async () => file('mine', 'Original'),
-      } as unknown as GoogleDriveClient;
+      } as unknown as GoogleDriveSourceClient;
       await runGoogleDriveSource(db, client, account, { signal: new AbortController().signal });
       complete = false;
       await expect(
@@ -163,6 +169,131 @@ describe('Google Drive metadata stream', () => {
       db.close();
     }
   });
+  // Value: protects=1 shared drive that Google refuses is set aside, the other corpora are read and the check completes,
+  // the drive is not read again before its wait ends, and it leaves the list when a later walk passes or when the
+  // drive list no longer gives it; fails_when=1 refused drive stops the Drive import, or stays set aside for ever;
+  // why_new=make-source-imports-resilient 7.3, 7.4; seam=fake client
+  it('sets aside a refused shared drive, reads it again when it is due, and restores it', async () => {
+    const db = open(':memory:');
+    try {
+      const account = activateGoogleDrive(db, 'a@example.com');
+      let time = Date.UTC(2026, 0, 1);
+      let refused = true;
+      let drives = [
+        { id: 'closed', name: 'Closed' },
+        { id: 'team', name: 'Team' },
+      ];
+      const reads: string[] = [];
+      /** Every list of the drive "Closed" answers 403 while `refused`. */
+      const gate = (driveId?: string) => {
+        if (driveId === 'closed' && refused) throw new GoogleDriveError('permission-denied', 403);
+      };
+      const client = {
+        listDrives: async () => ({ drives, nextPageToken: null }),
+        startPageToken: async (driveId?: string) => {
+          gate(driveId);
+          return 'start';
+        },
+        listFiles: async (o: { driveId?: string }) => {
+          gate(o.driveId);
+          reads.push(o.driveId ?? 'my-drive');
+          return { files: [file(`in-${o.driveId ?? 'my'}`, 'A file')], nextPageToken: null, incompleteSearch: false };
+        },
+        listChanges: async (_token: string, driveId?: string) => {
+          gate(driveId);
+          if (driveId) reads.push(driveId);
+          return { changes: [], nextPageToken: null, newStartPageToken: 'after' };
+        },
+        getFile: async (id: string) => file(id, 'A file'),
+      } as unknown as GoogleDriveSourceClient;
+      const run = () =>
+        runGoogleDriveSource(db, client, account, { signal: new AbortController().signal, now: () => time });
+      const asides = () =>
+        db
+          .prepare('SELECT kind, item_key, reason_code, tries FROM source_set_aside_items WHERE account_id=?')
+          .all(account.id);
+      const checkedAt = () =>
+        (
+          db.prepare('SELECT last_success_at FROM google_drive_account_state WHERE account_id=?').get(account.id) as
+            { last_success_at: number | null } | undefined
+        )?.last_success_at;
+
+      // The refused drive is set aside; My Drive and "Team" are read, and the check completes.
+      expect(await run()).not.toHaveProperty('yielded');
+      expect(asides()).toEqual([
+        { kind: 'drive', item_key: 'closed', reason_code: 'google-drive-drive-denied', tries: 1 },
+      ]);
+      expect([...new Set(reads)].sort()).toEqual(['my-drive', 'team']);
+      expect(checkedAt()).toBe(time);
+
+      // Before its wait ends, the drive is not read again and keeps its count of tries.
+      time += 60_000;
+      await run();
+      expect(asides()).toMatchObject([{ item_key: 'closed', tries: 1 }]);
+
+      // When it is due, its walk is its retry: a pass takes it off the list.
+      time += SET_ASIDE_MAX_WAIT_MS;
+      refused = false;
+      await run();
+      expect(asides()).toEqual([]);
+      expect(reads).toContain('closed');
+
+      // A due drive that the drive list no longer gives leaves the list with no read.
+      refused = true;
+      time += 1;
+      await run();
+      expect(asides()).toMatchObject([{ item_key: 'closed', tries: 1 }]);
+      drives = [{ id: 'team', name: 'Team' }];
+      time += SET_ASIDE_MAX_WAIT_MS;
+      await run();
+      expect(asides()).toEqual([]);
+    } finally {
+      db.close();
+    }
+  });
+
+  // Review S6: a due file is taken only by the run that reads it. A run whose round-robin stops before My Drive leaves
+  // its next try as it is.
+  it('leaves a due file due when the run does not reach My Drive', async () => {
+    const db = open(':memory:');
+    try {
+      const account = activateGoogleDrive(db, 'a@example.com');
+      const time = Date.UTC(2026, 0, 1);
+      recordSetAside(db, account.id, [{ kind: 'file', key: 'f9', code: 'google-drive-file-unavailable' }], time);
+      const asked: string[] = [];
+      const client = {
+        listDrives: async () => ({ drives: [{ id: 'team', name: 'Team' }], nextPageToken: null }),
+        startPageToken: async () => 'start',
+        listFiles: async () => ({ files: [file('t1', 'A file')], nextPageToken: null, incompleteSearch: false }),
+        listChanges: async () => ({ changes: [], nextPageToken: null, newStartPageToken: 'after' }),
+        getFile: async (id: string) => {
+          asked.push(id);
+          return file(id, 'Back');
+        },
+      } as unknown as GoogleDriveSourceClient;
+      // The round-robin starts at the shared drive, and the budget ends the run after it.
+      advanceGoogleDriveCorpus(db, account.id, 1);
+      const later = time + SET_ASIDE_MAX_WAIT_MS + 1;
+      const next = () =>
+        db.prepare("SELECT next_try_at FROM source_set_aside_items WHERE item_key='f9'").pluck().get() as number;
+      const before = next();
+      const result = await runGoogleDriveSource(db, client, account, {
+        signal: new AbortController().signal,
+        now: () => later,
+        maxCommittedPages: 1,
+      });
+      expect(result.yielded).toBe(true);
+      expect(asked).toEqual([]);
+      expect(next()).toBe(before);
+      // The next run reaches My Drive and reads the file.
+      await runGoogleDriveSource(db, client, account, { signal: new AbortController().signal, now: () => later });
+      expect(asked).toEqual(['f9']);
+      expect(db.prepare("SELECT count(*) FROM source_set_aside_items WHERE item_key='f9'").pluck().get()).toBe(0);
+    } finally {
+      db.close();
+    }
+  });
+
   it('commits paged My Drive, shared files and shared drives, then resumes changes without file bodies', async () => {
     const db = open(':memory:');
     try {
@@ -180,7 +311,7 @@ describe('Google Drive metadata stream', () => {
         startPageToken: vi.fn(async () => 'start'),
         listChanges: vi.fn(async () => ({ changes: [], nextPageToken: null, newStartPageToken: 'after' })),
         getFile: vi.fn(async () => file('mine', 'My plan')),
-      } as unknown as GoogleDriveClient;
+      } as unknown as GoogleDriveSourceClient;
       const run = () =>
         runGoogleDriveSource(db, client, account, { signal: new AbortController().signal, maxCommittedPages: 1 });
       for (let n = 0; n < 8; n++) await run();

@@ -318,11 +318,11 @@ describe('global Search', () => {
   });
 
   it("says where each record lives, for its row's second line (search-ask-together)", async () => {
-    await ana();
+    const contact = await ana();
     await settle();
     const hits = (await search('running late')).sourceHits ?? [];
     expect(hits.find((h) => h.recordId === 'imessage:i2')?.place).toEqual({
-      sender: { self: false, name: 'Ana Costa' },
+      sender: { self: false, name: 'Ana Costa', contacts: [{ id: contact, displayName: 'Ana Costa' }] },
       where: { kind: 'dm', with: null },
       people: null,
     });

@@ -1,4 +1,4 @@
-/** Test-only: the fake Calendar API the crash child and its parent test both use. */
+/** Test-only: the in-memory Calendar source that the crash child and its parent test both use. */
 import { fakeCalendarApi } from '../../connectors/google-calendar/testing/fakeCalendarApi';
 import type { GcalEvent } from '../../connectors/google-calendar/source-mapper';
 

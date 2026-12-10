@@ -1,4 +1,4 @@
-/** Pinned wacli v0.19.0 internal/app/chat_state.go: 0, -1, or Unix seconds. */
+/** A chat's mute state: 0, -1, or Unix seconds (the earlier helper's chat_state.go form). */
 export interface WhatsappChatPreference {
   jid: string;
   state: 'unmuted' | 'until' | 'permanent' | null;

@@ -29,27 +29,11 @@ const render = (props: React.ComponentProps<typeof InboxListHead>) =>
   );
 const scope = () => host.querySelector('.brief-inbox__list-scope')?.textContent;
 
-// Value: protects=Unread says, in words, that it lists only unread messages in Inbox for the mode and choice (spec
-// "Scope is stated"); fails_when=the head shows only the choice and counts, so an unread message outside Inbox looks
-// missing; why_new=REV-34
-it('Unread head states its Inbox-only scope and mode', async () => {
-  await render({
-    view: 'unread',
-    mode: 'prioritized',
-    choiceLabel: 'WhatsApp · +44 7700 900123',
-    conversations: 2,
-    messages: 5,
-  });
-  expect(scope()).toBe(
-    'Only unread messages in Inbox · Prioritized · WhatsApp · +44 7700 900123 · 2 conversations need attention · 5 unread messages',
-  );
-  // Prioritized's conversation count is Needs your attention's own, labelled so (no whole-mode distinct count).
-  await render({ view: 'unread', mode: 'prioritized', choiceLabel: 'Slack', conversations: 1, messages: 1 });
-  expect(scope()).toBe(
-    'Only unread messages in Inbox · Prioritized · Slack · 1 conversation needs attention · 1 unread message',
-  );
-  await render({ view: 'unread', mode: 'standard', choiceLabel: 'Gmail', conversations: 1, messages: 1 });
-  expect(scope()).toBe('Only unread messages in Inbox · Standard · Gmail · 1 conversation · 1 unread message');
+it('omits the Unread explanation and its container in both modes', async () => {
+  for (const mode of ['prioritized', 'standard'] as const) {
+    await render({ view: 'unread', mode, choiceLabel: 'All sources', conversations: 2, messages: 5 });
+    expect(host.querySelector('[data-testid="inbox-list-summary"]')).toBeNull();
+  }
 });
 
 // Value: protects=the scope wording and the mode belong to Unread only; fails_when=Starred (or All) gains the Unread

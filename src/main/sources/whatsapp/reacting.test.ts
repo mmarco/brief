@@ -1,6 +1,6 @@
 /**
  * The WhatsApp reaction writer in main (add-emoji-reactions-and-picker D4, task 6.6), registered for the request
- * handler of task 4.4 and run with the real account lane and worker over the spawned fixture helper: one unresolved
+ * handler of task 4.4 and run with the real account lane and worker over a fake WhatsApp Web page: one unresolved
  * request for each message, the wait behind a check, the settle by a completed check, and launch recovery.
  */
 import { randomUUID } from 'node:crypto';
@@ -9,11 +9,12 @@ import { reactionRequest } from '../../../db/reactions/reactionRequests';
 import { setSourceEnabled } from '../../../db/source/sourceAccounts';
 import { createMessageReactionsIpc } from '../../ipc/messageReactions';
 import { createReactionWriterRegistry, withReactionAvailability } from '../../reactions/reactionWriters';
-import { reactionProfile, type ReactionProfile } from '../../workers/testing/whatsappReaction';
-import { runWhatsappReactionWorker, whatsappReactionLane } from '../../workers/whatsappReactionWorker';
+import { reactionProfile, type PageWrite, type ReactionProfile } from '../../workers/testing/whatsappReaction';
+import { whatsappReactionLane } from '../../workers/whatsappReactionWorker';
 import { runWhatsappWork } from '../../workers/whatsappWork';
 import type { WhatsappReactionResult, WhatsappReactionWork } from '../../workers/backfill-protocol';
 import { createWhatsappReacting } from './reacting';
+import { ANA_JID } from '../../workers/testing/whatsappReaction';
 
 let p: ReactionProfile | null = null;
 afterEach(() => {
@@ -24,28 +25,26 @@ afterEach(() => {
 /** The writer with BackfillClient.whatsappReact's lane around the worker, in process. */
 function writer(
   profile: ReactionProfile,
-  o: { fixtureEnv?: Record<string, string>; supported?: boolean; execute?: () => Promise<WhatsappReactionResult> } = {},
+  o: { write?: PageWrite; execute?: () => Promise<WhatsappReactionResult> } = {},
 ) {
-  const helper = profile.helper(o.fixtureEnv);
-  const supported = o.supported ?? true;
+  const page = profile.page(o.write ? { write: o.write } : {});
   const works: WhatsappReactionWork[] = [];
   const announce = vi.fn(),
     published = vi.fn();
   const reacting = createWhatsappReacting({
     db: () => profile.db,
-    context: () => profile.context(o.fixtureEnv),
+    context: () => profile.context(),
     execute: (work, context, signal) => {
       works.push(work);
       if (o.execute) return o.execute();
       return runWhatsappWork(context.accountId, whatsappReactionLane(work.action), signal, () =>
-        runWhatsappReactionWorker(profile.db, work, context, { signal, client: helper.client, supported }),
+        page.run(work.action, work.requestId),
       );
     },
     announce,
     published,
-    supported: () => supported,
   });
-  return { reacting, calls: helper.calls, works, announce, published };
+  return { reacting, calls: page.calls, works, announce, published };
 }
 
 it('is the handler writer: one unresolved request for each message, a double click is the same request', async () => {
@@ -98,7 +97,7 @@ it('dispatches a request made while acquisition holds the lane after it, and exa
   release();
   await acquisition;
   await w.reacting.quiesce();
-  expect(w.calls).toEqual({ execute: 1, status: 0 });
+  expect(w.calls).toMatchObject({ execute: 1, status: 0 });
   expect(p.dispatched()).toBe(1);
   expect(reactionRequest(p.db, row.id)).toBeNull();
   expect(p.ownReactions(p.records.direct)).toEqual(['👍']);
@@ -108,20 +107,22 @@ it('dispatches a request made while acquisition holds the lane after it, and exa
 
 it('settles a lost response by the next completed check, with no second write', async () => {
   p = await reactionProfile();
-  const w = writer(p, { fixtureEnv: { WACLI_STUB_REACT: 'lost' } });
+  const w = writer(p, { write: 'lost' });
   const row = p.accept(p.records.direct, '👍');
   w.reacting.writer.dispatch(row);
   await w.reacting.quiesce();
   expect(reactionRequest(p.db, row.id)).toMatchObject({ state: 'unconfirmed' });
-  expect(w.calls).toEqual({ execute: 1, status: 1 });
+  expect(w.calls).toMatchObject({ execute: 1, status: 1 });
+  // WhatsApp shows another own reaction by the next completed check.
+  p.showOwnReaction(ANA_JID, 'ana-1', '😂');
   w.reacting.afterCheck(p.accountId);
   await w.reacting.quiesce();
   expect(reactionRequest(p.db, row.id)).toMatchObject({ state: 'failed', reason: 'not-confirmed' });
-  expect(w.calls).toEqual({ execute: 1, status: 1 });
+  expect(w.calls).toMatchObject({ execute: 1, status: 1 });
   expect(p.dispatched()).toBe(1);
 }, 30_000);
 
-it('after a relaunch: a request never claimed is not sent, a dispatching one only reads the ledger', async () => {
+it('after a relaunch: a request never claimed is not sent, a dispatching one only reads the page', async () => {
   p = await reactionProfile();
   const accepted = p.accept(p.records.direct, '👍');
   const dispatching = p.accept(p.records.old, '😂');
@@ -132,25 +133,15 @@ it('after a relaunch: a request never claimed is not sent, a dispatching one onl
   expect(reactionRequest(p.db, accepted.id)).toMatchObject({ state: 'failed', reason: 'not-dispatched' });
   expect(reactionRequest(p.db, dispatching.id)).toMatchObject({ state: 'unconfirmed' });
   expect(w.works).toEqual([{ action: 'status', requestId: dispatching.id }]);
-  expect(w.calls).toEqual({ execute: 0, status: 1 });
+  expect(w.calls).toMatchObject({ execute: 0, status: 1 });
   expect(p.dispatched()).toBe(0);
 }, 30_000);
 
-it('canReact reads the message and the account, and reports a helper without the reaction kind', async () => {
+it('canReact reads the message and the account', async () => {
   p = await reactionProfile();
   const w = writer(p);
   expect(w.reacting.writer.canReact(p.db, p.records.direct)).toEqual({ ok: true });
   expect(w.reacting.writer.canReact(p.db, 'whatsapp:missing')).toEqual({ ok: false, reason: 'target-unavailable' });
-  const windows = writer(p, { supported: false });
-  expect(windows.reacting.writer.canReact(p.db, p.records.direct)).toEqual({
-    ok: false,
-    reason: 'reactions-unsupported',
-  });
-  const row = p.accept(p.records.direct, '👍');
-  windows.reacting.writer.dispatch(row);
-  await windows.reacting.quiesce();
-  expect(reactionRequest(p.db, row.id)).toMatchObject({ state: 'failed', reason: 'reactions-unsupported' });
-  expect(windows.works).toEqual([]);
   setSourceEnabled(p.db, p.accountId, false);
   expect(w.reacting.writer.canReact(p.db, p.records.direct)).toEqual({ ok: false, reason: 'account-unavailable' });
   // The live detail overlay shows the writer's answer.

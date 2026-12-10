@@ -19,14 +19,6 @@ export function googleAccountKey(address: string): string {
 /** Gmail's account key is the Google account key. */
 export const gmailMailboxKey = googleAccountKey;
 
-export const APPLE_CALENDAR_ACCOUNT_PREFIX = 'calendar-account:';
-/** `calendar-account:<EKSource.sourceIdentifier>`: one EventKit source is one account. */
-export function appleCalendarAccountKey(sourceIdentifier: string): string {
-  const trimmed = sourceIdentifier.trim();
-  requireSource(trimmed.length > 0, 'apple-calendar-account-identity');
-  return `${APPLE_CALENDAR_ACCOUNT_PREFIX}${trimmed}`;
-}
-
 /** Microsoft's directory for personal accounts (outlook.com, hotmail.com, live.com). */
 export const MICROSOFT_CONSUMER_TENANT = '9188040d-6c67-4c5b-b112-36a304b66dad';
 const TENANT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;

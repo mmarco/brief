@@ -151,7 +151,7 @@ if (devSwitches && process.env.BRIEF_DEV_PROJECT_DIR && process.platform === 'da
 }
 
 // Load .env from the checkout root in dev so ANTHROPIC_API_KEY,
-// model overrides, the Gmail OAuth client, etc. flow into process.env
+// model overrides, the Microsoft OAuth client, etc. flow into process.env
 // without having to shell-export them. Shell vars take precedence
 // (loadEnvFile only fills missing keys). A linked git worktree with
 // no .env of its own uses the main checkout's; see src/main/dotenv.ts

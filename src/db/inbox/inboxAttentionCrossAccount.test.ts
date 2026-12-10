@@ -102,6 +102,7 @@ it('invalidates a selected account when another account changes its sender kind 
 
 // prioritized-attention-by-turn Review focus 2: a reply clears its own account's conversation only.
 it('a reply in one account does not clear the same thread id in another account', async () => {
+  setDefaultLevels(db, { unknown: 'forward' }, 1);
   const mail = (key: string, accountKey: string, from: string, to: string, labels: string[], timestamp: number) =>
     seedRecord(db, 'gmail', key, {
       accountKey,

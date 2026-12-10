@@ -9,7 +9,8 @@ import { activateGoogleDrive } from '../../db/google/googleDriveAccounts';
 import { getCurrentSourceVersion } from '../../db/source/sourceVersions';
 import { resolveDriveHit } from '../../main/google/googleDriveResolveHit';
 import { readDriveFile } from '../../main/google/googleDriveReadFile';
-import type { DriveFile, GoogleDriveClient } from '../../connectors/google-drive/api-client';
+import type { DriveFile } from '../../connectors/google-drive/source-client';
+import type { GoogleDriveLiveClient } from '../../connectors/google-drive/live-client';
 
 let db: Db;
 beforeEach(() => {
@@ -404,7 +405,7 @@ describe('get_record read_files', () => {
       db,
       account.id,
       'doc-1',
-      () => fake as unknown as GoogleDriveClient,
+      () => fake as unknown as GoogleDriveLiveClient,
       new AbortController().signal,
     );
     return id!;
@@ -416,7 +417,7 @@ describe('get_record read_files', () => {
       return readDriveFile(
         db,
         recordId,
-        () => fake as unknown as GoogleDriveClient,
+        () => fake as unknown as GoogleDriveLiveClient,
         signal ?? new AbortController().signal,
         () => NOW,
       );

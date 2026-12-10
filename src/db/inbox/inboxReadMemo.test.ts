@@ -76,6 +76,7 @@ it('reports each chat account’s fixed unread start, whatever the time', () => 
 
 const ALL: InboxConversationRequest = { mode: 'standard', unread: false, limit: 25 };
 const GROUPING = 'groups AS MATERIALIZED';
+const RANKED_GROUPING = 'waiting AS MATERIALIZED';
 
 // Value: protects=the 30 s refresh, warm refills and the quiet page-1 re-read touch no group when nothing changed (spec: A refresh with nothing new); fails_when=a repeat regroups or differs from a fresh read; why_new=new behaviour; seam=none
 it('answers a repeated page without regrouping, equal to a fresh read', () => {
@@ -232,7 +233,7 @@ it('invalidates a memoized Prioritized WhatsApp page when a finite mute expires'
   expect(before.conversationCount).toBe(0);
   expect(before.rows).toEqual([]);
   expect(before.nextChangeAt).toBe(until);
-  const regrouped = prepared(reader, GROUPING);
+  const regrouped = prepared(reader, RANKED_GROUPING);
   expect(page(reader, request, until - 1)).toEqual(before);
   expect(regrouped()).toBe(0);
 
@@ -244,7 +245,7 @@ it('invalidates a memoized Prioritized WhatsApp page when a finite mute expires'
   expect(after).toEqual(fresh((c) => listInboxConversations(c, request, until)));
   expect(regrouped()).toBeGreaterThan(0);
   vi.restoreAllMocks();
-  const stable = prepared(reader, GROUPING);
+  const stable = prepared(reader, RANKED_GROUPING);
   expect(page(reader, request, until + 1)).toEqual(after);
   expect(stable()).toBe(0);
 });

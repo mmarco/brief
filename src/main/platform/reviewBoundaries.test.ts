@@ -50,7 +50,8 @@ it('omits held enabled Apple accounts from Windows due and attempt paths without
   }
 });
 
-const appleLinks = ['message:held', 'APPLENOTES://showNote?id=held', 'X-APPLE.SYSTEMPREFERENCES:privacy'];
+// The applenotes: scheme of the removed local Notes reader is refused on every platform (externalUrls.test.ts).
+const appleLinks = ['X-APPLE.SYSTEMPREFERENCES:privacy'];
 it.each(appleLinks)('rejects normalized Apple link %s through IPC and the shared predicate', (url) => {
   const effect = vi.fn();
   expect(() => registered({ openExternal: effect }, 'win32')('openExternal', url)).toThrow(

@@ -7,33 +7,43 @@
  * and through a Disconnect that deletes the only records of a Contact the user
  * described.
  *
- * Fixtures: Apple Contacts (Sam and Jo Park share a home phone), iMessage
- * (its shared-landline scenario texts from that phone; Anna and long@ have no
- * card) and Gmail (Bob Chen has no card). Launched through the TCC wrapper,
- * like the other Contacts specs.
+ * Fixtures: the earlier local Apple Contacts cards, seeded as retained
+ * records (Sam and Jo Park share a home phone; add-browser-session-sources
+ * task 17.10), iMessage (its shared-landline scenario texts from that phone;
+ * Anna and long@ have no card) and the fixture Gmail through the browser
+ * session, with the removed gog fixture's default six (Bob Chen has no card).
+ * Stock Electron on an owned profile.
  */
 import { test, expect, type Page } from '@playwright/test';
-import { launchServices } from './helpers/launchServices';
 import { openContactDetails } from './helpers/contactDetails';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import Database from 'better-sqlite3';
+import { createTestProfile } from './helpers/profileOwnership';
+import { seedRetainedAppleFixtures } from './helpers/retainedAppleFixtures';
+import { connectGoogleFixture } from './helpers/googleBrowserFixture';
+import { addGmailMessages, defaultSixGmailMessages } from './helpers/gmailFixtureMail';
+import { launchStockElectron, type LaunchedBrief } from './helpers/stockElectronLaunch';
+
+/** The user signs in to the fixture Gmail, which holds the removed gog fixture's default six beside its own mail. */
+const connectGmailWithDefaultSix = (app: LaunchedBrief, page: Page, dir: string) =>
+  connectGoogleFixture(app, page, dir, undefined, {
+    beforeSignIn: () => addGmailMessages(app, defaultSixGmailMessages()),
+  });
 
 test('creates, describes, shares, groups and deletes Contacts, and keeps all of it through relaunch and Disconnect', async () => {
-  test.skip(process.platform !== 'darwin', 'Apple Contacts is macOS-only');
+  test.skip(process.platform !== 'darwin', 'The Messages stub runs on macOS');
   test.setTimeout(300_000);
-  const dir = mkdtempSync(join(tmpdir(), 'brief-contact-management-e2e-'));
+  const owned = createTestProfile();
+  const dir = owned.profileDir;
+  await seedRetainedAppleFixtures(dir, { contacts: true });
   const env = {
-    BRIEF_CONTACTS_FIXTURE: '1',
     BRIEF_GMAIL_FIXTURE: '1',
     BRIEF_IMESSAGE_FIXTURE: '1',
     IMSG_STUB_SCENARIO: 'shared-landline',
     BRIEF_IMSG_BINARY: resolve('seeds/imsg-fixture/imsg-stub.sh'),
-    BRIEF_NOTESTORE_PATH: join(dir, 'absent'),
     BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
   };
-  let app: Awaited<ReturnType<typeof launchServices>> | undefined;
+  let app: Awaited<ReturnType<typeof launchStockElectron>> | undefined;
   const read = <T>(sql: string, ...args: unknown[]): T => {
     const db = new Database(join(dir, 'brief.db'), { readonly: true });
     try {
@@ -43,7 +53,7 @@ test('creates, describes, shares, groups and deletes Contacts, and keeps all of 
     }
   };
   const launch = async (): Promise<Page> => {
-    app = await launchServices(dir, env);
+    app = await launchStockElectron(dir, env);
     const page = await app.firstWindow();
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.waitForFunction(() => !!window.brief);
@@ -57,10 +67,9 @@ test('creates, describes, shares, groups and deletes Contacts, and keeps all of 
     read<{ contact_id: string }>('SELECT contact_id FROM contact_identities WHERE identity_value=?', value).contact_id;
   try {
     let page = await launch();
-    for (const source of ['apple-contacts', 'imessage', 'gmail'] as const) {
-      const state = await page.evaluate((id) => window.brief.connectConnector(id), source);
-      expect(state.status, `${source}: ${state.error ?? ''}`).toBe('connected');
-    }
+    const messages = await page.evaluate(() => window.brief.connectConnector('imessage'));
+    expect(messages.status, `imessage: ${messages.error ?? ''}`).toBe('connected');
+    await connectGmailWithDefaultSix(app!, page, dir);
 
     // A text from the Parks' shared home line reaches both of them.
     await expect
@@ -186,6 +195,13 @@ test('creates, describes, shares, groups and deletes Contacts, and keeps all of 
 
     // WS-04 2.6 (REV-25): Bob (Gmail only, imported) gets a name, a relationship, Work VIPs and Always. Hide from
     // People leaves him out of People and the Group's count; Search still finds him and his attention is unchanged.
+    // The fixture Gmail's import goes on after Connect returns: wait for Bob's address.
+    await expect
+      .poll(
+        () => read<{ n: number }>("SELECT count(*) n FROM contact_identities WHERE identity_value='bob@icloud.com'").n,
+        { timeout: 90_000 },
+      )
+      .toBe(1);
     let bob = contactOf('bob@icloud.com');
     const listed = (id: string) =>
       page.evaluate(
@@ -467,7 +483,7 @@ test('creates, describes, shares, groups and deletes Contacts, and keeps all of 
     ).toBe(false);
   } finally {
     await app?.close();
-    rmSync(dir, { recursive: true, force: true });
+    owned.cleanup();
   }
 });
 
@@ -482,10 +498,11 @@ test.describe('stale Contact corrections (WS-04 3.6)', () => {
   const BETA = 'uat-beta@example.test';
   const GAMMA = 'uat-gamma@example.test';
 
-  /** One isolated profile, launched and relaunched through the TCC wrapper. */
-  const isolated = (prefix: string, env: Record<string, string>) => {
-    const dir = mkdtempSync(join(tmpdir(), prefix));
-    let app: Awaited<ReturnType<typeof launchServices>> | undefined;
+  /** One isolated owned profile, launched and relaunched on stock Electron. */
+  const isolated = (_prefix: string, env: Record<string, string>) => {
+    const owned = createTestProfile();
+    const dir = owned.profileDir;
+    let app: Awaited<ReturnType<typeof launchStockElectron>> | undefined;
     const read = <T>(sql: string, ...args: unknown[]): T | undefined => {
       const db = new Database(join(dir, 'brief.db'), { readonly: true });
       try {
@@ -502,8 +519,7 @@ test.describe('stale Contact corrections (WS-04 3.6)', () => {
           ?.contact_id ?? null,
       decisions: (): number => read<{ n: number }>('SELECT count(*) n FROM contact_decisions')?.n ?? 0,
       launch: async (): Promise<Page> => {
-        app = await launchServices(dir, {
-          BRIEF_NOTESTORE_PATH: join(dir, 'absent'),
+        app = await launchStockElectron(dir, {
           BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
           ...env,
         });
@@ -518,8 +534,10 @@ test.describe('stale Contact corrections (WS-04 3.6)', () => {
       },
       dispose: async (): Promise<void> => {
         await app?.close();
-        rmSync(dir, { recursive: true, force: true });
+        owned.cleanup();
       },
+      /** The user signs in to the fixture Gmail with the default six (Bob Chen and Carol Diaz). */
+      connectGmail: (page: Page): Promise<void> => connectGmailWithDefaultSix(app!, page, dir),
     };
   };
   const go = (page: Page, hash: string) =>
@@ -689,8 +707,7 @@ test.describe('stale Contact corrections (WS-04 3.6)', () => {
     };
     try {
       let page = await profile.launch();
-      const state = await page.evaluate(() => window.brief.connectConnector('gmail'));
-      expect(state.status, state.error ?? '').toBe('connected');
+      await profile.connectGmail(page);
       await expect
         .poll(() => [profile.holderOf(BOB), profile.holderOf(CAROL)].every(Boolean), { timeout: 90_000 })
         .toBe(true);

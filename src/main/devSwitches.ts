@@ -24,15 +24,11 @@ export function devSwitchesCompiled(): boolean {
 }
 
 /**
- * The `BRIEF_*` names a build without development switches keeps. The OAuth
- * client names are required by the mac-packaged-app spec; the others tune Ask
- * and classification and give a local attacker nothing new. A name that is not
- * here is removed at start, so a new development name is safe by default.
+ * The `BRIEF_*` names a build without development switches keeps. They tune
+ * Ask and classification and give a local attacker nothing new. A name that is
+ * not here is removed at start, so a new development name is safe by default.
  */
 export const PRODUCTION_ENV_NAMES: ReadonlySet<string> = new Set([
-  'BRIEF_GMAIL_OAUTH_CLIENT_ID',
-  'BRIEF_GMAIL_OAUTH_CLIENT_SECRET',
-  'BRIEF_MICROSOFT_CLIENT_ID',
   'BRIEF_WORK_DOMAINS',
   'BRIEF_LLM_MODEL_T0',
   'BRIEF_LLM_MODEL_T1',
@@ -43,14 +39,10 @@ export const PRODUCTION_ENV_NAMES: ReadonlySet<string> = new Set([
 ]);
 
 /** The helper fixtures' knobs, which their stub binaries read. */
-const STUB_PREFIXES = ['WACLI_STUB_', 'SLACRAWL_STUB_', 'IMSG_STUB_'] as const;
+const STUB_PREFIXES = ['IMSG_STUB_'] as const;
 
-/** Development names without the `BRIEF_` prefix: the `.env` Slack session and the renderer's dev server. */
-const OTHER_DEVELOPMENT_NAMES: ReadonlySet<string> = new Set([
-  'SLACK_USER_TOKEN',
-  'SLACK_USER_COOKIE',
-  'ELECTRON_RENDERER_URL',
-]);
+/** Development names without the `BRIEF_` prefix: the renderer's dev server. */
+const OTHER_DEVELOPMENT_NAMES: ReadonlySet<string> = new Set(['ELECTRON_RENDERER_URL']);
 
 function isDevelopmentName(name: string): boolean {
   // Windows reads an environment name without regard to case, so compare in upper case.

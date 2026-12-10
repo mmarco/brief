@@ -168,7 +168,6 @@ function harness(dir: string, model: ScriptedModel) {
         ANTHROPIC_API_KEY: '',
         LLMAPI_API_KEY: '',
         BRIEF_OBSIDIAN_FIXTURE: vault,
-        BRIEF_NOTESTORE_PATH: join(dir, 'absent'),
         BRIEF_LLM_LLAMACPP_URL: model.url,
       },
     });

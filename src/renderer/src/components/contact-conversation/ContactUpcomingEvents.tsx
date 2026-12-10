@@ -32,9 +32,10 @@ function heldAccountNote(event: ContactUpcomingEvent, state?: AccountState): str
     case 'disconnected-retained':
       return 'Disconnected, kept locally';
     case 'permission-denied':
-    case 'scope-missing':
     case 'reconnect-needed':
-    case 'account-missing':
+    case 'sign-in-needed':
+    case 'sign-in-again':
+    case 'needs-update':
       return 'Calendar access unavailable, kept locally';
     case 'interrupted':
       return 'Calendar refresh interrupted, kept locally';
@@ -156,21 +157,24 @@ function UpcomingEvents({
     <section className="contact-upcoming" data-testid="contact-upcoming-events" aria-labelledby={heading}>
       <h2 id={heading}>
         {nextEvent && onCollapsedChange ? (
-          <Button
-            variant="ghost"
-            size="compact"
+          <button
+            type="button"
             className="contact-upcoming__disclosure"
             aria-expanded={!collapsed}
             aria-controls={content}
             onClick={() => onCollapsedChange(!collapsed)}
           >
-            {collapsed ? <Icon name="event" /> : null}
-            <span>
-              <span>Next event{collapsed ? ` · ${nextEvent.title || 'Untitled event'}` : ''}</span>
-              {collapsed ? <span className="contact-upcoming__time">{eventTime(nextEvent)}</span> : null}
+            <span className="contact-upcoming__summary">
+              <span className="contact-upcoming__label">Next event</span>
+              {collapsed ? (
+                <>
+                  <strong>{nextEvent.title || 'Untitled event'}</strong>
+                  <span className="contact-upcoming__time">{eventTime(nextEvent)}</span>
+                </>
+              ) : null}
             </span>
             <Icon name={collapsed ? 'expand_more' : 'expand_less'} />
-          </Button>
+          </button>
         ) : (
           'Next event'
         )}

@@ -1,7 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import { GmailSourceConnector, type GmailSourcePorts } from './source-connector';
-import { GmailHistoryExpiredError, GmailNotFoundError } from './gog-client';
+import { GmailHistoryExpiredError } from './errors';
+import { GmailSourceAbsentError } from './source-client';
 import type { JsonValue, SourceEnvelope } from '../../source/contract';
+import { SourceItemError } from '../../source/itemErrors';
 const NOW = 1800000000000,
   LOWER = NOW - 90 * 86400000;
 function setup() {
@@ -31,6 +33,7 @@ function setup() {
       ids: [],
       historyId: '9999999999999999999',
     }),
+    listSourceThread: async (_threadId: string): Promise<{ ids: string[] }> => ({ ids: [] }),
   };
   const connector = () =>
     new GmailSourceConnector({
@@ -102,14 +105,14 @@ describe('typed Gmail checkpoints', () => {
     expect(batches[0]).toMatchObject({ checkpoint: { anchor: '100' }, terminal: false });
     expect(batches.at(-1)).toMatchObject({ checkpoint: { anchor: '200' }, terminal: true });
   });
-  it('recovers expired history with exact retained-ID verification and no absence deletion', async () => {
+  it('recovers expired history with exact retained-ID verification and keeps an absent held record', async () => {
     const f = setup();
     f.retained.add('gone');
     let expired = false;
     f.ports.retainedPage = (_after?: string) => (_after ? [] : [{ id: 'opaque', nativeKey: 'gone' }]);
     const get = f.client.getSourceMessage;
     f.client.getSourceMessage = async (id) => {
-      if (id === 'gone') throw new GmailNotFoundError('get', null);
+      if (id === 'gone') throw new GmailSourceAbsentError();
       return get(id);
     };
     f.client.sourceHistory = async () => {
@@ -122,7 +125,7 @@ describe('typed Gmail checkpoints', () => {
     const c = f.connector();
     await c.initialize({ stateDir: '/unused' });
     for await (const e of c.backfill()) f.accept(e);
-    expect(f.retained.has('gone')).toBe(false);
+    expect(f.retained.has('gone')).toBe(true);
     expect(f.retained.has('a')).toBe(true);
   });
   it('rejects another mailbox before listing', async () => {
@@ -130,6 +133,21 @@ describe('typed Gmail checkpoints', () => {
     f.client.getProfile = async () => ({ emailAddress: 'other@example.test', historyId: '1' });
     await expect(f.connector().initialize({ stateDir: '/unused' })).rejects.toThrow('gmail-account-mismatch');
   });
+});
+it("deletes only the held drafts that Brief's own writer deleted, in the run's first envelope (task 17.1)", async () => {
+  const f = setup();
+  f.retained.add('discarded-draft');
+  f.retained.add('kept');
+  f.ports.draftMessagesGone = () => ['discarded-draft'];
+  const c = f.connector();
+  await c.initialize({ stateDir: '/unused' });
+  for await (const e of c.backfill()) f.accept(e);
+  // The first envelope restates the anchor and carries Brief's own evidence; absence still deletes nothing.
+  expect(f.accepted[0]).toMatchObject({
+    mutations: [{ type: 'delete', nativeKey: 'discarded-draft' }],
+    checkpoint: { anchor: '100', phase: 'list' },
+  });
+  expect([...f.retained].sort()).toEqual(['a', 'kept']);
 });
 it('never commits a partially fetched page or turns a network error into deletion', async () => {
   const f = setup();
@@ -162,7 +180,7 @@ it('does not infer deletion from a folder move and excludes only previously unse
   });
 });
 it('restarts invalid list tokens with a new anchor without reconciling absence', async () => {
-  const { GmailApiError } = await import('./gog-client');
+  const { GmailApiError } = await import('./errors');
   const f = setup();
   f.retained.add('outside');
   let calls = 0;
@@ -208,6 +226,162 @@ it('resumes each persisted stale-history phase without losing retained records',
   expect(f.retained.has('outside')).toBe(true);
   expect(f.retained.has('a')).toBe(true);
 });
+describe('due set-aside messages (make-source-imports-resilient 4.3)', () => {
+  const due = (...keys: string[]) =>
+    keys.map((key) => ({ kind: 'message' as const, key, code: 'gmail-message-unavailable', tries: 1 }));
+  const run = async (f: ReturnType<typeof setup>) => {
+    const c = f.connector();
+    await c.initialize({ stateDir: '' });
+    for await (const e of c.backfill()) f.accept(e);
+  };
+
+  it('reads a due message by id before new work, stores it and restores it, also in the history phase', async () => {
+    const f = setup();
+    await run(f);
+    expect(f.accepted.at(-1)).toMatchObject({ checkpoint: { phase: 'done' } });
+    const before = f.accepted.length;
+    const asked: number[] = [];
+    f.ports.dueSetAside = (limit) => {
+      asked.push(limit);
+      return due('later');
+    };
+    await run(f);
+    // The anchor first, then the retry page with the checkpoint of the anchor, before the history read.
+    const [anchor, retry] = f.accepted.slice(before);
+    expect(retry).toMatchObject({
+      checkpoint: anchor!.checkpoint,
+      terminal: false,
+      mutations: [{ type: 'upsert', payload: { nativeKey: 'later' } }],
+      restored: [{ kind: 'message', key: 'later' }],
+    });
+    expect(retry).not.toHaveProperty('setAside');
+    expect(asked).toEqual([20]);
+    expect(f.retained.has('later')).toBe(true);
+  });
+
+  it('restores a due message that Gmail no longer gives, and keeps its held record', async () => {
+    const f = setup();
+    f.retained.add('gone');
+    f.ports.dueSetAside = () => due('gone');
+    const get = f.client.getSourceMessage;
+    f.client.getSourceMessage = async (id) => {
+      if (id === 'gone') throw new GmailSourceAbsentError();
+      return get(id);
+    };
+    await run(f);
+    expect(f.accepted[1]).toMatchObject({ mutations: [], restored: [{ kind: 'message', key: 'gone' }] });
+    expect(f.retained.has('gone')).toBe(true);
+  });
+
+  it('sets a due message aside again when it still fails, and goes on with the walk', async () => {
+    const f = setup();
+    f.ports.dueSetAside = () => due('dead');
+    const get = f.client.getSourceMessage;
+    f.client.getSourceMessage = async (id) => {
+      if (id === 'dead') throw new SourceItemError('gmail-message-unavailable', 'message', 'dead');
+      return get(id);
+    };
+    await run(f);
+    expect(f.accepted[1]).toMatchObject({
+      mutations: [],
+      setAside: [{ kind: 'message', key: 'dead', code: 'gmail-message-unavailable' }],
+    });
+    expect(f.accepted[1]).not.toHaveProperty('restored');
+    expect(f.accepted.at(-1)).toMatchObject({ terminal: true });
+    expect(f.retained.has('a')).toBe(true);
+  });
+
+  it('sets aside a message with no receive time and the list entries of another form', async () => {
+    const f = setup();
+    f.client.listSourceMessages = async () => ({ ids: ['a', 'undated'], bad: ['odd', { digest: 'd1' }] });
+    const get = f.client.getSourceMessage;
+    f.client.getSourceMessage = async (id) => {
+      const message = await get(id);
+      if (id !== 'undated') return message;
+      const { internalDate: _drop, ...rest } = message;
+      return rest as typeof message;
+    };
+    await run(f);
+    const page = f.accepted.find((e) => e.type === 'batch' && e.setAside);
+    expect(page).toMatchObject({
+      mutations: [{ type: 'upsert', payload: { nativeKey: 'a' } }],
+      setAside: [
+        { kind: 'message', key: 'odd', code: 'gmail-message-unreadable' },
+        { kind: 'message', key: 'page:gmail:d1', code: 'gmail-message-unreadable' },
+        { kind: 'message', key: 'undated', code: 'gmail-missing-internal-date' },
+      ],
+    });
+  });
+
+  // Review M1: the tally counts the good ids of the page before it counts the bad entries.
+  it('keeps the account going when 4 of 50 list entries have another form', async () => {
+    const f = setup();
+    const ids = Array.from({ length: 46 }, (_, i) => `m${i}`);
+    f.client.listSourceMessages = async () => ({ ids, bad: ['b1', 'b2', 'b3', 'b4'] });
+    await run(f);
+    expect(f.accepted.at(-1)).toMatchObject({ terminal: true });
+    expect(f.accepted.flatMap((e) => (e.type === 'batch' ? (e.setAside ?? []) : [])).map((i) => i.key)).toEqual([
+      'b1',
+      'b2',
+      'b3',
+      'b4',
+    ]);
+    expect(f.retained.size).toBe(46);
+  });
+
+  // Review M3: a thread entry of another form lists none of its messages. The thread is set aside by its id, and its
+  // retry reads every message that the thread gives.
+  it('sets aside a thread whose list entry has another form, and later stores all 3 of its messages', async () => {
+    const f = setup();
+    const list = f.client.listSourceMessages;
+    f.client.listSourceMessages = async () => ({ ids: ['a'], badThreads: ['t1', { digest: 'd2' }] });
+    await run(f);
+    const asides = f.accepted.flatMap((e) => (e.type === 'batch' ? (e.setAside ?? []) : []));
+    expect(asides).toEqual([
+      { kind: 'thread', key: 't1', code: 'gmail-message-unreadable' },
+      { kind: 'thread', key: 'page:gmail:d2', code: 'gmail-message-unreadable' },
+    ]);
+    expect(f.accepted.at(-1)).toMatchObject({ terminal: true });
+    expect([...f.retained]).toEqual(['a']);
+
+    f.client.listSourceMessages = list;
+    const asked: string[] = [];
+    f.client.listSourceThread = async (threadId: string) => {
+      asked.push(threadId);
+      return { ids: ['t1', 't1-2', 't1-3'] };
+    };
+    f.ports.dueSetAside = () => [{ kind: 'thread', key: 't1', code: 'gmail-message-unreadable', tries: 1 }];
+    const before = f.accepted.length;
+    await run(f);
+    expect(asked).toEqual(['t1']);
+    const retry = f.accepted[before + 1];
+    expect(retry).toMatchObject({ restored: [{ kind: 'thread', key: 't1' }] });
+    expect(retry).not.toHaveProperty('setAside');
+    for (const id of ['t1', 't1-2', 't1-3']) expect(f.retained.has(id)).toBe(true);
+  });
+
+  it('sets a due thread aside again when its read by id still fails', async () => {
+    const f = setup();
+    f.client.listSourceThread = async (threadId: string) => {
+      throw new SourceItemError('gmail-message-unreadable', 'thread', threadId);
+    };
+    f.ports.dueSetAside = () => [{ kind: 'thread', key: 't1', code: 'gmail-message-unreadable', tries: 1 }];
+    await run(f);
+    expect(f.accepted[1]).toMatchObject({
+      mutations: [],
+      setAside: [{ kind: 'thread', key: 't1', code: 'gmail-message-unreadable' }],
+    });
+    expect(f.accepted[1]).not.toHaveProperty('restored');
+    expect(f.accepted.at(-1)).toMatchObject({ terminal: true });
+  });
+
+  it('still stops the account when most list entries of a page have another form', async () => {
+    const f = setup();
+    f.client.listSourceMessages = async () => ({ ids: ['a'], bad: ['b1', 'b2', 'b3', 'b4'] });
+    await expect(run(f)).rejects.toMatchObject({ name: 'BrowserNeedsUpdateError' });
+  });
+});
+
 it('a changed window starts a new fixed walk instead of inheriting the old terminal checkpoint', async () => {
   const f = setup();
   let c = f.connector();

@@ -194,6 +194,23 @@
 }
 .brief-theme .search-row__with-action .search-row {
   border-top: 0;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.brief-theme .search-row__profile-action {
+  flex: 0 0 auto;
+  align-self: center;
+  margin: 0 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--brief-outline);
+  color: var(--brief-ink);
+  font: 700 10pt var(--brief-font-body);
+  cursor: pointer;
+}
+.brief-theme .search-row__profile-action:hover,
+.brief-theme .search-row__profile-action:focus-visible {
+  border-color: var(--brief-action-hover);
+  color: var(--brief-action-hover);
 }
 .brief-theme .search-row__action {
   flex: 0 0 auto;

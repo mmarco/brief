@@ -7,8 +7,7 @@ import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { open } from '../db';
 import { activateGmail } from '../db/gmail/gmailAccounts';
-import { GogGmailClient } from '../connectors/gmail/gog-client';
-import { createGmailFixture, fixtureTokens, FIXTURE_SELF_EMAIL } from '../connectors/gmail/test-fixtures';
+import { createGmailFixture, FIXTURE_SELF_EMAIL } from '../connectors/gmail/test-fixtures';
 import { runGmailSource } from './gmailSourceDriver';
 let bundleDir: string;
 beforeAll(async () => {
@@ -69,14 +68,7 @@ for (const runtime of ['node', 'utility'])
         expect(db.prepare("SELECT count(*) n FROM gmail_attachment_downloads WHERE state='downloaded'").get()).toEqual({
           n: 0,
         });
-        const fixture = createGmailFixture({ pageSize: 2 });
-        const client = new GogGmailClient({
-          binaryPath: '/unused',
-          gogHome: dir,
-          credentials: { clientId: 'c', clientSecret: 's' },
-          tokens: fixtureTokens(),
-          spawnFn: fixture.spawnFn,
-        });
+        const client = createGmailFixture({ pageSize: 2 }).client();
         await runGmailSource(db, client, account, {
           workDomains: [],
           signal: new AbortController().signal,
@@ -103,11 +95,10 @@ for (const runtime of ['node', 'utility'])
 it(
   'measures import throughput and peak RSS in the actual utility worker',
   async () => {
-    const { writeFileSync, readFileSync } = await import('node:fs');
+    const { readFileSync } = await import('node:fs');
     const dir = mkdtempSync(join(tmpdir(), 'gmail-utility-bench-')),
       db = open(join(dir, 'db'));
     const account = activateGmail(db, FIXTURE_SELF_EMAIL, 0);
-    writeFileSync(join(dir, 'knobs.sh'), 'GOG_STUB_MESSAGE_COUNT=125\n');
     const child = spawn(
       electronPath as unknown as string,
       [
@@ -140,8 +131,7 @@ it(
             ...metrics,
             messages: 125,
             listPages: 5,
-            helperProcesses: readFileSync(join(dir, 'stub-state', 'invocations')).length,
-            fixture: process.platform === 'win32' ? 'spawned native Node fixture' : 'spawned shell helper',
+            fixture: 'in-process Gmail source fake',
           },
         }),
       );

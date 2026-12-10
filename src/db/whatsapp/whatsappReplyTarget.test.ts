@@ -36,9 +36,9 @@ describe('prepareWhatsappReaction', () => {
   const ME = { jid: '14155552699@s.whatsapp.net', kind: 'phone' as const, value: '+14155552699', name: null };
   const linked = (accountId: string, linkState: 'linked' | 'logged-out' = 'linked'): void => {
     db.prepare(
-      `INSERT OR REPLACE INTO whatsapp_stores(store_id,account_id,store_epoch,own_jid,link_state,created_at,linked_at)
-       VALUES(?,?,'epoch-1',?,?,1,1)`,
-    ).run(`store-${accountId}`, accountId, ME.jid, linkState);
+      `INSERT OR REPLACE INTO whatsapp_stores(account_id,epoch,own_jid,link_state,created_at,linked_at)
+       VALUES(?,'epoch-1',?,?,1,1)`,
+    ).run(accountId, ME.jid, linkState);
     setSourceEnabled(db, accountId, true);
   };
   const groupMessage = (key: string, fromMe: boolean): SourceRecord =>
@@ -99,7 +99,7 @@ describe('prepareWhatsappReaction', () => {
     expect(prepareWhatsappReaction(db, other.id)).toEqual({ refused: 'target-unavailable' });
   });
 
-  it('refuses a disabled, link-lost, store-less or deleting account', () => {
+  it('refuses a disabled, logged-out, store-less or deleting account', () => {
     const record = seedRecord(db, 'whatsapp', 'account');
     expect(prepareWhatsappReaction(db, record.id)).toEqual({ refused: 'account-unavailable' });
     linked(record.account_id);

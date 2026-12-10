@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { open } from '../../db';
-import { activateWhatsapp, createPairingStore } from '../../db/whatsapp/whatsappAccounts';
+import { activateWhatsapp, whatsappStoreFor } from '../../db/whatsapp/whatsappAccounts';
 import { createWhatsappSendIpc } from './whatsappSend';
 import { createWhatsappPendingDraft, saveWhatsappPendingDraft } from '../../db/whatsapp/whatsappPreparedDraft';
 import { CHAT_CAPABILITIES } from '../../shared/web/chat';
@@ -13,15 +13,15 @@ it('uses the enabled production action but refuses a disabled account before dis
   expect(CHAT_CAPABILITIES.whatsapp.sending).toBe(true);
   const db = open(':memory:');
   try {
-    const store = createPairingStore(db, 1);
     const account = activateWhatsapp(db, {
       e164: '+14155552699',
-      storeId: store.store_id,
+      rebind: true,
       ownJid: '14155552699@s.whatsapp.net',
       lowerBound: 0,
       now: 1,
     });
-    const binding = { accountId: account.id, accountGeneration: account.generation, storeBinding: store.store_epoch };
+    const store = whatsappStoreFor(db, account.id)!;
+    const binding = { accountId: account.id, accountGeneration: account.generation, storeBinding: store.epoch };
     const draft = createWhatsappPendingDraft(
       db,
       {
@@ -69,15 +69,15 @@ it('uses the enabled production action but refuses a disabled account before dis
 it('inspects verified file facts, expires and evicts previews without provider authority', async () => {
   const db = open(':memory:');
   try {
-    const store = createPairingStore(db, 1);
     const account = activateWhatsapp(db, {
       e164: '+14155552699',
-      storeId: store.store_id,
+      rebind: true,
       ownJid: '14155552699@s.whatsapp.net',
       lowerBound: 0,
       now: 1,
     });
-    const binding = { accountId: account.id, accountGeneration: account.generation, storeBinding: store.store_epoch };
+    const store = whatsappStoreFor(db, account.id)!;
+    const binding = { accountId: account.id, accountGeneration: account.generation, storeBinding: store.epoch };
     const draft = createWhatsappPendingDraft(
       db,
       {
@@ -221,10 +221,9 @@ it('inspects verified file facts, expires and evicts previews without provider a
 it('rejects a private status result that completes after account Delete begins', async () => {
   const db = open(':memory:');
   try {
-    const store = createPairingStore(db, 1);
     const account = activateWhatsapp(db, {
       e164: '+14155552699',
-      storeId: store.store_id,
+      rebind: true,
       ownJid: '14155552699@s.whatsapp.net',
       lowerBound: 0,
       now: 1,
@@ -253,14 +252,14 @@ it('rejects a private status result that completes after account Delete begins',
 it('refuses a late new-number proof after account generation changes without creating a draft', async () => {
   const db = open(':memory:');
   try {
-    const store = createPairingStore(db, 1);
     const account = activateWhatsapp(db, {
       e164: '+14155552699',
-      storeId: store.store_id,
+      rebind: true,
       ownJid: '14155552699@s.whatsapp.net',
       lowerBound: 0,
       now: 1,
     });
+    const store = whatsappStoreFor(db, account.id)!;
     let generation = account.generation;
     let finish!: (value: unknown) => void;
     const response = new Promise<unknown>((resolve) => {
@@ -274,7 +273,7 @@ it('refuses a late new-number proof after account generation changes without cre
         accountId: account.id,
         accountJid: '14155552699@s.whatsapp.net',
         accountGeneration: generation,
-        storeBinding: store.store_epoch,
+        storeBinding: store.epoch,
         storeDir: '/unused',
         binaryPath: '/unused',
         draftFileRoot: '/unused',
@@ -293,7 +292,7 @@ it('refuses a late new-number proof after account generation changes without cre
     finish({
       protocolVersion: 1,
       accountJid: '14155552699@s.whatsapp.net',
-      storeBinding: store.store_epoch,
+      storeBinding: store.epoch,
       phone: '14155550101',
       verified: true,
       targetJid: '14155550101@s.whatsapp.net',
@@ -311,15 +310,15 @@ it('uses the current saved draft at preaccept and rejects an edit made during re
   (CHAT_CAPABILITIES.whatsapp as { sending: boolean }).sending = true;
   const db = open(':memory:');
   try {
-    const store = createPairingStore(db, 1);
     const account = activateWhatsapp(db, {
       e164: '+14155552699',
-      storeId: store.store_id,
+      rebind: true,
       ownJid: '14155552699@s.whatsapp.net',
       lowerBound: 0,
       now: 1,
     });
-    const binding = { accountId: account.id, accountGeneration: account.generation, storeBinding: store.store_epoch };
+    const store = whatsappStoreFor(db, account.id)!;
+    const binding = { accountId: account.id, accountGeneration: account.generation, storeBinding: store.epoch };
     const draft = createWhatsappPendingDraft(
       db,
       {
@@ -376,7 +375,7 @@ it('uses the current saved draft at preaccept and rejects an edit made during re
     finish({
       protocolVersion: 1,
       accountJid: '14155552699@s.whatsapp.net',
-      storeBinding: store.store_epoch,
+      storeBinding: store.epoch,
       phone: '14155550101',
       verified: true,
       targetJid: '14155550101@s.whatsapp.net',
@@ -387,5 +386,85 @@ it('uses the current saved draft at preaccept and rejects an edit made during re
   } finally {
     db.close();
     (CHAT_CAPABILITIES.whatsapp as { sending: boolean }).sending = previous;
+  }
+});
+
+it('prepares no WhatsApp group: a held draft with 2 recipients is refused before any provider call (D18)', async () => {
+  const db = open(':memory:');
+  try {
+    const account = activateWhatsapp(db, {
+      e164: '+14155552699',
+      rebind: true,
+      ownJid: '14155552699@s.whatsapp.net',
+      lowerBound: 0,
+      now: 1,
+    });
+    const store = whatsappStoreFor(db, account.id)!;
+    const binding = { accountId: account.id, accountGeneration: account.generation, storeBinding: store.epoch };
+    const draft = createWhatsappPendingDraft(
+      db,
+      {
+        proofKind: 'new-number',
+        ...binding,
+        selectedIdentity: '+14155550101',
+        normalizedPhone: '+14155550101',
+        verifiedJid: '14155550101@s.whatsapp.net',
+        verifiedAliases: ['14155550101@s.whatsapp.net'],
+        draftRevision: 1,
+        verifiedAt: 2,
+      },
+      binding,
+      2,
+    );
+    let touched = 0;
+    const untouched = () => {
+      touched++;
+      throw new Error('provider-touched');
+    };
+    const handlers = createWhatsappSendIpc({
+      db: () => db,
+      reader: untouched,
+      backfill: untouched,
+      context: () => ({
+        accountId: account.id,
+        accountJid: '14155552699@s.whatsapp.net',
+        accountGeneration: account.generation,
+        storeBinding: store.epoch,
+        storeDir: '/unused',
+        draftFileRoot: '/unused',
+        browser: {
+          endpoint: 'ws://127.0.0.1:1/unused',
+          account: { provider: 'whatsapp', accountKey: '+14155552699' },
+          origins: {} as never,
+        },
+      }),
+      region: () => 'US',
+      send: (() => {}) as never,
+      now: () => 3,
+    });
+    const drafts = (db.prepare('SELECT count(*) n FROM chat_drafts').get() as { n: number }).n;
+    await expect(
+      handlers.whatsappStartDraft(null as never, {
+        mode: 'selected',
+        accountId: account.id,
+        recipients: [{}, {}] as never,
+      }),
+    ).rejects.toThrow('whatsapp-direct-recipient-required');
+    await expect(
+      handlers.whatsappSendAction(
+        null as never,
+        {
+          action: 'create-group',
+          draftId: draft.id,
+          revision: draft.revision,
+          requestId: 'create',
+        } as never,
+      ),
+    ).rejects.toThrow();
+    expect(touched).toBe(0);
+    expect((db.prepare('SELECT count(*) n FROM chat_drafts').get() as { n: number }).n).toBe(drafts);
+    expect((db.prepare('SELECT count(*) n FROM whatsapp_send_batches').get() as { n: number }).n).toBe(0);
+  } finally {
+    db.close();
   }
 });

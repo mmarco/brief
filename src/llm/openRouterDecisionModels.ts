@@ -7,6 +7,7 @@
  *
  * The reply is untrusted JSON: every field is narrowed where it is read. A successful list is cached for an hour.
  */
+import { decisionContextWindow } from './decisions/types.js';
 import type { AskModelList, AskModelOption } from '../shared/web/askBackends.js';
 import { createModelCatalog, type ModelCatalogOptions } from './modelCatalog.js';
 import { OPENROUTER_BASE_URL } from './providers/openrouter.js';
@@ -33,7 +34,13 @@ export function parseOpenRouterDecisionModels(raw: unknown): AskModelOption[] | 
     const endpoints = entry['endpoints'];
     if (!Array.isArray(endpoints) || !endpoints.includes(DECISIONS_ENDPOINT)) continue;
     const name = typeof entry['name'] === 'string' ? entry['name'].trim() : '';
-    models.set(id, { id, name: (name || id).slice(0, 128), family: id.slice(0, id.indexOf('/')), deprecated: false });
+    models.set(id, {
+      ...decisionContextWindow(entry['context_length']),
+      id,
+      name: (name || id).slice(0, 128),
+      family: id.slice(0, id.indexOf('/')),
+      deprecated: false,
+    });
   }
   return [...models.values()];
 }

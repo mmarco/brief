@@ -31,7 +31,7 @@ text { fill: var(--ink); font-family: Geist, system-ui, sans-serif; }
 <main aria-label="Diagram" tabindex="0">
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 348" role="img" aria-labelledby="helper-package-title helper-package-desc">
   <title id="helper-package-title">From helper pin to installed resources</title>
-  <desc id="helper-package-desc">The binary and corresponding source are verified against the same platform lock before packaging and platform-specific verification.</desc>
+  <desc id="helper-package-desc">The installer checks the pinned helper. Inspect the packaged resources for the target platform and run the native smoke test.</desc>
   <defs>
     <marker id="tip" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L8 4L0 8Z" fill="var(--muted)"/></marker>
   </defs>
@@ -41,14 +41,14 @@ text { fill: var(--ink); font-family: Geist, system-ui, sans-serif; }
 <path d="M152 224V250" class="edge" marker-end="url(#tip)"/>
 <path d="M408 224V250" class="edge" marker-end="url(#tip)"/>
 <rect x="32" y="72" width="496" height="60" rx="6" class="card"/>
-<text x="48" y="97" class="label" text-anchor="start">Platform entry in wacli.lock.json</text>
-<text x="48" y="118" class="sub" text-anchor="start">Select the exact release artifact and corresponding source.</text>
+<text x="48" y="97" class="label" text-anchor="start">Platform entry in the helper lock file</text>
+<text x="48" y="118" class="sub" text-anchor="start">Select the release for the target OS and architecture.</text>
 <rect x="32" y="164" width="236" height="60" rx="6" class="card"/>
 <text x="48" y="189" class="label" text-anchor="start">Verified helper</text>
 <text x="48" y="210" class="sub" text-anchor="start">Installer checks the release.</text>
 <rect x="292" y="164" width="236" height="60" rx="6" class="card"/>
-<text x="308" y="189" class="label" text-anchor="start">Matching source archive</text>
-<text x="308" y="210" class="sub" text-anchor="start">Packager checks its digest.</text>
+<text x="308" y="189" class="label" text-anchor="start">Staged resources</text>
+<text x="308" y="210" class="sub" text-anchor="start">Check the target layout.</text>
 <rect x="32" y="252" width="496" height="60" rx="6" class="focus"/>
 <text x="48" y="277" class="label" text-anchor="start">Packaged resources and notices</text>
 <text x="48" y="298" class="sub" text-anchor="start">Inspect the target layout and run the native package smoke.</text>

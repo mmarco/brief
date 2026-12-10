@@ -4,22 +4,22 @@
  *
  *   node scripts/install-helper.cjs <name> [<name>…]
  *
- * Generalized from scripts/install-imsg.cjs (Inc 9 D1/D2) when the Gmail
- * connector took a second helper (gogcli). ONE installer, N lock files —
+ * Generalized from scripts/install-imsg.cjs (Inc 9 D1/D2) when Brief took a
+ * second helper. ONE installer, N lock files —
  * `<name>.lock.json` at the repo root is the only per-helper input.
  *
  * Sources of truth:
  *   <name>.lock.json    — version, URL(s), sha256, archive shape
  *   resources/<name>/   — extracted bundle (gitignored). The path produced
- *                         here is what resolveImsgBinaryPath() /
- *                         resolveGogBinaryPath() in src/main/index.ts read.
+ *                         here is what the helper's binary resolver in
+ *                         src/main reads (for example resolveImsgBinaryPath()).
  *
  * Lock file shape. Two forms, because the two helpers ship differently:
  *
  *   A. single artifact (imsg — one universal Mach-O zip)
  *      { version, url, sha256, platform, archive, binaryRelativePath }
  *
- *   B. per-arch artifacts (gogcli — separate arm64 / amd64 tarballs)
+ *   B. per-arch artifacts (separate arm64 / amd64 archives)
  *      { version, platform, archive, binaryRelativePath,
  *        artifacts: { "darwin-arm64": { url, sha256 }, "darwin-x64": {…} } }
  *
@@ -89,9 +89,6 @@ const REPO_ROOT = path.resolve(__dirname, '..');
  */
 const KNOWN_HELPERS = {
   imsg: { legacySkipEnv: 'BRIEF_SKIP_IMSG_INSTALL' },
-  gog: { legacySkipEnv: null },
-  wacli: { legacySkipEnv: null },
-  slacrawl: { legacySkipEnv: null },
   'reader-media': { legacySkipEnv: null },
   ollama: { legacySkipEnv: null },
   'llama-prism': { legacySkipEnv: null },
@@ -172,23 +169,6 @@ function resolveArtifact(name, lock) {
   return { url: lock.url, sha256: lock.sha256 };
 }
 
-async function installWindowsIfSupported(name, lock) {
-  if (process.platform !== 'win32') return false;
-  if (!['gog', 'wacli', 'slacrawl'].includes(name)) return false;
-  try {
-    const result = await require('./windows/helper-install.cjs').installWindowsHelper({
-      root: REPO_ROOT,
-      name,
-      lock,
-      downloadFile,
-      downloadGithubRelease,
-    });
-    log(name, 'verified Windows ARM64 helper at ' + result.executable);
-  } catch (error) {
-    warn(name, 'install failed: ' + error.message);
-  }
-  return true;
-}
 async function installOne(name) {
   const known = KNOWN_HELPERS[name] ?? { legacySkipEnv: null };
   const lock = readLock(name);
@@ -201,8 +181,6 @@ async function installOne(name) {
       return;
     }
   }
-
-  if (await installWindowsIfSupported(name, lock)) return;
 
   const wantPlatform = lock.platform || 'darwin';
   if (

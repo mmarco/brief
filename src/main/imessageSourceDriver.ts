@@ -10,6 +10,7 @@
 import type { Db } from '../db';
 import { getSourceConnection } from '../db/source/sourceAccounts';
 import { sourceCheckpoint } from '../db/source/sourceSync';
+import { setAsideKeys, setAsidePorts } from '../db/source/sourceSetAside';
 import { imessageRepository, imessageChatTips, imessageChatReactionTips } from '../db/imessage/imessage';
 import { finishImessageWalk, type ImessageSourceAccount } from '../db/imessage/imessageAccounts';
 import {
@@ -139,8 +140,12 @@ async function importImessageSource(
           }),
           tips: (guids) => imessageChatTips(db, account.id, guids),
           reactionTips: () => imessageChatReactionTips(db, account.id),
+          // The set-aside messages and chats (make-source-imports-resilient 15.3): the due ones are read again first.
+          ...setAsidePorts(db, account.id, now),
+          setAsideKeys: (kind) => setAsideKeys(db, account.id, kind),
         },
       }),
+    now,
     countSeen: (envelope) => envelope.mutations.length,
     onAccepted: (envelope) => {
       if (envelope.type === 'batch' && envelope.terminal) walkComplete = true;
@@ -230,6 +235,8 @@ export async function runImessageSpec(
     capabilities: ['read'] as const,
     dbPath: spec.chatDbPath,
     respawn: false,
+    // 1 chat that the helper does not answer for is set aside, and the next request starts a new helper (15.3).
+    restartAfterTimeout: true,
     requestTimeoutMs: IMSG_REQUEST_TIMEOUT_MS,
     stderr: (line) => console.error(`[imsg] ${line.slice(0, 200)}`),
     ...(opts.spawnFn ? { spawnFn: opts.spawnFn } : {}),

@@ -1,5 +1,7 @@
 # Google Contacts source storage — migration 019
 
+> **Task 17.2 of `add-browser-session-sources` (2026-12) replaced the People API and Google OAuth path that this document describes.** Google Contacts reads the Contacts web app's own list call in the Brief-owned Chrome now; see [Google sources](../sources/google.md) and [browser-session sources](browser-session-sources.md). The storage and lifecycle decisions below still apply.
+
 Brief reads saved Google contacts through one fixed People API GET:
 `/v1/people/me/connections`, `sources=READ_SOURCE_TYPE_CONTACT`, a versioned
 field mask, 100 entries per page and terminal sync token. It never calls a

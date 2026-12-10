@@ -219,9 +219,44 @@ Retained data can be projected while acquisition is disabled, provided the work 
 
 No reset command is delivered or executed by increment 2. Additive migration 012 does not need a new `onMigrated` cursor-reset hook. Search-only rebuild uses target generations, never this reset sequence, and preserves authoritative source records/checkpoints and future PARA references. A post-cutover downgrade must not erase durable user data automatically.
 
+## Failed items and containers (make-source-imports-resilient)
+
+One failed item or container does not stop its page, its source or its account. The rules are in the change's design (D1 to D13) and in the capability `source-item-resilience`. This section names the parts of the contract.
+
+**Scopes.** Every failure code has 1 of 3 scopes in `src/shared/web/sourceFailureCodes.ts`: `account`, `source` or `item`. An item code can also have a `fault`: `form` (the answer for the item has another form) or `transport` (no answer, or a 5xx after the retries). A transport code names its `outage` code of scope `source`. An item code with no fault is a definite answer about 1 item, for example "not found". `safeSyncError` gives the scope beside the category.
+
+**`SourceItemError`** (`src/source/itemErrors.ts`) carries `code`, `itemKind`, `itemKey` and an optional `containerKey`. Its code must be in the table with the scope `item`. A connector makes one on purpose, at the place where it knows that the fault belongs to 1 item. Only a `SourceItemError` is set aside. Every other error ends the run as before: a lost sign-in, a request to slow down, a cancellation, a bug of Brief, a database error and an error with no code.
+
+**`readEach` and the run's tally** (`src/connectors/shared/itemGuard.ts`). A connector reads items one by one through `readEach(items, read, { tally, pacer, signal, parallel, pageKey })`:
+
+1. A `SourceItemError` of 1 item gets 1 more read after the pacer.
+2. A second `SourceItemError` gives a `SetAsideItem` and no result for that item.
+3. Every other error ends the call with that error.
+
+A run has 1 `ItemFaultTally`. It counts the items read of each kind, the form failures of each kind and the transport failures in a row. `check()` throws `BrowserNeedsUpdateError` when more than 3 items of 1 kind, and more than a quarter of the run's items of that kind, failed with a form fault. It throws `SourceOutageError` with the outage code after 5 transport failures in a row. Then the set-aside entries of that read are dropped. `parseItems` (`src/shared/node/browser-session/shape.ts`) checks the frame of a list answer first and each element on its own after it. A frame of another form throws `BrowserNeedsUpdateError`. A bad element goes to `bad` with its index and its key.
+
+**Envelope fields.** A `batch` envelope (`src/source/contract.ts`) can carry 2 optional fields:
+
+- `setAside`: an array of `{ kind, key, containerKey?, code }`. `kind` is 1 of the closed list `SET_ASIDE_KINDS`. `code` must have the scope `item`.
+- `restored`: an array of `{ kind, key }` for items that passed at a later read.
+
+`validateEnvelope` gives `invalid-mutation` for an unknown kind, an empty key or a code that is not of scope `item`. `contractVersion` stays 1. `SourceIngestion` writes both fields and `source_connections.last_committed_at` in the transaction that commits the page and its checkpoint. A replay writes nothing again.
+
+**The table `source_set_aside_items`** (migration 107) holds 1 row for each account, kind and item key. It holds the reason code, the first failure, the last try, the number of tries and the next try. It holds provider ids only, and no content. The owner is `src/db/source/sourceSetAside.ts`:
+
+- The wait before the next try starts at 1 hour, doubles after each try and stops at 24 hours. There is no "given up" state.
+- A driver gives its connector `setAsidePorts(db, accountId, now)`. At the start of a run, the connector reads up to 20 due items again (`SET_ASIDE_RETRY_LIMIT`) before new work. The port moves the next try of each row that it gives, so a due item that the run cannot try does not hold the 20 places.
+- An item with no usable id has the key `page:<checkpoint digest>:<index>`. It is never due. `recordSetAside` deletes such a row 30 days after its first failure (`SET_ASIDE_PAGE_ROW_DAYS`).
+- The rows belong to the account, not to the generation. Disconnect with data kept, a later Connect and Reimport keep them. The deletion of the account's data deletes them (`clearSetAside`).
+- A set-aside item never deletes a record, never marks a record and never moves the edge of an import window. When the provider says that a retried item is gone, the item leaves the list, and the source's own deletion or access-lost rule decides.
+
+Slack keeps its refused conversations and threads in its own columns. The reads `sourceSetAsideCounts` and `sourceSetAsideList` (`src/db/source/sourceSetAsideReads.ts`) add them through the Slack adapter (`src/db/slack/slackSetAside.ts`).
+
 ## Acceptance and evidence limits
 
 `src/index/testing/sourceAcceptance.ts` exports `sourceAcceptanceSuite({source, repository, payload})` for each source increment. The only generic storage table is in the test fixture. Add each real source's scope/deletion and identity tests alongside that shared suite. All tests use temporary/in-memory databases; no real profile or source mutation is required.
+
+`src/index/testing/sourceItemResilience.ts` exports `sourceItemResilienceSuite(harness)`. It gives a source connector 5 faults on fixture data, with the real ingestion and a database in memory: a bad item, an item that never answers, a container that fails, a bad page, and a set-aside item that passes at a later run. A source with no container gives `containers: { none: '<reason>' }`, and the suite skips that fault with its reason. The browser sources share the harness `src/index/testing/browserResilienceHarness.ts`. Each source has 1 file `src/connectors/<folder>/<kind>.resilience.test.ts` that calls the suite. The registry test `src/index/testing/sourceItemResilienceRegistry.test.ts` fails when a source kind has no such file. A new source must pass the suite before it ships.
 
 D7 accepted exception injection, withheld replies and orderly reopen, not actual child-process termination or competing SQLite connections. `gstack-shortcut(dec-d69e676b-2b80-4b8f-b51a-eecbe9bc9f59)`: evidence ceiling 7/10; source-worker integration in increments 3–7 owns those tests before claiming process-crash/concurrent-writer verification. Native source wiring is not changed here. See validation evidence.
 

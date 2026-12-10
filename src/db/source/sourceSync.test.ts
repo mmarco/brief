@@ -1,12 +1,14 @@
 /**
  * reclaim-profile-storage: receipts of a superseded ingestion operation are
  * removed when the account begins a new one, and nothing else changes.
+ * make-source-imports-resilient: the page-commit mark, and a profile from before it.
  */
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { open, type Db } from '../index';
 import { beginSourceOperation, ensureSourceAccount, getSourceConnection, setSourceEnabled } from './sourceAccounts';
 import { readSourceRecords } from './sourceRecords';
-import { sourceCheckpoint } from './sourceSync';
+import { markSourceCommitted, sourceCheckpoint } from './sourceSync';
+import { openAt } from '../testing/openAt';
 import { SourceIngestion } from '../../index/sourceIngestion';
 import { fixturePayload, fixtureRepository } from '../../index/testing/sourceFixture';
 import type { SourceEnvelope } from '../../source/contract';
@@ -106,4 +108,27 @@ it('still refuses a batch of a superseded operation as stale', () => {
   expect(() => ingest.accept({ ...old, batchId: 'late', sequence: 1, checkpoint: 1 }, 'available')).toThrow(
     'stale-operation',
   );
+});
+
+it('records the commit time of a page on a current profile', () => {
+  const a = account('one');
+
+  markSourceCommitted(db, a, 1234);
+
+  expect(getSourceConnection(db, a).last_committed_at).toBe(1234);
+});
+
+it('records no commit time on a profile from before migration 107, and does not throw', () => {
+  const old = openAt(':memory:', 106);
+  try {
+    const id = ensureSourceAccount(old, 'gmail', 'old').id;
+    const row = () => old.prepare('SELECT * FROM source_connections WHERE account_id=?').get(id);
+    const before = row();
+
+    expect(() => markSourceCommitted(old, id, 1234)).not.toThrow();
+    expect(row()).toEqual(before);
+    expect(Object.keys(before as object)).not.toContain('last_committed_at');
+  } finally {
+    old.close();
+  }
 });

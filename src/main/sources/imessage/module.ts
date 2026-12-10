@@ -28,7 +28,7 @@ import { SCHEDULED_COMMITTED_PAGES } from '../../sourceWorkBudget.js';
 import { CLEANUP_PENDING_MSG, runScheduledCheck, settleBounded, type SourceContext } from '../context.js';
 import type { SourceModule } from '../module.js';
 import { FULL_DISK_ACCESS_REQUIRED } from '../status.js';
-import { MESSAGES_NOT_SET_UP, RECONNECT_STORE, importFailure } from './status.js';
+import { MESSAGES_NOT_SET_UP, RECONNECT_STORE, importFailedPermission } from './status.js';
 import { drainFiles } from '../drainFiles.js';
 import { createImessageSending, type ImessageSendingDeps } from './sending.js';
 import { expireImessageLaunchAuthorizations } from '../../../db/imessage/imessageSendAttempts.js';
@@ -139,8 +139,11 @@ export function createImessageSource(
         return state;
       } catch (err) {
         if (abort.signal.aborted) return connectorStatus.get('imessage') ?? setStatus('imessage', 'not-connected');
-        const row = importFailure(err);
-        return setStatus('imessage', row.status, row.message);
+        // No failure text in memory (make-source-imports-resilient D10): the run recorded its outcome on the sync
+        // row, and the row and the chat notice read it with the catalog's words. Only a lost permission is a state.
+        return importFailedPermission(err)
+          ? setStatus('imessage', 'permission-denied', FULL_DISK_ACCESS_REQUIRED)
+          : setStatus('imessage', 'connected');
       } finally {
         runs.drop('imessage', abort);
       }
@@ -192,7 +195,7 @@ export function createImessageSource(
     },
 
     /**
-     * iMessage shares the full_disk_access TCC key with Notes and Apple Mail.
+     * iMessage is the only source that needs the full_disk_access TCC key.
      * Connect and Reimport are the same action: probe access, enable the
      * store's account, and run the source import. The fixture stub reads no
      * chat.db, so fixture mode skips the probe.

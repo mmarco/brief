@@ -9,6 +9,7 @@ import { outlookMailRepository } from './outlookMail';
 import {
   changeOutlookMailFile,
   claimOutlookMailFile,
+  failOutlookMailFile,
   finishOutlookMailFile,
   outlookMailRemainingFiles,
 } from './outlookMailFiles';
@@ -161,5 +162,30 @@ describe('Outlook Mail file jobs', () => {
     }
     expect(outlookMailRemainingFiles(db, accountId)).toBe('');
     db.close();
+  });
+  // Value: protects=the Outlook drain starts for a failed file whose next try came (make-source-imports-resilient D9);
+  // fails_when=the drain's count leaves out a due failed file, so it is never tried again; why_new=16.1; seam=none
+  it('counts a file that failed with an item code once its next try came', () => {
+    const db = open(':memory:');
+    try {
+      const { accountId, generation } = ingest(db);
+      db.prepare("UPDATE outlook_mail_attachment_downloads SET state='cancelled' WHERE state='pending'").run();
+      const id = db.prepare("SELECT id FROM outlook_mail_attachments WHERE kind='file'").pluck().get() as string;
+      changeOutlookMailFile(db, id, 'retry');
+      failOutlookMailFile(
+        db,
+        claimOutlookMailFile(db, id, generation, `${accountId}/x.tmp`, `${accountId}/x`),
+        'apple-mail-part-missing',
+      );
+      const failedAt = (
+        db.prepare('SELECT updated_at FROM outlook_mail_attachment_downloads WHERE attachment_id=?').get(id) as {
+          updated_at: number;
+        }
+      ).updated_at;
+      expect(outlookMailRemainingFiles(db, accountId, failedAt + 3_600_000 - 1)).toBe('');
+      expect(outlookMailRemainingFiles(db, accountId, failedAt + 3_600_000)).toBe('1');
+    } finally {
+      db.close();
+    }
   });
 });

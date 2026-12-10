@@ -5,10 +5,12 @@
  *
  *   BRIEF_PERF_QA=1 npx playwright test e2e/perf-navigation.spec.ts --workers=1
  *
- * Corpus: the Gmail fixture with BRIEF_GMAIL_FIXTURE_SLOW_WALK=1 (about 400 more messages, each read slowed, so the
- * first import lasts long enough to browse during it: F01-c) and the iMessage stub. Later launches run without the slow
- * walk, over the imported records. Ask uses the UAT scripted model (scripts/uat/scripted-model.ts) as the selected
- * Bonsai backend's llama-server: `slow-stream` for F01-e, `tool-scope` (count_records, then list_threads) for F01-f.
+ * Corpus: the fixture Gmail web app through the browser session (add-browser-session-sources task 17.1), with 400 more
+ * messages added before the Google sign-in, so the first import lasts long enough to browse during it (F01-c), and the
+ * iMessage stub. The removed gog fixture also slowed each read; the browser path reads through Gmail's page, which is
+ * slower than the gog fake was. Later launches run over the imported records: a new start has no signed-in fixture
+ * session, which the navigation rows do not need. Ask uses the UAT scripted model (scripts/uat/scripted-model.ts) as
+ * the selected Bonsai backend's llama-server: `slow-stream` for F01-e, `tool-scope` (count_records, then list_threads) for F01-f.
  * Nothing reaches a provider.
  *
  * Each timing starts in the renderer when the address changes (or a button is clicked) and ends when a
@@ -28,6 +30,8 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { startRunner, type Runner, type Scenario } from '../scripts/uat/scripted-model';
+import { connectGoogleFixture } from './helpers/googleBrowserFixture';
+import { addGmailMessages, type FixtureGmailMessage } from './helpers/gmailFixtureMail';
 import {
   ROWS,
   countSlowLines,
@@ -39,6 +43,13 @@ import {
 } from './helpers/navigationTiming';
 
 const RUNS = 5;
+/**
+ * The Standard Inbox. The corpus senders are Unknown: since v1.103 Prioritized holds only active priorities and
+ * Always, so its Needs your attention has no row of theirs, and Standard lists every conversation.
+ */
+const INBOX = '/inbox?mode=standard';
+/** People's All contacts tab: since people-three-tabs, People opens on Review, which has no contact list. */
+const PEOPLE = '/contacts?view=all';
 const PERF = process.env.BRIEF_PERF_QA === '1';
 
 test.skip(!PERF, 'Measurement only: set BRIEF_PERF_QA=1 (task 3.5)');
@@ -55,6 +66,16 @@ const summaries = (page: Page) =>
   page.evaluate(async () => (await window.brief.inspectionSummaries()).map((s) => ({ source: s.source, n: s.count })));
 const gmailCount = async (page: Page): Promise<number> =>
   (await summaries(page)).find((s) => s.source === 'gmail')?.n ?? 0;
+
+/** 400 messages, 1 thread each, in the 2 days before now: the corpus that keeps the first import busy. */
+const walkMessages = (): FixtureGmailMessage[] =>
+  Array.from({ length: 400 }, (_, i) => ({
+    id: `18c0000000${(0x10000 + i).toString(16).padStart(6, '0')}`,
+    from: `"Walk Sender ${i % 40}" <walk${i % 40}@example.com>`,
+    subject: `Walk message ${i + 1}`,
+    text: `Walk message ${i + 1}: owned synthetic mail.`,
+    minutesAgo: 10 + i * 7,
+  }));
 
 test('navigation timings over the fixture corpus (F01-a to F01-f)', async ({}, testInfo) => {
   test.setTimeout(30 * 60_000);
@@ -97,7 +118,6 @@ test('navigation timings over the fixture corpus (F01-a to F01-f)', async ({}, t
         BRIEF_GMAIL_FIXTURE: '1',
         BRIEF_IMESSAGE_FIXTURE: '1',
         BRIEF_IMSG_BINARY: resolve('seeds/imsg-fixture/imsg-stub.sh'),
-        BRIEF_NOTESTORE_PATH: join(root, 'absent'),
         BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
         ...env,
       },
@@ -126,6 +146,9 @@ test('navigation timings over the fixture corpus (F01-a to F01-f)', async ({}, t
     return current;
   };
   const close = async () => {
+    // A launch restores the window's last address (complete-uat-ws10-navigation-recovery): end on Priorities, so the
+    // next launch opens it and F01-b measures launch to Priorities.
+    if (current) await timeTo(current.page, '/', ROWS.priorities);
     await current?.app.close();
     current = undefined;
   };
@@ -162,28 +185,28 @@ test('navigation timings over the fixture corpus (F01-a to F01-f)', async ({}, t
 
   try {
     await test.step('F01-c: browse and page while the first import runs', async () => {
-      const { page } = await launch({ BRIEF_GMAIL_FIXTURE_SLOW_WALK: '1' });
+      const { app, page } = await launch({});
       const imessage = await page.evaluate(() => window.brief.connectConnector('imessage'));
       expect(imessage.status).toBe('connected');
-      // Not awaited: the slow walk is what the browsing must coexist with.
-      await page.evaluate(() => {
-        void window.brief.connectConnector('gmail');
+      // The fixture user signs in to Google; the first import that follows is what the browsing must coexist with.
+      await connectGoogleFixture(app, page, profile, undefined, {
+        beforeSignIn: () => addGmailMessages(app, walkMessages()),
       });
       await expect.poll(() => gmailCount(page), { timeout: 60_000 }).toBeGreaterThan(0);
       await timeTo(page, '/content', ROWS.content);
       for (let i = 0; i < RUNS; i++) {
-        record('F01-c inbox', await timeTo(page, '/inbox', ROWS.inbox));
+        record('F01-c inbox', await timeTo(page, INBOX, ROWS.inbox));
         const head = (await page.getByTestId('inbox-list-head').textContent()) ?? '';
         expect(head, 'no false zero during the import').not.toMatch(/(^|[^\d])0 conversations/);
         record('F01-c content', await timeTo(page, '/content', ROWS.content));
         if (await page.getByTestId('page-next').isEnabled())
           record('F01-c content next page', await timeNextPage(page, ROWS.content));
-        record('F01-c people', await timeTo(page, '/contacts', ROWS.people).catch(() => Number.NaN));
+        record('F01-c people', await timeTo(page, PEOPLE, ROWS.people).catch(() => Number.NaN));
       }
       const during = await gmailCount(page);
       // The import has to finish before the warm runs; a check that never ends would fail here.
       await expect
-        .poll(() => gmailCount(page), { timeout: 5 * 60_000, intervals: [2_000] })
+        .poll(() => gmailCount(page), { timeout: 10 * 60_000, intervals: [2_000] })
         .toBeGreaterThanOrEqual(400);
       notes['F01-c'] = `browsed while the Gmail import held ${during} of ${await gmailCount(page)} records`;
       await expect
@@ -200,7 +223,7 @@ test('navigation timings over the fixture corpus (F01-a to F01-f)', async ({}, t
       await test.step(`run ${run}: launch, warm switches, paging, quiet refresh, during an Ask stream`, async () => {
         const { page, launchedMs } = await launch({ BRIEF_LLM_LLAMACPP_URL: slow.url });
         record('F01-b launch to Priorities', launchedMs);
-        record('F01-b Priorities to first Inbox row', await timeTo(page, '/inbox', ROWS.inbox));
+        record('F01-b Priorities to first Inbox row', await timeTo(page, INBOX, ROWS.inbox));
         await page.evaluate(() => window.brief.setLlmSettings({ ask: { backend: 'llamacpp' } }));
 
         // F01-e: an Ask answer streams (4 chunks, 1.5 s apart) while the window navigates.
@@ -210,8 +233,8 @@ test('navigation timings over the fixture corpus (F01-a to F01-f)', async ({}, t
         );
         // The window is on the Inbox (F01-b), so the cycle starts elsewhere.
         record('F01-e content', await timeTo(page, '/content', ROWS.content));
-        record('F01-e people', await timeTo(page, '/contacts', ROWS.people));
-        record('F01-e inbox', await timeTo(page, '/inbox', ROWS.inbox));
+        record('F01-e people', await timeTo(page, PEOPLE, ROWS.people));
+        record('F01-e inbox', await timeTo(page, INBOX, ROWS.inbox));
         await expect.poll(() => answerStatus(sent.assistantMessageId), { timeout: 30_000 }).toBe('complete');
         expect(modelRequests - before, 'one model request for the streamed answer').toBe(1);
 
@@ -219,18 +242,18 @@ test('navigation timings over the fixture corpus (F01-a to F01-f)', async ({}, t
         const chat = latestChat();
         // The window is on the Inbox (F01-e), so the cycle ends there.
         record('F01-a content', await timeTo(page, '/content', ROWS.content));
-        record('F01-a people', await timeTo(page, '/contacts', ROWS.people));
+        record('F01-a people', await timeTo(page, PEOPLE, ROWS.people));
         record('F01-a saved Ask', await timeTo(page, `/ask/${encodeURIComponent(chat)}`, ROWS.ask));
-        record('F01-a inbox', await timeTo(page, '/inbox', ROWS.inbox));
+        record('F01-a inbox', await timeTo(page, INBOX, ROWS.inbox));
 
         // Paging: Content (50 a page) and Inbox (25 a page).
         await timeTo(page, '/content', ROWS.content);
         record('F01-a content next page', await timeNextPage(page, ROWS.content));
-        await timeTo(page, '/inbox', ROWS.inbox);
+        await timeTo(page, INBOX, ROWS.inbox);
         record('F01-a inbox next page', await timeNextPage(page, ROWS.inbox));
 
         // Selection preserved: a chosen conversation comes back with Back.
-        await timeTo(page, '/inbox', ROWS.inbox);
+        await timeTo(page, INBOX, ROWS.inbox);
         await page.locator(ROWS.inbox).first().click();
         await expect.poll(() => page.evaluate(() => location.hash)).toMatch(/[?&](group|record)=/);
         const chosen = await page.evaluate(() => location.hash);
@@ -256,15 +279,15 @@ test('navigation timings over the fixture corpus (F01-a to F01-f)', async ({}, t
     await test.step('F01-f: Ask scope reads (count_records, then list_threads) during navigation', async () => {
       const { page } = await launch({ BRIEF_LLM_LLAMACPP_URL: scoped.url });
       await page.evaluate(() => window.brief.setLlmSettings({ ask: { backend: 'llamacpp' } }));
-      await timeTo(page, '/inbox', ROWS.inbox);
+      await timeTo(page, INBOX, ROWS.inbox);
       for (let i = 0; i < RUNS; i++) {
         const before = modelRequests;
         const sent = await page.evaluate(() =>
           window.brief.askSend({ chatId: null, parentMessageId: null, question: 'Scripted scope question' }),
         );
         record('F01-f content', await timeTo(page, '/content', ROWS.content));
-        record('F01-f people', await timeTo(page, '/contacts', ROWS.people));
-        record('F01-f inbox', await timeTo(page, '/inbox', ROWS.inbox));
+        record('F01-f people', await timeTo(page, PEOPLE, ROWS.people));
+        record('F01-f inbox', await timeTo(page, INBOX, ROWS.inbox));
         await expect.poll(() => answerStatus(sent.assistantMessageId), { timeout: 30_000 }).toBe('complete');
         expect(toolCalls(sent.assistantMessageId), 'count_records and list_threads ran').toBe(2);
         expect(modelRequests - before, 'two tool rounds and the answer').toBe(3);

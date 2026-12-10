@@ -408,6 +408,7 @@ it('keeps the saved filtersShown value unchanged and does not expose it', async 
     filtersShown: false,
     filtersRowShown: true,
     sort: 'oldest',
+    explicitSort: true,
   });
 });
 

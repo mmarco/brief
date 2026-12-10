@@ -3,7 +3,10 @@ import { launchServices } from './helpers/launchServices';
 import { test, expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
-import { openSettings } from './helpers/settings';
+import { SLACK_ACME, slackAccountId } from './helpers/slackBrowserFixture';
+import { addSlackCorpus, connectSlackFixtureWith, slackFirstImportDone } from './helpers/slackFixtureConversations';
+import { chooseDefaultSlackCorpus, defaultSlackCorpus } from './helpers/slackFixtureDefaultCorpus';
+import { connectWhatsappFixtureWith } from './helpers/whatsappFixtureChats';
 import { settledInboxFixtures, stableInboxRead } from './helpers/inbox';
 
 type MessageSource = 'slack' | 'imessage' | 'whatsapp';
@@ -24,7 +27,7 @@ async function connectAppleMessageFixture(page: Page): Promise<void> {
 }
 
 test('Ask messaging citations open exact held messages beside Ask and retain saved-copy access', async () => {
-  test.setTimeout(240_000);
+  test.setTimeout(420_000);
   const owner = createTestProfile();
   const profile = owner.profileDir;
   const anchor = String(Math.floor(Date.now() / 86400000) * 86400000);
@@ -33,12 +36,7 @@ test('Ask messaging citations open exact held messages beside Ask and retain sav
     BRIEF_SLACK_FIXTURE: '1',
     BRIEF_WHATSAPP_FIXTURE: '1',
     BRIEF_IMESSAGE_FIXTURE: '1',
-    SLACRAWL_STUB_NOW: anchor,
-    WACLI_STUB_NOW: anchor,
-    WACLI_STUB_SCENARIO: 'chat-navigation',
     IMSG_STUB_NOW: anchor,
-    WACLI_STUB_QR_MS: '100',
-    BRIEF_NOTESTORE_PATH: join(profile, 'absent'),
   };
   let app: ElectronApplication | Awaited<ReturnType<typeof launchServices>> | undefined;
   const launch = async (): Promise<Page> => {
@@ -57,18 +55,15 @@ test('Ask messaging citations open exact held messages beside Ask and retain sav
   try {
     let page = await launch();
     await connectAppleMessageFixture(page);
-    await openSettings(page, 'slack');
-    await page.getByTestId('add-slack-workspace').click();
-    await page.getByTestId('slack-sign-in-start').click();
-    // The picker opens when the user chooses it (show-import-progress D7).
-    await page.getByTestId('slack-sign-in-choose').click({ timeout: 30_000 });
-    await expect(page.getByTestId('slack-picker')).toBeVisible({ timeout: 30_000 });
-    for (const id of ['C2RANDOM', 'C3ENG']) await page.getByTestId(`slack-picker-${id}`).check();
-    await page.getByTestId('slack-picker-save').click();
-    await openSettings(page, 'whatsapp');
-    await page.getByTestId('add-whatsapp-account').click();
-    await expect(page.getByTestId('whatsapp-linked')).toBeVisible({ timeout: 30_000 });
-    await page.getByTestId('whatsapp-pair-close').click();
+    // The fixture Slack web client (task 17.6) with the removed default corpus, #random and #eng chosen, and the
+    // fixture WhatsApp Web (task 17.8).
+    const fixtureApp = app as ElectronApplication;
+    await connectWhatsappFixtureWith(fixtureApp, page, profile, []);
+    await connectSlackFixtureWith(fixtureApp, page, profile, () =>
+      addSlackCorpus(fixtureApp, SLACK_ACME.team, defaultSlackCorpus(Number(anchor))),
+    );
+    await chooseDefaultSlackCorpus(page, slackAccountId(profile, SLACK_ACME));
+    await slackFirstImportDone(profile);
 
     for (const source of sources) {
       await expect

@@ -13,6 +13,7 @@ import { createHash } from 'node:crypto';
 import type { Db } from '../index';
 import { stmt } from '../statements';
 import { forgetEmailRecords } from '../email-original/emailOriginal';
+import { removeCachedPriorityRowSummariesOfRecord } from '../inbox/priorityRowSummaryRemoval';
 import {
   ensureSourceAccount,
   getSourceConnection,
@@ -347,6 +348,7 @@ export function tombstoneRecords(
 ): void {
   for (const record of records) {
     repository.remove(db, record);
+    removeCachedPriorityRowSummariesOfRecord(db, record.id);
     const removed = {
       ...record,
       state: 'deleted' as const,

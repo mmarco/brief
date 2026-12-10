@@ -21,7 +21,7 @@ export function publishWhatsappCreatedGroup(db: Db, fact: WhatsappCreatedGroupFa
       connection.generation !== fact.accountGeneration ||
       !store ||
       store.link_state !== 'linked' ||
-      store.store_epoch !== fact.storeBinding ||
+      store.epoch !== fact.storeBinding ||
       !/^\d+@g\.us$/.test(fact.groupJid) ||
       !fact.name.trim() ||
       !Number.isSafeInteger(fact.receivedAt) ||
@@ -66,23 +66,4 @@ export function publishWhatsappCreatedGroup(db: Db, fact: WhatsappCreatedGroupFa
         );
       });
   }).immediate();
-}
-
-export function whatsappCreatedGroupCatalog(
-  db: Db,
-  accountId: string,
-  groupJid: string,
-): { name: string; members: string[] } | null {
-  const row = db
-    .prepare(
-      `SELECT name,result_json FROM whatsapp_created_group_catalog
-    WHERE account_id=? AND group_jid=?`,
-    )
-    .get(accountId, groupJid) as { name: string; result_json: string } | undefined;
-  if (!row) return null;
-  const result = JSON.parse(row.result_json) as WhatsappGroupCreationResult;
-  return {
-    name: row.name,
-    members: result.members.filter((member) => member.state === 'added').map((member) => member.jid),
-  };
 }

@@ -12,7 +12,6 @@ async function startPilot() {
     fixtureEnv: {
       ...process.env,
       BRIEF_GMAIL_FIXTURE: '1',
-      BRIEF_NOTESTORE_PATH: join(owned.root, 'absent'),
       BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
     },
   });

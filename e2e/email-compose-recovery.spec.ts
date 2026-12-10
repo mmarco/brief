@@ -1,9 +1,10 @@
 /**
  * Relaunch recovers private local preparation without a provider save or a send (REV-06), and a lost Gmail send keeps
- * Outcome unknown with a read-only Check again (REV-07). The Gmail rows force main's fake through
- * `BRIEF_GMAIL_FIXTURE_COMPOSE` (complete-uat-ws08-compose-sending D8); the fake's shared draft model in the profile's
- * gog home (`gmail-fixture-drafts.json`) is the dispatch counter: its `seq.sendCalls` (every `drafts send` that reached
- * the fake, whether or not its draft still existed) and its written Sent messages.
+ * Outcome unknown with a read-only Check again (REV-07). The Gmail rows drive the fixture Gmail web app through
+ * `globalThis.__briefBrowserFixture.gmail` (add-browser-session-sources task 17.1): `setSendOutcome('lost')` answers a
+ * send with nothing in Sent, `setSendOutcome('held')` sends but shows the Sent message only at `releaseHeldSends()`,
+ * and `failNextSave()` refuses every later draft save. The fixture Gmail's state file (`BRIEF_GMAIL_FIXTURE_STATE`) is
+ * the dispatch counter: its `sendCalls` (every send of the compose form) and its Sent messages.
  */
 import { test, expect, type ElectronApplication, type Page } from '@playwright/test';
 import Database from 'better-sqlite3';
@@ -19,6 +20,7 @@ import {
   mailFixtureProviders,
   fillComposeBody,
   fixtureProfile,
+  gmailFixtureState,
   launchEmailFixture,
   navigateMail,
   removeFixtureProfile,
@@ -26,6 +28,9 @@ import {
   addRecipient,
   recipientAddresses,
 } from './helpers/emailComposeFixture';
+import { connectGoogleFixture, reconnectGoogleFixture } from './helpers/googleBrowserFixture';
+import { FIXTURE_MAILBOX_IDS } from './helpers/gmailFixtureMail';
+import { OUTLOOK_PERSONAL } from './helpers/outlookBrowserFixture';
 
 test('a blank-subject private draft survives restart for every fixture mail account', async () => {
   test.setTimeout(300_000);
@@ -33,19 +38,13 @@ test('a blank-subject private draft survives restart for every fixture mail acco
   let launched: Awaited<ReturnType<typeof launchEmailFixture>> | null = null;
   try {
     launched = await launchEmailFixture(profile);
-    const accounts = await connectFixtureMail(launched.page);
+    const accounts = await connectFixtureMail(launched.page, launched.app, profile);
     for (const provider of mailFixtureProviders) {
       const account = accounts[provider]!;
       await navigateMail(
         launched.page,
         `/inbox/compose?source=${provider}&account=${encodeURIComponent(account.accountId)}`,
       );
-      if (provider === 'outlook-mail') {
-        const grant = launched.page.getByRole('dialog', { name: 'Enable sending' });
-        await expect(grant).toBeVisible();
-        await grant.getByRole('button', { name: 'Enable sending' }).click();
-        await expect(grant).toHaveCount(0);
-      }
       const composer = composeRegion(launched.page);
       await expect(composer).toBeVisible();
       await addRecipient(composer, 'To', 'ana@example.test');
@@ -92,40 +91,47 @@ test('a blank-subject private draft survives restart for every fixture mail acco
   }
 });
 
-/** The fixture's Gmail draft model: what main's fake reads and writes before and after each gog command. */
-type FixtureGmailState = {
-  seq: { draft: number; revision: number; sent: number; sendCalls?: number };
-  mailboxes: Record<string, { drafts: { draftId: string; body: string }[]; messages: { id: string }[] }>;
-};
-const fixtureState = (profile: string): FixtureGmailState | null => {
-  try {
-    return JSON.parse(
-      readFileSync(join(profile, 'gog-home', 'gmail-fixture-drafts.json'), 'utf8'),
-    ) as FixtureGmailState;
-  } catch (error) {
-    // The fixture creates this owned file on its first provider draft write.
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
-    throw error;
-  }
-};
 /**
- * How many `drafts send` reached Gmail's fake (`seq.sendCalls`, counted even when the draft was already gone, so a
- * re-dispatch after a lost send moves it), and the Sent messages it holds.
+ * How many sends of the compose form reached the fixture Gmail (counted also when no Sent message followed), and the
+ * Sent messages it holds beside the fixture mailbox's own.
  */
 const fixtureSends = (profile: string) => {
-  const state = fixtureState(profile);
+  const boxes = Object.values(gmailFixtureState(profile).mailboxes);
   return {
-    calls: state?.seq.sendCalls ?? 0,
-    sent: Object.values(state?.mailboxes ?? {}).flatMap((box) => box.messages.filter((m) => m.id.startsWith('fxs'))),
+    calls: boxes.reduce((sum, box) => sum + box.sendCalls, 0),
+    sent: boxes.flatMap((box) =>
+      box.messages.filter((m) => m.labelIds.includes('SENT') && !FIXTURE_MAILBOX_IDS.includes(m.id)).map((m) => m.id),
+    ),
   };
 };
 const fixtureDraftsHolding = (profile: string, text: string) =>
-  Object.values(fixtureState(profile)?.mailboxes ?? {}).flatMap((box) =>
-    box.drafts.filter((draft) => draft.body.includes(text)),
+  Object.values(gmailFixtureState(profile).mailboxes).flatMap((box) =>
+    box.drafts.filter((draft) => draft.text.includes(text)),
   );
 
-async function connectGmail(page: Page): Promise<ComposeAccount> {
-  await page.evaluate(() => window.brief.connectConnector('gmail'));
+type FixtureApp = Awaited<ReturnType<typeof launchEmailFixture>>['app'];
+
+/** The compose controls of the fixture Gmail web app in main (fixture mode only); a relaunch resets them. */
+type InMain = {
+  __briefBrowserFixture: {
+    gmail: { setSendOutcome(outcome: 'ok' | 'lost' | 'held'): void; releaseHeldSends(): number; failNextSave(): void };
+  };
+};
+const gmailControl = (app: FixtureApp) => ({
+  setSendOutcome: (outcome: 'ok' | 'lost' | 'held') =>
+    app.evaluate(
+      (_electron, o) => (globalThis as unknown as InMain).__briefBrowserFixture.gmail.setSendOutcome(o),
+      outcome,
+    ),
+  releaseHeldSends: () =>
+    app.evaluate(() => (globalThis as unknown as InMain).__briefBrowserFixture.gmail.releaseHeldSends()),
+  failNextSave: () => app.evaluate(() => (globalThis as unknown as InMain).__briefBrowserFixture.gmail.failNextSave()),
+});
+
+/** The fixture user signs in to Google in the visible window; returns the Gmail compose account after the import. */
+async function connectGmail(launched: { app: FixtureApp; page: Page }, profile: string): Promise<ComposeAccount> {
+  const { app, page } = launched;
+  await connectGoogleFixture(app, page, profile);
   await expect
     .poll(
       async () =>
@@ -164,12 +170,13 @@ async function writeGmailMessage(page: Page, account: ComposeAccount, subject: s
   return composer;
 }
 
-/** Send past Undo; the fake loses the reply, so the composer stays on Outcome unknown. */
+/** Send past Undo; no Sent message shows in time, so the composer stays on Outcome unknown. */
 async function sendIntoUnknown(page: Page, composer: ReturnType<typeof composeRegion>): Promise<void> {
   await composer.getByRole('button', { name: 'Send', exact: true }).click();
   await expect(composer.getByRole('button', { name: 'Undo', exact: true })).toBeVisible();
   try {
-    await expect(outcomeUnknown(composer)).toBeVisible({ timeout: 20_000 });
+    // The Sent search confirms a send for 30 s (GMAIL_SEND_CONFIRM_MS) before the outcome is unknown.
+    await expect(outcomeUnknown(composer)).toBeVisible({ timeout: 60_000 });
   } catch (error) {
     await reportComposeStatusFailure(page, 'gmail');
     throw error;
@@ -197,10 +204,10 @@ test('Gmail lost send stays Outcome unknown across relaunch and Check again neve
   test.setTimeout(420_000);
   const profile = fixtureProfile('email-compose-lost-send');
   const T = {
-    goneSubject: 'Lost reply, draft gone',
-    gone: 'The draft vanished and nothing reached Sent.',
+    goneSubject: 'Lost reply, nothing sent',
+    gone: 'Gmail answered the send, and nothing reached Sent.',
     lostSubject: 'Lost reply, message sent',
-    lost: 'Gmail sent this, but the reply never came back.',
+    lost: 'Gmail sent this, but Brief did not see it in Sent in time.',
     openSubject: 'Lost reply, composer kept open',
     open: 'Gmail sent this too; the composer stayed open until Check again confirmed it.',
   };
@@ -208,14 +215,15 @@ test('Gmail lost send stays Outcome unknown across relaunch and Check again neve
     page.getByTestId('inbox-outbox-list').getByTestId('inbox-row').filter({ hasText: subject });
   let launched: Awaited<ReturnType<typeof launchEmailFixture>> | null = null;
   try {
-    // 1. send-lost-gone: the reply is lost, the draft is gone and nothing is in Sent.
-    launched = await launchEmailFixture(profile, { BRIEF_GMAIL_FIXTURE_COMPOSE: 'send-lost-gone' });
-    const account = await connectGmail(launched.page);
+    // 1. lost: Gmail answers the send, but nothing reaches Sent and its draft stays.
+    launched = await launchEmailFixture(profile);
+    const account = await connectGmail(launched, profile);
+    await gmailControl(launched.app).setSendOutcome('lost');
     const gone = await writeGmailMessage(launched.page, account, T.goneSubject, T.gone);
     expect(fixtureDraftsHolding(profile, T.gone)).toHaveLength(1);
     await sendIntoUnknown(launched.page, gone);
-    expect(fixtureDraftsHolding(profile, T.gone)).toHaveLength(0);
-    // The one dispatch reached the fake; it sent nothing.
+    expect(fixtureDraftsHolding(profile, T.gone)).toHaveLength(1);
+    // The one dispatch reached the fixture Gmail; it sent nothing.
     expect(fixtureSends(profile)).toEqual({ calls: 1, sent: [] });
     // Check again reads only: still unknown, nothing sent.
     await outcomeUnknown(gone).getByRole('button', { name: 'Check again', exact: true }).click();
@@ -227,8 +235,10 @@ test('Gmail lost send stays Outcome unknown across relaunch and Check again neve
     await closeEmailFixture(launched);
     launched = null;
 
-    // 2. Relaunch (now under send-lost): the attempt is still Outcome unknown; Check again reads and never sends.
-    launched = await launchEmailFixture(profile, { BRIEF_GMAIL_FIXTURE_COMPOSE: 'send-lost' });
+    // 2. Relaunch: the user signs in to Google again; the attempt is still Outcome unknown; Check again reads and
+    // never sends.
+    launched = await launchEmailFixture(profile);
+    await reconnectGoogleFixture(launched.app, launched.page, profile);
     const resumed = await openPrivateDraft(launched.page, account, T.gone);
     await expect(outcomeUnknown(resumed)).toBeVisible();
     await expect(resumed.getByRole('button', { name: 'Send', exact: true })).toBeDisabled();
@@ -239,12 +249,15 @@ test('Gmail lost send stays Outcome unknown across relaunch and Check again neve
     await resumed.getByRole('button', { name: 'Close', exact: true }).click();
     await expect(launched.page.locator('.mail-composer')).toHaveCount(0);
 
-    // 3. send-lost with the composer kept open: Gmail sends, the reply is lost. The frozen composer holds no Gmail
-    // reads, so acquisition brings in the exact Sent message (it carries the dispatched draft's RFC Message-ID) and
-    // Check again (a read) confirms it without a Close (G05-e, BUG-016). The fake's counter proves the one send.
+    // 3. held with the composer kept open: Gmail sends, but its Sent message shows only after the outcome is unknown.
+    // The frozen composer holds no Gmail reads, so acquisition brings in the exact Sent message (it carries the
+    // dispatched draft's RFC Message-ID) and Check again (a read) confirms it without a Close (G05-e, BUG-016). The
+    // fixture's counter proves the one send.
+    await gmailControl(launched.app).setSendOutcome('held');
     const open = await writeGmailMessage(launched.page, account, T.openSubject, T.open);
     await sendIntoUnknown(launched.page, open);
     expect(fixtureSends(profile).calls).toBe(2);
+    expect(await gmailControl(launched.app).releaseHeldSends()).toBe(1);
     expect(fixtureSends(profile).sent).toHaveLength(1);
     try {
       await expect(async () => {
@@ -261,11 +274,12 @@ test('Gmail lost send stays Outcome unknown across relaunch and Check again neve
     await navigateMail(launched.page, `/inbox/sent?source=gmail&account=${encodeURIComponent(account.accountId)}`);
     await expect(sentRow(launched.page, T.openSubject)).toHaveCount(1);
 
-    // 4. send-lost, closed first: Close releases the session; once the Sent message is acquired, the reopened draft's
+    // 4. held, closed first: Close releases the session; once the Sent message is acquired, the reopened draft's
     // Check again confirms it.
     const lost = await writeGmailMessage(launched.page, account, T.lostSubject, T.lost);
     await sendIntoUnknown(launched.page, lost);
     expect(fixtureSends(profile).calls).toBe(3);
+    expect(await gmailControl(launched.app).releaseHeldSends()).toBe(1);
     expect(fixtureSends(profile).sent).toHaveLength(2);
     await lost.getByRole('button', { name: 'Close', exact: true }).click();
     await expect(launched.page.locator('.mail-composer')).toHaveCount(0);
@@ -296,15 +310,17 @@ test('failed provider save keeps private text, warns on leave and recovers after
   const body = 'Kept privately while Gmail refused the save.';
   let launched: Awaited<ReturnType<typeof launchEmailFixture>> | null = null;
   try {
-    launched = await launchEmailFixture(profile, { BRIEF_GMAIL_FIXTURE_COMPOSE: 'save-fail' });
-    const account = await connectGmail(launched.page);
+    launched = await launchEmailFixture(profile);
+    const account = await connectGmail(launched, profile);
+    // Gmail refuses every later draft save.
+    await gmailControl(launched.app).failNextSave();
     await navigateMail(launched.page, `/inbox/compose?source=gmail&account=${encodeURIComponent(account.accountId)}`);
     const composer = composeRegion(launched.page);
     await expect(composer).toBeVisible();
     await addRecipient(composer, 'To', 'ana@example.test');
     await composer.getByLabel('Subject', { exact: true }).fill(subject);
     await fillComposeBody(launched.page, body);
-    // The provider save was attempted and refused (the fake wrote nothing); the text is held on this Mac.
+    // The provider save was attempted and refused (the fixture Gmail saved nothing); the text is held on this Mac.
     await expect
       .poll(
         () =>
@@ -316,7 +332,7 @@ test('failed provider save keeps private text, warns on leave and recovers after
               (s) => s.state === 'save-failed' || (s.state === 'unknown' && s.operation === 'save'),
             );
           }),
-        { timeout: 20_000 },
+        { timeout: 120_000 },
       )
       .toBe(true);
     await expect(composeStatus(composer)).toHaveText('Saved locally · Not saved to Gmail');
@@ -330,7 +346,8 @@ test('failed provider save keeps private text, warns on leave and recovers after
     await closeEmailFixture(launched);
     launched = null;
 
-    launched = await launchEmailFixture(profile, { BRIEF_GMAIL_FIXTURE_COMPOSE: 'save-fail' });
+    // After the relaunch the Google sign-in is gone, so nothing reaches Gmail.
+    launched = await launchEmailFixture(profile);
     await navigateMail(launched.page, `/inbox/drafts?source=gmail&account=${encodeURIComponent(account.accountId)}`);
     const row = launched.page.getByTestId('inbox-outbox-list').getByTestId('inbox-row').filter({ hasText: body });
     await expect(row).toHaveCount(1, { timeout: 20_000 });
@@ -364,8 +381,6 @@ const attemptStates = (profile: string): string[] => {
   }
 };
 
-type FixtureApp = Awaited<ReturnType<typeof launchEmailFixture>>['app'];
-
 /**
  * A normal Quit (Command-Q's `app.quit()`) during Undo (REV-32, D4). It waits for main's drain to announce the quit on
  * the pending Send (an `undo` status with `quitting`), not for the quitting note: the note shows only while the
@@ -390,8 +405,8 @@ async function quitDuringUndo(app: FixtureApp, page: Page): Promise<{ closed: Pr
   return { closed };
 }
 
-// REV-32 (D4) for Outlook: the dispatch at quit goes through main's Graph fake once. The fake's call ledger lives in
-// main's memory, so main writes it into the owned profile as it quits (`will-quit`), and the spec counts its sends.
+// REV-32 (D4) for Outlook: the dispatch at quit goes through the fixture Outlook web app once. Its send count lives in
+// main's memory, so main writes it into the owned profile as it quits (`will-quit`), and the spec reads it.
 test('Outlook normal Quit during Undo sends once', async () => {
   test.setTimeout(300_000);
   const profile = fixtureProfile('email-compose-outlook-quit');
@@ -399,16 +414,12 @@ test('Outlook normal Quit during Undo sends once', async () => {
   let launched: Awaited<ReturnType<typeof launchEmailFixture>> | null = null;
   try {
     launched = await launchEmailFixture(profile);
-    const accounts = await connectFixtureMail(launched.page);
+    const accounts = await connectFixtureMail(launched.page, launched.app, profile);
     const account = accounts['outlook-mail']!;
     await navigateMail(
       launched.page,
       `/inbox/compose?source=outlook-mail&account=${encodeURIComponent(account.accountId)}`,
     );
-    const grant = launched.page.getByRole('dialog', { name: 'Enable sending' });
-    await expect(grant).toBeVisible();
-    await grant.getByRole('button', { name: 'Enable sending' }).click();
-    await expect(grant).toHaveCount(0);
     const composer = composeRegion(launched.page);
     await expect(composer).toBeVisible();
     await addRecipient(composer, 'To', 'ana@example.test');
@@ -422,23 +433,29 @@ test('Outlook normal Quit during Undo sends once', async () => {
       await reportComposeStatusFailure(launched.page, 'outlook-mail');
       throw error;
     }
-    await launched.app.evaluate(({ app }, file) => {
-      app.once('will-quit', () => {
-        const fs = process.getBuiltinModule('node:fs');
-        const hook = (globalThis as typeof globalThis & { __briefOutlookFixture: { calls(): string[] } })
-          .__briefOutlookFixture;
-        fs.writeFileSync(file, JSON.stringify(hook.calls()), { mode: 0o600 });
-      });
-    }, ledger);
+    await launched.app.evaluate(
+      ({ app }, o) => {
+        app.once('will-quit', () => {
+          const fs = process.getBuiltinModule('node:fs');
+          const fixture = (
+            globalThis as typeof globalThis & {
+              __briefBrowserFixture: { outlook: { sendCalls(email: string): number } };
+            }
+          ).__briefBrowserFixture;
+          fs.writeFileSync(o.file, JSON.stringify(fixture.outlook.sendCalls(o.email)), { mode: 0o600 });
+        });
+      },
+      { file: ledger, email: OUTLOOK_PERSONAL.email },
+    );
     await composer.getByRole('button', { name: 'Send', exact: true }).click();
     await expect(composer.getByRole('button', { name: 'Undo', exact: true })).toBeVisible();
     const { closed } = await quitDuringUndo(launched.app, launched.page);
     await closed;
     launched = null;
-    const calls = JSON.parse(readFileSync(ledger, 'utf8')) as string[];
+    const sends = JSON.parse(readFileSync(ledger, 'utf8')) as number;
     // One assertion, so a failure shows the attempt's state beside the send count.
     expect({
-      sends: calls.filter((call) => /^POST \/v1\.0\/me\/messages\/[^/]+\/send$/.test(call)).length,
+      sends,
       attempts: attemptStates(profile),
     }).toEqual({ sends: 1, attempts: [expect.stringMatching(/^(accepted|sent-confirmed)$/)] });
   } finally {
@@ -447,9 +464,9 @@ test('Outlook normal Quit during Undo sends once', async () => {
   }
 });
 
-// REV-32 (D4) "Slow result at quit": under send-hang the dispatch made at quit never answers. The quit bound
-// (QUIT_SEND_SETTLE_MS, 30 s from the dispatch) aborts it, Outcome unknown is recorded and Brief quits; the relaunch
-// shows Outcome unknown with Check again only, and nothing is sent again.
+// REV-32 (D4) "Slow result at quit": under the fixture's `lost` outcome the dispatch made at quit is never confirmed
+// in Sent. The quit bound (QUIT_SEND_SETTLE_MS, 30 s from the dispatch) aborts it, Outcome unknown is recorded and
+// Brief quits; the relaunch shows Outcome unknown with Check again only, and nothing is sent again.
 test('send-hang at quit records Outcome unknown and relaunch offers only Check again', async () => {
   test.setTimeout(300_000);
   const profile = fixtureProfile('email-compose-quit-hang');
@@ -457,8 +474,9 @@ test('send-hang at quit records Outcome unknown and relaunch offers only Check a
   const body = 'Gmail never answered this send while Brief quit.';
   let launched: Awaited<ReturnType<typeof launchEmailFixture>> | null = null;
   try {
-    launched = await launchEmailFixture(profile, { BRIEF_GMAIL_FIXTURE_COMPOSE: 'send-hang' });
-    const account = await connectGmail(launched.page);
+    launched = await launchEmailFixture(profile);
+    const account = await connectGmail(launched, profile);
+    await gmailControl(launched.app).setSendOutcome('lost');
     const composer = await writeGmailMessage(launched.page, account, subject, body);
     await composer.getByRole('button', { name: 'Send', exact: true }).click();
     await expect(composer.getByRole('button', { name: 'Undo', exact: true })).toBeVisible();
@@ -471,7 +489,8 @@ test('send-hang at quit records Outcome unknown and relaunch offers only Check a
     expect(fixtureSends(profile)).toEqual({ calls: 1, sent: [] });
     expect(attemptStates(profile)).toEqual(['unknown']);
 
-    launched = await launchEmailFixture(profile, { BRIEF_GMAIL_FIXTURE_COMPOSE: 'send-hang' });
+    launched = await launchEmailFixture(profile);
+    await reconnectGoogleFixture(launched.app, launched.page, profile);
     const resumed = await openPrivateDraft(launched.page, account, body);
     await expect(outcomeUnknown(resumed)).toBeVisible();
     await expect(outcomeUnknown(resumed).getByRole('button')).toHaveText(['Check again']);
@@ -493,7 +512,7 @@ test('source mode stays editable after a failed rich switch and preserves the la
   let launched: Awaited<ReturnType<typeof launchEmailFixture>> | null = null;
   try {
     launched = await launchEmailFixture(profile);
-    const accounts = await connectFixtureMail(launched.page);
+    const accounts = await connectFixtureMail(launched.page, launched.app, profile);
     const gmail = accounts.gmail!;
     const { page } = launched;
     await navigateMail(page, `/inbox/compose?source=gmail&account=${gmail.accountId}`);

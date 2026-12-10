@@ -218,9 +218,16 @@ describe('profileFit', () => {
       'composeWithPeople "meeting"',
       'attachPlaces "meeting"',
       'content page 1: gmail #3',
-      'content: inspection summaries',
     ])
       expect(schemaNeeded(name), name).toBe(RETAINED_RECORDS_SCHEMA);
+    for (const name of [
+      'content: inspection summaries',
+      'sync snapshots (Settings)',
+      'status facts, all accounts (Settings)',
+    ]) {
+      expect(skipLine(name, 108)?.skipped).toBe('needs schema >= 109');
+      expect(skipLine(name, 109)).toBeNull();
+    }
     expect(skipLine('lexicalSearch "the"', 78)).toEqual({
       read: 'lexicalSearch "the"',
       skipped: 'needs schema >= 079',
@@ -422,6 +429,32 @@ describe('priority stand-ins (an older profile, read-only)', () => {
     }
   });
 
+  it('reads the existing priority state and answers on schema 103 without writing the profile', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'brief-probe-'));
+    try {
+      const path = join(dir, 'brief.db');
+      const writer = openAt(path, 103);
+      writer.prepare('UPDATE inbox_priority_state SET matching_on=1 WHERE id=1').run();
+      writer.close();
+      const reader = openReadOnly(path, { allowOlder: true });
+      try {
+        assertReadOnly(reader);
+        standInPriorityTables(reader);
+        expect(reader.prepare('SELECT matching_on,mode_revision FROM inbox_priority_state').get()).toEqual({
+          matching_on: 1,
+          mode_revision: 0,
+        });
+        expect(missingPriorityWork(reader, NOW, 10)).toEqual([]);
+        expect(seedPriorityStandIns(reader, NOW).priorities).toBe('profile');
+      } finally {
+        reader.close();
+      }
+      expect(readProfileVersion(path)).toBe(103);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("measures a current profile's own tables as they are and adds nothing", () => {
     const dir = mkdtempSync(join(tmpdir(), 'brief-probe-'));
     try {
@@ -523,7 +556,9 @@ describe('the probe runs only as the entry module', () => {
       expect(lines.filter((line) => 'error' in line)).toEqual([]);
       const skipped = lines
         .filter((line) =>
-          ['needs schema >= 072', 'needs schema >= 079', 'needs schema >= 081'].includes(line.skipped as string),
+          ['needs schema >= 072', 'needs schema >= 079', 'needs schema >= 081', 'needs schema >= 109'].includes(
+            line.skipped as string,
+          ),
         )
         .map((line) => line.read as string);
       for (const prefix of [

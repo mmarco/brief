@@ -24,7 +24,7 @@ import { SourceIngestion } from './sourceIngestion';
 import { replaySourceProjection, ProjectionUnavailable, type SourceProjector } from '../db/source/sourceProjector';
 import { fixturePayload, fixtureRepository } from './testing/sourceFixture';
 import { normalizeContent, NORMALIZATION_VERSION } from '../shared/node/contentNormalization';
-import type { SourceEnvelope } from '../source/contract';
+import type { SetAsideItem, SetAsideKind, SourceEnvelope } from '../source/contract';
 import { readSource, type SourceRepository } from '../db/source/sourceRepository';
 let db: Db, repo: SourceRepository, ingest: SourceIngestion, account: string, sequence: number, now: number;
 const event = (key = 'a', body = 'hello'): SourceEnvelope => {
@@ -585,4 +585,111 @@ it('writes and queues only the edited record of a page that also re-delivers an 
   expect(readSourceRecords(db, account, ['a']).get('a')).toEqual(before.get('a'));
   expect(readSourceRecords(db, account, ['b']).get('b')!.revision).toBe(b.revision + 1);
   expect(db.prepare('SELECT record_id FROM source_projection_work').all()).toEqual([{ record_id: b.id }]);
+});
+
+// Value: protects=a page, its checkpoint, its set-aside items and its commit time are committed together or not at
+// all; fails_when=a set-aside row survives a failed write, a replay adds a row, or restored does not delete its row;
+// why_new=make-source-imports-resilient 1.7 (D4, D10); seam=none
+const SET_ASIDE_CODE = 'outlook-mail-conversation-unavailable';
+const setAsideRows = () =>
+  db.prepare('SELECT kind,item_key,tries FROM source_set_aside_items ORDER BY kind,item_key').all() as Array<{
+    kind: string;
+    item_key: string;
+    tries: number;
+  }>;
+const lastCommittedAt = () => getSourceConnection(db, account).last_committed_at;
+const withSetAside = (
+  e: SourceEnvelope,
+  fields: { setAside?: SetAsideItem[]; restored?: Array<{ kind: SetAsideKind; key: string }> },
+): SourceEnvelope => (e.type === 'batch' ? { ...e, ...fields } : e);
+const twoMutations = (): SourceEnvelope => {
+  const e = event('a');
+  return e.type === 'batch'
+    ? { ...e, mutations: [...e.mutations, { type: 'upsert', payload: { ...fixturePayload('b'), body: 'b' } }] }
+    : e;
+};
+
+it('commits the mutations, the set-aside items, the checkpoint and last_committed_at of 1 batch together', () => {
+  const timed = new SourceIngestion(db, { gmail: repo }, { limits: { records: 10, bytes: 100000 }, now: () => 4_000 });
+  expect(lastCommittedAt()).toBeNull();
+  timed.accept(
+    withSetAside(twoMutations(), { setAside: [{ kind: 'message', key: 'm-9', code: SET_ASIDE_CODE }] }),
+    'available',
+  );
+  expect([...readSourceRecords(db, account, ['a', 'b']).keys()].sort()).toEqual(['a', 'b']);
+  expect(setAsideRows()).toEqual([{ kind: 'message', item_key: 'm-9', tries: 1 }]);
+  expect(sourceCheckpoint(db, account, 's')).toBe(0);
+  expect(lastCommittedAt()).toBe(4_000);
+});
+
+// Value: protects=a run that made no progress does not clear a recorded failure; fails_when=an empty envelope with the
+// stored checkpoint moves last_committed_at; why_new=review S11 (Gmail emits an anchor envelope at every run start);
+// seam=none
+it('marks a commit only for an envelope that changes something', () => {
+  let time = 4_000;
+  const timed = new SourceIngestion(db, { gmail: repo }, { limits: { records: 10, bytes: 100000 }, now: () => time });
+  const first = event('a');
+  timed.accept(first, 'available');
+  expect(lastCommittedAt()).toBe(4_000);
+  // No mutation, no set-aside entry, and the checkpoint that is stored: no progress.
+  time = 5_000;
+  const same = event('a');
+  const empty = same.type === 'batch' ? { ...same, mutations: [], checkpoint: first.checkpoint } : same;
+  timed.accept(empty, 'available');
+  expect(lastCommittedAt()).toBe(4_000);
+  // A new checkpoint is progress.
+  time = 6_000;
+  const moved = event('a');
+  timed.accept(moved.type === 'batch' ? { ...moved, mutations: [] } : moved, 'available');
+  expect(lastCommittedAt()).toBe(6_000);
+  // A set-aside entry is progress too.
+  time = 7_000;
+  const aside = event('a');
+  timed.accept(
+    aside.type === 'batch'
+      ? {
+          ...aside,
+          mutations: [],
+          checkpoint: sourceCheckpoint(db, account, 's'),
+          setAside: [{ kind: 'message', key: 'm-9', code: SET_ASIDE_CODE }],
+        }
+      : aside,
+    'available',
+  );
+  expect(lastCommittedAt()).toBe(7_000);
+});
+
+it('commits none of them when the mutation write throws', () => {
+  db.exec("CREATE TEMP TRIGGER fail_write BEFORE INSERT ON source_records BEGIN SELECT RAISE(ABORT,'write'); END");
+  expect(() =>
+    ingest.accept(
+      withSetAside(twoMutations(), { setAside: [{ kind: 'message', key: 'm-9', code: SET_ASIDE_CODE }] }),
+      'available',
+    ),
+  ).toThrow('write');
+  expect(readSourceRecords(db, account, ['a', 'b']).size).toBe(0);
+  expect(setAsideRows()).toEqual([]);
+  expect(sourceCheckpoint(db, account, 's')).toBeNull();
+  expect(lastCommittedAt()).toBeNull();
+});
+
+it('leaves 1 set-aside row after a replay of the same batch', () => {
+  const e = withSetAside(event('a'), { setAside: [{ kind: 'message', key: 'm-9', code: SET_ASIDE_CODE }] });
+  ingest.accept(e, 'available');
+  ingest.accept(e, 'available');
+  expect(setAsideRows()).toEqual([{ kind: 'message', item_key: 'm-9', tries: 1 }]);
+});
+
+it('deletes the row of a restored item in the transaction of its page', () => {
+  ingest.accept(
+    withSetAside(event('a'), { setAside: [{ kind: 'message', key: 'm-9', code: SET_ASIDE_CODE }] }),
+    'available',
+  );
+  db.exec("CREATE TEMP TRIGGER fail_write BEFORE INSERT ON source_records BEGIN SELECT RAISE(ABORT,'write'); END");
+  const restore = withSetAside(event('c'), { restored: [{ kind: 'message', key: 'm-9' }] });
+  expect(() => ingest.accept(restore, 'available')).toThrow('write');
+  expect(setAsideRows()).toHaveLength(1);
+  db.exec('DROP TRIGGER fail_write');
+  ingest.accept(restore, 'available');
+  expect(setAsideRows()).toEqual([]);
 });

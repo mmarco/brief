@@ -3,17 +3,16 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { open } from '../index';
-import { activateWhatsapp, createPairingStore } from './whatsappAccounts';
+import { activateWhatsapp } from './whatsappAccounts';
 
 it('upgrades an owned prior-schema profile without changing its draft, staged file or revision', () => {
   const owned = mkdtempSync(join(tmpdir(), 'brief-wa-upgrade-'));
   const path = join(owned, 'profile.db');
   let db = open(path);
   try {
-    const store = createPairingStore(db, 1);
     const account = activateWhatsapp(db, {
       e164: '+14155552699',
-      storeId: store.store_id,
+      rebind: true,
       ownJid: '14155552699@s.whatsapp.net',
       lowerBound: 0,
       now: 1,

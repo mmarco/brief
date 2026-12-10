@@ -30,7 +30,6 @@ export interface EmailComposeRuntimeDeps {
   capabilities(account: ComposeAccountFence): ComposeCapabilities;
   markup: Pick<EmailMarkupService, 'render' | 'import' | 'dispose'>;
   accounts: EmailComposeIpcDeps['accounts'];
-  enableMailSending: EmailComposeIpcDeps['enableMailSending'];
   pickFiles(): Promise<string[]>;
   emit(event: ComposeStatus): void;
   quitAnswer: EmailComposeIpcDeps['quitAnswer'];
@@ -180,7 +179,7 @@ export function createEmailComposeRuntime(deps: EmailComposeRuntimeDeps) {
     save: (id, revision, fields) => service.save(id, revision, fields),
     flush: (id) => service.flush(id),
     send: async (id, revision) => {
-      // Pending from its arrival: a quit drain that begins during the provider flush and verify admits it and it
+      // Pending from its arrival: a quit drain that begins during the provider flush admits it and it
       // dispatches once; one arriving after the drain began is recorded Not sent (REV-32, D4). Held so stop() also
       // waits for that refusal's write.
       const flight = (async () => {
@@ -233,7 +232,6 @@ export function createEmailComposeRuntime(deps: EmailComposeRuntimeDeps) {
       return updated;
     },
     accounts: deps.accounts,
-    enableMailSending: deps.enableMailSending,
     quitAnswer: deps.quitAnswer,
   };
   const recoveries = new Map<string, { controller: AbortController; flight: Promise<void> }>();

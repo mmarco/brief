@@ -9,6 +9,7 @@
 import { describe, expect, it } from 'vitest';
 import { applyDelta, citationMapsByAnswer, composerCaption, copyText, upsertToolCall } from './AskPage.js';
 import type { ChatMessage, ChatToolCall, ContextItem } from '../../../shared/web/types.js';
+import { DEFAULT_LLM_SETTINGS } from '../../../shared/web/types.js';
 import { ASK_KEY_MISSING_TEXT } from '../../../shared/web/askBackends.js';
 import { LOCAL_ASK_BLOCKED_TEXT, type LocalAskModelStatus } from '../../../shared/web/localAskModels.js';
 
@@ -235,6 +236,7 @@ it('upserts a tool call by id, keeping start order', () => {
 // Value: protects=the question box names the model that will answer and explains where its records go, or blocks with the missing key's guidance (REV-24, refine-contact-ask-presentation D4); fails_when=a backend shows the wrong provider, the default Claude model reads as a fixed "Claude", a saved model is dropped, a local backend claims a cloud destination, or a missing key still offers Send; why_new=AskPage.render.test covers only LLM API; seam=none
 describe('composerCaption', () => {
   const settings = (backend: 'anthropic' | 'llmapi' | 'openai' | 'llamacpp', model: string | null = null) => ({
+    ...DEFAULT_LLM_SETTINGS,
     ask: {
       backend,
       models: {

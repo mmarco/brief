@@ -107,6 +107,13 @@ export function getSlackSendDraftAttempt(db: Db, draftId: string): SlackSendAtte
     .get(draftId) as { id: string } | undefined;
   return row ? getSlackSendAttempt(db, row.id) : null;
 }
+/**
+ * A write transaction that takes the write lock first. A deferred one reads, and when another connection (an import in
+ * the worker) commits before its first write, SQLite refuses the write at once (SQLITE_BUSY; busy_timeout cannot wait).
+ */
+function immediate<T>(db: Db, work: () => T): T {
+  return db.transaction(work).immediate();
+}
 function needAttempt(db: Db, id: string): SlackSendAttempt {
   const attempt = getSlackSendAttempt(db, id);
   if (!attempt) throw new Error('slack-send-missing');
@@ -154,7 +161,7 @@ export function acceptSlackSend(
   action: Extract<SlackSendAction, { action: 'send' | 'resend' }>,
   now: number,
 ): SlackSendAttempt {
-  return db.transaction(() => {
+  return immediate(db, () => {
     const duplicate = authorization(db, action.requestId);
     const predecessorId = action.action === 'resend' ? action.attemptId : null;
     if (duplicate) {
@@ -240,10 +247,10 @@ export function acceptSlackSend(
     const attempt = needAttempt(db, id);
     addAuthorization(db, attempt, action.requestId, connection.generation, now);
     return attempt;
-  })();
+  });
 }
 export function authorizeSlackRetry(db: Db, id: string, requestId: string, now: number): SlackSendAttempt {
-  return db.transaction(() => {
+  return immediate(db, () => {
     const attempt = needAttempt(db, id),
       duplicate = authorization(db, requestId);
     if (duplicate) {
@@ -261,7 +268,7 @@ export function authorizeSlackRetry(db: Db, id: string, requestId: string, now: 
       "UPDATE slack_send_attempts SET state='prepared',error=NULL,retry_after=NULL,updated_at=? WHERE id=?",
     ).run(now, id);
     return needAttempt(db, id);
-  })();
+  });
 }
 export function pendingSlackAuthorization(db: Db, id: string): string | null {
   needAttempt(db, id);
@@ -288,7 +295,7 @@ export function slackSendDispatchedAt(db: Db, id: string): number | null {
   );
 }
 export function claimSlackSend(db: Db, id: string, authorizationId: string, now: number): SlackSendExecution {
-  return db.transaction(() => {
+  return immediate(db, () => {
     const attempt = needAttempt(db, id),
       { connection, account } = active(db, attempt.accountId, now);
     const auth = authorization(db, authorizationId);
@@ -313,7 +320,7 @@ export function claimSlackSend(db: Db, id: string, authorizationId: string, now:
     );
     db.prepare("UPDATE slack_send_attempts SET state='dispatching',updated_at=? WHERE id=?").run(now, id);
     return { ...needAttempt(db, id), generation: auth.generation, authorizationId, dispatchedAt: now };
-  })();
+  });
 }
 function validateReceipt(attempt: SlackSendAttempt, receipt: SlackSendReceipt) {
   if (
@@ -327,7 +334,7 @@ function validateReceipt(attempt: SlackSendAttempt, receipt: SlackSendReceipt) {
     throw new Error('slack-send-receipt-mismatch');
 }
 export function settleSlackSend(db: Db, id: string, outcome: SlackSendOutcome, now: number): SlackSendAttempt {
-  return db.transaction(() => {
+  return immediate(db, () => {
     const attempt = needAttempt(db, id);
     if (outcome.state === 'acknowledged') validateReceipt(attempt, outcome.receipt);
     if (attempt.state === 'acknowledged') return attempt;
@@ -357,7 +364,7 @@ export function settleSlackSend(db: Db, id: string, outcome: SlackSendOutcome, n
       id,
     );
     return needAttempt(db, id);
-  })();
+  });
 }
 export function recoverSlackSendAttempts(db: Db, accountId: string, limit: number, now: number): number {
   requireChatAccount(db, 'slack', accountId);
@@ -376,7 +383,7 @@ export function recoverSlackSendAttempts(db: Db, accountId: string, limit: numbe
   return rows.length;
 }
 export function recoverSlackSendAttempt(db: Db, id: string, cutoff: number, now: number): SlackSendAttempt {
-  return db.transaction(() => {
+  return immediate(db, () => {
     const attempt = needAttempt(db, id);
     const latest = db
       .prepare('SELECT created_at FROM slack_send_authorizations WHERE attempt_id=? ORDER BY ordinal DESC LIMIT 1')
@@ -389,7 +396,7 @@ export function recoverSlackSendAttempt(db: Db, id: string, cutoff: number, now:
       { state: attempt.state === 'dispatching' ? 'uncertain' : 'rejected', code: 'slack-send-interrupted' },
       now,
     );
-  })();
+  });
 }
 export function cancelSlackSend(db: Db, id: string, now: number): SlackSendAttempt {
   const attempt = needAttempt(db, id);
@@ -402,7 +409,7 @@ export function cancelSlackSend(db: Db, id: string, now: number): SlackSendAttem
   );
 }
 export function markSlackSendPublished(db: Db, id: string, now: number): void {
-  db.transaction(() => {
+  immediate(db, () => {
     const attempt = needAttempt(db, id);
     if (attempt.state !== 'acknowledged') throw new Error('slack-send-not-acknowledged');
     db.prepare('UPDATE slack_send_attempts SET published=1,updated_at=? WHERE id=?').run(now, id);
@@ -411,7 +418,7 @@ export function markSlackSendPublished(db: Db, id: string, now: number): void {
       attempt.accountId,
       attempt.draftRevision,
     );
-  })();
+  });
 }
 export function retainSlackSendProviderMessage(db: Db, id: string, raw: unknown): void {
   const attempt = needAttempt(db, id);

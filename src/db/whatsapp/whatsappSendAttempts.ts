@@ -91,7 +91,7 @@ export function validateWhatsappAcceptedBinding(db: Db, snapshot: Snapshot): voi
     !store ||
     store.link_state !== 'linked' ||
     store.own_jid !== snapshot.accountJid ||
-    store.store_epoch !== snapshot.storeBinding
+    store.epoch !== snapshot.storeBinding
   )
     throw new Error('whatsapp-send-account-changed');
 }
@@ -286,6 +286,44 @@ export function claimWhatsappOperation(
         storeBinding: row.store_binding,
         kind: row.kind,
       };
+    })
+    .immediate();
+}
+
+/**
+ * A part whose work stopped before its claim, because the account's page could not be used (a lost session that no
+ * check recorded yet, add-browser-session-sources task 17.7). Only a claim lets the worker dispatch, so nothing was
+ * sent: the part fails before dispatch with `code`, its prepared authority is settled, and Retry makes a successor.
+ * Null when the part is no longer prepared with this authority: then another run owns it.
+ */
+export function failUnclaimedWhatsappOperation(
+  db: Db,
+  operationId: string,
+  authorizationId: string,
+  code: string,
+  now: number,
+): WhatsappOperation | null {
+  if (!code || code.length > 128) throw new Error('whatsapp-send-outcome-invalid');
+  return db
+    .transaction(() => {
+      const row = db
+        .prepare(
+          `SELECT o.state,b.account_id FROM whatsapp_send_operations o
+          JOIN whatsapp_send_batches b ON b.id=o.batch_id WHERE o.id=?`,
+        )
+        .get(operationId) as { state: string; account_id: string } | undefined;
+      const auth = db
+        .prepare('SELECT state FROM whatsapp_send_authorizations WHERE id=? AND operation_id=?')
+        .get(authorizationId, operationId) as { state: string } | undefined;
+      if (!row || row.state !== 'prepared' || auth?.state !== 'prepared') return null;
+      db.prepare("UPDATE whatsapp_send_authorizations SET state='settled',outcome_json=? WHERE id=?").run(
+        JSON.stringify({ operationId, state: 'failed-before-dispatch', code }),
+        authorizationId,
+      );
+      db.prepare(
+        "UPDATE whatsapp_send_operations SET state='failed-before-dispatch',error_code=?,updated_at=? WHERE id=?",
+      ).run(code, now, operationId);
+      return getWhatsappOperation(db, row.account_id, operationId)!;
     })
     .immediate();
 }

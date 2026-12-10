@@ -238,3 +238,50 @@ describe('CheckStatus', () => {
     expect(card()).not.toBeNull();
   });
 });
+
+// Value: protects=the Inbox Sources popover, which already reports source problems, offers Repair sign-ins with the count
+// (add-browser-session-sources D17); fails_when=the popover drops the action or shows it with no account to repair;
+// why_new=task 3.14; seam=none
+describe('Repair sign-ins in the Sources popover', () => {
+  const candidate = (key: string) =>
+    ({ account: { provider: 'google', accountKey: key }, label: key, state: 'sign-in-needed' }) as const;
+  const renderOpen = (candidates: readonly ReturnType<typeof candidate>[]) => {
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    act(() =>
+      root.render(
+        React.createElement(
+          MemoryRouter,
+          null,
+          React.createElement(CheckStatus, {
+            rows: [snap('a', { status: 'reconnect-required' })],
+            accounts: ['a'],
+            stale: false,
+            choiceLabel: 'All sources',
+            narrowedLabel: null,
+            onRefresh: () => undefined,
+            now: NOW,
+            repair: { candidates, progress: null, onStart: () => undefined },
+            children: () => null,
+          }),
+        ),
+      ),
+    );
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="inbox-sources"]')!.click());
+    return { root, host };
+  };
+
+  it('offers the action with the count when an account needs sign-in, and nothing without one', () => {
+    // Spec: scenario "Repair is offered with a count".
+    const open = renderOpen([candidate('ada@example.com'), candidate('carol@example.com')]);
+    expect(document.querySelector('[data-testid="repair-sign-ins-start"]')?.textContent).toBe('Repair sign-ins (2)');
+    act(() => open.root.unmount());
+    open.host.remove();
+    const none = renderOpen([]);
+    expect(document.querySelector('[data-testid="inbox-check-card"]')).not.toBeNull();
+    expect(document.querySelector('[data-testid="repair-sign-ins-start"]')).toBeNull();
+    act(() => none.root.unmount());
+    none.host.remove();
+  });
+});

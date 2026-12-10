@@ -44,7 +44,6 @@ describe('each source rule catches a scratch violation', () => {
       path: 'src/renderer/src/components/Scratch.tsx',
       text: 'export const Scratch = () => <div dangerouslySetInnerHTML={{ __html: "bad" }} />;',
     },
-    'apple-time-owner': { path: 'src/connectors/apple-notes/scratch.ts', text: 'const epoch = 978307200000;' },
     'no-node-readline': {
       path: 'src/connectors/imessage/scratch.ts',
       text: "import { createInterface } from 'node:readline';",
@@ -62,19 +61,7 @@ describe('each source rule catches a scratch violation', () => {
       path: 'src/shared/node/markdown.ts',
       text: "import { trimLinks } from './linkTrim';",
     },
-    'gmail-no-gog-token-write': {
-      path: 'src/connectors/gmail/scratch.ts',
-      text: "const args = ['auth', 'add'];",
-    },
     'profile-reclaim-owner': { path: 'src/db/scratch.ts', text: "db.pragma('auto_vacuum = INCREMENTAL');" },
-    'no-incremental-google-scopes': {
-      path: 'src/connectors/gmail/scratch.ts',
-      text: "url.searchParams.set('include_granted_scopes', 'true');",
-    },
-    'slack-memory-session': {
-      path: 'src/main/sources/slack/scratch.ts',
-      text: "const partition = 'persist:slack-sign-in';",
-    },
     'worker-unhandled-rejection': { path: 'src/main/workers/scratch-worker.ts', text: 'process.on("message", run);' },
   };
 
@@ -91,9 +78,11 @@ describe('each source rule catches a scratch violation', () => {
   });
 
   it('ignores comments and test or fixture files', () => {
-    const scopes = SOURCE_RULES.filter((rule) => rule.id === 'no-incremental-google-scopes');
-    expect(scopes[0]!.violates({ path: 'src/connectors/gmail/auth.ts', text: '// include_granted_scopes' })).toBeNull();
-    expect(isTestFile('src/connectors/gmail/auth.test.ts')).toBe(true);
+    const readline = SOURCE_RULES.filter((rule) => rule.id === 'no-node-readline');
+    expect(
+      readline[0]!.violates({ path: 'src/connectors/imessage/scratch.ts', text: "// import 'node:readline';" }),
+    ).toBeNull();
+    expect(isTestFile('src/connectors/gmail/mime.test.ts')).toBe(true);
     expect(isTestFile('src/validation/scratch.ts')).toBe(true);
   });
 });

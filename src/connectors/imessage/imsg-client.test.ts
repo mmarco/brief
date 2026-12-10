@@ -432,6 +432,36 @@ describe('ImsgClient source-path options', () => {
     await expect(client.request('chats.list', {})).rejects.toThrow('shutting down');
   });
 
+  // Value: protects=1 chat that the helper does not answer for does not end the source's run
+  // (make-source-imports-resilient 15.3); fails_when=the client refuses every request after 1 deadline, or a late line
+  // or exit of the stopped helper settles a request of the new one; why_new=task 15.3; seam=spawnFn
+  it('starts a new helper for the next request after a deadline, when the source path asks for it', async () => {
+    const mocks: Array<ReturnType<typeof makeMockChild>> = [];
+    const client = new ImsgClient({
+      binaryPath: '/fake/imsg',
+      capabilities: ['read'] as const,
+      requestTimeoutMs: 20,
+      respawn: false,
+      restartAfterTimeout: true,
+      spawnFn: () => {
+        const mock = makeMockChild();
+        mocks.push(mock);
+        return mock.child as never;
+      },
+      stderr: () => {},
+    });
+    const hung = client.request('messages.history', { chat_id: 1 });
+    await expect(hung).rejects.toMatchObject({ name: 'ImsgTimeoutError', code: 'imessage-unavailable' });
+    const next = client.request('chats.list', {});
+    await new Promise((r) => setImmediate(r));
+    expect(mocks).toHaveLength(2);
+    // The stopped helper's exit and late line settle nothing of the new helper.
+    mocks[0]!.pushLine(JSON.stringify({ jsonrpc: '2.0', id: 2, result: { chats: ['late'] } }));
+    mocks[0]!.crash(0);
+    mocks[1]!.pushLine(JSON.stringify({ jsonrpc: '2.0', id: 2, result: { chats: [] } }));
+    await expect(next).resolves.toEqual({ chats: [] });
+  });
+
   it('fails in-flight requests on an unexpected exit and never respawns mid-operation', async () => {
     const mock = makeMockChild();
     let spawns = 0;

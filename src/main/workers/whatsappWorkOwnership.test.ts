@@ -1,12 +1,8 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { EventEmitter } from 'node:events';
-import { PassThrough } from 'node:stream';
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { afterEach, describe, expect, it } from 'vitest';
-import { WacliClient } from '../../connectors/whatsapp/wacli-client';
-import { disposeStore } from '../sources/whatsapp/pairing';
 import { createWhatsappStoreOwnership, WhatsappOwnershipPendingError } from './whatsappWorkOwnership';
 
 const roots: string[] = [];
@@ -20,29 +16,6 @@ afterEach(async () => {
 });
 
 describe('durable WhatsApp helper ownership', () => {
-  it('admits only the retirement cleanup lease after the store is fenced', async () => {
-    const path = await store();
-    await mkdir(path);
-    const owner = createWhatsappStoreOwnership();
-    await owner.retire(path);
-    await expect(owner.acquire(path, 'exclusive', new AbortController().signal)).rejects.toThrow('store-retiring');
-    const ordinary = new WacliClient({
-      binaryPath: '/test/wacli',
-      storeDir: path,
-      ownership: owner,
-      spawnFn: () => {
-        throw new Error('retired-store-command-spawned');
-      },
-    });
-    await expect(ordinary.status()).rejects.toThrow('store-retiring');
-    await expect(ordinary.logout()).rejects.toThrow('store-retiring');
-    const cleanup = await owner.acquireRetiringLogout(path, new AbortController().signal);
-    await cleanup.recordLaunchIntent();
-    await cleanup.bindChild(process.pid);
-    await cleanup.settle();
-    await owner.quiesce(path);
-  });
-
   it('waits for a surviving retirement logout child after its worker dies', async () => {
     const path = await store();
     await mkdir(path);
@@ -285,47 +258,6 @@ describe('durable WhatsApp helper ownership', () => {
     await replacement.settle();
   });
 
-  it('recovers a WacliClient child after close even when its failed settlement loses the local lease', async () => {
-    const path = await store();
-    const { spawn } = await import('node:child_process');
-    const owner = createWhatsappStoreOwnership({ bootId: 'boot-a', wait: async () => undefined });
-    let child: ChildProcess | undefined;
-    let childClosed: Promise<void> | undefined;
-    let spawned!: () => void;
-    const didSpawn = new Promise<void>((resolve) => {
-      spawned = resolve;
-    });
-    const client = new WacliClient({
-      binaryPath: '/test/wacli',
-      storeDir: path,
-      ownership: owner,
-      spawnFn: () => {
-        child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: ['pipe', 'pipe', 'pipe'] });
-        childClosed = new Promise<void>((resolve) => child!.once('close', () => resolve()));
-        spawned();
-        return child;
-      },
-    });
-    const run = client.syncOnce();
-    try {
-      await didSpawn;
-      const recovery = `${path}.brief-recovery`;
-      await writeFile(
-        recovery,
-        JSON.stringify({ bootId: 'boot-a', ownerPid: process.pid, childPid: null, intent: false }),
-      );
-      child?.kill('SIGTERM');
-      await expect(run).rejects.toMatchObject({ reason: 'unconfirmed-owner' });
-      await rm(recovery);
-      await owner.quiesce(path);
-      const replacement = await owner.acquire(path, 'exclusive', new AbortController().signal);
-      await replacement.settle();
-    } finally {
-      if (child && child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
-      await childClosed;
-    }
-  });
-
   it('does not remove a replacement claim when an old closed lease retries settlement', async () => {
     const path = await store();
     const owner = createWhatsappStoreOwnership({ bootId: 'boot-a', wait: async () => undefined });
@@ -396,187 +328,5 @@ describe('durable WhatsApp helper ownership', () => {
     await second.settle();
     await quiet;
     expect(released).toBe(true);
-  });
-
-  it('keeps WacliClient ownership through the actual close event', async () => {
-    const path = await store();
-    const owner = createWhatsappStoreOwnership({ bootId: 'boot-a', ownerPid: process.pid, isAlive: () => true });
-    let child: (ChildProcess & EventEmitter) | undefined;
-    let spawned!: () => void;
-    const didSpawn = new Promise<void>((resolve) => {
-      spawned = resolve;
-    });
-    const client = new WacliClient({
-      binaryPath: '/test/wacli',
-      storeDir: path,
-      ownership: owner,
-      spawnFn: () => {
-        child = new EventEmitter() as ChildProcess & EventEmitter;
-        Object.assign(child, { pid: 202, stdout: new PassThrough(), stderr: new PassThrough(), kill: () => true });
-        spawned();
-        return child;
-      },
-    });
-    const running = client.syncOnce();
-    await didSpawn;
-    expect(child).toBeDefined();
-    let released = false;
-    const quiet = owner.quiesce(path).then(() => {
-      released = true;
-    });
-    await new Promise<void>((resolve) => setTimeout(resolve, 50));
-    expect(released).toBe(false);
-    child!.emit('close', 0);
-    await running;
-    await quiet;
-    expect(released).toBe(true);
-  });
-
-  it('keeps a returned PID-less child owned after error until its later close', async () => {
-    const path = await store();
-    const owner = createWhatsappStoreOwnership({ bootId: 'boot-a' });
-    let child!: ChildProcess & EventEmitter;
-    let spawned!: () => void;
-    const didSpawn = new Promise<void>((resolve) => {
-      spawned = resolve;
-    });
-    const client = new WacliClient({
-      binaryPath: '/test/wacli',
-      storeDir: path,
-      ownership: owner,
-      spawnFn: () => {
-        child = new EventEmitter() as ChildProcess & EventEmitter;
-        Object.assign(child, { stdout: new PassThrough(), stderr: new PassThrough(), kill: () => true });
-        spawned();
-        return child;
-      },
-    });
-    let settled = false;
-    const result = client.syncOnce().then(
-      () => {
-        settled = true;
-        return null;
-      },
-      (error: unknown) => {
-        settled = true;
-        return error;
-      },
-    );
-    await didSpawn;
-    child.emit('error', Object.assign(new Error('spawn failed'), { code: 'ENOENT' }));
-    await new Promise<void>((resolve) => setTimeout(resolve, 30));
-    expect(settled).toBe(false);
-    let quiet = false;
-    const quiescence = owner.quiesce(path).then(() => {
-      quiet = true;
-    });
-    await new Promise<void>((resolve) => setTimeout(resolve, 30));
-    expect(quiet).toBe(false);
-    child.emit('close', null);
-    expect(await result).toMatchObject({ code: 'whatsapp-helper-missing' });
-    await quiescence;
-    expect(quiet).toBe(true);
-  });
-
-  it('does not settle a spawned child merely because stdin setup failed', async () => {
-    const path = await store();
-    const owner = createWhatsappStoreOwnership({ bootId: 'boot-a', ownerPid: process.pid, isAlive: () => true });
-    let child!: ChildProcess & EventEmitter;
-    let spawned!: () => void;
-    const didSpawn = new Promise<void>((resolve) => {
-      spawned = resolve;
-    });
-    const client = new WacliClient({
-      binaryPath: '/test/wacli',
-      storeDir: path,
-      ownership: owner,
-      spawnFn: () => {
-        child = new EventEmitter() as ChildProcess & EventEmitter;
-        Object.assign(child, {
-          pid: 202,
-          stdin: null,
-          stdout: new PassThrough(),
-          stderr: new PassThrough(),
-          kill: () => true,
-        });
-        spawned();
-        return child;
-      },
-    });
-    const running = (client as unknown as { run(args: string[], options: object, body: string): Promise<unknown> }).run(
-      ['--store', path, 'brief', 'execute'],
-      {},
-      '{}\n',
-    );
-    await didSpawn;
-    let settled = false;
-    void running
-      .finally(() => {
-        settled = true;
-      })
-      .catch(() => undefined);
-    await new Promise<void>((resolve) => setTimeout(resolve, 30));
-    expect(settled).toBe(false);
-    child.emit('close', null);
-    await expect(running).rejects.toThrow('whatsapp-helper-failed');
-    await owner.quiesce(path);
-  });
-
-  it('leaves store deletion pending when child launch ownership is unconfirmed', async () => {
-    const path = await store();
-    await mkdir(path);
-    await writeFile(join(path, 'keep'), 'source bytes');
-    await mkdir(`${path}.brief-children`);
-    await writeFile(`${path}.brief-children/unconfirmed.json`, '{');
-    await expect(
-      disposeStore({ binaryPath: '/test/wacli', storesRoot: join(path, '..') }, path, false),
-    ).rejects.toBeInstanceOf(WhatsappOwnershipPendingError);
-    expect(await readFile(join(path, 'keep'), 'utf8')).toBe('source bytes');
-  });
-
-  it('keeps a deleted store ID retired when an earlier waiter wakes after deletion', async () => {
-    const path = await store();
-    await mkdir(path);
-    await writeFile(join(path, 'keep'), 'source bytes');
-    const old = createWhatsappStoreOwnership();
-    const lease = await old.acquire(path, 'exclusive', new AbortController().signal);
-    let paused = true;
-    const waits: Array<() => void> = [];
-    const late = createWhatsappStoreOwnership({
-      wait: () => (paused ? new Promise<void>((resolve) => waits.push(resolve)) : Promise.resolve()),
-    });
-    const waiting = late.acquire(path, 'exclusive', new AbortController().signal).then(
-      (value) => ({ lease: value }),
-      (error: unknown) => ({ error }),
-    );
-    for (let i = 0; i < 100 && !waits.length; i++) await new Promise<void>((resolve) => setTimeout(resolve, 5));
-    expect(waits.length).toBeGreaterThan(0);
-    const deletion = disposeStore({ binaryPath: '/test/wacli', storesRoot: join(path, '..') }, path, false);
-    for (let i = 0; i < 100; i++) {
-      if (
-        await readFile(`${path}.brief-retiring`).then(
-          () => true,
-          () => false,
-        )
-      )
-        break;
-      await new Promise<void>((resolve) => setTimeout(resolve, 5));
-    }
-    await lease.settle();
-    await deletion;
-    expect(
-      await readFile(join(path, 'keep')).then(
-        () => true,
-        () => false,
-      ),
-    ).toBe(false);
-    paused = false;
-    waits.splice(0).forEach((resolve) => resolve());
-    const outcome = await waiting;
-    if ('lease' in outcome) {
-      await outcome.lease.settle();
-      throw new Error('late helper acquired a deleted store');
-    }
-    expect(outcome.error).toMatchObject({ reason: 'store-retiring' });
   });
 });

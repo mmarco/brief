@@ -33,7 +33,6 @@
   "e2e/google-drive-access-lost.spec.ts": 20.426,
   "e2e/google-drive-metadata.spec.ts": 15.568,
   "e2e/google-multiple-accounts.spec.ts": 8.955,
-  "e2e/helper-cache-erase.spec.ts": 49.37,
   "e2e/ime-composition.spec.ts": 0.001,
   "e2e/imessage-source-content.spec.ts": 0.001,
   "e2e/inbox-attention.spec.ts": 37.644,

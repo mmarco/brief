@@ -74,7 +74,10 @@ export interface WhatsappSendSnapshot {
   files: WhatsappFrozenFile[];
 }
 
-/** An ordinary group-chat creation is separate from sending its first message. */
+/**
+ * A group creation that an earlier version accepted (owner decision 2026-12-06, add-browser-session-sources D18). Brief
+ * no longer creates WhatsApp groups; held batches of that kind stay readable.
+ */
 export interface WhatsappCreateGroupSnapshot {
   kind: 'create-group';
   draftId: string;
@@ -123,7 +126,6 @@ export interface WhatsappBatch {
 export type WhatsappSendAction =
   | { action: 'preview'; draftId: string; revision: number }
   | { action: 'accept'; draftId: string; revision: number; requestId: string; previewId?: string }
-  | { action: 'create-group'; draftId: string; revision: number; requestId: string }
   | { action: 'check'; operationId: string }
   | { action: 'retry'; operationId: string; revision: number; requestId: string }
   | { action: 'send-remaining'; batchId: string; revision: number; requestId: string }
@@ -322,7 +324,6 @@ export function validateWhatsappSendAction(input: unknown): WhatsappSendAction {
       id('draftId') &&
       (input.previewId === undefined || id('previewId')) &&
       common(['draftId', 'previewId'])) ||
-    (action === 'create-group' && id('draftId') && common(['draftId'])) ||
     (action === 'check' && id('operationId') && exact(input, ['action', 'operationId'])) ||
     (action === 'retry' && id('operationId') && common(['operationId'])) ||
     ((action === 'send-remaining' || action === 'cancel') && id('batchId') && common(['batchId'])) ||

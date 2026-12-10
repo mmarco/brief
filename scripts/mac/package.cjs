@@ -8,12 +8,11 @@
  *      resolves under Brief-Dev: this never rebuilds, re-signs or moves the
  *      shared dev bundle.
  *   2. Loads the builder's `.env` (resolveDotenvFile), runs `electron-vite
- *      build` with BRIEF_PACKAGE_OAUTH=1 so main carries the OAuth clients
- *      and never with development switches (packageBuildEnv), then
+ *      build` never with development switches (packageBuildEnv), then
  *      `electron-builder --mac dmg --arm64`, never publishing.
  *   3. Verifies the result and fails on the first miss: deep strict codesign,
  *      a certificate-leaf designated requirement, one authority across every
- *      helper Mach-O, both personal-information entitlements, a `--brief-smoke`
+ *      helper Mach-O, a `--brief-smoke`
  *      launch that also reports development switches off while a
  *      `--brief-env` argument and a binary override are present, no key or token in app.asar, app.asar.unpacked or the text
  *      files of Contents/Resources (key-shaped strings, and the exact
@@ -29,32 +28,11 @@ const os = require('node:os');
 const { spawnSync } = require('node:child_process');
 const { parseEnv } = require('node:util');
 const { runCommand } = require('../dev.cjs');
-const {
-  verifyWacliSource,
-  verifyPackagedWacliSource,
-  verifyMacWacliInput,
-  writeWacliDownloads,
-} = require('../wacli-source-release.cjs');
 
 const ROOT = path.resolve(__dirname, '../..');
 const BRIEF_DEV_APP = path.join(os.homedir(), 'Library', 'Application Support', 'Brief-Dev', 'Brief-Dev.app');
 /** Contents/Resources folders whose Mach-O files must carry Brief's own signature. */
-const HELPERS = [
-  'imsg',
-  'gog',
-  'wacli',
-  'slacrawl',
-  'ollama',
-  'llama-prism',
-  // One folder per Apple native binding (APPLE_NATIVE_BINDINGS in src/shared/node/nativeBinding.ts).
-  'apple-contacts',
-  'apple-calendar',
-  'mac-web-auth',
-];
-const ENTITLEMENTS = [
-  'com.apple.security.personal-information.calendars',
-  'com.apple.security.personal-information.addressbook',
-];
+const HELPERS = ['imsg', 'ollama', 'llama-prism'];
 const SMOKE_TIMEOUT_MS = 60_000;
 
 // ─── preflight ────────────────────────────────────────────────────────────
@@ -143,12 +121,6 @@ function leafAuthority(details) {
 
 function cdhash(details) {
   return /^CDHash=([0-9a-f]+)$/m.exec(details)?.[1] ?? null;
-}
-
-/** `codesign -d --entitlements -`: both personal-information keys must be present. */
-function entitlementsProblem(output) {
-  const missing = ENTITLEMENTS.filter((key) => !output.includes(key));
-  return missing.length ? `missing entitlements: ${missing.join(', ')}` : null;
 }
 
 const MACH_O_MAGIC = new Set(['cffaedfe', 'cefaedfe', 'feedfacf', 'feedface', 'cafebabe', 'bebafeca']);
@@ -243,22 +215,12 @@ function scanAppForSecrets(app, literals) {
   });
 }
 
-/** D8: each configured client ID is in the main bundle (a missing one means the define did not apply). */
-function builtInClientsProblem(asar, env) {
-  const text = asar.toString('latin1');
-  const missing = ['BRIEF_GMAIL_OAUTH_CLIENT_ID', 'BRIEF_MICROSOFT_CLIENT_ID'].filter((name) => {
-    const value = env[name]?.trim();
-    return value && !text.includes(value);
-  });
-  return missing.length ? `configured but not built in: ${missing.join(', ')}` : null;
-}
-
 /**
- * The build step's environment: the OAuth clients on, and never a request for development switches
+ * The build step's environment: never a request for development switches
  * (electron.vite.config.ts, devSwitchesDefine), whatever the builder's shell or `.env` holds.
  */
 function packageBuildEnv(env) {
-  const out = { ...env, BRIEF_PACKAGE_OAUTH: '1' };
+  const out = { ...env };
   delete out.BRIEF_BUILD_DEV_SWITCHES;
   return out;
 }
@@ -270,7 +232,7 @@ function packageBuildEnv(env) {
 function smokeLaunch(profile, base) {
   return {
     args: ['--brief-smoke', `--user-data-dir=${profile}`, `--brief-env=BRIEF_DEV_PROJECT_DIR=${profile}`],
-    env: { ...base, BRIEF_GOG_BINARY: '/usr/bin/false' },
+    env: { ...base, BRIEF_IMSG_BINARY: '/usr/bin/false' },
   };
 }
 
@@ -298,7 +260,7 @@ function briefDevCdhash() {
 }
 
 /** The post-build checks, each printed; throws at the first that fails. */
-function verify(app, { literals, env, devCdhashBefore }) {
+function verify(app, { literals, devCdhashBefore }) {
   const pass = (label) => console.log(`[mac-package] passed: ${label}`);
   const fail = (label, why) => {
     throw Error(`${label}: ${why}`);
@@ -323,10 +285,6 @@ function verify(app, { literals, env, devCdhashBefore }) {
   }
   pass(`${helpers.length} helper Mach-O files signed by "${authority}"`);
 
-  const ent = entitlementsProblem(capture('codesign', ['-d', '--entitlements', '-', app]).output);
-  if (ent) fail('entitlements', ent);
-  pass('entitlements include Calendars and Contacts');
-
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'brief-smoke-'));
   try {
     const launch = smokeLaunch(profile, { PATH: process.env.PATH, HOME: os.homedir() });
@@ -342,17 +300,13 @@ function verify(app, { literals, env, devCdhashBefore }) {
   } finally {
     fs.rmSync(profile, { recursive: true, force: true });
   }
-  pass('--brief-smoke loads better-sqlite3, sqlite-vec and every Apple native binding');
-  pass('development switches are off with --brief-env and BRIEF_GOG_BINARY present');
+  pass('--brief-smoke loads better-sqlite3 and sqlite-vec');
+  pass('development switches are off with --brief-env and BRIEF_IMSG_BINARY present');
 
   const leaked = scanAppForSecrets(app, literals);
   if (leaked.length)
     fail('secret scan', leaked.map(({ file, found }) => `${file} contains ${found.join(', ')}`).join('; '));
   pass('app.asar, app.asar.unpacked and Resources text files hold no API key or token');
-  const asar = fs.readFileSync(path.join(app, 'Contents', 'Resources', 'app.asar'));
-  const clients = builtInClientsProblem(asar, env);
-  if (clients) fail('built-in OAuth clients', clients);
-  pass('built-in OAuth clients match the configured ones');
 
   const devCdhashAfter = briefDevCdhash();
   if (devCdhashBefore !== devCdhashAfter) fail('Brief-Dev.app', 'its CDHash changed during the build');
@@ -369,8 +323,6 @@ async function main() {
   });
   if (problems.length) throw Error(problems.join('\n'));
   if (process.platform !== 'darwin' || process.arch !== 'arm64') throw Error('Package on an Apple Silicon Mac');
-  verifyWacliSource(path.join(ROOT, 'release/wacli-sources/darwin-arm64'), 'darwin-arm64');
-  verifyMacWacliInput(path.join(ROOT, 'resources'));
 
   const { resolveDotenvFile } = await import('../../src/main/dotenv.ts');
   const dotenv = resolveDotenvFile(ROOT);
@@ -394,18 +346,15 @@ async function main() {
   });
   if (packaged !== 0) return packaged;
 
-  verify(APP, { literals, env, devCdhashBefore });
+  verify(APP, { literals, devCdhashBefore });
   const version = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
   const dmg = path.join(OUTPUT, `Brief-${version}-arm64.dmg`);
   if (!fs.existsSync(dmg)) throw Error(`expected ${dmg} was not produced`);
-  const source = verifyPackagedWacliSource(path.join(APP, 'Contents', 'Resources'), 'darwin-arm64');
-  writeWacliDownloads(dmg, source);
   console.log(`[mac-package] ${dmg}: every check passed`);
   return 0;
 }
 
 module.exports = {
-  HELPERS,
   packageBuildEnv,
   smokeLaunch,
   devSwitchesProblem,
@@ -417,13 +366,11 @@ module.exports = {
   designatedRequirementProblem,
   leafAuthority,
   cdhash,
-  entitlementsProblem,
   isMachO,
   secretsFound,
   secretLiterals,
   secretScanTargets,
   scanAppForSecrets,
-  builtInClientsProblem,
   main,
 };
 if (require.main === module)

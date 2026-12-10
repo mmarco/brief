@@ -1,0 +1,68 @@
+/* Connect block (clarify-source-connection-settings D3, docs/DESIGN.md "Connect block"): a bordered box with the
+   title, the state line, 1 action and the 4 steps, then the 2 rows under it. */
+.brief-theme .settings-connect-group {
+  display: grid;
+}
+
+.brief-theme .settings-connect {
+  display: grid;
+  gap: var(--brief-space-3);
+  padding: var(--brief-space-4) 20px;
+  border: 1px solid var(--brief-outline);
+}
+
+.brief-theme .settings-connect__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--brief-space-3);
+}
+
+.brief-theme .settings-connect__who {
+  display: grid;
+  gap: var(--brief-space-1);
+  min-width: 0;
+}
+
+.brief-theme .settings-connect__title {
+  margin: 0;
+  color: var(--brief-ink);
+  font: var(--brief-type-body-line);
+  font-weight: 700;
+}
+
+.brief-theme .settings-connect__state {
+  margin: 0;
+}
+
+.brief-theme .settings-connect__rows {
+  display: grid;
+}
+
+.brief-theme .settings-connect__row {
+  --brief-inline-action-ink: var(--brief-ink);
+  --brief-inline-action-hover: var(--brief-ink);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--brief-space-2) var(--brief-space-3);
+  padding: var(--brief-space-3) 0;
+  border-bottom: 1px solid var(--brief-outline);
+  color: var(--brief-ink-soft);
+  font: var(--brief-type-small);
+}
+
+.brief-theme .settings-connect__row .brief-segmented__option,
+.brief-theme .settings-permission [data-testid^='slack-window-'] .brief-segmented__option {
+  text-transform: none;
+}
+
+.brief-theme .settings-connect__facts {
+  display: grid;
+  gap: var(--brief-space-2);
+  margin: 0;
+  padding: var(--brief-space-3);
+  list-style: none;
+}

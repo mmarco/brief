@@ -1,12 +1,4 @@
-/**
- * The sender card's content (compact-inbox-density-and-controls D4; inbox-attention "The user can change the sender's
- * attention in the sender card"). The header names the source and what the row does not already name: the account,
- * channel or conversation, and on Drafts & Sent and Starred the place. For exactly one resolved Contact the body shows
- * "Show messages from <name>…", the existing AttentionSetting at full width (its pending guard, alert and Reset), the
- * priorities that the row's message matches (add-inbox-priorities, when there are any), then the What do these do?
- * disclosure. A shared, absent or ambiguous sender gets the header, and the matching priorities if any. The card shows no
- * reason, no provenance line and no group label. The page reads the Contact and saves; the card draws what it is given.
- */
+/** The Inbox sender popover combines the displayed identity with any applicable attention controls. */
 import { useId, useState } from 'react';
 import {
   ATTENTION_LABELS,
@@ -17,12 +9,14 @@ import {
   type RecordAttentionPriority,
 } from '../../../../shared/web/attention';
 import type { InspectionSource } from '../../../../shared/web/sourceInspection';
+import type { ContactDetail } from '../../../../shared/web/types';
 import { AttentionSetting } from '../attention/AttentionSetting';
 import { CONTENT_SOURCE_LABELS } from '../content/sourceLabels';
 import { LevelMark } from '../LevelMark';
 import { InlineAction } from '../ui/button';
 import { Icon } from '../ui/Icon';
 import { SourceLogo } from '../ui/SourceLogo';
+import { ContactProfileLinks } from '../ContactProfileHover';
 
 /** What each choice does to this sender's messages (the What do these do? lines). */
 export function senderHelpLine(level: AttentionLevel, name: string): string {
@@ -41,6 +35,9 @@ export function InboxSenderCard({
   place,
   contact,
   contactName,
+  contacts = [],
+  identity,
+  loadedProfile,
   contactError = null,
   priorities,
   onSave,
@@ -49,9 +46,14 @@ export function InboxSenderCard({
   source: InspectionSource;
   /** "Work", "EF Tours Tech · #tds-traveling-band", "Saved in Brief": what the row does not already name. */
   place: string | null;
-  /** The one resolved Contact with an editable setting; null shows the header only. */
+  /** The one resolved Contact whose attention setting the user may edit. */
   contact: ContactAttention | null;
   contactName: string | null;
+  /** Trusted Contacts of the sender identity shown by this row. */
+  contacts?: readonly { id: string; displayName: string }[];
+  identity?: string | undefined;
+  /** Reuse the page's read when the editable sender and shown profile are the same Contact. */
+  loadedProfile?: { detail: ContactDetail | null | undefined } | undefined;
   /** Why the one Contact's setting could not be read. */
   contactError?: string | null | undefined;
   /** The priorities that the row's message matches, in group order; empty or absent with no match or matching off. */
@@ -59,88 +61,103 @@ export function InboxSenderCard({
   onSave(level: AttentionLevel): Promise<unknown>;
   onReset(): Promise<unknown>;
 }): JSX.Element {
-  const [helpOpen, setHelpOpen] = useState(false);
-  const helpId = useId();
   const name = contactName ?? 'this sender';
-  // inbox-priorities "The sender card lists the matching priorities": plain lines with no control; nothing with no match.
-  const matches = priorities?.length ? (
-    <ul
-      className="inbox-sender-card__priorities"
-      aria-label="Matching priorities"
-      data-testid="inbox-sender-card-priorities"
-    >
-      {priorities.map((priority) => (
-        <li key={priority.id}>
-          {priority.today ? (
-            <>
-              <strong className="inbox-sender-card__priority-today">Today:</strong>{' '}
-            </>
-          ) : null}
-          {priority.text}
-        </li>
-      ))}
-    </ul>
-  ) : null;
   return (
     <div className="inbox-sender-card" data-testid="inbox-sender-card">
-      <p className="inbox-sender-card__head" data-testid="inbox-sender-card-head">
-        <SourceLogo source={source} size={14} />
-        <span className="inbox-sender-card__place">
-          {[CONTENT_SOURCE_LABELS[source], place].filter(Boolean).join(' · ')}
-        </span>
-      </p>
-      {contact ? (
+      <div className="inbox-sender-card__identity">
+        {contacts.length ? (
+          <ContactProfileLinks contacts={contacts} identity={identity} loadedProfile={loadedProfile} />
+        ) : contact && contactName ? (
+          <strong>{contactName}</strong>
+        ) : null}
+        <p className="inbox-sender-card__head" data-testid="inbox-sender-card-head">
+          <SourceLogo source={source} size={14} />
+          <span className="inbox-sender-card__place">
+            {[CONTENT_SOURCE_LABELS[source], place].filter(Boolean).join(' · ')}
+          </span>
+        </p>
+      </div>
+      {contact || contactError || priorities?.length ? (
         <div className="inbox-sender-card__body" data-testid="inbox-sender-card-body">
-          <p className="inbox-sender-card__title">{`Show messages from ${name}…`}</p>
-          <div className="inbox-sender-card__setting">
-            <AttentionSetting
-              label={`Show messages from ${name}`}
-              value={contact.level}
-              explicit={contact.explicit}
-              onSave={onSave}
-              onReset={onReset}
-              fullWidth
-            />
-          </div>
-          {matches}
-          <div className="inbox-sender-card__help-line">
-            <InlineAction
-              size="small"
-              className="inbox-sender-card__help-toggle"
-              aria-expanded={helpOpen}
-              aria-controls={helpOpen ? helpId : undefined}
-              data-testid="inbox-sender-card-help-toggle"
-              onClick={() => setHelpOpen(!helpOpen)}
-            >
-              <Icon name="help" size={16} />
-              <span className="inbox-sender-card__help-toggle-text">What do these do?</span>
-              <Icon name={helpOpen ? 'expand_less' : 'expand_more'} size={16} />
-            </InlineAction>
-          </div>
-          {helpOpen ? (
-            <ul className="inbox-sender-card__help" id={helpId} data-testid="inbox-sender-card-help">
-              {ATTENTION_LEVELS.map((level) => (
-                <li key={level}>
-                  <LevelMark level={levelOfAttention(level)} />
-                  <strong className="inbox-sender-card__help-name">{ATTENTION_LABELS[level]}</strong>
-                  <span className="inbox-sender-card__help-text">{senderHelpLine(level, name)}</span>
-                </li>
-              ))}
-            </ul>
+          {contact ? (
+            <div className="inbox-sender-card__setting">
+              <AttentionSetting
+                heading="Attention rules"
+                label={`Show messages from ${name}`}
+                value={contact.level}
+                explicit={contact.explicit}
+                onSave={onSave}
+                onReset={onReset}
+                fullWidth
+              />
+            </div>
           ) : null}
-        </div>
-      ) : contactError ? (
-        <div className="inbox-sender-card__body" data-testid="inbox-sender-card-body">
-          <p role="alert" className="brief-cm-error">
-            The attention setting is unavailable: {contactError}
-          </p>
-          {matches}
-        </div>
-      ) : matches ? (
-        <div className="inbox-sender-card__body" data-testid="inbox-sender-card-body">
-          {matches}
+          {contactError ? (
+            <p role="alert" className="brief-cm-error">
+              The attention setting is unavailable: {contactError}
+            </p>
+          ) : null}
+          {priorities?.length ? <MatchedPriorities priorities={priorities} /> : null}
+          {contact ? <SenderRuleHelp name={name} /> : null}
         </div>
       ) : null}
     </div>
+  );
+}
+
+function MatchedPriorities({ priorities }: { priorities: readonly RecordAttentionPriority[] }): JSX.Element {
+  return (
+    <div className="inbox-sender-card__matches">
+      <span>{priorities.length === 1 ? 'Matched priority' : 'Matched priorities'}</span>
+      <ul
+        className="inbox-sender-card__priorities"
+        aria-label="Matching priorities"
+        data-testid="inbox-sender-card-priorities"
+      >
+        {priorities.map((priority) => (
+          <li key={priority.id}>
+            {priority.today ? (
+              <>
+                <strong className="inbox-sender-card__priority-today">Today:</strong>{' '}
+              </>
+            ) : null}
+            {priority.text}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function SenderRuleHelp({ name }: { name: string }): JSX.Element {
+  const [helpOpen, setHelpOpen] = useState(false);
+  const helpId = useId();
+  return (
+    <>
+      <div className="inbox-sender-card__help-line">
+        <InlineAction
+          size="small"
+          className="inbox-sender-card__help-toggle"
+          aria-expanded={helpOpen}
+          aria-controls={helpOpen ? helpId : undefined}
+          data-testid="inbox-sender-card-help-toggle"
+          onClick={() => setHelpOpen(!helpOpen)}
+        >
+          <span className="inbox-sender-card__help-toggle-text">What do these do?</span>
+          <Icon name={helpOpen ? 'expand_less' : 'expand_more'} size={16} />
+        </InlineAction>
+      </div>
+      {helpOpen ? (
+        <ul className="inbox-sender-card__help" id={helpId} data-testid="inbox-sender-card-help">
+          {ATTENTION_LEVELS.map((level) => (
+            <li key={level}>
+              <LevelMark level={levelOfAttention(level)} />
+              <strong className="inbox-sender-card__help-name">{ATTENTION_LABELS[level]}</strong>
+              <span className="inbox-sender-card__help-text">{senderHelpLine(level, name)}</span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </>
   );
 }

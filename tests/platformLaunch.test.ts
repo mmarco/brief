@@ -80,7 +80,7 @@ describe('owned platform E2E launch', () => {
     owned.cleanup();
   });
   it('keeps real-account specs serially classified without moving portable fixtures out of the gate', () => {
-    expect(e2eProject('qa-real-google-calendar.spec.ts')).toBe('real');
+    expect(e2eProject('qa-real-outlook-mail.spec.ts')).toBe('real');
     expect(e2eProject('windows-profile-isolation.spec.ts')).toBe('gate');
     expect(e2eProject('gmail.spec.ts')).toBe('gate');
   });

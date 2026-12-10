@@ -48,7 +48,12 @@ export function sourceSettings(ws: SandboxWorkspace, rt: SandboxRuntime): Previe
   const model = () => rt.read('models', DEFAULT_LLM_SETTINGS);
   const recent = () => rt.read<RequestResult<'getRecentEmoji'>>('recentEmoji', []);
   const keys = () =>
-    rt.read<RequestResult<'saveAskKey'>>('demoKeys', { anthropic: 'saved', llmapi: 'missing', openrouter: 'missing' });
+    rt.read<RequestResult<'saveAskKey'>>('demoKeys', {
+      anthropic: 'saved',
+      llmapi: 'missing',
+      openrouter: 'missing',
+      openai: 'missing',
+    });
   function status(id: string): ConnectorState {
     const current = states();
     const accounts = ws.accounts
@@ -234,6 +239,16 @@ export function sourceSettings(ws: SandboxWorkspace, rt: SandboxRuntime): Previe
     deleteSourceData: (id, o) => change(id, o?.accountId, 'available', true),
     cancelConnect: (id, o) => change(id, o?.accountId, 'paused'),
     retrySourceRetention: () => 'complete',
+    // The sandbox has no Brief-owned browser profile: no upgrade notice, nothing to repair, and no Chrome to open.
+    browserUpgradeNotice: () => null,
+    browserUpgradeNoticeShown: () => undefined,
+    browserRepairCandidates: () => ({ count: 0, candidates: [] }),
+    browserRepairStart: () => ({ kind: 'unavailable', reason: 'not-installed' }),
+    checkBrowserAccount: () => 'needs-update',
+    browserSignedInChoices: () => [],
+    browserSignInProgress: () => [],
+    sourceSetAside: () => [],
+    dismissBrowserSignedInChoice: () => undefined,
     setObsidianVaultContext: (id, context) => {
       rt.write('context:' + id, context);
       return status('obsidian');
@@ -275,6 +290,7 @@ export function sourceSettings(ws: SandboxWorkspace, rt: SandboxRuntime): Previe
       const base = model();
       return rt.write('models', {
         priorityMatching: p.priorityMatching ?? base.priorityMatching,
+        decisionModels: merge(base.decisionModels ?? DEFAULT_LLM_SETTINGS.decisionModels, p.decisionModels ?? {}),
         ask: {
           ...base.ask,
           backend: p.ask?.backend ?? base.ask.backend,
@@ -290,6 +306,7 @@ export function sourceSettings(ws: SandboxWorkspace, rt: SandboxRuntime): Previe
         anthropic: k.anthropic === 'saved',
         llmapi: k.llmapi === 'saved',
         openrouter: k.openrouter === 'saved',
+        openai: k.openai === 'saved',
         keyStatus: k,
       };
     },
@@ -311,6 +328,12 @@ export function sourceSettings(ws: SandboxWorkspace, rt: SandboxRuntime): Previe
       status: 'ok',
       models: [{ id: 'sandbox/chat', name: 'Sample chat model', family: 'Sandbox', deprecated: false }],
     }),
+    getOpenRouterStructuredModels: () => ({
+      status: 'ok',
+      models: [{ id: 'sandbox/structured', name: 'Sample structured model', family: 'Sandbox', deprecated: false }],
+    }),
+    getDecisionModels: () => ({ status: 'unavailable' }),
+    getOpenAiModels: () => ({ status: 'unavailable' }),
     getLocalAskStatus: () => ({
       state: rt.read<LocalAskState>('localModel', 'not-downloaded'),
       managed: true,
