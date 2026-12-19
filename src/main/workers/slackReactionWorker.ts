@@ -124,7 +124,7 @@ export async function runSlackReactionWorker(
     if (o.client) return reactWork(o.client, openView);
     // The workspace's page under its lease. A lease is granted only for a connected account.
     return withWorkerAccountPage(
-      spec.browser,
+      { ...spec.browser, feature: 'slack.reaction' },
       (page) => reactWork(o.browserClient?.(page) ?? browserReactClient(db, spec, page, o.signal), openView),
       o.signal,
       o.lease ?? {},

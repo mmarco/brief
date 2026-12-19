@@ -11,7 +11,9 @@
 import { test, expect, type Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { launchServices } from './helpers/launchServices';
+import { launchStockElectron } from './helpers/stockElectronLaunch';
+import { connectGoogleFixture } from './helpers/googleBrowserFixture';
+import { addGmailMessages, clearFixtureMailbox, defaultSixGmailMessages } from './helpers/gmailFixtureMail';
 import { createTestProfile } from './helpers/profileOwnership';
 
 const go = (page: Page, hash: string) =>
@@ -41,12 +43,13 @@ export interface Seed {
 
 /** Groups Family (Always), Book club (By priority) and Vendors (Never), one Favorite and one personal Never choice. */
 export async function seed(page: Page): Promise<Seed> {
-  await page.evaluate(() => window.brief.connectConnector('gmail'));
   await expect
-    .poll(() =>
-      page.evaluate(async () => (await window.brief.inspectionSummaries()).find((a) => a.source === 'gmail')?.count),
+    .poll(
+      () =>
+        page.evaluate(async () => (await window.brief.inspectionSummaries()).find((a) => a.source === 'gmail')?.count),
+      { timeout: 60_000 },
     )
-    .toBeGreaterThan(0);
+    .toBe(6);
   return page.evaluate(async () => {
     const person = async (name: string, email: string) =>
       (await window.brief.createContact({ name, identities: [{ kind: 'email', value: email, placement: 'move' }] }))
@@ -68,18 +71,25 @@ export async function seed(page: Page): Promise<Seed> {
   });
 }
 
-test('People has the Review, Priority rules and All contacts tabs', async () => {
+test('People starts on All contacts, followed by Review and Attention rules', async () => {
   test.setTimeout(240_000);
   const profile = createTestProfile();
-  let app: Awaited<ReturnType<typeof launchServices>> | undefined;
+  let app: Awaited<ReturnType<typeof launchStockElectron>> | undefined;
   try {
-    app = await launchServices(profile.profileDir, {
+    app = await launchStockElectron(profile.profileDir, {
       BRIEF_GMAIL_FIXTURE: '1',
-      BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
+      BRIEF_OLLAMA_ORIGIN: 'http://127.0.0.1:1',
     });
     const page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief);
     await page.setViewportSize({ width: 1440, height: 1040 });
+    const running = app;
+    await connectGoogleFixture(running, page, profile.profileDir, undefined, {
+      beforeSignIn: async () => {
+        await clearFixtureMailbox(running);
+        await addGmailMessages(running, defaultSixGmailMessages());
+      },
+    });
     const made = await seed(page);
     expect(made.family).toBeTruthy();
 
@@ -88,10 +98,10 @@ test('People has the Review, Priority rules and All contacts tabs', async () => 
     await expect(page.getByRole('heading', { level: 1, name: 'People' })).toBeVisible();
     const tabs = page.getByRole('tablist', { name: 'People sections' }).getByRole('tab');
     await expect(tabs).toHaveCount(3);
-    await expect(tabs.nth(0)).toHaveText(/^Review/);
-    await expect(tabs.nth(1)).toHaveText('Priority rules');
-    await expect(tabs.nth(2)).toHaveText('All contacts');
-    await expect(tabs.nth(2)).toHaveAttribute('aria-selected', 'true');
+    await expect(tabs.nth(0)).toHaveText('All contacts');
+    await expect(tabs.nth(1)).toHaveText(/^Review/);
+    await expect(tabs.nth(2)).toHaveText('Attention rules');
+    await expect(tabs.nth(0)).toHaveAttribute('aria-selected', 'true');
     await expect(page.getByTestId('people-dek')).toContainText(/\d+ (person|people) and \d+ services?/);
     await expect(page.getByTestId('people-identities')).toBeVisible();
     await expect(page.getByTestId('people-new-contact')).toBeVisible();
@@ -104,17 +114,19 @@ test('People has the Review, Priority rules and All contacts tabs', async () => 
     const waiting = (await badge.locator('[aria-hidden="true"]').innerText()).trim();
     await expect(page.getByTestId('people-review-count')).toHaveText(waiting);
 
-    // A fresh People visit opens Review while a decision waits.
+    // Ordinary entry returns to All contacts even with pending reviews.
+    await tabs.nth(1).click();
+    await expect(tabs.nth(1)).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByTestId('people-dek')).toContainText(/decisions? waits? for you/);
     await page.getByRole('link', { name: /^People/ }).click();
     await expect(tabs.nth(0)).toHaveAttribute('aria-selected', 'true');
     // The tab it chose is written into the address, so Back returns to the same tab.
-    await expect(page).toHaveURL(/#\/contacts\?view=review$/);
-    await expect(page.getByTestId('people-dek')).toContainText(/decisions? waits? for you/);
+    await expect(page).toHaveURL(/#\/contacts\?view=all$/);
 
     // The earlier addresses open their tabs, and Back returns to the page before them.
     await go(page, '/contacts?view=all');
     await go(page, '/attention-rules');
-    await expect(tabs.nth(1)).toHaveAttribute('aria-selected', 'true');
+    await expect(tabs.nth(2)).toHaveAttribute('aria-selected', 'true');
     await expect(page).toHaveURL(/#\/contacts\?view=attention$/);
     await page.goBack();
     await expect(page).toHaveURL(/#\/contacts\?view=all$/);
@@ -122,7 +134,7 @@ test('People has the Review, Priority rules and All contacts tabs', async () => 
     await expect(page).toHaveURL(/view=attention&rules=messages/);
     await go(page, '/contacts/groups');
     await expect(page).toHaveURL(/view=all&list=groups/);
-    await expect(tabs.nth(2)).toHaveAttribute('aria-selected', 'true');
+    await expect(tabs.nth(0)).toHaveAttribute('aria-selected', 'true');
     await go(page, '/contacts?view=favorites');
     await expect(page).toHaveURL(/view=all&group=favorites/);
 
@@ -210,7 +222,7 @@ test('People has the Review, Priority rules and All contacts tabs', async () => 
     await row(made.olivia).hover();
     await row(made.olivia).getByTestId('people-manage-attention').click();
     await expect(page).toHaveURL(new RegExp(`view=attention&focus=contact%3A${made.olivia}`));
-    await expect(tabs.nth(1)).toHaveAttribute('aria-selected', 'true');
+    await expect(tabs.nth(2)).toHaveAttribute('aria-selected', 'true');
 
     // P5 · All contacts › Groups.
     await go(page, '/contacts?view=all');

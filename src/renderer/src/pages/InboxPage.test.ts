@@ -82,7 +82,7 @@ vi.mock('../components/inbox/InboxConversationReader', async () => {
                   accountId: target.conversation.accountId,
                   title: 'Selected',
                   preview: 'Selected body',
-                  timestamp: 1,
+                  timestamp: Date.now(),
                   context: 'personal',
                   unread: true,
                 };
@@ -154,6 +154,7 @@ const group = (
     unread: false,
   },
   targetId,
+  targetTimestamp: Date.now(),
   targetUnread,
   messageCount: 3,
   unreadCount,
@@ -991,7 +992,7 @@ test('Threads: Email only reads nothing; opening a thread selects its root in th
   await act(async () => buttons('Show Messaging only').click());
   expect(path()).toBe('/inbox/threads');
   expect(url()).toBe('only=messaging');
-  expect(chatThreads).toHaveBeenCalledWith({ scope: { sources: ['slack', 'imessage'], accountIds: [] } });
+  expect(chatThreads).toHaveBeenCalledWith({ scope: { sources: ['slack', 'imessage', 'teams'], accountIds: [] } });
   expect(listHead()).toContain('with new replies');
   const thread = { source: 'slack', accountId: 'S', nativeConversationId: 'C1', parentId: 'p1' };
   await act(async () => threadFeed.props.onOpen(thread, 'slack:root-record'));
@@ -5074,4 +5075,127 @@ test('under Unread the done count follows a read through the section generation'
   await act(async () => doneButtonOf('Ship the release')!.click());
   await settle();
   expect(attentionEntries()).toEqual(['# Ship the release · Hide done items (1)', 'done:a2', 'a3']);
+});
+/** A Teams conversation row of the one Inbox list (unify-teams-shared-surfaces 5.6). */
+const teamsRow = (id: string): InboxConversationRow => {
+  const base = group(id, 'slack', 'T');
+  return {
+    ...base,
+    conversation: { source: 'teams', accountId: 'T', identity: { kind: 'native', id } },
+    representative: { ...base.representative, source: 'teams', title: null, label: 'Launch chat' },
+  };
+};
+// Value: protects=Teams rows are rows of the one Inbox list with one pager, and a Teams row opens in the shared reader
+// by the record and group parameters; fails_when=a separate Teams section, heading or pager returns (it took the
+// Standard list's height), or a Teams row writes Teams parameters; why_new=unify-teams-shared-surfaces 5.6 (replaces
+// the stopgap "lists saved Teams conversations inside the Standard list scroller"; e2e/inbox-conversations.spec.ts
+// asserts the list height)
+test('lists Teams rows in the one Inbox list and opens them in the shared reader', async () => {
+  rows = [teamsRow('chat-1'), group('one')];
+  await mount('/inbox?mode=standard');
+  await settle();
+  expect(host.querySelectorAll('[data-testid="inbox-list"]')).toHaveLength(1);
+  expect(host.querySelector('[data-testid="teams-inbox-list"]')).toBeNull();
+  expect(host.querySelector('.teams-inbox-title')).toBeNull();
+  expect(host.querySelectorAll('[data-testid="page-label"]')).toHaveLength(1);
+  const list = host.querySelector('[data-testid="inbox-list"]')!;
+  expect(list.querySelector('[data-inbox-record="chat-1"]')).not.toBeNull();
+  expect(list.querySelector('[data-inbox-record="one"]')).not.toBeNull();
+  await click('[data-inbox-record="chat-1"]');
+  const params = new URLSearchParams(url());
+  expect(params.get('record')).toBe('chat-1');
+  expect(JSON.parse(params.get('group')!)).toEqual(rows[0]!.conversation);
+  for (const name of ['teamsAccount', 'teamsChat', 'teamsMessage']) expect(params.has(name)).toBe(false);
+  expect(reader.requests.at(-1)).toMatchObject({ recordId: 'chat-1', conversation: rows[0]!.conversation });
+  expect(host.querySelector('[data-testid="reader-detail"]')).not.toBeNull();
+});
+// Value: protects=an Inbox link saved before the change (navigation history) still opens its Teams conversation, through
+// the shared target; fails_when=the earlier Teams parameters are ignored or open the earlier Teams reader; why_new=5.6
+test('resolves an earlier Teams Inbox link once to the shared record and group', async () => {
+  const chatTeamsLink = vi.fn(async () => ({
+    conversation: { source: 'teams', accountId: 'T', nativeConversationId: 'design' },
+    messageId: 'reply-record',
+    accountKey: 'tenant:alex@example.org',
+  }));
+  Object.assign(brief(), { chatTeamsLink });
+  await mount('/inbox?teamsAccount=tenant%3Aalex%40example.org&teamsChat=design&teamsMessage=reply&parent=post');
+  await settle();
+  expect(chatTeamsLink).toHaveBeenCalledOnce();
+  expect(chatTeamsLink).toHaveBeenCalledWith({
+    accountId: 'tenant:alex@example.org',
+    nativeConversationId: 'design',
+    message: 'reply',
+  });
+  const params = new URLSearchParams(url());
+  for (const name of ['teamsAccount', 'teamsChat', 'teamsMessage', 'parent']) expect(params.has(name)).toBe(false);
+  expect(params.get('record')).toBe('reply-record');
+  expect(JSON.parse(params.get('group')!)).toEqual({
+    source: 'teams',
+    accountId: 'T',
+    identity: { kind: 'native', id: 'design' },
+  });
+  expect(reader.requests.at(-1)).toMatchObject({ recordId: 'reply-record' });
+});
+// Value: protects=a failed read while an earlier Teams link resolves ends in an error with Retry, never in an endless
+// "Opening…"; fails_when=the history read rejects outside the handled chain; why_new=review of the Teams regressions
+test('shows Retry when an earlier Teams Inbox link cannot be resolved, and resolves it on Retry', async () => {
+  const chatTeamsLink = vi.fn(async () => ({
+    conversation: { source: 'teams', accountId: 'T', nativeConversationId: 'design' },
+    messageId: null,
+    accountKey: 'tenant:alex@example.org',
+  }));
+  const chatHistory = vi
+    .fn()
+    .mockRejectedValueOnce(Error('reader-busy'))
+    .mockResolvedValue({ messages: [{ id: 'newest-record' }] });
+  Object.assign(brief(), { chatTeamsLink, chatHistory });
+  await mount('/inbox?teamsAccount=tenant%3Aalex%40example.org&teamsChat=design');
+  await settle();
+  const notice = host.querySelector('[data-testid="inbox-teams-link"]');
+  expect(notice?.getAttribute('role')).toBe('alert');
+  expect(notice?.textContent).toContain('Couldn’t open the Microsoft Teams conversation.');
+  const retry = [...notice!.querySelectorAll('button')].find((b) => b.textContent === 'Retry');
+  expect(retry).toBeTruthy();
+  await act(async () => retry!.click());
+  await settle();
+  expect(chatTeamsLink).toHaveBeenCalledTimes(2);
+  const params = new URLSearchParams(url());
+  expect(params.has('teamsAccount')).toBe(false);
+  expect(params.get('record')).toBe('newest-record');
+});
+// Value: protects=Teams drafts and sent messages are ordinary outbox rows that open as every other source's do;
+// fails_when=the page keeps a Teams outbox branch or reader; why_new=5.6
+test('lists Teams drafts and sent messages as ordinary outbox rows', async () => {
+  Object.assign(brief(), {
+    inboxDrafts: vi.fn(async () => ({ rows: [], total: 0, next: null })),
+    inboxSent: vi.fn(async () => ({
+      rows: [
+        {
+          id: 'record:teams-sent',
+          kind: 'sent',
+          source: 'teams',
+          accountId: 'T',
+          recordId: 'teams-sent',
+          draftId: null,
+          to: 'Design',
+          subject: null,
+          excerpt: 'Thanks',
+          timestamp: 5,
+          conversation: { source: 'teams', accountId: 'T', identity: { kind: 'native', id: 'design' } },
+        },
+      ],
+      total: 1,
+      next: null,
+    })),
+  });
+  await mount('/inbox/sent');
+  await settle();
+  const row = host.querySelector<HTMLElement>('[data-testid="inbox-outbox-list"] [data-testid="inbox-row"]');
+  expect(row?.textContent).toContain('Thanks');
+  await act(async () => row!.click());
+  const params = new URLSearchParams(url());
+  expect(params.get('record')).toBe('teams-sent');
+  expect(params.has('teamsAccount')).toBe(false);
+  expect(reader.requests.at(-1)).toMatchObject({ recordId: 'teams-sent' });
+  expect(host.querySelector('[data-testid="teams-outbox-reader"]')).toBeNull();
 });

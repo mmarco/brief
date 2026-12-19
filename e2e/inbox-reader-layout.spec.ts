@@ -1,4 +1,5 @@
 /** Compact reader acceptance uses only owned fixture profiles and the browser-session fixture pages. */
+import { addComposerLink } from './helpers/composerLink';
 import { test, expect, type ElectronApplication, type Locator, type Page } from '@playwright/test';
 import { readonlyCount, readonlySqlText } from './helpers/readonlySql';
 import { join } from 'node:path';
@@ -8,7 +9,7 @@ import { launchSlackFixtureForTest } from './helpers/platformLaunch';
 import { openSettings } from './helpers/settings';
 import { settledInboxFixtures, stableInboxRead } from './helpers/inbox';
 import { closeEmailFixture } from './helpers/emailComposeFixture';
-import { connectAppleFixture, holdAppleCalendarBack } from './helpers/appleBrowserFixture';
+import { connectAppleFixture, waitForAppleCalendarPause } from './helpers/appleBrowserFixture';
 import { connectGoogleFixture } from './helpers/googleBrowserFixture';
 import { addGmailMessages, clearFixtureMailbox, defaultSixGmailMessages } from './helpers/gmailFixtureMail';
 import { signInMicrosoft } from './helpers/outlookBrowserFixture';
@@ -120,7 +121,8 @@ test('all six Inbox sources keep the reader and source composers through disclos
   test.setTimeout(300_000);
   const owned = createTestProfile();
   const profile = owned.profileDir;
-  if (process.platform === 'win32') await seedRetainedAppleFixtures(profile, { appleMail: true, imessage: true });
+  if (process.platform === 'win32')
+    await seedRetainedAppleFixtures(profile, { appleMail: true, imessage: true, afterAppleUpgrade: true });
   const app = await launchSlackFixtureForTest({
     profileDir: profile,
     fixtureEnv: {
@@ -144,7 +146,7 @@ test('all six Inbox sources keep the reader and source composers through disclos
     if (process.platform === 'darwin') {
       const apple = await connectAppleFixture(app, page, profile);
       expect(apple.status, apple.error).toBe('connected');
-      await holdAppleCalendarBack(page, profile);
+      await waitForAppleCalendarPause(page);
       await page.evaluate(() => window.brief.connectConnector('imessage'));
     }
     await openSettings(page, 'microsoft');
@@ -222,8 +224,8 @@ test('all six Inbox sources keep the reader and source composers through disclos
       const box = await bubble.boundingBox();
       await expectFloatingToolbar(page, reply, info.outputPath('floating-toolbar-whatsapp-outgoing-1440.png'));
       expect(await bubble.boundingBox()).toEqual(box);
-      await expect(more).toHaveCSS('width', '28px');
-      await expect(more).toHaveCSS('height', '28px');
+      await expect(more).toHaveCSS('width', '32px');
+      await expect(more).toHaveCSS('height', '32px');
       await expect(more.locator('.brief-icon')).toHaveCSS('font-size', '16px');
       const timestamp = (await reply.locator('.chat-message__time').boundingBox())!;
       expect(timestamp.y).toBeGreaterThanOrEqual(box!.y + box!.height - 1);
@@ -331,7 +333,9 @@ test('all six Inbox sources keep the reader and source composers through disclos
           await expect(opener).toHaveCount(0);
           await expect(frame.locator('.reader-reply-unavailable')).toBeVisible();
         } else if (!isMail) {
-          await expect(frame.locator('.chat-composer textarea')).toBeVisible();
+          await expect(
+            frame.locator('.chat-composer textarea:visible, .chat-composer [contenteditable=true]:visible'),
+          ).toBeVisible();
           await expect(frame.getByRole('button', { name: 'Collapse reply' })).toBeHidden();
         } else {
           await expect(opener).toBeVisible();
@@ -407,6 +411,13 @@ test('all six Inbox sources keep the reader and source composers through disclos
         const anchor = await readingAnchor(page);
         await frame.getByRole('button', { name: 'Expand reader', exact: true }).click();
         await expect(page.locator('.brief-inbox__list-pane')).toBeHidden();
+        if (!isMail) {
+          const reader = frame.locator('.inbox-conversation-reader');
+          await expect
+            .poll(async () => (await frame.boundingBox())!.width - (await reader.boundingBox())!.width)
+            .toBeLessThan(4);
+          await expect.poll(async () => (await frame.boundingBox())!.width).toBeGreaterThan(900);
+        }
         expect(await original!.evaluate((node) => node.isConnected)).toBe(true);
         expect(await history!.evaluate((node) => node.isConnected)).toBe(true);
         expect(await list!.evaluate((node) => node.isConnected)).toBe(true);
@@ -439,18 +450,30 @@ test('all six Inbox sources keep the reader and source composers through disclos
         await page.setViewportSize({ width: 1440, height: 900 });
         expect(draftCount()).toBe(untouched);
         if (!appleMailUnavailable) {
-          if (isMail) await opener.click();
+          if (isMail) {
+            await opener.click();
+            await page.getByRole('button', { name: 'Formatting and sender options' }).click();
+          }
           const text = `Retained ${source} reply`;
           const field = isMail
             ? page.locator('.mail-composer [contenteditable="true"]').first()
-            : page.locator('.chat-composer textarea');
+            : page.locator('.chat-composer textarea:visible, .chat-composer [contenteditable=true]:visible');
           await field.click();
           await page.keyboard.insertText(text);
+          if (isMail || source === 'slack')
+            await addComposerLink(
+              page,
+              page.locator(isMail ? '.mail-composer' : '.chat-composer'),
+              field,
+              'Retained',
+              isMail,
+            );
+          if (isMail) await page.getByRole('button', { name: 'Formatting and sender options' }).click();
           await expect.poll(draftCount, { timeout: 20_000 }).toBeGreaterThan(untouched);
           if (isMail) await page.getByRole('button', { name: 'Collapse reply', exact: true }).click();
           if (isMail) await expect(opener).toBeVisible();
           if (isMail) await opener.click();
-          if (isMail) await expect(field).toContainText(text);
+          if (isMail || source === 'slack' || source === 'whatsapp') await expect(field).toContainText(text);
           else await expect(field).toHaveValue(text);
           await page.screenshot({
             path: info.outputPath(`${source}-split-open-light-1440x900.png`),

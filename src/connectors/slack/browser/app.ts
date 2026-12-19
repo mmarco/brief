@@ -16,8 +16,9 @@
  * first `POST /api/<method>` with the routing query.
  */
 import type { Page } from '../../../shared/node/browser-session/attach';
+import { noteAuthenticatedRead } from '../../../shared/node/authenticatedRead.js';
 import { BrowserNeedsUpdateError, BrowserSignInNeededError } from '../../../shared/node/browser-session/errors';
-import type { Pacer } from '../../../shared/node/browser-session/pacing';
+import { pacedRequest, type Pacer } from '../../../shared/node/browser-session/pacing';
 import type { ProviderOriginSet } from '../../../shared/node/browser-session/providerOrigins';
 import {
   callInPage,
@@ -96,6 +97,8 @@ export interface SlackAppOptions {
 }
 
 export interface SlackAppSession {
+  /** Read auth.test and confirm the exact workspace and user. */
+  verifyIdentity(): Promise<void>;
   /** One web API method with Brief's form fields. Returns Slack's answer when `ok` is true. */
   api(method: string, form?: Readonly<Record<string, string>>): Promise<Record<string, unknown>>;
   /**
@@ -128,7 +131,7 @@ export class SlackWriteRateLimitedError extends SlackError {
 
 export function createSlackAppSession(page: Page, o: SlackAppOptions): SlackAppSession {
   if (!/^T[A-Z0-9]{1,39}$/.test(o.team) || !/^[UW][A-Z0-9]{1,39}$/.test(o.user))
-    throw new BrowserNeedsUpdateError('slack.account');
+    throw new BrowserNeedsUpdateError('slack.account', 'account');
   // Slack's retry time is waited out twice (D119): the pacer gets the doubled time.
   const pacer: Pacer = {
     beforeRequest: (signal) => o.pacer.beforeRequest(signal),
@@ -137,6 +140,7 @@ export function createSlackAppSession(page: Page, o: SlackAppOptions): SlackAppS
   };
   const webApp = createWebAppSession(page, {
     origin: o.origins.app.client,
+    signInOrigin: o.origins.signIn,
     entry: `/client/${o.team}`,
     observe: { method: 'POST', urlIncludes: '/api/' },
     pacer,
@@ -173,11 +177,12 @@ export function createSlackAppSession(page: Page, o: SlackAppOptions): SlackAppS
     const body = response.json;
     if (body === null || typeof body !== 'object' || Array.isArray(body)) {
       if (response.status === 403 || response.status === 404) throw new SlackApiRefusedError(`http_${response.status}`);
-      throw new BrowserNeedsUpdateError(`slack.${method}`);
+      throw new BrowserNeedsUpdateError(`slack.${method}`, method === 'auth.test' ? 'account' : 'source');
     }
     const answer = body as Record<string, unknown>;
     if (answer.ok === true) return answer;
-    if (answer.ok !== false) throw new BrowserNeedsUpdateError(`slack.${method}`);
+    if (answer.ok !== false)
+      throw new BrowserNeedsUpdateError(`slack.${method}`, method === 'auth.test' ? 'account' : 'source');
     const code = typeof answer.error === 'string' ? answer.error : '';
     if (SLACK_SIGNED_OUT_ERRORS.has(code)) throw new BrowserSignInNeededError();
     if (code === 'ratelimited') throw new SlackError('slack-rate-paused');
@@ -188,8 +193,9 @@ export function createSlackAppSession(page: Page, o: SlackAppOptions): SlackAppS
   function verify(): Promise<void> {
     verified ??= call('auth.test', {}, errors)
       .then((answer) => {
-        const who = parseShape(slackAuthTestShape, answer, 'slack.auth.test');
-        if (who.team_id !== o.team || who.user_id !== o.user) throw new BrowserSignInNeededError();
+        const who = parseShape(slackAuthTestShape, answer, 'slack.auth.test', 'account');
+        if (who.team_id !== o.team || who.user_id !== o.user) throw new SlackError('slack-offline');
+        noteAuthenticatedRead();
       })
       .catch((error: unknown) => {
         verified = null;
@@ -199,6 +205,7 @@ export function createSlackAppSession(page: Page, o: SlackAppOptions): SlackAppS
   }
 
   return {
+    verifyIdentity: verify,
     async api(method, form = {}) {
       await verify();
       return call(method, form);
@@ -210,7 +217,7 @@ export function createSlackAppSession(page: Page, o: SlackAppOptions): SlackAppS
       const loaded = await webApp.open();
       o.assertCall('POST', path);
       o.beforeRequest?.();
-      await pacer.beforeRequest(signal);
+      using _request = await pacedRequest(pacer, signal);
       // A throw here leaves the outcome uncertain: the caller decides, and nothing sends again. That includes the call's
       // time limit and an abort: the page aborts its fetch, but the request can have reached Slack.
       const response = await callInPage(page, loaded.observed, { path, method: 'POST', form }, { signal, ...timeout });
@@ -254,7 +261,7 @@ export function createSlackAppSession(page: Page, o: SlackAppOptions): SlackAppS
       for (let attempt = 1; ; attempt++) {
         o.signal.throwIfAborted();
         o.beforeRequest?.();
-        await pacer.beforeRequest(o.signal);
+        using _request = await pacedRequest(pacer, o.signal);
         let result: InPageBytes | null;
         try {
           result = await fetchBytesInPage(page, target.href, { signal: o.signal, ...timeout });

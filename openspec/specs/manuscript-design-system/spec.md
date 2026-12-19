@@ -798,3 +798,17 @@ The Inbox sender card SHALL be 356 CSS pixels wide at the reference desktop widt
 - **WHEN** the user opens the card by keyboard at high zoom
 - **THEN** its focus order reaches profile access, each eligible attention choice, Reset when eligible and the help disclosure
 - **AND** the card stays inside the window and scrolls when necessary
+
+### Requirement: Share connection progress with the Sources popover
+
+The Sources indicator and popover SHALL use the same evidence and retry times as Settings for the same accounts. The indicator SHALL distinguish progress, temporary delays and confirmed problems with text and shape. The popover SHALL offer “Check all connections” and retain existing recovery links.
+
+#### Scenario: Connected account with delayed mail
+- **WHEN** every visible account is verified but one mail sync has a retry delay
+- **THEN** the popover reports the connected count, affected service, last sync and next sync attempt
+- **AND** the indicator does not claim all services are healthy
+
+#### Scenario: Keyboard or assistive technology
+- **WHEN** the user opens Sources with the keyboard and starts a check at 200 percent zoom
+- **THEN** progress and recovery controls remain readable and reachable without reliance on color or motion
+- **AND** Brief announces meaningful state changes without announcing each countdown tick or moving focus

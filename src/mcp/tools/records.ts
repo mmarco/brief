@@ -9,6 +9,7 @@ import { SOURCE_LIFECYCLE_LABELS, type RetrievalProvenance } from '../../shared/
 import type { AttachmentSummary } from '../../shared/web/sourceRetrieval';
 import type { Db } from '../../db/index';
 import { recordContacts } from '../../db/contacts/recordContacts';
+import { teamsCitationOfRecord } from '../../db/teams/teamsAsk';
 
 /** The citation token Ask's prompt asks the model to write. */
 export const citeToken = (recordId: string): string => `{{cite:content:${recordId}}}`;
@@ -110,6 +111,31 @@ export function snippetSent(
   // The retained version the snippet was read from (retain-deleted-source-records), when the hit carries provenance.
   const version = 'version' in hit ? hit.version : undefined;
   return { entry, sentAs: 'snippet', ...(version === undefined ? {} : { version }) };
+}
+
+/**
+ * A record as Ask receives it: a Teams record under its Teams citation, every other record unchanged
+ * (unify-teams-shared-surfaces 7.2). The Teams citation (teams_citations) is the one form that saved answers hold and
+ * the Ask thread opens, and it is fenced by the Teams revision. Null: a Teams record that Ask cannot cite.
+ */
+export function askCited<T extends { id: string }>(
+  db: Db,
+  sent: SentRecord,
+  data: T,
+): { sent: SentRecord; data: T } | null {
+  if (sent.entry.source !== 'teams') return { sent, data };
+  const citation = teamsCitationOfRecord(db, sent.entry.contentId);
+  if (!citation) return null;
+  const entry: SourceEntry = {
+    ...sent.entry,
+    contentId: citation.id,
+    ...(sent.entry.reference ? { reference: { ...sent.entry.reference, recordId: citation.id } } : {}),
+    sentRevision: Math.max(1, citation.revision),
+  };
+  return {
+    sent: { ...sent, entry },
+    data: { ...data, id: citation.id, ...('cite' in data ? { cite: citeToken(citation.id) } : {}) },
+  };
 }
 
 /**

@@ -1,11 +1,13 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CDPSession, Page } from 'playwright-core';
 import { LATEST_SCHEMA_VERSION, type Db } from '../../db/index';
 import { openAt } from '../../db/testing/openAt';
 import { pendingSiteDataRemovals, requestSiteDataRemoval } from '../../db/browser/browserSiteDataRemovals';
+import { signedInRecord, writeSignedInRecord } from '../../db/browser/browserSignedInRecords';
+import type { AttachedBrowser } from '../../shared/node/browser-session/attach';
 import type { BrowserAccountKey } from '../../shared/web/browserSession';
 import { TEST_CHROMIUM_ARGS, testChromiumPath } from '../../shared/node/browser-session/testing/chromium';
 import {
@@ -13,7 +15,14 @@ import {
   type FixturePageServer,
 } from '../../shared/node/browser-session/testing/fixturePageServer';
 import { createBrowserSession, type BrowserSession } from './index';
-import { dbSiteDataJournal } from './siteData';
+import {
+  dbSiteDataJournal,
+  removeProviderSiteData,
+  replayPendingSiteDataRemovals,
+  type SiteDataDeps,
+} from './siteData';
+import { siteDataBrowser } from './testing/siteDataBrowser';
+import { FakeRuntime } from './testing/fakes';
 
 /** A page that stores a cookie and a local-storage value on `?set`, and shows what it holds. */
 const PAGE = `<!doctype html><title>site data</title><body><script>
@@ -35,6 +44,72 @@ beforeAll(async () => {
   });
 });
 afterAll(() => server.close());
+
+describe('the record of a provider whose site data is removed', () => {
+  let db: Db;
+  let deps: SiteDataDeps;
+  const identities = [{ accountKey: google.accountKey, label: google.accountKey, tenant: null }];
+
+  beforeEach(() => {
+    db = openAt(':memory:', LATEST_SCHEMA_VERSION);
+    writeSignedInRecord(db, 'google', identities, 4);
+    deps = {
+      journal: dbSiteDataJournal(
+        () => db,
+        () => 8,
+      ),
+      now: () => 5,
+      origins: server.origins,
+      withBrowser: (run) => run(siteDataBrowser),
+    };
+  });
+  afterEach(() => db.close());
+
+  it.each(['request', 'replay'])('a completed removal through %s writes an empty usable record', async (path) => {
+    if (path === 'request') await removeProviderSiteData('google', deps);
+    else {
+      requestSiteDataRemoval(db, 'google', 5);
+      await replayPendingSiteDataRemovals(deps);
+    }
+    expect(deps.journal.pending()).toEqual([]);
+    expect(signedInRecord(db, 'google')).toEqual({ identities: [], usable: true, recordedAt: 8 });
+  });
+
+  it('a failed removal leaves the record not usable', async () => {
+    deps.withBrowser = async () => {
+      throw new Error('Chrome stopped');
+    };
+    await expect(removeProviderSiteData('google', deps)).rejects.toThrow('Chrome stopped');
+    expect(deps.journal.pending()).toEqual(['google']);
+    expect(signedInRecord(db, 'google')).toEqual({ identities, usable: false, recordedAt: 4 });
+  });
+
+  it('invalidates the record as soon as a removal queues behind the visible session', async () => {
+    const userData = mkdtempSync(join(tmpdir(), 'brief-queued-removal-'));
+    const session = createBrowserSession({
+      userData,
+      executablePath: 'unused',
+      isUsable: () => true,
+      origins: server.origins,
+      runtimeAdapter: () => new FakeRuntime(),
+      attach: async () => ({ ...siteDataBrowser, close: async () => undefined }) as AttachedBrowser,
+      siteDataJournal: deps.journal,
+    });
+    const held = await session.leases.holdAll();
+    const removal = session.removeSiteData('google');
+    const pendingWhileHeld = pendingSiteDataRemovals(db).map(({ provider }) => provider);
+    const recordWhileHeld = signedInRecord(db, 'google');
+    held.release();
+    try {
+      await removal;
+      expect(pendingWhileHeld).toEqual(['google']);
+      expect(recordWhileHeld?.usable).toBe(false);
+    } finally {
+      await session.shutdown();
+      rmSync(userData, { recursive: true, force: true });
+    }
+  });
+});
 
 describe.skipIf(process.platform === 'win32')('provider site data with the test Chromium', () => {
   let userData: string;

@@ -15,6 +15,8 @@ import { outlookMailRepository } from '../../db/outlook-mail/outlookMail';
 import { outlookMailFileJob } from '../../db/outlook-mail/outlookMailFiles';
 import type { OutlookMailAttachment, OutlookMailPayload } from '../../source/payloads/outlook-mail';
 import type { OutlookMailReadBase } from '../../connectors/outlook-mail/source-client';
+import { OutlookGraphError } from '../../connectors/outlook-mail/types';
+import { BrowserNeedsUpdateError } from '../../shared/node/browser-session/errors';
 import { cleanupOutlookMailFiles, downloadOutlookMailFiles, verifiedOutlookMailFile } from './outlookMailFileStore';
 
 const file = (attachmentId: string, filename: string, size: number | null): OutlookMailAttachment => ({
@@ -128,6 +130,44 @@ function writer(size: (attachmentId: string) => number, calls: string[] = []): {
 const pass = (): AbortSignal => new AbortController().signal;
 
 describe('downloadOutlookMailFiles', () => {
+  it('keeps a source name that resembles the preview label distinct from generated text', async () => {
+    const f = setup([{ key: 'm1', attachments: [{ ...item, filename: 'Outlook preview - note.txt' }] }]);
+    const id = jobId(f.db, 'att-item');
+    await downloadOutlookMailFiles(
+      f.db,
+      f.root,
+      f.account,
+      f.generation,
+      writer(() => 12),
+      pass(),
+    );
+    const path = await verifiedOutlookMailFile(f.db, f.root, id);
+    expect(basename(path!)).not.toMatch(/^Outlook preview - .*\.txt$/);
+  });
+  it('names a text preview separately and keeps the original attachment metadata', async () => {
+    const f = setup([{ key: 'm1', attachments: [item] }]);
+    const id = jobId(f.db, 'att-item');
+    await downloadOutlookMailFiles(
+      f.db,
+      f.root,
+      f.account,
+      f.generation,
+      {
+        async downloadAttachment(_m, _id, _kind, path) {
+          writeFileSync(path, 'Preview', { flag: 'wx', mode: 0o600 });
+          return { preview: true, bytes: 7 };
+        },
+      },
+      pass(),
+    );
+    expect(outlookMailFileJob(f.db, id)).toMatchObject({
+      state: 'downloaded',
+      filename: item.filename,
+      mime_type: item.mimeType,
+    });
+    expect(basename((await verifiedOutlookMailFile(f.db, f.root, id))!)).toBe('Outlook preview - Forwarded note.txt');
+  });
+
   it('publishes a file under the account folder with a readable name', async () => {
     const f = setup([{ key: 'm1', attachments: [file('att-file', 'deck.pdf', 8)] }]);
     await downloadOutlookMailFiles(
@@ -235,6 +275,98 @@ describe('downloadOutlookMailFiles', () => {
     expect(calls).toHaveLength(1);
     for (const key of ['att-a', 'att-b'])
       expect(row(f.db, jobId(f.db, key))).toMatchObject({ state: 'pending', error_code: null });
+  });
+
+  it('leaves an attached message without MIME for manual retry after its first failure', async () => {
+    const f = setup([{ key: 'm1', attachments: [item] }]);
+    const calls: string[] = [];
+    const downloadAttachment = async () => {
+      calls.push('missing');
+      throw Object.assign(new Error('missing'), { code: 'outlook-mail-attachment-missing-bytes' });
+    };
+    for (let i = 0; i < 2; i++) {
+      await downloadOutlookMailFiles(f.db, f.root, f.account, f.generation, { downloadAttachment }, pass());
+      f.db.prepare('UPDATE outlook_mail_attachment_downloads SET updated_at=1').run();
+    }
+    expect(calls).toHaveLength(1);
+  });
+
+  it('keeps a malformed high-attempt item from blocking a later valid file', async () => {
+    const f = setup([{ key: 'm1', attachments: [item, file('att-good', 'good.pdf', 8)] }]);
+    const bad = jobId(f.db, 'att-item');
+    f.db.prepare('UPDATE outlook_mail_attachment_downloads SET attempts=310 WHERE attachment_id=?').run(bad);
+    const calls: string[] = [];
+    await downloadOutlookMailFiles(
+      f.db,
+      f.root,
+      f.account,
+      f.generation,
+      {
+        async downloadAttachment(_m, id, _kind, path) {
+          calls.push(id);
+          if (id === 'att-item')
+            throw Object.assign(new Error('item shape'), { code: 'outlook-mail-attachment-missing-bytes' });
+          writeFileSync(path, Buffer.alloc(8), { flag: 'wx', mode: 0o600 });
+          return 8;
+        },
+      },
+      pass(),
+    );
+    expect(calls).toHaveLength(2);
+    expect(calls).toContain('att-item');
+    expect(calls).toContain('att-good');
+    expect(row(f.db, bad)).toMatchObject({ state: 'failed', error_code: 'outlook-mail-attachment-missing-bytes' });
+    expect(outlookMailFileJob(f.db, jobId(f.db, 'att-good'))?.state).toBe('downloaded');
+  });
+
+  it('does not treat one changed attachment shape as a lost session', async () => {
+    const f = setup([{ key: 'm1', attachments: [item, file('att-good', 'good.pdf', 8)] }]);
+    const calls: string[] = [];
+    await downloadOutlookMailFiles(
+      f.db,
+      f.root,
+      f.account,
+      f.generation,
+      {
+        async downloadAttachment(_m, id, _kind, path) {
+          calls.push(id);
+          if (id === 'att-item') throw new BrowserNeedsUpdateError('outlook.GetAttachment');
+          writeFileSync(path, Buffer.alloc(8), { flag: 'wx', mode: 0o600 });
+          return 8;
+        },
+      },
+      pass(),
+    );
+    expect(calls).toHaveLength(2);
+    expect(calls).toContain('att-item');
+    expect(calls).toContain('att-good');
+    expect(outlookMailFileJob(f.db, jobId(f.db, 'att-item'))?.state).toBe('failed');
+    expect(outlookMailFileJob(f.db, jobId(f.db, 'att-good'))?.state).toBe('downloaded');
+  });
+
+  it('stops the pass on a provider cooldown without failing later items', async () => {
+    const f = setup([{ key: 'm1', attachments: [file('att-a', 'a.pdf', 8), file('att-b', 'b.pdf', 8)] }]);
+    const calls: string[] = [];
+    const delayed = new OutlookGraphError('outlook-mail-rate-limited', 429, null);
+    await expect(
+      downloadOutlookMailFiles(
+        f.db,
+        f.root,
+        f.account,
+        f.generation,
+        {
+          async downloadAttachment(_m, id) {
+            calls.push(id);
+            throw delayed;
+          },
+        },
+        pass(),
+      ),
+    ).rejects.toBe(delayed);
+    expect(calls).toHaveLength(1);
+    expect([row(f.db, jobId(f.db, 'att-a')), row(f.db, jobId(f.db, 'att-b'))]).toContainEqual(
+      expect.objectContaining({ state: 'pending' }),
+    );
   });
 
   it('never requests a cloud link', async () => {

@@ -14,3 +14,19 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 export const MarkdownFallback: Story = {};
 export const PartialBodyNotice: Story = { args: { notice: <p>Only part of this message is available.</p> } };
+
+export const LongOriginal: Story = {
+  parameters: {
+    briefHandlers: {
+      emailOriginal: () => ({
+        html:
+          '<!doctype html><body>' +
+          '<p>The review is ready. Read the next section for details.</p>'.repeat(55) +
+          '<p>End of message</p></body>',
+        grant: 'b'.repeat(64),
+        frameName: 'brief-email-preview',
+        inlineAttachmentIds: [],
+      }),
+    },
+  },
+};

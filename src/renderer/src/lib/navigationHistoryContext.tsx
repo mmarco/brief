@@ -23,6 +23,7 @@ import { beginDocumentEntry, endDocumentEntry } from './launchEntry';
 import { rendererPlatform } from './platform';
 import { navigationShortcutDelta } from './navigationShortcuts';
 import { createNavigationVisitState, type NavigationVisitStateStore } from './navigationVisitState';
+import { useBrowserSignInTakeover } from './browserSignInTakeoverContext';
 
 const VISIT_TOKEN = '__briefNavigationVisit';
 const ROUTE_STATE_SLOT = 'navigation:routeState';
@@ -53,12 +54,14 @@ export type NavigationHistoryController = {
 };
 
 /**
- * Asked before an in-window traversal (Back, Forward, ⌘← / ⌘→). Those reach the router as a replace, which route
- * blockers let through, so whatever must decide a leave first (the compose guard, add-gmail-compose R58) decides it
- * here: `blocks` says whether it needs to, and `confirm` answers whether the traversal goes on.
+ * Consult the mounted editors before replacing a visit or traversing the trail.
+ * A router blocker alone runs too late if the visit change has already unmounted the editor.
  */
 export type HistoryTraversalGate = { blocks(): boolean; confirm(): Promise<boolean> };
+type Move = Parameters<typeof reduceNavigationHistory>[1];
+type PendingMove = { id: string; href: string; action?: Move };
 type NavigationContextValue = {
+  approval: { current: PendingMove | null };
   controller: NavigationHistoryController;
   store: NavigationVisitStateStore;
   gate: { current: HistoryTraversalGate | null };
@@ -75,7 +78,51 @@ const EMPTY_CONTROLLER: NavigationHistoryController = {
 };
 const EMPTY_STORE = createNavigationVisitState();
 
+function useMoveRequest(
+  historyRef: React.MutableRefObject<NavigationHistoryState>,
+  pendingRef: React.RefObject<PendingMove | null>,
+  gateRef: React.RefObject<HistoryTraversalGate | null>,
+  signIn: ReturnType<typeof useBrowserSignInTakeover>,
+) {
+  const deciding = useRef(false);
+  // A check owns one destination. A later click cannot reuse its answer.
+  return useCallback(
+    (leaving: boolean, move: (guarded: boolean) => void) => {
+      if (signIn?.isBlocked() || deciding.current || pendingRef.current?.action) return;
+      const gate = gateRef.current;
+      if (!leaving || !gate?.blocks()) {
+        move(false);
+        return;
+      }
+      const before = historyRef.current;
+      const source = before.visits[before.index]!;
+      deciding.current = true;
+      void gate
+        .confirm()
+        .then((allowed) => {
+          const now = historyRef.current;
+          if (
+            allowed &&
+            !signIn?.isBlocked() &&
+            gateRef.current === gate &&
+            now.index === before.index &&
+            now.visits[now.index]?.id === source.id
+          )
+            move(true);
+        })
+        .catch(() => {
+          /* A rejected leave or router request keeps the current visit. */
+        })
+        .finally(() => {
+          deciding.current = false;
+        });
+    },
+    [historyRef, pendingRef, gateRef, signIn],
+  );
+}
+
 export function NavigationHistoryProvider({ children }: { children: React.ReactNode }): JSX.Element {
+  const signIn = useBrowserSignInTakeover();
   const location = useLocation();
   const navigationType = useNavigationType();
   const routerNavigate = useNavigate();
@@ -103,7 +150,8 @@ export function NavigationHistoryProvider({ children }: { children: React.ReactN
     storeRef.current.set(initialRef.current.visits[0]!.id, ROUTE_STATE_SLOT, routeState(location.state));
   }
   const store = storeRef.current;
-  const pendingRef = useRef<{ id: string; href: string } | null>(null);
+  const pendingRef = useRef<PendingMove | null>(null);
+  const approval = useRef<PendingMove | null>(null);
   const gateRef = useRef<HistoryTraversalGate | null>(null);
   const observedLocationRef = useRef({ key: location.key, href: hrefOf(location) });
   locationRef.current = location;
@@ -119,78 +167,74 @@ export function NavigationHistoryProvider({ children }: { children: React.ReactN
     return next;
   }, []);
 
-  const navigate = useCallback<NavigationHistoryController['navigate']>(
-    (href, options) => {
-      const current = historyRef.current.visits[historyRef.current.index]!;
-      storeRef.current?.set(current.id, ROUTE_STATE_SLOT, routeState(locationRef.current.state));
-      const descriptor = describeNavigationScreen(href);
-      const keepIdentity =
-        options.intent === 'update' || (options.intent === 'drilldown' && descriptor.screenKey === current?.screenKey);
-      const visit: NavigationVisit = {
-        id: keepIdentity ? current.id : newVisitId(),
-        screenKey: descriptor.screenKey,
-        href,
-        label: keepIdentity && current.screenKey === descriptor.screenKey ? current.label : descriptor.label,
-      };
-      const next = commit({ type: 'navigate', intent: options.intent, visit });
+  const requestMove = useMoveRequest(historyRef, pendingRef, gateRef, signIn);
+
+  const dispatch = useCallback(
+    (action: Move, guarded: boolean, replace: boolean, state?: Record<string, unknown>) => {
+      const before = historyRef.current;
+      const next = guarded ? reduceNavigationHistory(before, action) : commit(action);
+      if (next === before) return;
       const active = next.visits[next.index]!;
-      const nextRouteState = stampedState(locationRef.current.state, options.state, active.id);
-      storeRef.current?.set(active.id, ROUTE_STATE_SLOT, nextRouteState);
-      pendingRef.current = { id: active.id, href };
-      routerNavigateRef.current(href, {
-        replace: options.intent === 'update' || keepIdentity,
-        state: nextRouteState,
-      });
+      const move: PendingMove = { id: active.id, href: active.href, ...(guarded ? { action } : {}) };
+      const nextState =
+        action.type === 'traverse'
+          ? stampedState(
+              storeRef.current?.get<Record<string, unknown>>(active.id, ROUTE_STATE_SLOT),
+              undefined,
+              active.id,
+            )
+          : stampedState(locationRef.current.state, state, active.id);
+      pendingRef.current = move;
+      if (guarded) approval.current = move;
+      else storeRef.current?.set(active.id, ROUTE_STATE_SLOT, nextState);
+      try {
+        routerNavigateRef.current(active.href, { replace, state: nextState });
+      } catch (error) {
+        pendingRef.current = null;
+        throw error;
+      } finally {
+        approval.current = null;
+      }
     },
     [commit],
   );
 
-  const traverse = useCallback(
-    (delta: -1 | 1): void => {
-      const before = historyRef.current;
-      const next = commit({ type: 'traverse', delta });
-      const active = next.visits[next.index];
-      if (!active || next === before) {
-        // A boundary is a no-op; no browser navigation is issued.
-        return;
-      }
-      pendingRef.current = { id: active.id, href: active.href };
-      routerNavigateRef.current(active.href, {
-        replace: true,
-        state: stampedState(
-          storeRef.current?.get<Record<string, unknown>>(active.id, ROUTE_STATE_SLOT),
-          undefined,
-          active.id,
-        ),
+  const navigate = useCallback<NavigationHistoryController['navigate']>(
+    (href, options) => {
+      const current = historyRef.current.visits[historyRef.current.index]!;
+      const descriptor = describeNavigationScreen(href);
+      const same = descriptor.screenKey === current.screenKey;
+      const keepIdentity = options.intent === 'update' || (options.intent === 'drilldown' && same);
+      requestMove(!keepIdentity || !same, (guarded) => {
+        storeRef.current?.set(current.id, ROUTE_STATE_SLOT, routeState(locationRef.current.state));
+        const visit: NavigationVisit = {
+          id: keepIdentity ? current.id : newVisitId(),
+          screenKey: descriptor.screenKey,
+          href,
+          label: keepIdentity && same ? historyRef.current.visits[historyRef.current.index]!.label : descriptor.label,
+        };
+        dispatch({ type: 'navigate', intent: options.intent, visit }, guarded, keepIdentity, options.state);
       });
     },
-    [commit],
+    [dispatch, requestMove],
   );
+
   const go = useCallback<NavigationHistoryController['go']>(
     (delta) => {
-      const state = historyRef.current;
-      const gate = gateRef.current;
-      // At a boundary nothing moves, so nothing is asked either.
-      if (!gate?.blocks() || state.index + delta < 0 || state.index + delta >= state.visits.length) {
-        traverse(delta);
-        return;
-      }
-      // The history moves only once the gate lets it: kept, nothing changed, and Back and Forward stay as they were.
-      // An update of the current visit meanwhile (a label, a canonical address) keeps the traversal; a move does not.
-      const from = state.visits[state.index]?.id;
-      const to = state.visits[state.index + delta]?.id;
-      void gate.confirm().then((leave) => {
+      const before = historyRef.current;
+      const target = before.visits[before.index + delta];
+      if (!target) return;
+      requestMove(true, (guarded) => {
         const now = historyRef.current;
-        const unmoved =
-          now.index === state.index && now.visits[now.index]?.id === from && now.visits[now.index + delta]?.id === to;
-        if (leave && unmoved) traverse(delta);
+        if (now.visits[now.index + delta]?.id === target.id) dispatch({ type: 'traverse', delta }, guarded, true);
       });
     },
-    [traverse],
+    [dispatch, requestMove],
   );
 
   const canonicalizeVisit = useCallback<NavigationHistoryController['canonicalizeVisit']>(
     (visitId, destination) => {
+      if (pendingRef.current?.action) return;
       const next = commit({ type: 'canonicalize', visitId, ...destination });
       const active = next.visits[next.index];
       if (active?.id !== visitId) return;
@@ -214,7 +258,13 @@ export function NavigationHistoryProvider({ children }: { children: React.ReactN
     const token = routeState(location.state)[VISIT_TOKEN];
     const pending = pendingRef.current;
     pendingRef.current = null;
-    if (pending && pending.id === token && pending.href === href) return;
+    if (pending && pending.id === token && pending.href === href) {
+      if (pending.action) {
+        commit(pending.action);
+        storeRef.current?.set(pending.id, ROUTE_STATE_SLOT, routeState(location.state));
+      }
+      return;
+    }
     const current = historyRef.current.visits[historyRef.current.index]!;
     const intent = navigationType === 'REPLACE' && current ? 'update' : 'root';
     const descriptor = describeNavigationScreen(href);
@@ -244,7 +294,13 @@ export function NavigationHistoryProvider({ children }: { children: React.ReactN
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [go]);
 
-  const active = history.visits[history.index]!;
+  // The destination's first render must read its own visit, even before the layout effect commits it.
+  const pending = pendingRef.current;
+  const visible =
+    pending?.action && pending.id === routeState(location.state)[VISIT_TOKEN] && pending.href === hrefOf(location)
+      ? reduceNavigationHistory(history, pending.action)
+      : history;
+  const active = visible.visits[visible.index]!;
   const setLabel = useCallback(
     (label: string) => {
       commit({ type: 'label', visitId: active.id, label });
@@ -253,15 +309,17 @@ export function NavigationHistoryProvider({ children }: { children: React.ReactN
   );
   const controller: NavigationHistoryController = {
     visitId: active.id,
-    back: history.visits[history.index - 1] ?? null,
-    forward: history.visits[history.index + 1] ?? null,
+    back: visible.visits[visible.index - 1] ?? null,
+    forward: visible.visits[visible.index + 1] ?? null,
     navigate,
     go,
     setLabel,
     canonicalizeVisit,
   };
   return (
-    <NavigationContext.Provider value={{ controller, store, gate: gateRef }}>{children}</NavigationContext.Provider>
+    <NavigationContext.Provider value={{ controller, store, gate: gateRef, approval }}>
+      {children}
+    </NavigationContext.Provider>
   );
 }
 
@@ -275,7 +333,8 @@ export function useOptionalNavigationHistory(): NavigationHistoryController | nu
 }
 
 /** Installs the window's one traversal gate while mounted; without the history provider it does nothing. */
-export function useHistoryTraversalGate(gate: HistoryTraversalGate): void {
+export function useHistoryTraversalGate(gate: HistoryTraversalGate) {
+  const approval = useContext(NavigationContext)?.approval;
   const holder = useContext(NavigationContext)?.gate;
   useEffect(() => {
     if (!holder) return;
@@ -284,6 +343,12 @@ export function useHistoryTraversalGate(gate: HistoryTraversalGate): void {
       if (holder.current === gate) holder.current = null;
     };
   }, [holder, gate]);
+  return (destination: ReturnType<typeof useLocation>) => {
+    const pending = approval?.current;
+    return (
+      !!pending && pending.href === hrefOf(destination) && pending.id === routeState(destination.state)[VISIT_TOKEN]
+    );
+  };
 }
 
 export function useNavigationVisitStore(): NavigationVisitStateStore {

@@ -44,3 +44,47 @@ export const RepairSignIns = {
     </CheckStatus>
   ),
 };
+export const DelayedSync = {
+  ...Current,
+  parameters: { briefHandlers: { checkConnections: () => undefined } },
+  loaders: [
+    async () => ({
+      rows: (await sourceHandlers.listSourceSyncStatus!()).map((row) => ({
+        ...row,
+        status: 'waiting-to-retry',
+        errorCode: 'source-check-failed',
+        nextEligibleAt: Date.now() + 45000,
+        connection: {
+          groupId: row.accountId,
+          generation: '1',
+          phase: 'verified',
+          verifiedAt: Date.now(),
+          retryAt: null,
+          access: 'available',
+        },
+      })),
+    }),
+  ],
+};
+export const WhatsappIncompleteHistory = {
+  loaders: Current.loaders,
+  parameters: {
+    briefHandlers: {
+      getWhatsappHistory: () => ({
+        'preview-whatsapp': { chats: 4, reached: 2, exhausted: 0, pending: 1, unanswered: 1 },
+      }),
+    },
+  },
+  render: (_: unknown, { loaded }: { loaded: { rows: SourceSyncSnapshot[] } }) => (
+    <CheckStatus
+      rows={[{ ...loaded.rows[0]!, source: 'whatsapp', accountId: 'preview-whatsapp', enabled: true, status: 'idle' }]}
+      accounts={['preview-whatsapp']}
+      stale={false}
+      choiceLabel="WhatsApp"
+      narrowedLabel={null}
+      onRefresh={() => {}}
+    >
+      {({ status }) => status('preview-whatsapp')}
+    </CheckStatus>
+  ),
+};

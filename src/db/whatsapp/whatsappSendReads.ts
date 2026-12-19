@@ -21,6 +21,7 @@ interface OperationRow {
   native_message_id: string | null;
   error_code: string | null;
   synchronization_pending: number;
+  part_json: string | null;
   result_json: string | null;
   root_operation_id: string | null;
   parent_operation_id: string | null;
@@ -30,6 +31,8 @@ interface OperationRow {
 export interface WhatsappBatchQuery {
   accountId: string;
   draftId?: string;
+  /** Only batches sent to this one chat: the conversation's sends (messaging-polish D4). */
+  targetJid?: string;
   cursor?: string;
   limit?: number;
 }
@@ -38,6 +41,18 @@ export interface WhatsappBatchPage {
   nextCursor: string | null;
 }
 
+/** The text or file name a frozen part sends; nothing for a group creation or an unreadable part. */
+function partContent(row: OperationRow): { text: string } | { filename: string } | Record<string, never> {
+  if (!row.part_json || row.kind === 'create-group') return {};
+  try {
+    const part = JSON.parse(row.part_json) as { text?: unknown; file?: { filename?: unknown } };
+    if (row.kind === 'text' && typeof part.text === 'string') return { text: part.text };
+    if (row.kind === 'file' && typeof part.file?.filename === 'string') return { filename: part.file.filename };
+  } catch {
+    // A part the reader cannot parse shows without its content.
+  }
+  return {};
+}
 const operation = (row: OperationRow): WhatsappOperation => ({
   id: row.id,
   batchId: row.batch_id,
@@ -48,6 +63,7 @@ const operation = (row: OperationRow): WhatsappOperation => ({
   nativeMessageId: row.native_message_id,
   errorCode: row.error_code,
   synchronizationPending: row.synchronization_pending === 1,
+  ...partContent(row),
   ...(row.kind === 'create-group' ? { userSelectedGroupJid: row.selected_group_jid } : {}),
   ...(row.root_operation_id && row.parent_operation_id && row.attempt_ordinal
     ? {
@@ -101,6 +117,7 @@ export function getWhatsappBatch(db: Db, accountId: string, id: string): Whatsap
     revision: row.draft_revision,
     accountId: row.account_id,
     targetJid: row.target_jid,
+    createdAt: row.created_at,
     operations: operations.map(operation),
   };
 }
@@ -109,8 +126,10 @@ export function listWhatsappBatches(db: Db, input: WhatsappBatchQuery): Whatsapp
   if (!input.accountId || input.accountId.length > 512) throw new Error('invalid-whatsapp-account');
   if (input.draftId !== undefined && (!input.draftId || input.draftId.length > 512))
     throw new Error('invalid-whatsapp-draft');
+  if (input.targetJid !== undefined && (!input.targetJid || input.targetJid.length > 512))
+    throw new Error('invalid-whatsapp-target');
   const limit = Math.min(50, Math.max(1, input.limit ?? 20));
-  const scope = `whatsapp-batches:${input.accountId}:${input.draftId ?? ''}`;
+  const scope = `whatsapp-batches:${input.accountId}:${input.draftId ?? ''}:${input.targetJid ?? ''}`;
   const cursor = input.cursor ? decodeChatCursor(input.cursor, scope) : null;
   const at = cursor ? Number(cursor.order) : null;
   if (at !== null && !Number.isSafeInteger(at)) throw new Error('invalid-whatsapp-cursor');
@@ -121,6 +140,7 @@ export function listWhatsappBatches(db: Db, input: WhatsappBatchQuery): Whatsapp
       b.account_id,b.target_jid,b.created_at FROM whatsapp_send_batches b
       LEFT JOIN whatsapp_send_successors s ON s.successor_batch_id=b.id
     WHERE b.account_id=? AND (? IS NULL OR COALESCE(s.origin_draft_id,b.draft_id)=?)
+      AND (? IS NULL OR b.target_jid=?)
       AND (? IS NULL OR b.created_at<? OR (b.created_at=? AND b.id<?))
     ORDER BY b.created_at DESC,b.id DESC LIMIT ?`,
     )
@@ -128,6 +148,8 @@ export function listWhatsappBatches(db: Db, input: WhatsappBatchQuery): Whatsapp
       input.accountId,
       input.draftId ?? null,
       input.draftId ?? null,
+      input.targetJid ?? null,
+      input.targetJid ?? null,
       at,
       at,
       at,

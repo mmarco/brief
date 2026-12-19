@@ -9,7 +9,9 @@ type Options = {
   imessage?: boolean;
   imessageScenario?: ImsgFixtureScenario;
   contacts?: boolean;
+  nameMatches?: boolean;
   appleMail?: boolean;
+  afterAppleUpgrade?: boolean;
   upcomingContactEvents?: boolean;
   eventTitles?: string[];
   eventSeriesIds?: (string | null)[];

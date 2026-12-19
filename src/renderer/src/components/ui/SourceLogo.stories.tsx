@@ -10,4 +10,10 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 export const KnownSource: Story = {};
+export const MissingArtwork: Story = {
+  args: { showLabel: false },
+  play: ({ canvasElement }) => {
+    canvasElement.querySelector('img')?.dispatchEvent(new Event('error'));
+  },
+};
 export const UnknownSource: Story = { args: { source: 'fictional-source' } };

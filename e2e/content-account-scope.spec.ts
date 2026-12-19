@@ -75,7 +75,8 @@ test('Settings opens exact Google Content and the general entry stays unscoped',
     const total = summaries.reduce((n, row) => n + row.count, 0);
 
     await openSettings(page, 'google');
-    await page.getByRole('link', { name: 'View imported data' }).click();
+    await page.getByTestId('google-account-fixture-user@gmail.com-menu').click();
+    await page.getByTestId('google-account-fixture-user@gmail.com-content').click();
     await expect(page).toHaveURL(/scopeBrand=google&scopeAccount=/);
     await expect(page.getByRole('group', { name: 'Google accounts' })).toContainText('fixture-user@gmail.com');
     await expect(page.getByTestId('content-list').locator('li')).toHaveCount(total);
@@ -178,6 +179,7 @@ test('offline account scopes keep exact members across six brands and hide an ou
         [...account.ids].sort(),
       );
       await expect(page.locator('.content-scope__choice--active')).toContainText(account.label);
+      await expect(page.getByTestId('import-issues')).toHaveCount(0);
       if (account.brand === 'apple') {
         expect(read.page.rows.length).toBeGreaterThan(0);
         await expect(page.getByText('Disconnected · retained data remains available.')).toBeVisible();
@@ -186,6 +188,10 @@ test('offline account scopes keep exact members across six brands and hide an ou
         await expect(page.getByText('No imported records for this account.')).toBeVisible();
       }
       await page.getByRole('link', { name: 'Back to account' }).click();
+      if (account.brand === 'apple' && process.platform !== 'darwin') {
+        await expect(page).toHaveURL(/#\/settings\/general$/);
+        continue;
+      }
       await expect(page).toHaveURL(new RegExp(`#\\/settings\\/${account.brand}\\?account=`));
       expect(new URL(page.url()).hash).toContain(encodeURIComponent(account.key));
     }
@@ -203,6 +209,7 @@ test('offline account scopes keep exact members across six brands and hide an ou
     });
     await expect(page.getByText('This account is outside the current account mode.')).toBeVisible();
     await expect(page.getByTestId('content-list')).toHaveCount(0);
+    await expect(page.getByTestId('import-issues')).toHaveCount(0);
   } finally {
     await app?.close();
     owner.cleanup();

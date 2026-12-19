@@ -4,6 +4,8 @@ import { createChatWithFirstTurn, getChatMessage, insertAssistantMessage } from 
 import { DEFAULT_LLM_SETTINGS } from '../../shared/web/types.js';
 import { ASK_KEY_MISSING_TEXT } from '../../shared/web/askBackends.js';
 import type { FencedAskTurn } from '../../ask/backends/types.js';
+import { createAskBackend } from '../../ask/backends/registry.js';
+import { done, scriptedProvider, text } from '../../ask/backends/testing.js';
 import { createAskRun, type AskRunDeps } from './askRun.js';
 
 it('builds every backend turn with its dispatch fence', () => {
@@ -41,8 +43,8 @@ it('owns an aborting chat until its answer has settled', async () => {
       }),
       resolveRoute: () => ({
         ready: true,
-        backend: 'llamacpp',
-        route: { backend: 'llamacpp', tier: 0, modelId: 'local', downgradeReason: null, reasoningEffort: null },
+        backend: 'ollama',
+        route: { backend: 'ollama', tier: 0, modelId: 'qwen3:14b', downgradeReason: null, reasoningEffort: null },
       }),
       announceChatsChanged: () => {},
     });
@@ -98,6 +100,50 @@ it('an unconfigured route at run start saves an error naming the key and calls n
     expect(backends).toEqual([]);
     expect(toolHosts).toBe(0);
     expect((db.prepare('SELECT count(*) n FROM chat_tool_calls').get() as { n: number }).n).toBe(0);
+  } finally {
+    db.close();
+  }
+});
+
+// Value: protects=ask-backends "Switch to Ollama" (the message records provider `local` and the model name);
+// fails_when=an Ollama answer is stored under another provider or without its model; seam=createAskRun + registry
+it('ollama backend answers with provider local', async () => {
+  const db = open(':memory:');
+  try {
+    const { chatId, userMessageId } = createChatWithFirstTurn(db, { question: 'Hi?', contextSnapshot: null }, 1);
+    const { assistantMessageId } = insertAssistantMessage(db, { parentMessageId: userMessageId }, 1);
+    const ollama = scriptedProvider([[text('Hello from this Mac.'), done]], 'ollama');
+    const cloud = () => {
+      throw new Error('no cloud provider may be built');
+    };
+    const deps = { anthropic: cloud, llmapi: cloud, openrouter: cloud, openai: cloud, ollama: () => ollama };
+    const run = createAskRun({
+      db: () => db,
+      send: () => {},
+      now: () => 2,
+      setTimer: setTimeout,
+      clearTimer: clearTimeout,
+      settings: () => DEFAULT_LLM_SETTINGS,
+      tools: async () => ({ tools: async () => [], call: async () => ({ ok: true, text: '', sent: [] }) }),
+      backend: (id) => createAskBackend(id, deps),
+      resolveRoute: () => ({
+        ready: true,
+        backend: 'ollama',
+        route: { backend: 'ollama', tier: 0, modelId: 'qwen3:14b', downgradeReason: null, reasoningEffort: null },
+      }),
+      announceChatsChanged: () => {},
+    });
+    run.start(assistantMessageId);
+    for (let i = 0; i < 40 && run.isAnswering(chatId); i++) await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(getChatMessage(db, assistantMessageId)).toMatchObject({
+      status: 'complete',
+      content: 'Hello from this Mac.',
+      provider: 'local',
+      modelId: 'qwen3:14b',
+      tier: 0,
+      downgradeReason: null,
+    });
+    expect(ollama.calls).toHaveLength(1);
   } finally {
     db.close();
   }

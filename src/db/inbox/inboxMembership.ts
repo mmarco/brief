@@ -6,7 +6,14 @@ import { readMemo } from '../readMemo';
 import { currentRecordSql, getSourceRecord } from '../source/sourceRecords';
 import { getSourceConnection, phaseHidden } from '../source/sourceAccounts';
 import { INBOX_FEED_SOURCES, type InboxSource, type InboxAccountCount } from '../../shared/web/sourceInspection';
-import { readStateParams, UNREAD_SQL, unreadWalks, unreadWhere, type UnreadWalkOptions } from './recordReadState';
+import {
+  GMAIL_MEMBER_UNREAD,
+  readStateParams,
+  UNREAD_SQL,
+  unreadWalks,
+  unreadWhere,
+  type UnreadWalkOptions,
+} from './recordReadState';
 import { chatUnreadStartsOf } from './chatUnreadStarts';
 import { CHAT_ADAPTERS } from '../chat/adapters/inboxFacts';
 import { OUTLOOK_HELD_SQL } from '../outlook-mail/outlookMail';
@@ -45,6 +52,7 @@ export const INBOX_WHERE: Record<InboxSource, string> = {
   imessage: CHAT_ADAPTERS.imessage.inboxWhere,
   whatsapp: CHAT_ADAPTERS.whatsapp.inboxWhere,
   slack: CHAT_ADAPTERS.slack.inboxWhere,
+  teams: CHAT_ADAPTERS.teams.inboxWhere,
 };
 
 /**
@@ -58,6 +66,7 @@ export const INBOX_HISTORY_INDEX: Record<InboxSource, string> = {
   imessage: 'imessage_chat_history',
   whatsapp: 'whatsapp_chat_history',
   slack: 'slack_chat_history',
+  teams: 'teams_chat_history',
 };
 
 export function isInboxSource(value: string): value is InboxSource {
@@ -137,16 +146,12 @@ export function visibleInboxAccounts(db: Db): InboxAccount[] {
   return shown ? accounts.filter((a) => shown.has(a.id)) : accounts;
 }
 
-/**
- * The chat input of Inbox reads' keys (memoize-unchanged-inbox-reads D3): each iMessage and WhatsApp account's fixed
- * unread start (chatUnreadStarts.ts), read from the table. It no longer depends on the time: chat unread state changes
- * only with a commit (a message, a read choice, a new start), and any commit by another connection clears the memo.
- * Other sources' unread state comes from the source (mail flags, Slack read markers).
- */
-export function chatUnreadBoundaries(db: Db, accounts: readonly InboxAccount[]): number[] {
+/** Calendar bounds and the iMessage fallback are part of every cached answer. */
+export function chatUnreadBoundaries(db: Db, accounts: readonly InboxAccount[], now = Date.now()): number[] {
+  const { readFrom, readBefore } = readStateParams('', now);
   const chats = accounts.filter((a) => a.source === 'imessage' || a.source === 'whatsapp').map((a) => a.id);
   const starts = chatUnreadStartsOf(db, chats);
-  return chats.map((id) => starts.get(id) as number);
+  return [readFrom, readBefore, ...chats.map((id) => starts.get(id) as number)];
 }
 
 /**
@@ -172,9 +177,10 @@ export function inboxMemberSql(d: string): string {
  * chain, mentions, a thread); unread alone reads each account's unread rows instead (`unreadInboxWalks`).
  */
 export function unreadMemberSql(d: string): string {
+  const { readFrom, readBefore } = readStateParams('');
   const arms = INBOX_FEED_SOURCES.map(
     (source) =>
-      `(${d}.kind='${source}' AND EXISTS (SELECT 1 FROM ${INBOX_TABLE[source]} m WHERE m.record_id=${d}.record_id AND ${INBOX_WHERE[source]} AND ${UNREAD_SQL[source]}=1))`,
+      `(${d}.kind='${source}' AND EXISTS (SELECT 1 FROM ${INBOX_TABLE[source]} m WHERE m.record_id=${d}.record_id AND ${INBOX_WHERE[source]} AND ${UNREAD_SQL[source].replaceAll('@readFrom', String(readFrom)).replaceAll('@readBefore', String(readBefore))}=1))`,
   );
   return `(${d}.kind IN (${INBOX_FEED_SOURCES.map((source) => `'${source}'`).join(',')}) AND (${arms.join(' OR ')}))`;
 }
@@ -200,11 +206,11 @@ export function unreadInboxWalks(
  * Includes visible accounts with zero eligible messages; retained accounts remain visible. Under `unread`, counts unread
  * members only. Counts held rows only (inboxHeldWhere), as the grouped Inbox list's messageCount does.
  */
-export function inboxAccountCounts(db: Db, filter: Partial<InboxFilter> = {}): InboxAccountCount[] {
+export function inboxAccountCounts(db: Db, filter: Partial<InboxFilter> = {}, now = Date.now()): InboxAccountCount[] {
   const inbox: InboxFilter = { unread: filter.unread === true };
   const accounts = visibleInboxAccounts(db);
   // Unchanged committed state, filter and chat unread starts: the previous counts (memoize-unchanged-inbox-reads D3, D4).
-  return readMemo(db, 'inboxAccountCounts', JSON.stringify([inbox, chatUnreadBoundaries(db, accounts)]), () =>
+  return readMemo(db, 'inboxAccountCounts', JSON.stringify([inbox, chatUnreadBoundaries(db, accounts, now)]), () =>
     accounts.map(({ id, source }) => ({
       source,
       accountId: id,
@@ -213,7 +219,7 @@ export function inboxAccountCounts(db: Db, filter: Partial<InboxFilter> = {}): I
           .prepare(
             `SELECT count(*) n FROM ${INBOX_TABLE[source]} m WHERE ${listWhere(source, inbox)} AND ${inboxHeldWhere(source)}`,
           )
-          .get(readStateParams(id)) as { n: number }
+          .get(readStateParams(id, now)) as { n: number }
       ).n,
     })),
   );
@@ -230,17 +236,16 @@ export interface InboxMemberCount {
 /**
  * The sidebar's Inbox and Unread counts (inboxFilterCounts, consolidate-inbox-filters 8.4): every visible account's
  * members and unread members, the same rows inboxAccountCounts counts, held by accountHeldWhere. Gmail's members
- * are mostly unread, so one walk of migration 070's covering gmail_messages_inbox counts both (UNREAD_SQL reads only
- * the indexed `provider_unread` and the user's choice), where a lookup per unread message would read its row. The
+ * use a covering walk and one time-index seek for the active IDs. The
  * other sources read their unread rows first (listWhere) and count members on their own.
  */
-export function inboxMemberCounts(db: Db): InboxMemberCount[] {
+export function inboxMemberCounts(db: Db, now = Date.now()): InboxMemberCount[] {
   const count = (source: InboxSource, unread: boolean): string =>
     `SELECT count(*) n FROM ${INBOX_TABLE[source]} m WHERE ${listWhere(source, { unread })} AND ${accountHeldWhere(source)}`;
-  const gmail = `SELECT count(*) n,coalesce(sum(${UNREAD_SQL.gmail}=1),0) unread FROM gmail_messages m
+  const gmail = `SELECT count(*) n,coalesce(sum(${GMAIL_MEMBER_UNREAD}=1),0) unread FROM gmail_messages m
     WHERE m.account_id=@account AND ${INBOX_WHERE.gmail} AND ${accountHeldWhere('gmail')}`;
   return visibleInboxAccounts(db).map(({ id, source }) => {
-    const params = readStateParams(id);
+    const params = readStateParams(id, now);
     if (source === 'gmail') {
       const row = stmt(db, gmail).get(params) as { n: number; unread: number };
       return { source, accountId: id, all: row.n, unread: row.unread };

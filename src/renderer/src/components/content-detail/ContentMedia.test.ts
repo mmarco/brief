@@ -7,9 +7,63 @@ const state = vi.hoisted(() => ({ manifest: null as ContentMediaManifest | null,
 const hook = vi.hoisted(() => vi.fn(() => state));
 vi.mock('../../lib/useContentMedia', () => ({ useContentMedia: hook }));
 vi.mock('./MediaGallery', () => ({ default: () => React.createElement('div', { 'data-testid': 'library' }) }));
+import { PaneMediaPreview } from './PaneMediaPreview';
 import { ContentMedia, MediaErrorBoundary, TimelineMedia } from './ContentMedia';
 import { setBriefForTests } from '../../lib/brief.js';
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+it('scopes the larger strip to WhatsApp in both timeline and compact media', async () => {
+  const node = document.createElement('div');
+  const root = createRoot(node);
+  const file = {
+    id: 'photo',
+    filename: 'photo.png',
+    mimeType: 'image/png',
+    state: 'downloaded' as const,
+    kind: 'image' as const,
+    url: 'brief-media://photo',
+    preview: 'ready' as const,
+  };
+  state.manifest = {
+    recordId: 'r',
+    accountId: 'a',
+    source: 'whatsapp',
+    revision: 1,
+    grantId: 'grant',
+    attachments: [file],
+  };
+  try {
+    await act(async () =>
+      root.render(
+        React.createElement(TimelineMedia, {
+          files: [file],
+          recordId: 'r',
+          accountId: 'a',
+          fileState: 's',
+          whatsapp: true,
+        }),
+      ),
+    );
+    expect(node.querySelector('.message-media-strip--whatsapp')).not.toBeNull();
+    await act(async () =>
+      root.render(
+        React.createElement(ContentMedia, {
+          recordId: 'r',
+          accountId: 'a',
+          fileState: 's',
+          compact: true,
+          whatsapp: true,
+        }),
+      ),
+    );
+    expect(node.querySelector('.message-media-strip--whatsapp')).not.toBeNull();
+    await act(async () =>
+      root.render(React.createElement(ContentMedia, { recordId: 'r', accountId: 'a', fileState: 's', compact: true })),
+    );
+    expect(node.querySelector('.message-media-strip--whatsapp')).toBeNull();
+  } finally {
+    act(() => root.unmount());
+  }
+});
 it('opens the selected compact preview and never substitutes a sibling after refresh', async () => {
   const node = document.createElement('div');
   const root = createRoot(node);
@@ -362,5 +416,36 @@ it('offers neither a gallery nor PDF action without verified local preparation a
     }
   } finally {
     act(() => root.unmount());
+  }
+});
+it('opens compact and deferred photos in the pane while keeping the strip mounted', async () => {
+  const el = document.createElement('section');
+  document.body.append(el);
+  const root = createRoot(el);
+  const file = {
+    id: 'f',
+    filename: 'photo.png',
+    mimeType: 'image/png',
+    kind: 'image' as const,
+    state: 'downloaded' as const,
+    url: 'brief-media://f',
+  };
+  state.manifest = { accountId: 'a', recordId: 'r', source: 'gmail', revision: 1, grantId: 'g', attachments: [file] };
+  const p = { accountId: 'a', recordId: 'r', fileState: 's', compact: true };
+  try {
+    for (const child of [
+      React.createElement(ContentMedia, p),
+      React.createElement(TimelineMedia, { ...p, files: [file] }),
+    ]) {
+      await act(async () => root.render(React.createElement(PaneMediaPreview, { readerKey: 'x', children: child })));
+      const b = el.querySelector('button')!;
+      await act(async () => b.click());
+      expect(el.querySelector('[data-testid="pane-media-preview"]')).toBeTruthy();
+      expect(el.contains(b)).toBe(true);
+      await act(async () => el.querySelector<HTMLButtonElement>('[aria-label="Close preview"]')!.click());
+    }
+  } finally {
+    act(() => root.unmount());
+    el.remove();
   }
 });

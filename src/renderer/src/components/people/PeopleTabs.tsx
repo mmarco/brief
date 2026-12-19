@@ -95,13 +95,13 @@ export function PeopleTabs({
         selected={tab}
         onSelect={onSelect}
         tabs={[
+          { id: 'all', label: 'All contacts' },
           {
             id: 'review',
             label: 'Review',
             ...(review?.total ? { count: review.total.toLocaleString(), countTestId: 'people-review-count' } : {}),
           },
-          { id: 'attention', label: 'Priority rules' },
-          { id: 'all', label: 'All contacts' },
+          { id: 'attention', label: 'Attention rules' },
         ]}
       />
     </>

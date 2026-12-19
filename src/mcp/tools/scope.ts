@@ -156,28 +156,28 @@ export function peopleScopeNote(db: Db, scope: ListScope | undefined): { peopleN
 export const UNKNOWN_CONTACT = (verb: 'search' | 'list' | 'count') =>
   `contactId: no such Contact. Omit contactId to ${verb} every record, or take an ID from find_people.`;
 
-/**
- * Ask's default window for `unread` (add-ask-attention-filters, the owner's decision of 2026-10-04): without a
- * `from` or `to`, unread means the last 30 days, because an old unread backlog is noise for "what needs my
- * attention". The default is explicit: the result reports it and asks the model to tell the user, and either
- * bound the model passes (the period the user named) replaces it entirely. The Inbox page has no such window.
- */
+/** Ask follows the same 30 local dates as Inbox. */
 export const ASK_UNREAD_DEFAULT_DAYS = 30;
 
-/** Local midnight, in the Mac's zone, of the day ASK_UNREAD_DEFAULT_DAYS before today. */
+/** Local midnight, in the Mac's zone, of the first eligible date. */
 export function defaultUnreadFrom(now: number, zone: string): string {
   const today = Date.parse(`${civilDateAt(now, zone)}T00:00:00Z`);
-  return new Date(today - ASK_UNREAD_DEFAULT_DAYS * 86_400_000).toISOString().slice(0, 10);
+  return new Date(today - (ASK_UNREAD_DEFAULT_DAYS - 1) * 86_400_000).toISOString().slice(0, 10);
 }
 
 /** What a result says about the default unread window when the scope used it (nothing otherwise). */
 export function windowFields(scope: ListScope, zone: string): { scope: Record<string, unknown>; windowNote?: string } {
-  const { defaultWindow, ...shown } = scope;
+  const { defaultWindow, unreadDay: _day, ...shown } = scope;
+  if (scope.unread && !defaultWindow)
+    return {
+      scope: shown,
+      windowNote: 'Unread status covers only the last 30 days. The requested range is limited to those dates.',
+    };
   if (!defaultWindow || scope.from === undefined) return { scope: shown };
   const from = formatLocal(scope.from, zone).slice(0, 10);
   return {
     scope: { ...shown, window: { from, default: true, days: ASK_UNREAD_DEFAULT_DAYS } },
-    windowNote: `unread used Ask's default window, the last ${ASK_UNREAD_DEFAULT_DAYS} days (since ${from}). Say in your answer that only the last ${ASK_UNREAD_DEFAULT_DAYS} days were included and that the user can ask for another period; for a period the user names, pass from/to.`,
+    windowNote: `unread used Ask's default window, the last ${ASK_UNREAD_DEFAULT_DAYS} days (since ${from}). Say in your answer that only the last ${ASK_UNREAD_DEFAULT_DAYS} days were included. Older content can be searched without the unread filter.`,
   };
 }
 
@@ -188,7 +188,7 @@ export function resolveToolScope(
   verb: 'search' | 'list' | 'count' = 'search',
   now: number = Date.now(),
 ): ListScope | { error: string } | undefined {
-  // unread without either bound takes the default window; a given from or to replaces it entirely.
+  // Caller dates can only narrow the read window.
   const defaultWindow = args.unread === true && args.from === undefined && args.to === undefined;
   const bounds = resolveBounds(defaultWindow ? { from: defaultUnreadFrom(now, zone) } : args, zone);
   if ('error' in bounds) return bounds;
@@ -225,7 +225,28 @@ export function resolveToolScope(
   }
   // `unread` implies `inbox`: the effective scope shows both.
   if (args.inbox || args.unread) scope.inbox = true;
-  if (args.unread) scope.unread = true;
+  if (args.unread) {
+    scope.unread = true;
+    const from = defaultUnreadFrom(now, zone);
+    const to = new Date(Date.parse(from + 'T00:00:00Z') + ASK_UNREAD_DEFAULT_DAYS * 86400000)
+      .toISOString()
+      .slice(0, 10);
+    const active = resolveBounds({ from, to }, zone);
+    if ('error' in active) return active;
+    scope.unreadDay = zone + '/' + from;
+    if (scope.from === undefined || scope.from < active.from!) {
+      scope.from = active.from!;
+      scope.allDayFrom = active.allDayFrom!;
+    }
+    if (scope.to === undefined || scope.to > active.to!) {
+      scope.to = active.to!;
+      scope.allDayTo = active.allDayTo!;
+    }
+    if (scope.to < scope.from) {
+      scope.to = scope.from;
+      scope.allDayTo = scope.allDayFrom!;
+    }
+  }
   if (args.mentionsMe) scope.mentionsMe = true;
   if (defaultWindow) scope.defaultWindow = true;
   return Object.keys(scope).length ? scope : undefined;
@@ -233,9 +254,7 @@ export function resolveToolScope(
 
 /**
  * A resolved tool scope as the record readers take it (recordListing.ts).
- * It carries no clock: Ask's default unread window is already resolved into
- * `from` (resolveToolScope), and `unread` reads each iMessage and WhatsApp
- * account's fixed unread start.
+ * The effective dates and unreadDay keep subsequent pages inside the same local read window.
  */
 export function recordScopeOf(scope: ListScope): RecordScope {
   const { contactId, role, group, relationship, defaultWindow: _shownOnly, ...rest } = scope;

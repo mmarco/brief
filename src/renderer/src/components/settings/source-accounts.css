@@ -1,0 +1,172 @@
+/* Provider details inside the compact shared account layout. */
+.brief-theme [data-testid='settings-brand-whatsapp'] .settings-account__detail {
+  display: none;
+}
+.brief-theme [data-testid='settings-brand-whatsapp'] .account-block--single[data-connection='connected'] {
+  padding-bottom: 10px;
+}
+.brief-theme [data-testid='settings-brand-whatsapp'] .account-block--single[data-connection='kept'] {
+  padding-bottom: 10px;
+}
+.brief-theme
+  [data-testid='settings-brand-whatsapp']
+  .account-block--single
+  .settings-app__summary
+  > .settings-app__name,
+.brief-theme [data-testid='settings-brand-slack'] .account-block--single .settings-app__summary > .settings-app__name,
+.brief-theme
+  [data-testid='settings-brand-obsidian']
+  .account-block--single
+  .settings-app__summary
+  > .settings-app__name {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.brief-theme [data-testid='settings-brand-whatsapp'] .settings-whatsapp__history-needs {
+  margin: 0;
+  color: var(--brief-ink);
+  font: var(--brief-type-small);
+  font-weight: 700;
+}
+.brief-theme [data-testid='settings-brand-whatsapp'] .account-block--single .settings-app {
+  padding-block: 0;
+}
+
+.brief-theme [data-testid='settings-brand-slack'] [data-testid^='slack-reclaim-'] {
+  border-top: 1px solid var(--brief-outline);
+  padding-block: 4px;
+}
+.brief-theme [data-testid='settings-brand-slack'] [data-testid^='conversations-slack-'] {
+  min-height: 32px;
+  padding-inline: 12px;
+  border: 0;
+  background: transparent;
+  color: var(--brief-ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.brief-theme [data-testid='settings-brand-slack'] [data-testid^='conversations-slack-']:hover {
+  background: transparent;
+  color: var(--brief-focus);
+}
+.brief-theme [data-testid='settings-brand-slack'] .account-block--single[data-connection='sign-in-needed'] {
+  padding-bottom: 0;
+}
+.brief-theme [data-testid='settings-brand-slack'] .account-block .settings-account__identity,
+.brief-theme
+  [data-testid='settings-brand-slack']
+  .account-block[data-connection='sign-in-needed']
+  .settings-account__identity {
+  column-gap: 12px;
+}
+.brief-theme [data-testid='settings-brand-slack'] .account-block--single[data-connection='connected'] {
+  gap: 2px;
+  padding-bottom: 12px;
+}
+.brief-theme
+  [data-testid='settings-brand-slack']
+  .account-block--single[data-connection='connected']
+  > .settings-permission {
+  margin-top: -12px;
+}
+.brief-theme [data-testid='settings-brand-slack'] .settings-permission .settings-app__name {
+  color: var(--brief-muted);
+  font: var(--brief-type-small);
+}
+.brief-theme
+  [data-testid='settings-brand-slack']
+  .settings-permission
+  [data-testid^='slack-window-']
+  .brief-segmented__option {
+  text-transform: uppercase;
+}
+.brief-theme [data-testid='settings-brand-obsidian'] [data-testid='settings-obsidian-new'] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 8px 12px;
+  border: 0;
+  background: var(--brief-paper);
+}
+/* The current phase carries the note count; the import label stays available to screen readers. */
+.brief-theme
+  [data-testid='settings-brand-obsidian']
+  .account-block--single:has(.settings-import)
+  .settings-app__summary {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.brief-theme [data-testid='settings-brand-obsidian'] [data-testid='settings-obsidian-new'] .settings-account__title {
+  font: var(--brief-type-account-title);
+}
+.brief-theme [data-testid='settings-brand-obsidian'] [data-testid='settings-obsidian-new'] .brief-segmented__option {
+  min-height: 30px;
+}
+.brief-theme
+  [data-testid='settings-brand-obsidian']
+  [data-testid='settings-obsidian-new']
+  > [data-testid='add-obsidian-vault'] {
+  min-height: 30px;
+}
+.brief-theme [data-testid='settings-brand-obsidian'] [data-testid='settings-obsidian-new'] > .settings-account__head {
+  grid-column: 1;
+  grid-row: 1;
+  padding: 0;
+  border: 0;
+}
+.brief-theme [data-testid='settings-brand-obsidian'] [data-testid='settings-obsidian-new'] > .settings-permission {
+  grid-column: 1;
+  grid-row: 2;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+}
+.brief-theme
+  [data-testid='settings-brand-obsidian']
+  [data-testid='settings-obsidian-new']
+  > [data-testid='add-obsidian-vault'] {
+  grid-column: 2;
+  grid-row: 1;
+}
+.brief-theme [data-testid='settings-brand-obsidian'] [data-testid='settings-obsidian-new'] > .settings-vault-facts {
+  grid-column: 2;
+  grid-row: 2;
+  justify-self: end;
+}
+
+@media (max-width: 780px) {
+  .brief-theme [data-testid='settings-brand-obsidian'] [data-testid='settings-obsidian-new'] > .settings-permission {
+    grid-column: 1 / -1;
+  }
+  .brief-theme [data-testid='settings-brand-obsidian'] [data-testid='settings-obsidian-new'] > .settings-vault-facts {
+    grid-column: 1 / -1;
+    grid-row: 3;
+    justify-self: start;
+  }
+}
+.brief-theme [data-testid='settings-brand-microsoft'] .account-block--single[data-connection='sign-in-needed'] {
+  padding-bottom: 8px;
+}
+
+@media (min-width: 1000px) {
+  .brief-theme
+    [data-testid='settings-brand-microsoft']
+    .account-block--single[data-connection='connected']:has(.settings-import)
+    > .account-block__actions {
+    position: relative;
+    z-index: 1;
+    justify-content: flex-end;
+    margin-top: -38px;
+  }
+}

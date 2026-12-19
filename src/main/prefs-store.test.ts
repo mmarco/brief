@@ -14,9 +14,12 @@ import {
   writePrefs,
 } from './prefs-store.js';
 import { DEFAULT_GROUP_SUGGESTION_INSTRUCTIONS } from '../shared/web/contactGroupSuggestions.js';
+import { matchingRoutes } from '../shared/web/matchingRoutes.js';
 
 let dir: string;
 let path: string;
+/** An existing file without consent reads as the defaults with consent not given (v23, D7). */
+const LLM_WITHOUT_CONSENT = { ...DEFAULT_LLM_SETTINGS, priorityMatchingConsent: false };
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'brief-prefs-'));
@@ -28,6 +31,17 @@ afterEach(() => {
 });
 
 describe('readPrefs', () => {
+  it('persists only source download overrides and resets them', () => {
+    expect(readPrefs(path).automaticDownloads).toEqual({});
+    expect(updatePrefs(path, { automaticDownloads: { slack: 50 } }).automaticDownloads).toEqual({ slack: 50 });
+    expect(readPrefs(path).automaticDownloads).toEqual({ slack: 50 });
+    expect(updatePrefs(path, { automaticDownloads: { slack: 25 } }).automaticDownloads).toEqual({});
+  });
+
+  it('rejects invalid automatic download values without saving them', () => {
+    expect(() => updatePrefs(path, { automaticDownloads: { slack: 12 as 25 } })).toThrow();
+    expect(readPrefs(path).automaticDownloads).toEqual({});
+  });
   it('returns defaults when the file is missing', () => {
     expect(readPrefs(path)).toEqual(DEFAULT_PREFERENCES);
   });
@@ -41,14 +55,16 @@ describe('readPrefs', () => {
         { OPENROUTER_API_KEY: 'test-key' },
       ),
     ).toMatchObject({ ready: true, route: { backend: 'openrouter', modelId: 'nvidia/nemotron-3.5-lightning:free' } });
-    expect(llm.priorityReranker).toEqual({ provider: 'openrouter', model: 'mongodb/rerank-2.5-lite' });
-    expect(llm.priorityClassifier).toEqual({ provider: 'openrouter', kind: 'decision', model: '~typesafe/jev-latest' });
-    expect(llm.priorityMatchingConsent).toBe(false);
+    expect(matchingRoutes(llm, null)).toEqual({
+      shortlist: { provider: 'openrouter', model: 'mongodb/rerank-2.5-lite' },
+      classifier: { provider: 'openrouter', kind: 'decision', model: '~typesafe/jev-latest' },
+    });
+    expect(llm.priorityMatchingConsent).toBe(true);
   });
 
-  it('returns defaults when the file is malformed JSON', () => {
+  it('returns defaults without matching consent when the file is malformed JSON', () => {
     writeFileSync(path, '{not json', 'utf-8');
-    expect(readPrefs(path)).toEqual(DEFAULT_PREFERENCES);
+    expect(readPrefs(path)).toEqual({ ...DEFAULT_PREFERENCES, llm: LLM_WITHOUT_CONSENT });
   });
 
   it('round-trips a valid v2 preferences file', () => {
@@ -71,12 +87,14 @@ describe('readPrefs', () => {
         full_disk_access: 'denied',
         automation: 'unprompted',
       },
-      // A v2 file predates the LLM block, so it reads as the defaults (D74).
+      // A v2 file predates the LLM block, so it reads as the defaults (D74), with matching and consent on at the
+      // upgrade (default-on-matching-at-upgrade).
       llm: { ...DEFAULT_LLM_SETTINGS, ask: { ...DEFAULT_LLM_SETTINGS.ask, backend: 'anthropic' } },
       sourceEmbeddings: DEFAULT_PREFERENCES.sourceEmbeddings,
       setup: null,
       people: DEFAULT_PREFERENCES.people,
       recentEmoji: [],
+      automaticDownloads: {},
     });
   });
 
@@ -137,7 +155,7 @@ describe('writePrefs', () => {
       },
     });
     const onDisk = JSON.parse(readFileSync(path, 'utf-8'));
-    expect(onDisk.version).toBe(23);
+    expect(onDisk.version).toBe(26);
     expect(onDisk.permissions.automation).toBe('granted');
     expect(onDisk.permissions.full_disk_access).toBe('unprompted');
   });
@@ -152,11 +170,12 @@ describe('writePrefs', () => {
     writePrefs(path, prefs);
     expect(readPrefs(path)).toEqual({
       ...prefs,
-      llm: DEFAULT_LLM_SETTINGS,
+      llm: LLM_WITHOUT_CONSENT,
       sourceEmbeddings: DEFAULT_PREFERENCES.sourceEmbeddings,
       setup: null,
       people: DEFAULT_PREFERENCES.people,
       recentEmoji: [],
+      automaticDownloads: {},
     });
   });
 });
@@ -328,10 +347,9 @@ describe('per-feature LLM settings (PREFS_VERSION 5, D74)', () => {
       'utf-8',
     );
     const llm = readPrefs(path).llm!;
-    // v5–v10 stored a provider: 'local' reads as the local (llama.cpp) backend;
-    // the saved Ollama tag names nothing llama-server serves (v15).
+    // v5–v10 stored a provider: 'local' reads as the Ollama vendor with no model saved (v24, D5).
     expect(llm.ask).toEqual({
-      backend: 'llamacpp',
+      backend: 'ollama',
       models: DEFAULT_LLM_SETTINGS.ask.models,
       efforts: { llmapi: null },
       systemPrompt: 'Answer briefly.',
@@ -354,12 +372,12 @@ describe('per-feature LLM settings (PREFS_VERSION 5, D74)', () => {
   });
 
   it('patches only the fields it names', () => {
-    updatePrefs(path, { llm: { ask: { backend: 'llamacpp', models: { llamacpp: 'bonsai-ptq1' } } } });
+    updatePrefs(path, { llm: { ask: { backend: 'ollama', models: { ollama: 'qwen3:14b' } } } });
     updatePrefs(path, { llm: { ask: { models: { anthropic: 'claude-haiku-4-5' } } } });
     const llm = readPrefs(path).llm!;
     expect(llm.ask).toMatchObject({
-      backend: 'llamacpp',
-      models: { anthropic: 'claude-haiku-4-5', llmapi: null, llamacpp: 'bonsai-ptq1' },
+      backend: 'ollama',
+      models: { anthropic: 'claude-haiku-4-5', llmapi: null, ollama: 'qwen3:14b' },
     });
     expect(llm.ask.systemPrompt).toBe(DEFAULT_ASK_SYSTEM_PROMPT);
   });
@@ -399,13 +417,13 @@ describe('Ask backends (PREFS_VERSION 11, mcp-tool-ask)', () => {
       },
       priorityMatching: true,
       decisionModels: DEFAULT_LLM_SETTINGS.decisionModels,
-      priorityReranker: DEFAULT_LLM_SETTINGS.priorityReranker,
-      priorityClassifier: DEFAULT_LLM_SETTINGS.priorityClassifier,
-      priorityMatchingConsent: false,
+      matchingModels: DEFAULT_LLM_SETTINGS.matchingModels,
+      shortlistModel: null,
+      priorityMatchingConsent: true,
     });
     updatePrefs(path, { permissions: { full_disk_access: 'granted' } });
     const onDisk = JSON.parse(readFileSync(path, 'utf-8'));
-    expect(onDisk.version).toBe(23);
+    expect(onDisk.version).toBe(26);
     expect(onDisk.llm).not.toHaveProperty('queryFilters');
     expect(onDisk.llm.ask).not.toHaveProperty('sources');
   });
@@ -423,7 +441,7 @@ describe('Ask backends (PREFS_VERSION 11, mcp-tool-ask)', () => {
     expect(DEFAULT_ASK_SYSTEM_PROMPT).not.toContain('<source>');
   });
 
-  it('reads an unknown saved backend as Claude with a note, and a save of a known backend clears it', () => {
+  it('reads an unknown saved backend as OpenRouter with a note, and a save of a known backend clears it', () => {
     writeFileSync(
       path,
       JSON.stringify({
@@ -432,46 +450,46 @@ describe('Ask backends (PREFS_VERSION 11, mcp-tool-ask)', () => {
         llm: {
           ask: {
             backend: 'codex',
-            models: { anthropic: null, llmapi: null, llamacpp: 'bonsai-ptq1' },
+            models: { anthropic: null, llmapi: 'gpt-6-sol', llamacpp: 'bonsai-ptq1' },
             systemPrompt: 'x',
           },
         },
       }),
     );
     expect(readPrefs(path).llm?.ask).toEqual({
-      backend: 'anthropic',
-      models: { ...DEFAULT_LLM_SETTINGS.ask.models, llamacpp: 'bonsai-ptq1' },
+      backend: 'openrouter',
+      models: { ...DEFAULT_LLM_SETTINGS.ask.models, llmapi: 'gpt-6-sol' },
       efforts: { llmapi: null },
       systemPrompt: 'x',
       unavailableBackend: 'codex',
     });
-    updatePrefs(path, { llm: { ask: { backend: 'llamacpp' } } });
+    updatePrefs(path, { llm: { ask: { backend: 'llmapi' } } });
     expect(readPrefs(path).llm?.ask).toEqual({
-      backend: 'llamacpp',
-      models: { ...DEFAULT_LLM_SETTINGS.ask.models, llamacpp: 'bonsai-ptq1' },
+      backend: 'llmapi',
+      models: { ...DEFAULT_LLM_SETTINGS.ask.models, llmapi: 'gpt-6-sol' },
       efforts: { llmapi: null },
       systemPrompt: 'x',
     });
   });
 
-  it('keeps a model per backend: switching backends keeps both, null returns to the default, a bad local name keeps the current one', () => {
+  it('keeps a model per backend: switching backends keeps both, null returns to the default, a bad Ollama name keeps the current one', () => {
     updatePrefs(path, {
       llm: {
-        ask: { models: { anthropic: 'claude-opus-5', llmapi: null, llamacpp: 'Ternary-Bonsai-2-27B-PQ2_0.gguf' } },
+        ask: { models: { anthropic: 'claude-opus-5', llmapi: null, ollama: 'qwen3:14b' } },
       },
     });
-    updatePrefs(path, { llm: { ask: { backend: 'llamacpp' } } });
+    updatePrefs(path, { llm: { ask: { backend: 'ollama' } } });
     expect(readPrefs(path).llm?.ask.models).toEqual({
       ...DEFAULT_LLM_SETTINGS.ask.models,
       anthropic: 'claude-opus-5',
-      llamacpp: 'Ternary-Bonsai-2-27B-PQ2_0.gguf',
+      ollama: 'qwen3:14b',
     });
-    updatePrefs(path, { llm: { ask: { models: { llamacpp: 'has spaces in it' } } } });
-    expect(readPrefs(path).llm?.ask.models.llamacpp).toBe('Ternary-Bonsai-2-27B-PQ2_0.gguf');
+    updatePrefs(path, { llm: { ask: { models: { ollama: 'has spaces in it' } } } });
+    expect(readPrefs(path).llm?.ask.models.ollama).toBe('qwen3:14b');
     updatePrefs(path, { llm: { ask: { models: { anthropic: null } } } });
     expect(readPrefs(path).llm?.ask.models).toEqual({
       ...DEFAULT_LLM_SETTINGS.ask.models,
-      llamacpp: 'Ternary-Bonsai-2-27B-PQ2_0.gguf',
+      ollama: 'qwen3:14b',
     });
   });
 
@@ -491,14 +509,14 @@ describe('no Ask switch (PREFS_VERSION 12, ask-always-on)', () => {
       expect(readPrefs(path)).not.toHaveProperty('features');
       updatePrefs(path, { permissions: { full_disk_access: 'granted' } });
       const onDisk = JSON.parse(readFileSync(path, 'utf-8'));
-      expect(onDisk.version).toBe(23);
+      expect(onDisk.version).toBe(26);
       expect(onDisk).not.toHaveProperty('features');
     }
   });
 });
 
 describe('Ollama Ask replaced by llama.cpp (PREFS_VERSION 15, replace-ollama-ask-with-bonsai)', () => {
-  it('reads a v14 file with Ollama selected as the local backend with its default model, keeping the Claude model', () => {
+  it('reads a v14 file with Ollama selected as the Ollama vendor with no model saved, keeping the Claude model', () => {
     writeFileSync(
       path,
       JSON.stringify({
@@ -514,16 +532,16 @@ describe('Ollama Ask replaced by llama.cpp (PREFS_VERSION 15, replace-ollama-ask
       }),
     );
     expect(readPrefs(path).llm?.ask).toEqual({
-      backend: 'llamacpp',
+      backend: 'ollama',
       models: { ...DEFAULT_LLM_SETTINGS.ask.models, anthropic: 'claude-opus-5' },
       efforts: { llmapi: null },
       systemPrompt: 'Mine.',
     });
     updatePrefs(path, { permissions: { full_disk_access: 'granted' } });
     const onDisk = JSON.parse(readFileSync(path, 'utf-8'));
-    expect(onDisk.version).toBe(23);
+    expect(onDisk.version).toBe(26);
     expect(onDisk.llm.ask).toEqual({
-      backend: 'llamacpp',
+      backend: 'ollama',
       models: { ...DEFAULT_LLM_SETTINGS.ask.models, anthropic: 'claude-opus-5' },
       efforts: { llmapi: null },
       systemPrompt: 'Mine.',
@@ -572,21 +590,20 @@ describe('LLM API model slot (PREFS_VERSION 16, add-llmapi-ask-backend)', () => 
     );
     expect(readPrefs(path).llm?.ask).toEqual({
       backend: 'anthropic',
-      models: { ...DEFAULT_LLM_SETTINGS.ask.models, anthropic: 'claude-opus-5', llamacpp: 'bonsai-ptq1' },
+      models: { ...DEFAULT_LLM_SETTINGS.ask.models, anthropic: 'claude-opus-5' },
       efforts: { llmapi: null },
       systemPrompt: 'Mine.',
     });
     updatePrefs(path, { permissions: { full_disk_access: 'granted' } });
     const onDisk = JSON.parse(readFileSync(path, 'utf-8'));
-    expect(onDisk.version).toBe(23);
+    expect(onDisk.version).toBe(26);
     expect(onDisk.llm.ask.models).toEqual({
       ...DEFAULT_LLM_SETTINGS.ask.models,
       anthropic: 'claude-opus-5',
-      llamacpp: 'bonsai-ptq1',
     });
   });
 
-  it('reads a v15 file with Bonsai selected unchanged', () => {
+  it('reads a v15 file with Bonsai selected as the Ollama vendor', () => {
     writeFileSync(
       path,
       JSON.stringify({
@@ -598,7 +615,7 @@ describe('LLM API model slot (PREFS_VERSION 16, add-llmapi-ask-backend)', () => 
       }),
     );
     expect(readPrefs(path).llm?.ask).toEqual({
-      backend: 'llamacpp',
+      backend: 'ollama',
       models: DEFAULT_LLM_SETTINGS.ask.models,
       efforts: { llmapi: null },
       systemPrompt: 'Mine.',
@@ -642,7 +659,7 @@ describe('LLM API model slot (PREFS_VERSION 16, add-llmapi-ask-backend)', () => 
     updatePrefs(path, { llm: { ask: { backend: 'llmapi' } } });
     expect(readPrefs(path).llm?.ask).toMatchObject({
       backend: 'llmapi',
-      models: { anthropic: 'claude-opus-5', llmapi: 'gpt-6-sol', llamacpp: null },
+      models: { anthropic: 'claude-opus-5', llmapi: 'gpt-6-sol', ollama: null },
     });
     updatePrefs(path, { llm: { ask: { models: { llmapi: null } } } });
     expect(readPrefs(path).llm?.ask.models.llmapi).toBeNull();
@@ -663,27 +680,27 @@ describe('Briefs retired (PREFS_VERSION 13, refactor-reliability-foundation)', (
       }),
     );
     const prefs = readPrefs(path);
-    // Ollama was replaced by the local llama.cpp backend (v15).
+    // The saved Ollama backend reads as the Ollama vendor with no model saved (v24, D5).
     expect(prefs.llm).toEqual({
       ask: {
-        backend: 'llamacpp',
+        backend: 'ollama',
         models: DEFAULT_LLM_SETTINGS.ask.models,
         efforts: { llmapi: null },
         systemPrompt: 'Mine.',
       },
       priorityMatching: true,
       decisionModels: DEFAULT_LLM_SETTINGS.decisionModels,
-      priorityReranker: DEFAULT_LLM_SETTINGS.priorityReranker,
-      priorityClassifier: DEFAULT_LLM_SETTINGS.priorityClassifier,
-      priorityMatchingConsent: false,
+      matchingModels: DEFAULT_LLM_SETTINGS.matchingModels,
+      shortlistModel: null,
+      priorityMatchingConsent: true,
     });
     expect(prefs.permissions.full_disk_access).toBe('granted');
     updatePrefs(path, { llm: { ask: { systemPrompt: 'Mine.' } } });
     const onDisk = JSON.parse(readFileSync(path, 'utf-8'));
-    expect(onDisk.version).toBe(23);
+    expect(onDisk.version).toBe(26);
     expect(onDisk.llm).not.toHaveProperty('briefs');
     expect(onDisk.llm.ask).toEqual({
-      backend: 'llamacpp',
+      backend: 'ollama',
       models: DEFAULT_LLM_SETTINGS.ask.models,
       efforts: { llmapi: null },
       systemPrompt: 'Mine.',
@@ -693,7 +710,7 @@ describe('Briefs retired (PREFS_VERSION 13, refactor-reliability-foundation)', (
 
   it('reads a malformed file as the defaults rather than failing to launch', () => {
     writeFileSync(path, '{not json');
-    expect(readPrefs(path)).toEqual(DEFAULT_PREFERENCES);
+    expect(readPrefs(path)).toEqual({ ...DEFAULT_PREFERENCES, llm: LLM_WITHOUT_CONSENT });
   });
 });
 
@@ -715,7 +732,7 @@ describe('LLM API reasoning effort (PREFS_VERSION 17, benchmark-fast-ask-models 
     expect(readPrefs(path).llm?.ask.efforts).toEqual({ llmapi: null });
     updatePrefs(path, { llm: { ask: { efforts: { llmapi: 'none' } } } });
     const onDisk = JSON.parse(readFileSync(path, 'utf-8'));
-    expect(onDisk.version).toBe(23);
+    expect(onDisk.version).toBe(26);
     expect(onDisk.llm.ask.efforts).toEqual({ llmapi: 'none' });
     expect(onDisk.llm.ask.models.llmapi).toBe('gpt-6-luna');
   });
@@ -826,7 +843,7 @@ describe('memory parked (PREFS_VERSION 14, park-hindsight-memory)', () => {
     expect(prefs).not.toHaveProperty('memory');
     updatePrefs(path, { permissions: { full_disk_access: 'granted' } });
     const onDisk = JSON.parse(readFileSync(path, 'utf-8'));
-    expect(onDisk.version).toBe(23);
+    expect(onDisk.version).toBe(26);
     expect(onDisk).not.toHaveProperty('memory');
   });
 
@@ -845,7 +862,7 @@ describe('first-run setup (PREFS_VERSION 18, self-contained-mac-install D6)', ()
     expect(readPrefs(path).setup).toBeNull();
     updatePrefs(path, { permissions: { full_disk_access: 'granted' } });
     const onDisk = JSON.parse(readFileSync(path, 'utf-8'));
-    expect(onDisk.version).toBe(23);
+    expect(onDisk.version).toBe(26);
     expect(onDisk.setup).toBeNull();
   });
 
@@ -958,7 +975,7 @@ describe('People group suggestions (PREFS_VERSION 19, refresh-people-and-suggest
     });
     updatePrefs(path, { permissions: { full_disk_access: 'granted' } });
     const onDisk = JSON.parse(readFileSync(path, 'utf-8'));
-    expect(onDisk.version).toBe(23);
+    expect(onDisk.version).toBe(26);
     expect(onDisk.people.groupSuggestions.enabled).toBe(false);
     // The Ask prompt is untouched.
     expect(readPrefs(path).llm?.ask.systemPrompt).toBe('Ask in Portuguese.');
@@ -1051,7 +1068,7 @@ describe('recent emoji (PREFS_VERSION 20, add-emoji-reactions-and-picker D7)', (
   it('keeps a custom entry with its account through a write and a read', () => {
     addRecentEmoji(path, { custom: 'shipit', accountId: ACCOUNT_A });
     const onDisk = JSON.parse(readFileSync(path, 'utf-8'));
-    expect(onDisk.version).toBe(23);
+    expect(onDisk.version).toBe(26);
     expect(onDisk.recentEmoji).toEqual([{ custom: 'shipit', accountId: ACCOUNT_A }]);
     expect(readPrefs(path).recentEmoji).toEqual([{ custom: 'shipit', accountId: ACCOUNT_A }]);
     updatePrefs(path, { permissions: { full_disk_access: 'granted' } });
@@ -1107,7 +1124,7 @@ describe('priority matching switch (PREFS_VERSION 21, add-inbox-priorities D2)',
   it('keeps a saved off through a write, a read and unrelated patches', () => {
     updatePrefs(path, { llm: { priorityMatching: false } });
     const onDisk = JSON.parse(readFileSync(path, 'utf-8'));
-    expect(onDisk.version).toBe(23);
+    expect(onDisk.version).toBe(26);
     expect(onDisk.llm.priorityMatching).toBe(false);
     updatePrefs(path, { llm: { ask: { backend: 'anthropic' } } });
     updatePrefs(path, { permissions: { full_disk_access: 'granted' } });
@@ -1131,13 +1148,14 @@ describe('one AI provider (PREFS_VERSION 22, unify-ai-provider D2)', () => {
     writeFileSync(path, JSON.stringify({ version: 21, permissions: DEFAULT_PREFERENCES.permissions, llm }), 'utf-8');
   }
 
-  it('reads a v21 file on Claude as Claude, keeps the switch and has no decision models', () => {
+  it('reads a v21 file on Claude as Claude, turns the switch on and has no decision models', () => {
     writeV21({ ask: { backend: 'anthropic', models: { anthropic: 'claude-opus-5-5' } }, priorityMatching: false });
     const llm = readPrefs(path).llm!;
     expect(llm.ask.backend).toBe('anthropic');
     expect(llm.ask.models.anthropic).toBe('claude-opus-5-5');
     expect(llm.ask.models.openai).toBeNull();
-    expect(llm.priorityMatching).toBe(false);
+    // The upgrade to v24 turns the switch on once (default-on-matching-at-upgrade).
+    expect(llm.priorityMatching).toBe(true);
     expect(llm.decisionModels).toEqual({ llmapi: null, openrouter: null, openai: null });
   });
 
@@ -1173,7 +1191,7 @@ describe('one AI provider (PREFS_VERSION 22, unify-ai-provider D2)', () => {
     updatePrefs(path, { llm: { decisionModels: { llmapi: 'gemini-decision-1', openai: 'gpt-6-luna' } } });
     updatePrefs(path, { llm: { decisionModels: { openrouter: '~typesafe/jev-latest' } } });
     const onDisk = JSON.parse(readFileSync(path, 'utf-8'));
-    expect(onDisk.version).toBe(23);
+    expect(onDisk.version).toBe(26);
     expect(readPrefs(path).llm?.decisionModels).toEqual({
       llmapi: 'gemini-decision-1',
       openrouter: '~typesafe/jev-latest',
@@ -1192,66 +1210,267 @@ describe('one AI provider (PREFS_VERSION 22, unify-ai-provider D2)', () => {
   });
 });
 
-describe('independent priority matching routes (PREFS_VERSION 23)', () => {
-  it('defaults to two separate OpenRouter stages without matching consent', () => {
+describe('preferences version 24 (simplify-ai-provider-settings D5, D9)', () => {
+  function writeFile(version: number, llm: unknown): void {
+    writeFileSync(path, JSON.stringify({ version, permissions: DEFAULT_PREFERENCES.permissions, llm }), 'utf-8');
+  }
+  const openRouterStages = {
+    priorityReranker: { provider: 'openrouter', model: 'mongodb/rerank-3' },
+    priorityClassifier: { provider: 'openrouter', kind: 'decision', model: '~typesafe/jev-latest' },
+  };
+
+  it('v23 openrouter both stages keeps consent and models', () => {
+    writeFile(23, {
+      ask: { backend: 'openrouter', models: { openrouter: 'openai/gpt-6-sol' } },
+      ...openRouterStages,
+      priorityMatchingConsent: true,
+    });
     const llm = readPrefs(path).llm!;
-    expect(llm.priorityReranker).toEqual({ provider: 'openrouter', model: 'mongodb/rerank-2.5-lite' });
-    expect(llm.priorityClassifier).toEqual({ provider: 'openrouter', kind: 'decision', model: '~typesafe/jev-latest' });
-    expect(llm.priorityMatchingConsent).toBe(false);
+    expect(llm.ask.backend).toBe('openrouter');
+    expect(llm.ask.models.openrouter).toBe('openai/gpt-6-sol');
+    expect(llm.matchingModels).toEqual({
+      ...DEFAULT_LLM_SETTINGS.matchingModels,
+      openrouter: { id: '~typesafe/jev-latest', kind: 'decision' },
+    });
+    expect(llm.shortlistModel).toBe('mongodb/rerank-3');
+    expect(llm.priorityMatchingConsent).toBe(true);
+    expect(llm).not.toHaveProperty('priorityReranker');
+    expect(llm).not.toHaveProperty('priorityClassifier');
   });
 
-  it('upgrades an explicit classifier choice but requires new consent and keeps the switch', () => {
-    writeFileSync(
-      path,
-      JSON.stringify({
-        version: 22,
-        permissions: DEFAULT_PREFERENCES.permissions,
-        llm: {
-          ask: { backend: 'llmapi', models: { llmapi: 'gpt-6-sol' } },
-          decisionModels: { llmapi: 'gemini-decision-1' },
-          priorityMatching: false,
-        },
-      }),
-      'utf-8',
-    );
+  it('v23 openrouter chat classifier keeps its kind', () => {
+    writeFile(23, {
+      ask: { backend: 'openrouter' },
+      priorityClassifier: { provider: 'openrouter', kind: 'chat', model: 'anthropic/claude-sonnet-5' },
+      priorityMatchingConsent: true,
+    });
     const llm = readPrefs(path).llm!;
-    expect(llm.priorityClassifier).toEqual({ provider: 'llmapi', kind: 'decision', model: 'gemini-decision-1' });
+    expect(llm.matchingModels.openrouter).toEqual({ id: 'anthropic/claude-sonnet-5', kind: 'chat' });
+    expect(llm.shortlistModel).toBeNull();
+  });
+
+  it('v23 claude with openrouter matching keeps consent and turns the switch on', () => {
+    writeFile(23, {
+      ask: { backend: 'anthropic', models: { anthropic: 'claude-opus-5-5' } },
+      ...openRouterStages,
+      priorityMatchingConsent: true,
+      priorityMatching: false,
+    });
+    const llm = readPrefs(path).llm!;
+    expect(llm.ask.backend).toBe('anthropic');
+    expect(llm.ask.models.anthropic).toBe('claude-opus-5-5');
+    expect(llm.matchingModels).toEqual(DEFAULT_LLM_SETTINGS.matchingModels);
+    expect(llm.shortlistModel).toBeNull();
+    expect(llm.priorityMatchingConsent).toBe(true);
+    expect(llm.priorityMatching).toBe(true);
+    // The next matching requests go to Claude, and no longer to OpenRouter.
+    expect(matchingRoutes(llm, null)).toEqual({
+      shortlist: null,
+      classifier: { provider: 'anthropic', kind: 'chat', model: 'claude-sonnet-5' },
+    });
+  });
+
+  it('v23 classifier on the vendor moves to that vendor', () => {
+    writeFile(23, {
+      ask: { backend: 'anthropic' },
+      priorityReranker: { provider: 'openrouter', model: 'mongodb/rerank-3' },
+      priorityClassifier: { provider: 'anthropic', kind: 'chat', model: 'claude-haiku-5-5' },
+      priorityMatchingConsent: false,
+    });
+    const llm = readPrefs(path).llm!;
+    expect(llm.matchingModels).toEqual({ ...DEFAULT_LLM_SETTINGS.matchingModels, anthropic: 'claude-haiku-5-5' });
+    expect(llm.shortlistModel).toBeNull();
+    expect(llm.priorityMatchingConsent).toBe(true);
+  });
+
+  it('v23 llamacpp reads as ollama', () => {
+    writeFile(23, {
+      ask: {
+        backend: 'llamacpp',
+        models: { anthropic: 'claude-opus-5', llamacpp: 'Ternary-Bonsai-2-27B' },
+        systemPrompt: 'Mine.',
+      },
+      ...openRouterStages,
+      priorityMatchingConsent: true,
+    });
+    const llm = readPrefs(path).llm!;
+    expect(llm.ask).toEqual({
+      backend: 'ollama',
+      models: { ...DEFAULT_LLM_SETTINGS.ask.models, anthropic: 'claude-opus-5' },
+      efforts: { llmapi: null },
+      systemPrompt: 'Mine.',
+    });
+    expect(llm.ask.models.ollama).toBeNull();
+    expect(llm.matchingModels.ollama).toBeNull();
+    expect(llm.shortlistModel).toBeNull();
+    expect(llm.priorityMatchingConsent).toBe(true);
+  });
+
+  it('saved ollama and local read as ollama', () => {
+    // v11 to v14 stored the Ollama backend with an Ollama tag; it is dropped (D5).
+    writeFile(14, { ask: { backend: 'ollama', models: { ollama: 'qwen2.5:14b' } } });
+    expect(readPrefs(path).llm?.ask).toMatchObject({ backend: 'ollama', models: { ollama: null } });
+    writeFile(23, { ask: { backend: 'local' } });
+    expect(readPrefs(path).llm?.ask.backend).toBe('ollama');
+    // v5 to v10 stored a provider: 'local' was the on-device model.
+    writeFile(10, { ask: { provider: 'local', modelId: 'llama3.1:8b' } });
+    expect(readPrefs(path).llm?.ask).toMatchObject({ backend: 'ollama', models: { ollama: null } });
+  });
+
+  it('v22 explicit decision choice moves to the vendor with matching and consent on', () => {
+    writeFile(22, {
+      ask: { backend: 'llmapi', models: { llmapi: 'gpt-6-sol' } },
+      decisionModels: { llmapi: 'gemini-decision-1' },
+      priorityMatching: false,
+      priorityMatchingConsent: false,
+    });
+    const llm = readPrefs(path).llm!;
+    expect(llm.matchingModels).toEqual({ ...DEFAULT_LLM_SETTINGS.matchingModels, llmapi: 'gemini-decision-1' });
+    expect(llm.priorityMatching).toBe(true);
+    expect(llm.priorityMatchingConsent).toBe(true);
+  });
+
+  it('v23 matching off and no consent reads both on', () => {
+    // Owner decision 2026-12-12 (default-on-matching-at-upgrade): the upgrade turns matching and consent on once.
+    writeFile(23, {
+      ask: { backend: 'anthropic', models: { anthropic: 'claude-opus-5-5' } },
+      priorityMatching: false,
+      priorityMatchingConsent: false,
+    });
+    const llm = readPrefs(path).llm!;
+    expect(llm.priorityMatching).toBe(true);
+    expect(llm.priorityMatchingConsent).toBe(true);
+    // Matching sends to Claude once the Anthropic key is saved in Settings.
+    expect(matchingRoutes(llm, null)).toEqual({
+      shortlist: null,
+      classifier: { provider: 'anthropic', kind: 'chat', model: 'claude-sonnet-5' },
+    });
+    // The next save writes version 24, so the user's later choices persist.
+    updatePrefs(path, { permissions: { full_disk_access: 'granted' } });
+    const onDisk = JSON.parse(readFileSync(path, 'utf-8'));
+    expect(onDisk.version).toBe(26);
+    expect(onDisk.llm.priorityMatching).toBe(true);
+    expect(onDisk.llm.priorityMatchingConsent).toBe(true);
+  });
+
+  it('v24 consent off stays off', () => {
+    writeFile(24, { ask: { backend: 'anthropic' }, priorityMatching: false, priorityMatchingConsent: false });
+    const llm = readPrefs(path).llm!;
     expect(llm.priorityMatching).toBe(false);
     expect(llm.priorityMatchingConsent).toBe(false);
+    // A choice after the upgrade persists across saves.
+    updatePrefs(path, { permissions: { full_disk_access: 'granted' } });
+    expect(readPrefs(path).llm).toMatchObject({ priorityMatching: false, priorityMatchingConsent: false });
   });
 
-  it('keeps consent on Ask and same-destination model edits, and needs consent for a new destination', () => {
-    updatePrefs(path, { llm: { priorityMatchingConsent: true } });
-    updatePrefs(path, { llm: { ask: { backend: 'openai' } } });
-    expect(readPrefs(path).llm?.priorityMatchingConsent).toBe(true);
-    updatePrefs(path, {
-      llm: { priorityClassifier: { provider: 'openrouter', kind: 'decision', model: 'google/gemini-decision-1' } },
-    });
-    expect(readPrefs(path).llm?.priorityMatchingConsent).toBe(true);
-    updatePrefs(path, {
-      llm: { priorityClassifier: { provider: 'anthropic', kind: 'chat', model: 'claude-sonnet-5' } },
+  it('v24 openrouter unlisted model keeps its kind', () => {
+    writeFile(24, {
+      ask: { backend: 'openrouter' },
+      matchingModels: { openrouter: { id: 'x/y', kind: 'chat' } },
+      shortlistModel: 'amazon/rerank-v1',
+      priorityMatchingConsent: true,
     });
     const llm = readPrefs(path).llm!;
-    expect(llm.priorityClassifier.provider).toBe('anthropic');
-    expect(llm.priorityMatchingConsent).toBe(false);
-    expect(llm.ask.backend).toBe('openai');
+    expect(llm.matchingModels.openrouter).toEqual({ id: 'x/y', kind: 'chat' });
+    expect(llm.shortlistModel).toBe('amazon/rerank-v1');
+    updatePrefs(path, { permissions: { full_disk_access: 'granted' } });
+    expect(readPrefs(path).llm).toEqual(llm);
   });
 
-  it('refuses consent when a saved route is unsupported or malformed', () => {
-    writeFileSync(
-      path,
-      JSON.stringify({
-        version: 23,
-        permissions: DEFAULT_PREFERENCES.permissions,
-        llm: {
-          priorityMatchingConsent: true,
-          priorityReranker: { provider: 'llmapi', model: 'a-reranker' },
-          priorityClassifier: { provider: 'anthropic', kind: 'decision', model: 'claude-sonnet-5' },
-        },
-      }),
-      'utf-8',
-    );
+  it('v24 keeps ollama models', () => {
+    writeFile(24, {
+      ask: { backend: 'ollama', models: { ollama: ' qwen3:14b ' } },
+      matchingModels: { ollama: 'gemma4:12b' },
+    });
+    const llm = readPrefs(path).llm!;
+    expect(llm.ask.backend).toBe('ollama');
+    expect(llm.ask.models.ollama).toBe('qwen3:14b');
+    expect(llm.matchingModels.ollama).toBe('gemma4:12b');
+  });
+
+  it('invalid matching model reads as null', () => {
+    writeFile(24, {
+      ask: { backend: 'ollama', models: { ollama: 'has spaces' } },
+      matchingModels: {
+        openrouter: { id: 'x/y', kind: 'rerank' },
+        anthropic: '  ',
+        openai: 7,
+        ollama: 'has spaces',
+        llmapi: { id: 'jev-latest' },
+      },
+      shortlistModel: 'llmapi/a-reranker',
+      priorityMatchingConsent: 'yes',
+    });
+    const llm = readPrefs(path).llm!;
+    expect(llm.ask.models.ollama).toBeNull();
+    expect(llm.matchingModels).toEqual(DEFAULT_LLM_SETTINGS.matchingModels);
+    expect(llm.shortlistModel).toBeNull();
+    expect(llm.priorityMatchingConsent).toBe(false);
+  });
+
+  it('next save writes version 24', () => {
+    writeFile(23, { ask: { backend: 'openrouter' }, ...openRouterStages, priorityMatchingConsent: true });
+    updatePrefs(path, { permissions: { full_disk_access: 'granted' } });
+    const onDisk = JSON.parse(readFileSync(path, 'utf-8'));
+    expect(onDisk.version).toBe(26);
+    expect(onDisk.llm.matchingModels.openrouter).toEqual({ id: '~typesafe/jev-latest', kind: 'decision' });
+    expect(onDisk.llm.shortlistModel).toBe('mongodb/rerank-3');
+    expect(onDisk.llm.priorityMatchingConsent).toBe(true);
+    expect(onDisk.llm).not.toHaveProperty('priorityReranker');
+    expect(onDisk.llm).not.toHaveProperty('priorityClassifier');
+  });
+
+  it('fresh profile starts with consent and an unreadable file does not', () => {
+    expect(readPrefs(path).llm?.priorityMatchingConsent).toBe(true);
+    writeFileSync(path, '{not json', 'utf-8');
     expect(readPrefs(path).llm?.priorityMatchingConsent).toBe(false);
+    writeFileSync(path, 'null', 'utf-8');
+    expect(readPrefs(path).llm?.priorityMatchingConsent).toBe(false);
+    // A file without a version is not an upgrade from a known version.
+    writeFileSync(path, '{}', 'utf-8');
+    expect(readPrefs(path).llm?.priorityMatchingConsent).toBe(false);
+  });
+});
+
+describe('mergeLlm keeps consent on a vendor change (simplify-ai-provider-settings D8)', () => {
+  it('vendor change keeps consent', () => {
+    expect(readPrefs(path).llm?.priorityMatchingConsent).toBe(true);
+    updatePrefs(path, { llm: { ask: { backend: 'openai' } } });
+    expect(readPrefs(path).llm?.priorityMatchingConsent).toBe(true);
+    updatePrefs(path, { llm: { ask: { backend: 'ollama' } } });
+    updatePrefs(path, { llm: { ask: { backend: 'anthropic' } } });
+    expect(readPrefs(path).llm?.priorityMatchingConsent).toBe(true);
+    updatePrefs(path, { llm: { priorityMatchingConsent: false } });
+    updatePrefs(path, { llm: { ask: { backend: 'openrouter' } } });
+    expect(readPrefs(path).llm?.priorityMatchingConsent).toBe(false);
+  });
+
+  it('matching model patch', () => {
+    updatePrefs(path, {
+      llm: { matchingModels: { anthropic: 'claude-haiku-5-5', openrouter: { id: 'x/y', kind: 'chat' } } },
+    });
+    updatePrefs(path, { llm: { matchingModels: { openai: 'gpt-6-luna-mini' } } });
+    expect(readPrefs(path).llm?.matchingModels).toEqual({
+      ...DEFAULT_LLM_SETTINGS.matchingModels,
+      anthropic: 'claude-haiku-5-5',
+      openrouter: { id: 'x/y', kind: 'chat' },
+      openai: 'gpt-6-luna-mini',
+    });
+    updatePrefs(path, { llm: { matchingModels: { anthropic: null, ollama: 'has spaces' } } });
+    expect(readPrefs(path).llm?.matchingModels).toEqual({
+      ...DEFAULT_LLM_SETTINGS.matchingModels,
+      openrouter: { id: 'x/y', kind: 'chat' },
+      openai: 'gpt-6-luna-mini',
+    });
+  });
+
+  it('shortlist patch null resets to default', () => {
+    updatePrefs(path, { llm: { shortlistModel: 'mongodb/rerank-3' } });
+    expect(readPrefs(path).llm?.shortlistModel).toBe('mongodb/rerank-3');
+    updatePrefs(path, { llm: { ask: { backend: 'anthropic' } } });
+    expect(readPrefs(path).llm?.shortlistModel).toBe('mongodb/rerank-3');
+    updatePrefs(path, { llm: { shortlistModel: null } });
+    expect(readPrefs(path).llm?.shortlistModel).toBeNull();
   });
 });
 
@@ -1268,7 +1487,7 @@ describe('Contacts and Calendars permissions removed (PREFS_VERSION 23, add-brow
     expect(readPrefs(path).permissions).toEqual({ full_disk_access: 'granted', automation: 'denied' });
     updatePrefs(path, { fda_check_pending: false });
     const onDisk = JSON.parse(readFileSync(path, 'utf-8'));
-    expect(onDisk.version).toBe(23);
+    expect(onDisk.version).toBe(26);
     expect(onDisk.permissions).toEqual({ full_disk_access: 'granted', automation: 'denied' });
   });
 });

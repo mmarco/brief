@@ -135,14 +135,113 @@
   margin: 0 auto;
   padding: 40px 32px 32px;
 }
-.message-compose__column > h1 {
+/* With Drafts open, the column widens by the panel and its gap (messaging-polish D7). */
+.message-compose__column--drafts {
+  max-width: 1144px;
+}
+.message-compose__title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
   margin: 0 0 20px;
+}
+.message-compose__title > h1 {
+  margin: 0;
   color: var(--brief-ink);
   font: var(--brief-type-display);
+}
+.message-compose__drafts {
+  gap: 6px;
+}
+.message-compose__layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 24px;
+}
+.message-compose__column--drafts .message-compose__layout {
+  grid-template-columns: minmax(0, 1fr) 296px;
 }
 .message-compose__panel {
   border: 1px solid var(--brief-outline);
   background: var(--brief-surface);
+}
+.drafts-panel {
+  border: 1px solid var(--brief-outline);
+  background: var(--brief-surface);
+}
+.drafts-panel__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 52px;
+  box-sizing: border-box;
+  padding: 0 8px 0 16px;
+  border-bottom: 1px solid var(--brief-outline);
+}
+.drafts-panel__header > h2 {
+  margin: 0;
+  color: var(--brief-ink);
+  font: var(--brief-type-title);
+}
+.drafts-panel__list {
+  max-height: 560px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.drafts-panel__list > li + li {
+  border-top: 1px solid var(--brief-outline);
+}
+.drafts-panel__row {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 8px;
+  row-gap: 2px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px 16px 10px 14px;
+  border: 0;
+  border-left: 2px solid transparent;
+  background: transparent;
+  color: var(--brief-ink);
+  text-align: start;
+  cursor: pointer;
+}
+.drafts-panel__row:hover {
+  background: var(--brief-hover);
+}
+.drafts-panel__row--open {
+  border-left-color: var(--brief-brand);
+  background: var(--brief-hover);
+}
+.drafts-panel__to,
+.drafts-panel__text {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.drafts-panel__to {
+  font: var(--brief-type-body);
+  font-weight: 600;
+}
+.drafts-panel__time {
+  color: var(--brief-muted);
+  font: var(--brief-type-small);
+}
+.drafts-panel__text {
+  grid-column: 2 / -1;
+  color: var(--brief-muted);
+  font: var(--brief-type-small);
+}
+.drafts-panel__empty {
+  margin: 0;
+  padding: 16px;
+  color: var(--brief-muted);
+  font: var(--brief-type-small);
 }
 .message-compose__sender,
 .message-compose__to {
@@ -241,6 +340,9 @@
 @media (max-width: 900px) {
   .message-compose__column {
     padding-inline: 16px;
+  }
+  .message-compose__column--drafts .message-compose__layout {
+    grid-template-columns: minmax(0, 1fr);
   }
   .message-compose__sender,
   .message-compose__to {
@@ -366,6 +468,8 @@
   border-radius: 50%;
 }
 .chat-source-menu.brief-ui-menu {
+  /* Above the popover layer (95): the icon rail shows this menu's trigger inside the People popover. */
+  z-index: 96;
   width: 200px;
   min-width: 200px;
   padding: 4px 0;
@@ -466,7 +570,7 @@
   min-height: 100%;
   display: flex;
   flex-direction: column;
-  background: var(--brief-paper);
+  background: var(--brief-surface);
   color: var(--brief-ink);
 }
 .chat-page h1 {
@@ -986,26 +1090,6 @@
   color: var(--brief-muted);
   font: var(--brief-type-small);
 }
-.chat-send-status {
-  display: grid;
-  gap: 10px;
-  margin-top: 12px;
-  font: var(--brief-type-small);
-}
-.chat-send-status__attempt {
-  padding: 12px;
-  border: 1px solid var(--brief-outline);
-  border-radius: 8px;
-  background: var(--brief-surface);
-}
-.chat-send-status__attempt p {
-  margin: 0 0 8px;
-}
-.chat-send-status__attempt button + button {
-  margin-left: 8px;
-}
-.chat-send-status__batch,
-.chat-whatsapp-preview,
 .chat-whatsapp-mentions {
   padding: 12px;
   border: 1px solid var(--brief-outline);
@@ -1013,21 +1097,9 @@
   background: var(--brief-surface);
   color: var(--brief-ink);
 }
-.chat-whatsapp-preview,
 .chat-whatsapp-mention-tools {
   margin-top: 10px;
 }
-.chat-whatsapp-preview h3,
-.chat-send-status__batch h3 {
-  margin: 0 0 8px;
-  font: var(--brief-type-label);
-}
-.chat-whatsapp-preview ol,
-.chat-send-status__batch ol {
-  margin: 0 0 8px;
-  padding-left: 24px;
-}
-.chat-whatsapp-preview p,
 .chat-whatsapp-mentions p {
   margin: 8px 0 0;
   color: var(--brief-muted);
@@ -1071,54 +1143,119 @@
   color: var(--brief-muted);
   font: var(--brief-type-small);
 }
-.chat-send-status__recovery {
+/* The delivery state under one sent part in a conversation (messaging-polish D4). */
+.chat-sent-state {
   display: grid;
-  justify-items: start;
-  gap: 8px;
-  margin: 8px 0;
-}
-.chat-send-status__recovery p {
-  margin: 0;
+  justify-items: end;
+  gap: 6px;
+  margin-top: 4px;
+  color: var(--brief-muted);
   font: var(--brief-type-small);
 }
-.chat-send-status__risk {
-  display: grid;
-  gap: 8px;
-  margin-top: 10px;
+.chat-sent-state p {
+  margin: 0;
 }
-.chat-send-status__risk pre {
+/* A send that the import has not brought in yet: its own text or file name, as the send store holds it. */
+.chat-message__pending-text,
+.chat-message__pending-file {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.chat-sent-state__note {
+  max-width: 36rem;
+  text-align: end;
+}
+.chat-sent-state__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.chat-sent-state__actions:empty {
+  display: none;
+}
+.chat-sent-state__members {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  text-align: end;
+}
+.chat-sent-state-list {
+  display: grid;
+  gap: 10px;
+  margin-top: 12px;
+}
+.chat-sent-state-list .chat-sent-state {
+  justify-items: start;
+}
+.chat-sent-state__risk pre {
   max-height: 180px;
+  margin: 0;
   overflow: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  border: 1px solid var(--brief-outline);
-  padding: 10px;
   font: var(--brief-type-small);
 }
-.chat-send-status__risk label {
-  display: flex;
-  align-items: center;
+.chat-sent-state__risk {
+  display: grid;
+  justify-items: end;
   gap: 8px;
+  max-width: 36rem;
+  padding: 12px;
+  border: 1px solid var(--brief-outline);
+  border-radius: 8px;
+  background: var(--brief-surface);
+  color: var(--brief-ink);
 }
 .chat-draft-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
   list-style: none;
   padding: 0;
   margin: 12px 0 0;
 }
+/* An attachment chip: name, short size (and any WhatsApp document fallback), then its icons (D8). */
 .chat-draft-files li {
-  display: flex;
-  flex-wrap: wrap;
+  display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 12px;
+  max-width: 100%;
+  padding: 4px 4px 4px 12px;
   border: 1px solid var(--brief-outline);
+  border-radius: 8px;
   background: var(--brief-surface);
-  margin-bottom: 8px;
 }
-/* The status line, not the icons inside its Remove and reveal buttons. */
+.chat-draft-files li > strong {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: var(--brief-type-small);
+  font-weight: 600;
+}
+/* The size or staging line, not the icons inside its Remove and reveal buttons. */
 .chat-draft-files li > span:not(.composer-actions) {
   font: var(--brief-type-small);
   color: var(--brief-muted);
+  white-space: nowrap;
+}
+/* One line beside Send: why Send is blocked, then the Messages service in use (composer-controls). */
+.chat-composer__blocked,
+.chat-composer__service {
+  color: var(--brief-muted);
+  font: var(--brief-type-small);
+}
+.chat-composer__service {
+  font-weight: 600;
+}
+.chat-composer__failure {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 0;
+  font: var(--brief-type-small);
 }
 .chat-draft-conflict pre {
   white-space: pre-wrap;
@@ -1587,4 +1724,123 @@
 }
 .brief-theme .sidebar__people-menu .chat-rail-heading {
   margin-inline-start: 2px;
+}
+
+.chat-composer__status[data-sending] {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-align: right;
+}
+
+/* Keep the icon slot and label in place, including icon-only Inbox replies. */
+:is(.chat-send, .teams-new-composer .message-compose__actions button)[aria-busy='true'] > .brief-icon {
+  display: none;
+}
+:is(
+    .chat-send,
+    .teams-draft__send,
+    .teams-new-composer .message-compose__actions button,
+    .mail-composer__send
+  )[aria-busy='true']::before {
+  content: '';
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+}
+/* A text-only button retains its intrinsic dimensions during dispatch. */
+:is(.chat-send:not(:has(.brief-icon)), .mail-composer__send)[aria-busy='true'] {
+  position: relative;
+}
+:is(.chat-send:not(:has(.brief-icon)), .mail-composer__send)[aria-busy='true'] > span {
+  visibility: hidden;
+}
+:is(.chat-send:not(:has(.brief-icon)), .mail-composer__send)[aria-busy='true']::before {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+}
+@keyframes brief-send-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :is(
+      .chat-send,
+      .teams-draft__send,
+      .teams-new-composer .message-compose__actions button,
+      .mail-composer__send
+    )[aria-busy='true']::before {
+    animation: brief-send-spin 800ms linear infinite;
+  }
+}
+
+/* Teams parts of the Chat page: the conversation details popover (TeamsConversationControls), the Teams draft and
+   new-chat composers (ChatComposer.tsx) and the cited-message mark of an Ask thread (TeamsCitedThread). */
+.teams-details.brief-ui-popover {
+  width: min(340px, calc(100vw - 32px));
+  max-height: min(480px, var(--radix-popover-content-available-height));
+  overflow: auto;
+  padding: 16px;
+}
+.teams-details > h3 {
+  margin: 18px 0 4px;
+}
+.teams-details > p {
+  margin: 0 0 8px;
+}
+.teams-details > ul {
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+.teams-details li {
+  padding-block: 4px;
+}
+.teams-people-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 6px 0;
+}
+.teams-draft-files {
+  margin: 6px 0;
+  padding-left: 20px;
+}
+.teams-draft-files li {
+  overflow-wrap: anywhere;
+}
+.teams-draft__tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.teams-draft__tools:empty {
+  display: none;
+}
+.teams-draft__send::before {
+  content: 'send';
+  font-family: 'Material Symbols Outlined';
+  margin-right: 5px;
+}
+.teams-new-composer .message-compose__actions {
+  justify-content: flex-end;
+  padding-block: var(--brief-space-4);
+  border-top: 1px solid var(--brief-outline);
+}
+.teams-new-composer .message-compose__body {
+  min-height: min(25vh, 240px);
+  line-height: 1.5;
+}
+.teams-citation small {
+  display: block;
+  margin: 0 20px 12px 68px;
+  color: var(--brief-muted);
 }

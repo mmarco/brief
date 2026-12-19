@@ -47,6 +47,17 @@ const buttonNamed = (name: string, scope: ParentNode = document): HTMLButtonElem
   [...scope.querySelectorAll('button')].find((b) => b.textContent?.trim() === name);
 const dialog = (): HTMLElement | null => document.querySelector('[data-testid="source-record-delete-dialog"]');
 
+async function chooseDelete() {
+  const trigger = host.querySelector<HTMLButtonElement>('[aria-label="Show more"]')!;
+  expect(buttonNamed('Delete from Brief', host)).toBeUndefined();
+  await act(() => trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+  await settle();
+  const items = document.querySelectorAll<HTMLElement>('[role="menuitem"]');
+  expect(items[items.length - 1]?.textContent).toContain('Delete from Brief');
+  act(() => items[items.length - 1]!.click());
+  await settle();
+  return trigger;
+}
 describe('SourceRecordDelete', () => {
   it('names the record, its source and account, everything removed and what remains; Cancel changes nothing', async () => {
     const api = {
@@ -61,10 +72,7 @@ describe('SourceRecordDelete', () => {
         React.createElement(SourceRecordDelete, { recordId: 'gmail:r1', onAccepted, title: 'Quarterly plan' }),
       ),
     );
-    const trigger = buttonNamed('Delete from Brief', host)!;
-    expect(trigger.disabled).toBe(false);
-    act(() => trigger.click());
-    await settle();
+    const trigger = await chooseDelete();
     const confirmText = dialog()!.textContent!;
     expect(dialog()!.getAttribute('role')).toBe('alertdialog');
     expect(confirmText).toContain('Delete “Quarterly plan” from Brief?');
@@ -101,7 +109,7 @@ describe('SourceRecordDelete', () => {
     setBriefForTests(api);
     const onAccepted = vi.fn();
     act(() => root.render(React.createElement(SourceRecordDelete, { recordId: 'gmail:r1', onAccepted })));
-    act(() => buttonNamed('Delete from Brief', host)!.click());
+    await chooseDelete();
     await settle();
     act(() => (dialog()!.querySelector('[data-testid="source-record-delete-confirm"]') as HTMLButtonElement).click());
     await settle();
@@ -124,7 +132,7 @@ describe('SourceRecordDelete', () => {
       onSourceDataChanged: () => () => undefined,
     });
     act(() => root.render(React.createElement(SourceRecordDelete, { recordId: 'gmail:r1', onAccepted: vi.fn() })));
-    act(() => buttonNamed('Delete from Brief', host)!.click());
+    await chooseDelete();
     await settle();
     expect(dialog()!.textContent).toContain('no longer in Brief');
     expect(dialog()!.querySelector('[data-testid="source-record-delete-confirm"]')).toBeNull();
@@ -146,7 +154,7 @@ describe('SourceRecordDelete', () => {
     };
     setBriefForTests(api);
     act(() => root.render(React.createElement(SourceRecordDelete, { recordId: 'gmail:r1', onAccepted: vi.fn() })));
-    act(() => buttonNamed('Delete from Brief', host)!.click());
+    await chooseDelete();
     await settle();
     expect(dialog()!.querySelector('[role="alert"]')?.textContent).toBe(
       'Brief could not check what it holds for this record. Try again.',

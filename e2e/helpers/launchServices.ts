@@ -4,6 +4,8 @@ import { createServer } from 'node:net';
 import { spawn } from 'node:child_process';
 import { readFileSync, existsSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { reapProfile, trackLaunch } from './launchedApps';
+import { assertLaunchableProfile } from './personalProfiles';
 export async function launchServices(
   userDataDir: string,
   env: Record<string, string | undefined> = {},
@@ -17,6 +19,9 @@ export async function launchServices(
     const { launchWindows } = await import('./windowsLaunch');
     return launchWindows(userDataDir, env, options.signal, options.onOutput);
   }
+  // The shared bundle has no live test send guard: a live test profile (add-personal-test-profiles D12) never starts
+  // here. On Windows the adoption of the profile (profileOwnership.ts) refuses it.
+  assertLaunchableProfile(userDataDir);
   // gstack-shortcut(dec-e2e-inspector-port-race): the port is free when picked
   // but released before Brief binds it, so a parallel worker's Brief could take
   // it first. Node then runs without an inspector instead of failing, and this
@@ -46,18 +51,33 @@ export async function launchServices(
     ],
     { env: { ...process.env, ...env }, stdio: 'ignore' },
   );
+  // `open -W` returns when the app exits. The app itself is launchd's child, so it outlives this worker unless the
+  // launch is tracked: a test that times out never reaches close().
+  const release = trackLaunch(userDataDir);
   let exited = false;
   child.on('exit', () => {
     exited = true;
+    release();
   });
-  const deadline = Date.now() + 30000;
-  while (!existsSync(file) && !exited && Date.now() < deadline) await new Promise((r) => setTimeout(r, 100));
-  if (!existsSync(file)) throw new Error('LaunchServices app did not expose its isolated debugging port');
-  const port = Number(readFileSync(file, 'utf8').split('\n')[0]);
-  const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`, { timeout: 15000 });
-  const session = await browser.newBrowserCDPSession();
-  const processes = await session.send('SystemInfo.getProcessInfo');
-  const pid = processes.processInfo.find((p) => p.type === 'browser')?.id;
+  const connect = async () => {
+    const deadline = Date.now() + 30000;
+    while (!existsSync(file) && !exited && Date.now() < deadline) await new Promise((r) => setTimeout(r, 100));
+    if (!existsSync(file)) throw new Error('LaunchServices app did not expose its isolated debugging port');
+    const port = Number(readFileSync(file, 'utf8').split('\n')[0]);
+    const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`, { timeout: 15000 });
+    const session = await browser.newBrowserCDPSession();
+    const processes = await session.send('SystemInfo.getProcessInfo');
+    return { browser, session, pid: processes.processInfo.find((p) => p.type === 'browser')?.id };
+  };
+  let connected: Awaited<ReturnType<typeof connect>>;
+  try {
+    connected = await connect();
+  } catch (error) {
+    // A launch that fails half way still started an app: stop it rather than leave it running.
+    reapProfile(userDataDir);
+    throw error;
+  }
+  const { browser, session, pid } = connected;
   const evaluate: ElectronApplication['evaluate'] = async <R>(
     fn: Parameters<ElectronApplication['evaluate']>[0],
     arg?: unknown,
@@ -120,6 +140,10 @@ export async function launchServices(
       await browser.close().catch(() => {});
       const stopped = Date.now() + 5000;
       while (!exited && Date.now() < stopped) await new Promise((r) => setTimeout(r, 50));
+      // A busy machine can hold an app past SIGTERM: stop every process of this isolated profile.
+      if (!exited) reapProfile(userDataDir);
+      const killed = Date.now() + 5000;
+      while (!exited && Date.now() < killed) await new Promise((r) => setTimeout(r, 50));
       if (!exited) throw new Error('Isolated Brief process has not exited; preserving its profile');
     },
   };

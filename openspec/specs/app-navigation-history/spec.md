@@ -198,7 +198,7 @@ The trail SHALL contain at most 50 visits including the current visit. Oldest-vi
 - **THEN** that renderer starts at its launch destination or the route it reloads with a fresh trail and cannot traverse the previous renderer's visits
 
 ### Requirement: A launch opens the last saved location
-Brief SHALL save the main window's current location (its route and query) in the profile whenever the window shows a new location, and SHALL use the last saved location as the launch destination when it opens the main window: at an ordinary app launch and when macOS reopens a closed window in the same run. The updating window, PDF windows, sign-in windows and the address-only Debug page SHALL NOT be saved. Before the window loads, Brief SHALL confirm that every object the location names still exists and is not being deleted: a saved Ask chat or saved source, a Contact (following its redirect when merged), a Content record that Content detail can still show (including one retained Deleted at source or marked Access lost), a source account, a Chat conversation, a Chat or email draft, and an Inbox conversation, record or account choice. A location whose objects exist SHALL open as a new trail root with Back disabled. Brief SHALL open Today instead when there is no saved location (first launch, or the first launch after the upgrade that adds it), when a named object is gone, when the route is not one Brief has, or when the saved location cannot be read within 1.5 seconds; a late answer SHALL NOT move the window afterwards. A destination that is explicit SHALL win over the saved location: the route a crash reload keeps, the Settings page the Full Disk Access banner opens, and any navigation the user makes. Restoring SHALL reuse the destination page's ordinary reads, including Search's local results and, where REV-16 applies (Drive connected, All or Drive tab), its ordinary automatic online Drive match.
+Brief SHALL save the main window's current location (its route and query) in the profile whenever the window shows a new location, and SHALL restore People on All contacts when Review or Attention rules was saved. Otherwise Brief SHALL use the last saved location as the launch destination when it opens the main window: at an ordinary app launch and when macOS reopens a closed window in the same run. The updating window, PDF windows, sign-in windows and the address-only Debug page SHALL NOT be saved. Before the window loads, Brief SHALL confirm that every object the location names still exists and is not being deleted: a saved Ask chat or saved source, a Contact (following its redirect when merged), a Content record that Content detail can still show (including one retained Deleted at source or marked Access lost), a source account, a Chat conversation, a Chat or email draft, and an Inbox conversation, record or account choice. A location whose objects exist SHALL open as a new trail root with Back disabled. Brief SHALL open Today instead when there is no saved location (first launch, or the first launch after the upgrade that adds it), when a named object is gone, when the route is not one Brief has, or when the saved location cannot be read within 1.5 seconds; a late answer SHALL NOT move the window afterwards. A destination that is explicit SHALL win over the saved location: the route a crash reload keeps, the Settings page the Full Disk Access banner opens, and any navigation the user makes. Restoring SHALL reuse the destination page's ordinary reads, including Search's local results and, where REV-16 applies (Drive connected, All or Drive tab), its ordinary automatic online Drive match.
 
 #### Scenario: Relaunch from a Chat conversation
 - **WHEN** the user quits normally while a held iMessage conversation is open and then launches Brief
@@ -236,15 +236,20 @@ Brief SHALL save the main window's current location (its route and query) in the
 - **WHEN** the user closes the main window on macOS after opening People and then clicks the Dock icon
 - **THEN** the new window opens People with a fresh trail
 
+
+#### Scenario: Reopen People
+- **WHEN** a window opens from a saved Review or Attention rules tab
+- **THEN** People SHALL open All contacts without restoring a pending review
+
 ### Requirement: Opening the launch destination replays no action
-Opening the launch destination SHALL NOT send, resend, continue an Undo window, generate, regenerate, Stop, retry a model request, switch or create a branch, repeat a Contact decision or Undo, change a read or unread choice, star, favorite, follow or draft file, or start provider acquisition, an attachment request or a permission prompt beyond the destination page's ordinary reads. An answer interrupted by the quit SHALL show its stored state. A send the quit finished or left uncertain SHALL show its recorded outcome with its existing recovery actions only. Opening an Inbox conversation or an Ask thread pane as a launch destination SHALL be read-neutral (inbox-conversations, ask-chats).
+Opening the launch destination SHALL NOT send, resend, resume an interrupted send, generate, regenerate, Stop, retry a model request, switch or create a branch, repeat a Contact decision or Undo, change a read or unread choice, star, favorite, follow or draft file, or start provider acquisition, an attachment request or a permission prompt beyond the destination page's ordinary reads. An answer interrupted by the quit SHALL show its stored state. A send the quit finished or left uncertain SHALL show its recorded outcome with its existing recovery actions only. Opening an Inbox conversation or an Ask thread pane as a launch destination SHALL be read-neutral (inbox-conversations, ask-chats).
 
 #### Scenario: Answer interrupted by the quit
 - **WHEN** the user quit while an Ask answer was streaming and Brief relaunches at that chat
 - **THEN** the chat shows the answer's stored state with its ordinary actions and no new model request
 
 #### Scenario: Mail send finished by the quit
-- **WHEN** a Gmail Send was waiting for Undo at quit, the quit sequence sent it, and Brief relaunches at its compose page
+- **WHEN** a Gmail Send was in progress at quit, the quit sequence sent it, and Brief relaunches at its compose page
 - **THEN** the composer shows the recorded outcome and no second dispatch occurs
 
 #### Scenario: Uncertain chat send
@@ -299,3 +304,37 @@ The destination that other requirements of this capability name Today SHALL be t
 #### Scenario: History label
 - **WHEN** the user goes Back to the home route
 - **THEN** the trail names that visit Priorities
+
+### Requirement: Navigation waits for the active editors
+
+Brief SHALL check all affected editors before a user action leaves their current visit. This applies to section changes, drill-downs, direct links, Back and Forward. Until approval, Brief SHALL preserve the address, active visit, view state, saved launch location and available history. A cancelled move SHALL keep the editors usable. An approved move SHALL apply the original navigation intent once.
+
+#### Scenario: Cancel a new branch
+
+- **WHEN** the user goes Back, opens another destination and chooses Keep editing
+- **THEN** the current editor retains its work and focus, and Forward still leads to the original destination
+
+#### Scenario: Multiple editors and a settings check
+
+- **WHEN** a settings check or one affected editor refuses to leave
+- **THEN** Brief stays on the original screen and keeps all editors usable, including any editor whose save succeeded
+
+#### Scenario: Competing requests
+
+- **WHEN** the user requests a second destination during a pending leave check
+- **THEN** only the first request can proceed, with one decision and at most one history change
+
+#### Scenario: A stale answer arrives
+
+- **WHEN** the account or source visit changes before approval
+- **THEN** the old approval cannot open a destination or overwrite the new state
+
+#### Scenario: Updates within the visit
+
+- **WHEN** Brief updates a label, canonical address or filter without leaving the editor
+- **THEN** Brief keeps the visit and introduces no leave prompt or history step
+
+#### Scenario: Root reset at the same address
+
+- **WHEN** a section shortcut would replace the current visit at the same address
+- **THEN** Brief checks affected editors before it resets the trail

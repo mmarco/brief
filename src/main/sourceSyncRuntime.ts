@@ -3,6 +3,7 @@ import { enabledSourceAccountIds, getSourceAccount, getSourceConnection } from '
 import {
   initializeSourceSyncSchedule,
   listSourceSyncHealth,
+  sourceSyncHealth,
   recordSourceSyncAttempt,
   recordSourceSyncOutcome,
 } from '../db/source/sourceSyncSchedule';
@@ -41,6 +42,7 @@ function reconciliationSchedule(source: SourceKind, now: number): { reconciliati
     case 'google-drive':
     case 'obsidian':
     case 'slack':
+    case 'teams':
       return {};
     default:
       return assertNever(source);
@@ -86,6 +88,7 @@ export function syncRunFailure(error: unknown): SyncRunResult {
   return {
     state: 'failed',
     errorCode: safe.code,
+    ...(safe.recoveryOperation ? { recoveryOperation: safe.recoveryOperation } : {}),
     ...(safe.retryAfterMs !== null ? { retryAfterMs: safe.retryAfterMs } : {}),
     ...(accountOutcomes ? { accountOutcomes } : {}),
   };
@@ -121,9 +124,15 @@ function specAccounts(db: Db, spec: BackfillSpec): Array<{ accountId: string; ge
 }
 
 type ExplicitOutcome = { accountId: string; generation: number } & (
-  | { state: 'completed'; checkedAt?: number }
-  | { state: 'yielded' }
-  | { state: 'failed'; errorCode: string; retryAfterMs?: number }
+  | {
+      state: 'completed';
+      checkedAt?: number;
+      recoveryOperation?: string;
+      recoveryFailedAt?: number;
+      verifiedAt?: number;
+    }
+  | { state: 'yielded'; recoveryOperation?: string; recoveryFailedAt?: number; verifiedAt?: number }
+  | { state: 'failed'; errorCode: string; retryAfterMs?: number; recoveryOperation?: string }
 );
 
 /**
@@ -156,18 +165,25 @@ function recordExplicitOutcomes(
       recordSourceSyncOutcome(db, account.accountId, account.generation, {
         state: 'completed',
         checkedAt: account.checkedAt ?? now,
+        ...(account.recoveryOperation ? { recoveryOperation: account.recoveryOperation } : {}),
+        ...(account.recoveryFailedAt !== undefined ? { recoveryFailedAt: account.recoveryFailedAt } : {}),
+        ...(account.verifiedAt !== undefined ? { verifiedAt: account.verifiedAt } : {}),
         nextEligibleAt: now + SOURCE_SYNC_CADENCE_MS[source],
         ...reconciliationSchedule(source, now),
       });
       continue;
     }
     if (account.state === 'yielded') {
-      recordSourceSyncOutcome(db, account.accountId, account.generation, { state: 'yielded', nextEligibleAt: now });
+      recordSourceSyncOutcome(db, account.accountId, account.generation, {
+        state: 'yielded',
+        nextEligibleAt: now,
+        ...(account.recoveryOperation ? { recoveryOperation: account.recoveryOperation } : {}),
+        ...(account.recoveryFailedAt !== undefined ? { recoveryFailedAt: account.recoveryFailedAt } : {}),
+        ...(account.verifiedAt !== undefined ? { verifiedAt: account.verifiedAt } : {}),
+      });
       continue;
     }
-    const previous = listSourceSyncHealth(db).find(
-      (row) => row.account_id === account.accountId && row.generation === account.generation,
-    );
+    const previous = sourceSyncHealth(db, account.accountId, account.generation);
     if (!previous) continue;
     if (attemptedAt !== undefined && !recordSourceSyncAttempt(db, account.accountId, account.generation, attemptedAt))
       continue;
@@ -176,6 +192,7 @@ function recordExplicitOutcomes(
       state: 'failed',
       failureCount,
       errorCode: account.errorCode,
+      ...(account.recoveryOperation ? { recoveryOperation: account.recoveryOperation } : {}),
       failedAt: now,
       nextEligibleAt: now + Math.max(retryDelayMs(failureCount, random()), account.retryAfterMs ?? 0),
     });
@@ -192,13 +209,28 @@ function explicitOutcomesOf(
   for (const o of outcomes) {
     const account = { accountId: o.accountId, generation: o.generation };
     if (o.state === 'completed')
-      out.push({ ...account, state: 'completed', ...(o.checkedAt !== undefined ? { checkedAt: o.checkedAt } : {}) });
-    else if (o.state === 'yielded') out.push({ ...account, state: 'yielded' });
+      out.push({
+        ...account,
+        state: 'completed',
+        ...(o.checkedAt !== undefined ? { checkedAt: o.checkedAt } : {}),
+        ...(o.recoveryOperation ? { recoveryOperation: o.recoveryOperation } : {}),
+        ...(o.recoveryFailedAt !== undefined ? { recoveryFailedAt: o.recoveryFailedAt } : {}),
+        ...(o.verifiedAt !== undefined ? { verifiedAt: o.verifiedAt } : {}),
+      });
+    else if (o.state === 'yielded')
+      out.push({
+        ...account,
+        state: 'yielded',
+        ...(o.recoveryOperation ? { recoveryOperation: o.recoveryOperation } : {}),
+        ...(o.recoveryFailedAt !== undefined ? { recoveryFailedAt: o.recoveryFailedAt } : {}),
+        ...(o.verifiedAt !== undefined ? { verifiedAt: o.verifiedAt } : {}),
+      });
     else if (o.state === 'failed')
       out.push({
         ...account,
         state: 'failed',
         errorCode: o.errorCode !== undefined ? safeSyncError({ code: o.errorCode }).code : fallbackCode,
+        ...(o.recoveryOperation ? { recoveryOperation: o.recoveryOperation } : {}),
         ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
       });
   }
@@ -216,22 +248,34 @@ export function recordExplicitSyncFailure(
   attemptedAt: number,
   now: number,
   random: () => number = Math.random,
+  attemptedAccounts?: readonly { accountId: string; generation: number }[],
 ): boolean {
   if (!recordsSyncOutcome(spec)) return false;
   const failure = syncRunFailure(error);
   if (failure.state !== 'failed' && failure.state !== 'blocked') return false;
   const errorCode = failure.errorCode ?? 'source-check-failed';
   const retryAfterMs = failure.state === 'failed' ? failure.retryAfterMs : undefined;
+  const recoveryOperation = failure.state === 'failed' ? failure.recoveryOperation : undefined;
   const outcomes = failure.accountOutcomes
-    ? explicitOutcomesOf(failure.accountOutcomes, errorCode, retryAfterMs)
-    : specAccounts(db, spec).map((account) => ({
+    ? explicitOutcomesOf(failure.accountOutcomes, errorCode, retryAfterMs).map((outcome) =>
+        outcome.state === 'failed' && !outcome.recoveryOperation && recoveryOperation
+          ? { ...outcome, recoveryOperation }
+          : outcome,
+      )
+    : (attemptedAccounts ?? specAccounts(db, spec)).map((account) => ({
         ...account,
         state: 'failed' as const,
         errorCode,
+        ...(recoveryOperation ? { recoveryOperation } : {}),
         ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
       }));
-  recordExplicitOutcomes(db, outcomes, attemptedAt, now, random);
-  return outcomes.some((o) => o.state === 'failed');
+  const scoped = attemptedAccounts
+    ? outcomes.filter((o) =>
+        attemptedAccounts.some((a) => a.accountId === o.accountId && a.generation === o.generation),
+      )
+    : outcomes;
+  recordExplicitOutcomes(db, scoped, attemptedAt, now, random);
+  return scoped.some((o) => o.state === 'failed');
 }
 
 /** Boot/manual terminal outcomes use the same durable health fence as automatic checks. */
@@ -306,7 +350,10 @@ export function sourceSyncPort(
         return;
       }
       if (result.accountOutcomes?.length) {
+        const current = members(key.executionKey);
         for (const account of result.accountOutcomes) {
+          if (!current.some((row) => row.accountId === account.accountId && row.generation === account.generation))
+            continue;
           if (account.state === 'committed') continue;
           const source = getSourceAccount(db, account.accountId).source;
           const completedNext = result.state === 'failed' ? now + SOURCE_SYNC_CADENCE_MS[source] : nextEligibleAt;
@@ -338,6 +385,9 @@ export function sourceSyncPort(
                   state: 'completed' as const,
                   checkedAt: account.checkedAt ?? now,
                   nextEligibleAt: completedNext,
+                  ...(account.recoveryOperation ? { recoveryOperation: account.recoveryOperation } : {}),
+                  ...(account.recoveryFailedAt !== undefined ? { recoveryFailedAt: account.recoveryFailedAt } : {}),
+                  ...(account.verifiedAt !== undefined ? { verifiedAt: account.verifiedAt } : {}),
                   ...(result.state === 'completed' && result.reconciliationDueAt !== undefined
                     ? { reconciliationDueAt: result.reconciliationDueAt }
                     : {}),
@@ -346,6 +396,9 @@ export function sourceSyncPort(
                 ? {
                     state: 'yielded' as const,
                     nextEligibleAt: now,
+                    ...(account.recoveryOperation ? { recoveryOperation: account.recoveryOperation } : {}),
+                    ...(account.recoveryFailedAt !== undefined ? { recoveryFailedAt: account.recoveryFailedAt } : {}),
+                    ...(account.verifiedAt !== undefined ? { verifiedAt: account.verifiedAt } : {}),
                     ...(result.state === 'yielded' && result.reconciliationDueAt !== undefined
                       ? { reconciliationDueAt: result.reconciliationDueAt }
                       : {}),
@@ -354,6 +407,11 @@ export function sourceSyncPort(
                     state: 'failed' as const,
                     nextEligibleAt: failedNext,
                     errorCode: account.errorCode ?? 'source-check-failed',
+                    ...(account.recoveryOperation
+                      ? { recoveryOperation: account.recoveryOperation }
+                      : result.state === 'failed' && result.recoveryOperation
+                        ? { recoveryOperation: result.recoveryOperation }
+                        : {}),
                     failureCount: accountFailures,
                     failedAt: now,
                   };
@@ -388,6 +446,7 @@ export function sourceSyncPort(
                   state: 'failed' as const,
                   nextEligibleAt,
                   errorCode: result.errorCode ?? 'source-check-failed',
+                  ...(result.recoveryOperation ? { recoveryOperation: result.recoveryOperation } : {}),
                   failureCount: failures(key.accountId) + 1,
                   failedAt: now,
                 };

@@ -1,7 +1,7 @@
 /**
  * The `loop` Ask backends: Brief runs the tool loop over a provider.
- * Anthropic, the llmapi.ai gateway and llama.cpp (Bonsai) all call tools
- * natively.
+ * OpenRouter, Anthropic, OpenAI, the user's Ollama and the llmapi.ai gateway
+ * all call tools natively.
  */
 import type { ToolStreamingProvider } from '../../llm/providers/types';
 import { runToolLoop, type RunnerOptions } from '../runner';

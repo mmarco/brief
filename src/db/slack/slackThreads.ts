@@ -88,6 +88,15 @@ export function slackFollowedThreadsUnread(db: Db, accountId: string, counts: Sl
   return channels.some((c) => !!selected.get(accountId, c.conversationId));
 }
 
+/** Recheck read points even when neither the reply time nor the workspace count changes. */
+export function hasRecentFollowedThreads(db: Db, accountId: string, since: string): boolean {
+  return !!stmt(
+    db,
+    `SELECT 1 FROM slack_threads t JOIN slack_conversations c USING(account_id,conversation_id)
+WHERE t.account_id=? AND t.subscribed=1 AND t.latest_reply>=? AND c.selected=1 AND c.unavailable_at IS NULL LIMIT 1`,
+  ).get(accountId, since);
+}
+
 /** The newest reply the view has shown: the next read stops there. Null before the first complete read. */
 export function slackThreadsUntil(db: Db, accountId: string): string | null {
   return (

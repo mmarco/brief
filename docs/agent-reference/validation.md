@@ -8,6 +8,8 @@ Use synthetic fixtures and an isolated profile by default. Before a real-cloud t
 
 The real-tool Ask test can send records to the selected provider and its upstream model. Use an isolated profile with data the owner has approved for that destination. A contributor must obtain permission for each real account or profile they use.
 
+For live sends, get the account owner’s explicit approval for each test and its recipients. Configure the local allowlist and keep the live send guard active. See [Personal test profiles](personal-test-profiles.md).
+
 ## Testing
 
 - Working in a git worktree: read [docs/WORKTREES.md](../WORKTREES.md) first (setup is `npm ci`, nothing else; running a worktree's code in the shared Brief-Dev.app without losing grants).
@@ -44,7 +46,9 @@ The opt-in write proofs of Gmail, Outlook Mail, Slack and WhatsApp run through t
 
 - Dev: `npm run dev` (always real connectors unless a fixture flag is set).
 - Re-download helpers: `npm run install:helpers` (or `install:imsg`).
+- Component gallery (`e2e/component-gallery.spec.ts`): `npm run pretest:e2e` builds `out/component-gallery`. On macOS the spec needs Playwright's headless Chromium: `npx playwright install chromium-headless-shell` (a download; ask first). Under Node 26 the install can stop during extraction with 0% CPU. If it stops, copy the downloaded zip from the `playwright-download-*` temporary folder, stop the install, then unpack the zip with `ditto -x -k <zip> ~/Library/Caches/ms-playwright/chromium_headless_shell-<build>`.
 - `BRIEF_SETUP_FIXTURE=skipped` (dev only, set by `playwright.config.ts` for every launch) reads a profile with no Setup recorded as Setup skipped, so empty fixture profiles open as before instead of first-run Setup; `e2e/setup.spec.ts` launches with `off` to drive Setup.
+- `BRIEF_OLLAMA_ORIGIN=http://127.0.0.1:<port>` (dev only; simplify-ai-provider-settings task 8.1) points "Ollama · this Mac" (Ask, the model lists, matching) at a loopback stub in place of the user's Ollama at `127.0.0.1:11434`; any other value is refused (`src/main/localOllama.ts`, `userOllamaOrigin`). The stub is `e2e/helpers/ollamaStub.cjs`; `e2e/helpers/scriptedModel.ts` serves the same Ollama API beside its scripted chat answers. A spec that wants no local model reachable sets `http://127.0.0.1:1`. Smoke: `e2e/ollama-stub.spec.ts`.
 - `BRIEF_ASK_KEYS_FIXTURE=1` (dev only) stores Settings › AI provider keys with the identity cipher instead of `safeStorage`, so Playwright's stock Electron never touches the Keychain; `e2e/ask-backend-required.spec.ts`.
 - `BRIEF_PRIORITY_MATCH_FIXTURE=<absolute path to JSON>` (dev only, through the dev fixture port; add-inbox-priorities D13) replaces the priority matcher's llmapi.ai call with scripted answers. The file is a list of `{ "contains": string, "answers": { "<priority text>": number } }`. A message gets the answers of the first entry whose `contains` is a case-sensitive substring of its text; a priority that the entry does not name, or every priority when no entry matches, gets `0`. Matching is on when `llm.priorityMatching` is true, with no LLM API key. The file must be inside the test profile (the app's `userData` directory, after links are resolved); a file outside it stops the start. Main reads the file once at start; a missing, non-JSON or misshapen file stops the start with an error that names the variable only.
 - Fixtures (dev only): `BRIEF_GMAIL_FIXTURE=1` (the fixture Google sign-in page and the fixture Gmail, Calendar, Contacts and Drive web apps in the test Chromium, driven through `globalThis.__briefBrowserFixture` and `e2e/helpers/googleBrowserFixture.ts`; the filing and media corpora are e2e helpers, `e2e/helpers/gmailFixtureMail.ts` and `e2e/helpers/gmailMediaCorpus.ts`, and `IMSG_STUB_SCENARIO=media` with `IMSG_STUB_ATTACHMENTS_ROOT` at `src/connectors/testing/media` gives iMessage's media corpus; `BRIEF_GMAIL_FIXTURE_STATE=<file>` keeps the mailboxes across a relaunch; `BRIEF_GMAIL_FIXTURE_COMPOSE=check-fail` fails Check again's Sent-evidence read; docs/sources/gmail.md), `BRIEF_IMESSAGE_FIXTURE=1` (no FDA; knobs under "iMessage", including `IMSG_STUB_SCENARIO=later-arrival|send-automation-denied`, `IMSG_STUB_NOW`, `IMSG_STUB_SEND_SEQUENCE` with `IMSG_STUB_SEND_STATE`, and a recording Messages launcher that never opens Messages), `BRIEF_APPLE_MAIL_FIXTURE=1`, `BRIEF_APPLE_NOTES_FIXTURE=1` and `BRIEF_CONTACTS_FIXTURE=1` (each selects the fixture iCloud pages, `src/connectors/apple-*/browser/__fixtures__/`, in the test Chromium;
@@ -57,7 +61,7 @@ The opt-in write proofs of Gmail, Outlook Mail, Slack and WhatsApp run through t
   - iMessage: `BRIEF_IMESSAGE_QA=1 npx playwright test e2e/qa-real-imessage.spec.ts`; read-only store probe: `scripts/probe-imessage.ts`. Evidence: `docs/validation/imessage-source-storage.md`.
   - Obsidian (the real vault read only; a live edit on a fixture copy; checks the bundle's CDHash): `BRIEF_OBSIDIAN_QA=1 BRIEF_OBSIDIAN_QA_VAULT=<vault> npx playwright test e2e/qa-real-obsidian.spec.ts`. Walk timings: `npx
     vite-node scripts/time-obsidian-walk.ts -- --vault <path>`. Evidence: `docs/validation/obsidian-source-storage.md`.
-  - Tool-driven Ask over a copy of the normal profile (sends one question to Claude, whose tools send real records, and one to local Bonsai, skipping without a ready llama-server; a second test sends one to LLM API on a `VACUUM
+  - Tool-driven Ask over a copy of the normal profile (sends one question to Claude, whose tools send real records, and one to the user's own Ollama at the standard address, skipping when Ollama does not answer; a second test sends one to LLM API on a `VACUUM
     INTO` copy): `BRIEF_REAL_TOOL_ASK_QA=1 npx playwright test e2e/qa-real-tool-ask.spec.ts`. Evidence: `docs/validation/mcp-tool-ask.md`.
   - LLM API model benchmark over its own `VACUUM INTO` copy (real records to llmapi.ai, each model's upstream and, with `--judge`, Anthropic): `npx vite-node scripts/bench-ask-llmapi.ts -- --models <id@effort,…> --questions
     docs/validation/ask-fast-models/questions/sampleA.json --snapshot both --judge`. It paces under the gateway's 30-per-minute limit, prints aggregates only and writes traces outside the repo; `--synthetic` checks the wiring with
@@ -68,6 +72,20 @@ The opt-in write proofs of Gmail, Outlook Mail, Slack and WhatsApp run through t
     never make it write or print a value. Run it before a release and compare with the baseline in `docs/validation/hot-reads.md`.
   - Basic search over a copy of the normal profile (needs an installed Nomic): `BRIEF_REAL_BASIC_SEARCH_QA=1 npx playwright test e2e/qa-real-basic-search.spec.ts`. Evidence: `docs/validation/basic-rag-search.md`.
   - Real LLM Ask (with the account owner's approval): `e2e/qa-real-llm.spec.ts`; run `-g "Tier 0"` after changing the local default model, and `BRIEF_LLMAPI_QA=1 … -g "LLM API"` after touching `llmapi.ts` or `openaiChat.ts`.
+
+## Playwright test agents
+
+The Playwright test agents (planner, generator, healer) drive Brief through the seed `e2e/qa-real-agent-seed.spec.ts`
+and `e2e/helpers/agentFixtures.ts`. The fixture gives Brief's Electron context to Playwright's test server through a
+private Playwright hook (`playwright/lib/mcp/test/browserBackend.js`). After each Playwright update, run the seed and one
+`planner_setup_page` call before you trust the agents.
+
+When a frozen personal fixture exists, the seed opens Brief on a clone of it for that run and removes the clone after
+the run. Without a fixture, the seed opens Brief on a new empty temporary profile. To build the fixture, do the
+procedure in [personal test profiles](personal-test-profiles.md).
+
+CAUTION: Do not commit a plan, a test, a snapshot or a log that holds content from the fixture. The repository is
+public. `.playwright-mcp/` and `test-results/` are not tracked, but they are inside the checkout.
 
 ## Before opening a PR: check the Ask tool surface
 
@@ -125,3 +143,7 @@ If the change has no effect on the library, record `Subframe: unchanged, <reason
 **Result**
 
 The Subframe library and its reference pages show the UI of the merge commit, with made-up data only.
+
+## Teams checks
+
+Use the [Teams validation procedure](../validation/teams.md). Test chat actions on an authorized conversation only. Verify receipts with an independent sender. Use an authorized existing channel for post and reply checks. Keep each operation unavailable until its evidence is conclusive.

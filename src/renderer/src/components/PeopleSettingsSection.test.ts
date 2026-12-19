@@ -111,7 +111,7 @@ it('refuses a blank prompt locally, resets the draft before Save, and keeps the 
   expect(q<HTMLInputElement>('people-suggestions-enabled')!.checked).toBe(false);
 });
 
-it('pauses for a changed model, reports a missing key or an unavailable local server, and retries only on request', async () => {
+it('pauses for a changed model, reports a missing key or an Ollama that is not running, and retries only on request', async () => {
   const retry = vi.fn(async () => ({ started: true }));
   await mount({
     getGroupSuggestionSettings: vi.fn(async () =>
@@ -138,10 +138,10 @@ it('pauses for a changed model, reports a missing key or an unavailable local se
     getGroupSuggestionSettings: vi.fn(async () =>
       view({
         enabled: true,
-        backend: 'llamacpp',
+        backend: 'ollama',
         modelId: null,
-        consentedRoute: 'llamacpp:default',
-        routeFingerprint: 'llamacpp:default',
+        consentedRoute: 'ollama:default',
+        routeFingerprint: 'ollama:default',
       }),
     ),
     getContactGroupSuggestionStatus: vi.fn(async () =>
@@ -151,13 +151,14 @@ it('pauses for a changed model, reports a missing key or an unavailable local se
         run: 'failed',
         failure: 'provider-error',
         paused: true,
-        backend: 'llamacpp',
+        backend: 'ollama',
       }),
     ),
     retryContactGroupSuggestions: retry,
   });
-  expect(q('people-disclosure')!.textContent).toContain('this Mac');
-  expect(q('people-status')!.textContent).toContain('local model server');
+  expect(q('people-disclosure')!.textContent).toContain('the Ollama on this Mac. Nothing leaves this Mac.');
+  expect(q('people-status')!.textContent).toBe('The last analysis failed: Ollama is not running on this Mac.');
+  expect(host.textContent).not.toMatch(/Bonsai|local model server|llama-server|llamacpp/);
   await act(async () => button('Retry').click());
   expect(retry).toHaveBeenCalledTimes(1);
 });

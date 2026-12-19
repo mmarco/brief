@@ -301,7 +301,7 @@
   },
   {
     "path": "src/renderer/src/pages/KnowledgePage.tsx",
-    "shape": "{\"owner\":\"KnowledgePage\",\"tag\":\"button\",\"attributes\":{\"className\":\"\\\"knowledge-row__open\\\"\",\"data-testid\":\"{`knowledge-row-${index + 1}`}\"},\"text\":\"\"}",
+    "shape": "{\"owner\":\"renderRow\",\"tag\":\"button\",\"attributes\":{\"className\":\"\\\"knowledge-row__open\\\"\",\"data-testid\":\"{`knowledge-row-${index + 1}`}\"},\"text\":\"\"}",
     "count": 1,
     "reason": "Row button: a Knowledge row with title, date and source opens the item and carries aria-current; it is not a Button."
   },
@@ -325,9 +325,21 @@
   },
   {
     "path": "src/renderer/src/components/settings/SettingsList.tsx",
-    "shape": "{\"owner\":\"Health\",\"tag\":\"button\",\"attributes\":{\"aria-label\":\"{`${name}: ${text}`}\",\"className\":\"\\\"settings-health\\\"\",\"data-testid\":\"{testId}\",\"type\":\"\\\"button\\\"\"},\"text\":\"\"}",
+    "shape": "{\"owner\":\"Health\",\"tag\":\"button\",\"attributes\":{\"aria-label\":\"{`Show ${name} status: ${text}`}\",\"className\":\"\\\"settings-health\\\"\",\"data-testid\":\"{testId}\",\"type\":\"\\\"button\\\"\"},\"text\":\"\"}",
     "count": 1,
     "reason": "Status mark is a tooltip trigger, with no general action-button appearance."
+  },
+  {
+    "path": "src/renderer/src/components/settings/ImportEntry.tsx",
+    "shape": "{\"owner\":\"ImportEntry\",\"tag\":\"button\",\"attributes\":{\"aria-label\":\"{`Import details: ${step.label}`}\",\"className\":\"\\\"settings-phase-details\\\"\",\"type\":\"\\\"button\\\"\"},\"text\":\"\"}",
+    "count": 1,
+    "reason": "Popover trigger: the current import phase keeps its Status Mark and detail text in the step list and opens the phase details (compact-settings-source-accounts); it has no general action-button appearance."
+  },
+  {
+    "path": "src/renderer/src/components/settings/AccountBlock.tsx",
+    "shape": "{\"owner\":\"AccountBlock\",\"tag\":\"button\",\"attributes\":{\"aria-label\":\"{`Account actions for ${title}`}\",\"className\":\"\\\"account-block__menu-trigger\\\"\",\"data-testid\":\"{`${testId}-menu`}\",\"type\":\"\\\"button\\\"\"},\"text\":\"\"}",
+    "count": 1,
+    "reason": "Backlog (#341, compact-settings-source-accounts): the borderless account menu trigger is an ordinary icon action with a Settings-only 32 by 34px square skin. Adopt a ghost IconButton when the account head is next restyled."
   },
   {
     "path": "src/renderer/src/pages/ContentBrowserPage.tsx",

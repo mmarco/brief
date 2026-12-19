@@ -3,8 +3,8 @@
  * count of the accounts that show "Sign-in needed" or "Sign in again". Before the browser opens it offers "What to
  * know" of each provider once (D6). While the session runs it shows its phase once, with the 4 steps of the connect
  * block: the phase comes from main (the sign-in progress with mode `repair`), never from a timer. When the session
- * ends it shows 1 outcome line for each account, with the texts of the connect block (D2). Settings and the Inbox
- * Sources popover show it; each account keeps its own Reconnect.
+ * ends it shows 1 outcome line for each account, with the texts of the connect block (D2). The Inbox Sources popover shows it.
+ * Settings keeps each account's own sign-in action.
  */
 import { useRef, useState } from 'react';
 import { Button } from '../ui/button.js';

@@ -3,6 +3,7 @@ import { emailAccountFacts, emailAccountIds } from '../db/email-compose/accounts
 import { emailComposeTarget, type HeldEmailTarget } from '../db/email-compose/targets';
 import { readEmailDraft, requireEmailAccount } from '../db/email-compose/drafts';
 import { listEmailFiles } from '../db/email-compose/files';
+import { heldReplyParent } from '../db/email-compose/replyParent';
 import type { PrivateEmailDraft } from '../db/email-compose/types';
 import type {
   ComposeAccountFence,
@@ -104,6 +105,22 @@ export function createEmailComposeApp(deps: EmailComposeAppDeps) {
         return { markdown: detail.bodyMd ?? '', complete: detail.bodyStatus === 'ok' && detail.bodyMd !== null };
       },
     }),
+    resolveDraftOriginBinding: async (recordId, owner, signal) => {
+      const held = emailComposeTarget(deps.db(), recordId);
+      if (
+        !held ||
+        !held.isDraft ||
+        held.provider !== owner.provider ||
+        held.accountId !== owner.accountId ||
+        held.generation !== owner.generation
+      )
+        throw new Error('email-compose-target-changed');
+      const binding = await deps.initialBinding(held, signal);
+      const current = emailComposeTarget(deps.db(), recordId);
+      if (signal.aborted || !current || JSON.stringify(current) !== JSON.stringify(held))
+        throw new Error('email-compose-target-changed');
+      return binding;
+    },
     initializeDraft: async (draft, _target, signal) => {
       const live = () => {
         if (signal.aborted) throw new Error('email-compose-account-changed');
@@ -120,6 +137,9 @@ export function createEmailComposeApp(deps: EmailComposeAppDeps) {
         live();
         if (result.kind !== 'found') throw new Error(result.kind === 'gone' ? 'email-compose-draft-gone' : result.code);
         const imported = await deps.markup.import(result.snapshot.message.html);
+        const inReplyTo = result.snapshot.message.inReplyTo?.trim() ?? '';
+        const replyParentRecordId = inReplyTo ? heldReplyParent(deps.db(), held.recordId, inReplyTo) : null;
+        const lostThread = (!!inReplyTo || result.snapshot.message.thread !== null) && !replyParentRecordId;
         live();
         requireEmailAccount(deps.db(), draft);
         ports.adoptProviderSnapshot(readEmailDraft(deps.db(), draft.id)!, result.snapshot);
@@ -132,7 +152,8 @@ export function createEmailComposeApp(deps: EmailComposeAppDeps) {
             subject: result.snapshot.message.subject,
             markdown: imported.markdown,
           },
-          lossyFeatures: [...imported.lossyFeatures],
+          lossyFeatures: [...imported.lossyFeatures, ...(lostThread ? ['reply-threading'] : [])],
+          ...(replyParentRecordId ? { replyParentRecordId } : {}),
         };
       }
       if (draft.kind !== 'forward') return;
@@ -159,8 +180,19 @@ export function createEmailComposeApp(deps: EmailComposeAppDeps) {
     },
     adoptProviderSnapshot: (draft, snapshot) => ports.adoptProviderSnapshot(draft, snapshot),
     threadFor: async (draft): Promise<RenderedEmail['thread']> => {
-      if (!['reply', 'reply-all', 'forward'].includes(draft.kind)) return null;
-      const held = exactHeld(draft),
+      const importedReply = draft.savePolicy === 'local' && draft.kind === 'draft' && !!draft.replyParentRecordId;
+      if (!importedReply && !['reply', 'reply-all', 'forward'].includes(draft.kind)) return null;
+      const parentId = importedReply ? draft.replyParentRecordId : draft.parentRecordId;
+      const held = parentId ? emailComposeTarget(deps.db(), parentId) : null;
+      if (
+        !held ||
+        held.isDraft ||
+        held.accountId !== draft.accountId ||
+        held.generation !== draft.generation ||
+        held.provider !== draft.provider
+      )
+        throw new Error('email-compose-target-gone');
+      const kind = importedReply ? 'reply' : draft.kind,
         payload = held.payload;
       const header = (name: string) =>
         payload.source === 'outlook-mail'
@@ -173,7 +205,7 @@ export function createEmailComposeApp(deps: EmailComposeAppDeps) {
             ? (payload.rfcMessageId ?? header('message-id'))
             : header('message-id');
       return {
-        kind: draft.kind as 'reply' | 'reply-all' | 'forward',
+        kind: kind as 'reply' | 'reply-all' | 'forward',
         parentRecordId: held.recordId,
         nativeParentId: payload.messageId,
         inReplyTo: messageId || null,

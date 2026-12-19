@@ -32,7 +32,7 @@ it('rejects an Apple Mail provider on an unsupported platform before any account
       platform: 'win32',
       db,
       profileRoot: root,
-      markup: { import: vi.fn(), render: vi.fn() },
+      markup: { import: vi.fn(), render: vi.fn(), shape: vi.fn() },
       changed: vi.fn(),
     });
     const ports = bindings.providers({

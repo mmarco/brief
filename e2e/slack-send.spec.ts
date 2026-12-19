@@ -84,9 +84,33 @@ async function sendText(
   team = 'T0001',
 ): Promise<void> {
   const editor = page.getByRole('region', { name: reply ? 'Reply draft' : 'Message draft', exact: true });
-  await editor.getByRole('textbox', { name: reply ? 'Reply message' : 'Message', exact: true }).fill(body);
+  const field = editor.getByRole('textbox', { name: reply ? 'Reply message' : 'Message', exact: true });
+  await field.fill(body);
+  // A fixture post may complete before the next Playwright poll. Sample the actual busy frame.
+  const progress = await field.evaluateHandle((node) => {
+    const composer = node.closest('.chat-composer')!;
+    const start = node.getBoundingClientRect().top;
+    const sample = { start, sending: null as number | null, inline: false };
+    const observer = new MutationObserver(() => {
+      if (!composer.querySelector('.chat-send[aria-busy="true"]')) return;
+      sample.sending = node.getBoundingClientRect().top;
+      sample.inline = !!composer.querySelector('.chat-composer__actions [role=status][data-sending]');
+      observer.disconnect();
+    });
+    observer.observe(composer, { attributes: true, subtree: true, attributeFilter: ['aria-busy'] });
+    return sample;
+  });
   await editor.getByRole('button', { name: 'Send', exact: true }).click();
+  const sample = await progress.jsonValue();
+  await progress.dispose();
+  expect(sample.inline).toBe(true);
+  expect(sample.sending).toBe(sample.start);
   await expect.poll(() => postCount(app, team), { timeout: 30_000 }).toBe(count);
+  if (!reply && team === 'T0001' && count === 1) {
+    await expect(editor.locator('.chat-composer__status')).toHaveText('Sent', { timeout: 30000 });
+    await expect(editor.locator('.chat-send-status')).toHaveCount(0);
+    expect((await field.boundingBox())?.y).toBe(sample.start);
+  }
 }
 
 test('explicit sends preserve workspace, conversation and canonical thread across Slack targets', async () => {
@@ -221,10 +245,18 @@ test('explicit sends preserve workspace, conversation and canonical thread acros
     await editor.fill('Hi @An');
     await expect(page.getByRole('listbox', { name: 'Slack people' })).toBeVisible();
     await page.getByRole('option', { name: /Ana Costa/ }).click();
-    await expect(editor).toHaveValue('Hi @Ana Costa');
-    await editor.evaluate((element: HTMLTextAreaElement) => element.setSelectionRange(0, 2));
+    await expect(editor).toHaveText('Hi @Ana Costa');
+    await editor.evaluate((element) => {
+      const text = element.firstChild!.firstChild!;
+      const range = document.createRange();
+      range.setStart(text, 0);
+      range.setEnd(text, 2);
+      window.getSelection()!.removeAllRanges();
+      window.getSelection()!.addRange(range);
+    });
     await page.getByRole('toolbar', { name: 'Slack formatting' }).getByRole('button', { name: 'Bold' }).click();
-    await expect(editor).toHaveValue('*Hi* @Ana Costa');
+    await expect(editor).toHaveText('Hi @Ana Costa');
+    await expect(page.locator('.chat-composer textarea')).toHaveValue('*Hi* @Ana Costa');
     await page.getByRole('button', { name: 'Preview', exact: true }).click();
     await expect(page.getByLabel('Slack preview')).toContainText('Hi @Ana Costa');
     await page.getByRole('button', { name: 'Send', exact: true }).click();
@@ -235,12 +267,13 @@ test('explicit sends preserve workspace, conversation and canonical thread acros
     ).toBe('*Hi* <@U0002>');
     expect((await slackFixture(app).posts('T0001')).at(-1)?.text).toBe('*Hi* <@U0002>');
 
-    await expect(page.getByLabel('Slack delivery history')).toContainText('Sent');
+    await expect(page.locator('.chat-composer__status')).toHaveText('Sent');
     const deliveryClaim = /deliver|receiv|\bread\b|\bseen\b|opened/i;
-    expect(await page.getByLabel('Slack delivery history').innerText()).not.toMatch(deliveryClaim);
+    await expect(page.getByLabel('Slack delivery history')).toHaveCount(0);
     expect(await page.locator('.chat-composer__status').innerText()).not.toMatch(deliveryClaim);
     await expect(page.locator('.chat-conversation-header')).toContainText('Direct conversation');
     await page.getByRole('textbox', { name: 'Message', exact: true }).fill('E2E Inbox resumed send');
+    await expect(page.getByLabel('Slack delivery history')).toHaveCount(0);
     await expect(page.locator('.chat-composer__status')).toContainText('Saved locally');
     await page.evaluate(() => {
       location.hash = '/inbox/drafts';
@@ -250,7 +283,7 @@ test('explicit sends preserve workspace, conversation and canonical thread acros
       .getByTestId('inbox-row')
       .filter({ hasText: 'E2E Inbox resumed send' })
       .click();
-    await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toHaveValue('E2E Inbox resumed send');
+    await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toHaveText('E2E Inbox resumed send');
     await page.getByRole('button', { name: 'Send', exact: true }).click();
     await expect.poll(() => postCount(app!), { timeout: 30_000 }).toBe(5);
 
@@ -302,7 +335,8 @@ test('a file held by a Slack draft blocks text send without posting, and no atta
     const draftId = rows<{ id: string }>(profile, "SELECT id FROM chat_drafts WHERE body='E2E attachment refused'")[0]!
       .id;
     await page.evaluate((id) => window.brief.addChatDraftFiles(id), draftId);
-    await expect(page.locator('.chat-draft-files')).toContainText('Ready', { timeout: 30_000 });
+    // A ready chip shows the file's short size, such as "27 B" (messaging-polish D8).
+    await expect(page.locator('.chat-draft-files')).toContainText(/\d (?:B|KB|MB|GB)/, { timeout: 30_000 });
     await expect(page.getByText('Remove attached files before sending text to Slack.')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeDisabled();
     expect(await postCount(app)).toBe(0);
@@ -323,7 +357,7 @@ test('mentions in a channel and a thread serialize natively', async () => {
     await editor.fill(`${prefix} @An`);
     await expect(page.getByRole('listbox', { name: 'Slack people' })).toBeVisible();
     await page.getByRole('option', { name: /Ana Costa/ }).click();
-    await expect(editor).toHaveValue(`${prefix} @Ana Costa`);
+    await expect(editor).toHaveText(`${prefix} @Ana Costa`);
   };
   try {
     const launched = await launchSlackFixture(profile);

@@ -22,7 +22,6 @@ describe('devSwitchesCompiled', () => {
 
 const PRODUCTION = [
   'BRIEF_LLM_EFFORT_LLMAPI',
-  'BRIEF_LLM_LLAMACPP_URL',
   'BRIEF_LLM_MAX_OUTPUT',
   'BRIEF_LLM_MODEL_LLMAPI',
   'BRIEF_LLM_MODEL_T0',
@@ -44,6 +43,11 @@ describe('removeDevelopmentNames', () => {
       'BRIEF_READER_DB',
       'BRIEF_WINDOWS_JOB_NAME',
       'BRIEF_BUILD_DEV_SWITCHES',
+      // The live test send guard (add-personal-test-profiles D12) and the switch of its Playwright project.
+      'BRIEF_LIVE_TEST_GUARD',
+      'BRIEF_LIVE_TESTS',
+      // A generated owned root in the temporary folder for the live and personal specs.
+      'BRIEF_PERSONAL_ROOT',
       'IMSG_STUB_SEND_STATE',
       'ELECTRON_RENDERER_URL',
       // Windows reads an environment name without regard to case.
@@ -82,7 +86,7 @@ describe('applyBootEnvironment', () => {
       compiled: true,
       argv: [
         '/path/to/electron',
-        '--brief-env=BRIEF_LLM_LLAMACPP_URL=http://127.0.0.1:8080/v1?a=b',
+        '--brief-env=BRIEF_LLM_MODEL_T0=qwen3:8b?a=b',
         '--brief-env=PATH=/evil',
         '--brief-env==x',
         '--brief-env=NOVALUE',
@@ -93,7 +97,7 @@ describe('applyBootEnvironment', () => {
     expect(env).toEqual({
       PATH: '/bin',
       BRIEF_GMAIL_FIXTURE: '1',
-      BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:8080/v1?a=b',
+      BRIEF_LLM_MODEL_T0: 'qwen3:8b?a=b',
       BRIEF_DEV_PROJECT_DIR: '/x',
     });
   });

@@ -276,14 +276,22 @@ export function createObsidianSource(ctx: SourceContext, deps: ObsidianSourceDep
         };
         try {
           const result = await ctx.backfill(s, signal, 'automatic', SCHEDULED_COMMITTED_PAGES);
-          return { state: result.yielded ? 'yielded' : 'completed' };
+          return {
+            state: result.yielded ? 'yielded' : 'completed',
+            ...(result.accountOutcomes ? { accountOutcomes: result.accountOutcomes } : {}),
+          };
         } catch (e) {
           const code = safeSyncError(e).code;
+          const reported =
+            e !== null && typeof e === 'object' && 'accountOutcomes' in e
+              ? (e as { accountOutcomes?: unknown }).accountOutcomes
+              : undefined;
+          const accountOutcomes = Array.isArray(reported) ? { accountOutcomes: reported } : {};
           ctx.statusChanged?.();
           if (code === 'obsidian-vault-replaced')
-            return { state: 'blocked', reason: 'reconnect-required', errorCode: code };
+            return { state: 'blocked', reason: 'reconnect-required', errorCode: code, ...accountOutcomes };
           if (code === 'obsidian-vault-unavailable' || code === 'obsidian-permission-needed')
-            return { state: 'failed', errorCode: code };
+            return { state: 'failed', errorCode: code, ...accountOutcomes };
           throw e;
         } finally {
           relabelIfStale(accountId);

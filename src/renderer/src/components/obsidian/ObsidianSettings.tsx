@@ -31,6 +31,7 @@ export function obsidianVaultActions(account: Pick<Account, 'state' | 'count'>):
     case 'importing':
       return ['cancel', 'disconnect'];
     case 'connected':
+      return ['reimport', 'disconnect'];
     case 'permission-denied':
     case 'unavailable':
       return ['disconnect'];

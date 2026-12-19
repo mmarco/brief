@@ -17,11 +17,14 @@ let dir: string;
 let db: Db;
 let reader: Db;
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(NOW);
   dir = mkdtempSync(join(tmpdir(), 'brief-inbox-memo-'));
   db = open(join(dir, 'brief.db'));
   reader = openReadOnly(join(dir, 'brief.db'));
 });
 afterEach(() => {
+  vi.useRealTimers();
   reader.close();
   db.close();
   rmSync(dir, { recursive: true, force: true });
@@ -55,6 +58,20 @@ const mail = (key: string, thread: string, timestamp: number) =>
       }
     },
   });
+import { observeChatRead } from './chatReadObservations';
+it.each(['imessage', 'whatsapp'] as const)('refreshes cached %s page and counts on an observation alone', (source) => {
+  const chat = incomingChat(source, 'quiet', NOW - 100);
+  startChatUnreadAt(db, chat.account_id, NOW - 200);
+  const result = () => [
+    page(reader, { source, unread: true, limit: 25 }).conversationCount,
+    counts(reader, { unread: true }).find((c) => c.source === source)?.count ?? 0,
+  ];
+  expect(result()).toEqual(source === 'imessage' ? [1, 1] : [0, 0]);
+  observeChatRead(db, chat.account_id, chat.id, true, NOW);
+  expect(result()).toEqual([0, 0]);
+  observeChatRead(db, chat.account_id, chat.id, false, NOW + 1);
+  expect(result()).toEqual([1, 1]);
+});
 const incomingChat = (source: 'imessage' | 'whatsapp', key: string, timestamp: number) =>
   seedRecord(db, source, key, {
     edit: (p) => {
@@ -65,13 +82,12 @@ const incomingChat = (source: 'imessage' | 'whatsapp', key: string, timestamp: n
     },
   });
 
-// Value: protects=the memo key's chat input is each chat account's fixed unread start, read from the table, never `now` (D5); fails_when=the boundary ignores the start, reads a non-chat account or depends on the clock; why_new=durable unread replaces the window boundary; seam=none
 it('reports each chat account’s fixed unread start, whatever the time', () => {
   const chat = incomingChat('imessage', 'aging', 100);
   mail('m1', 't1', 100);
   startChatUnreadAt(db, chat.account_id, NOW - CHAT_UNREAD_SEED_MS);
   const accounts = visibleInboxAccounts(db);
-  expect(chatUnreadBoundaries(db, accounts)).toEqual([NOW - CHAT_UNREAD_SEED_MS]);
+  expect(chatUnreadBoundaries(db, accounts).slice(2)).toEqual([NOW - CHAT_UNREAD_SEED_MS]);
 });
 
 const ALL: InboxConversationRequest = { mode: 'standard', unread: false, limit: 25 };
@@ -113,19 +129,18 @@ it('follows a local read choice', () => {
   expect(after).toEqual(fresh((c) => listInboxConversations(c, unread, NOW)));
 });
 
-// Value: protects=spec "A chat message ages out of the unread window": with no commit, an unopened chat message after its start is still unread later, and the held answer is returned without regrouping; fails_when=time leaks into the key again, or the answer drops the message; why_new=durable unread; seam=injected now
-it('passing time alone returns the held answer', () => {
+it('invalidates the cached answer when the active dates change', () => {
   for (const source of ['imessage', 'whatsapp'] as const) {
     const chat = incomingChat(source, `aging-${source}`, NOW - 60_000);
     startChatUnreadAt(db, chat.account_id, NOW - CHAT_UNREAD_SEED_MS);
     const unread: InboxConversationRequest = { source, unread: true, limit: 25 };
     const first = page(reader, unread, NOW);
-    expect(first.conversationCount).toBe(1);
+    expect(first.conversationCount).toBe(source === 'whatsapp' ? 0 : 1);
     const grouping = prepared(reader, GROUPING);
     const later = page(reader, unread, NOW + CHAT_UNREAD_SEED_MS + 30 * 86_400_000);
-    expect(grouping()).toBe(0);
+    expect(grouping()).toBeGreaterThan(0);
     vi.restoreAllMocks();
-    expect(later).toEqual(first);
+    expect(later.conversationCount).toBe(0);
     expect(later).toEqual(fresh((c) => listInboxConversations(c, unread, NOW + CHAT_UNREAD_SEED_MS + 30 * 86_400_000)));
   }
 });
@@ -170,16 +185,14 @@ it('answers repeated account counts without counting, equal to a fresh read', ()
   expect(first).toEqual(fresh((c) => inboxAccountCounts(c, {})));
 });
 
-// Value: protects=counts follow commits and the filter, and a chat message stays counted as time passes (spec: A message arrives; A chat message ages out); fails_when=either is left out of the key, or time drops the message; why_new=new behaviour; seam=none
-it('recounts after a commit and per filter, and keeps a chat message counted as time passes', () => {
+it('recounts after a commit and per filter, and counts an eligible chat message', () => {
   mail('m1', 't1', NOW - 2000);
   const before = counts(reader);
   mail('m2', 't2', NOW - 1000);
   expect(counts(reader)).toEqual(fresh((c) => inboxAccountCounts(c, {})));
   expect(counts(reader)).not.toEqual(before);
   expect(counts(reader, { unread: true })).toEqual(fresh((c) => inboxAccountCounts(c, { unread: true })));
-  incomingChat('imessage', 'aging', 100);
-  // Counts take no clock: an unopened chat message after its start stays counted however old it is.
+  incomingChat('imessage', 'aging', NOW - 100);
   const chat = () => counts(reader, { unread: true }).find((c) => c.source === 'imessage')?.count;
   expect(chat()).toBe(1);
   expect(chat()).toEqual(

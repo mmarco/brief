@@ -2,12 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { CHAT_CAPABILITIES, conversationHref, validConversationRef, validRecipient } from './chat';
 
 describe('source conversation identity', () => {
-  it('binds native identity to its exact source account and rejects Teams and malformed targets', () => {
+  it('binds native identity to its exact source account and rejects unknown sources and malformed targets', () => {
     const ref = { source: 'slack', accountId: 'workspace-user', nativeConversationId: 'C123' };
     expect(validConversationRef(ref, { id: 'workspace-user', source: 'slack' })).toBe(true);
     expect(validConversationRef(ref, { id: 'other-user', source: 'slack' })).toBe(false);
     expect(validConversationRef(ref, { id: 'workspace-user', source: 'whatsapp' })).toBe(false);
-    expect(validConversationRef({ ...ref, source: 'teams' })).toBe(false);
+    expect(validConversationRef({ ...ref, source: 'zoom' })).toBe(false);
     expect(validConversationRef({ ...ref, nativeConversationId: '../private' })).toBe(false);
     expect(validConversationRef({ ...ref, source: 'imessage', nativeConversationId: 'chat\nother' })).toBe(false);
     expect(CHAT_CAPABILITIES.whatsapp.discussions).toBe(false);

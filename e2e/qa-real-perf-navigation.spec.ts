@@ -67,7 +67,7 @@ test('navigation timings over a copy of the real profile (F01-g), aggregates onl
             ...process.env,
             ANTHROPIC_API_KEY: '',
             LLMAPI_API_KEY: '',
-            BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
+            BRIEF_OLLAMA_ORIGIN: 'http://127.0.0.1:1',
           },
         });
         let rest = '';

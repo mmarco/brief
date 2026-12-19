@@ -864,3 +864,45 @@ describe('SearchPage purge invalidation', () => {
     expect(calls.length).toBeGreaterThan(before);
   });
 });
+
+// unify-teams-shared-surfaces: a Teams message is a record of the shared index, listed once. Its row opens the exact
+// message in its conversation, the thread for a reply (microsoft-teams "Inspect a search result or citation").
+it('lists a saved Teams reply once and opens it in its thread', async () => {
+  Object.assign(brief(), { readTeamsView: async () => ({ hasMessages: true }) });
+  summaries = [summary('gmail')];
+  mount('/search?q=memo');
+  await act(async () =>
+    answer.get('memo')!({
+      ...resultsFor('memo'),
+      sourceHits: [
+        {
+          recordId: 'teams-record',
+          accountId: 'teams-account',
+          source: 'teams',
+          kind: 'content',
+          revision: 1,
+          title: null,
+          timestamp: 1000,
+          context: 'work',
+          bodyStatus: 'ok',
+          allDay: false,
+          snippet: 'Review memo',
+          score: 1,
+          matchedBy: 'lexical',
+          version: null,
+          sourceStatus: CURRENT_SOURCE_STATUS,
+          place: { sender: null, where: { kind: 'label', label: 'Design' }, people: null },
+          chatTarget: { nativeConversationId: 'design', parentId: 'post' },
+        },
+      ],
+    }),
+  );
+  expect([...container.querySelectorAll('[role=tab]')].some((el) => el.textContent?.startsWith('Messages'))).toBe(true);
+  expect(container.textContent).not.toContain('Unknown source');
+  const links = container.querySelectorAll('a[data-source="teams"]');
+  expect(links).toHaveLength(1);
+  expect(links[0]?.textContent).toContain('Review memo');
+  expect(links[0]?.getAttribute('href')).toBe(
+    '/chat/conversation/teams-account/design?source=teams&message=teams-record&parent=post',
+  );
+});

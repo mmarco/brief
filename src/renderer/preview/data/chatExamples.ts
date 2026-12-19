@@ -1,78 +1,7 @@
 import type { ChatMessage, ChatThread, SourceConversation } from '../../../shared/web/chat';
 import type { PreviewHandlers } from '../bridge';
-import type { ImessageBatch } from '../../../shared/web/imessageSend';
-import type { WhatsappBatch } from '../../../shared/web/whatsappSend';
 import type { SlackSendAttempt } from '../../../shared/web/slackSend';
 import { NOW } from './cast';
-export const smsBatch: ImessageBatch = {
-  id: 'batch',
-  accountId: 'account',
-  draftId: 'draft',
-  revision: 2,
-  service: 'sms',
-  target: { kind: 'direct', address: '+14155550100' },
-  body: 'Hello',
-  files: [],
-  createdAt: 1,
-  parts: [
-    {
-      id: 'part',
-      batchId: 'batch',
-      index: 0,
-      kind: 'text',
-      state: 'accepted',
-      predecessorId: null,
-      nativeGuid: null,
-      nativeRowId: null,
-      errorCode: null,
-      file: null,
-      createdAt: 1,
-      updatedAt: 1,
-    },
-  ],
-};
-export const whatsappBatch: WhatsappBatch = {
-  id: 'batch',
-  draftId: 'draft',
-  revision: 3,
-  accountId: 'account',
-  targetJid: '123@s.whatsapp.net',
-  operations: [
-    {
-      id: 'text',
-      batchId: 'batch',
-      partIndex: 0,
-      kind: 'text',
-      requestDigest: 'a'.repeat(64),
-      state: 'sent',
-      nativeMessageId: 'native',
-      errorCode: null,
-      synchronizationPending: false,
-    },
-    {
-      id: 'file',
-      batchId: 'batch',
-      partIndex: 1,
-      kind: 'file',
-      requestDigest: 'b'.repeat(64),
-      state: 'uncertain',
-      nativeMessageId: null,
-      errorCode: 'offline',
-      synchronizationPending: false,
-    },
-    {
-      id: 'later',
-      batchId: 'batch',
-      partIndex: 2,
-      kind: 'file',
-      requestDigest: 'c'.repeat(64),
-      state: 'prepared',
-      nativeMessageId: null,
-      errorCode: null,
-      synchronizationPending: false,
-    },
-  ],
-};
 export const slackAttempt: SlackSendAttempt = {
   id: 'attempt',
   accountId: 'account',
@@ -171,3 +100,64 @@ export const discussionHandlers: PreviewHandlers = {
   slackMentionSuggestions: () => [{ userId: 'U123', label: 'Maya Chen', handle: 'maya' }],
   chatRecipients: () => [],
 };
+
+/** A Teams channel on the shared Chat reads (unify-teams-shared-surfaces): the source account names it, not the Microsoft key. */
+export const teamsChannel: SourceConversation = {
+  ...conversation,
+  source: 'teams',
+  accountId: 'preview-teams',
+  nativeConversationId: '19:design@thread.tacv2',
+  label: 'Product design',
+  kind: 'channel',
+};
+/** One held Teams message with its Teams detail. */
+export function teamsMessage(over: Partial<ChatMessage> & { author?: string; files?: string[] } = {}): ChatMessage {
+  const { author = 'Maya Chen', files = [], ...rest } = over;
+  const base: ChatMessage = {
+    ...message,
+    id: 'preview-teams-post',
+    nativeId: 'post',
+    conversation: teamsChannel,
+    unread: false,
+    replyCount: null,
+    bodyMd: 'How should we organize the interview notes?',
+    preview: 'How should we organize the interview notes?',
+    ...rest,
+  };
+  return {
+    ...base,
+    detail: {
+      id: base.id,
+      source: 'teams',
+      accountId: base.conversation.accountId,
+      accountLabel: 'alex@northwind.example',
+      timestamp: base.timestamp,
+      context: 'work',
+      title: null,
+      preview: base.preview,
+      bodyMd: base.bodyMd,
+      bodyFormat: 'text',
+      bodyStatus: 'ok',
+      enabled: true,
+      direction: base.direction,
+      conversation: { name: 'Product design', kind: 'channel' },
+      parent: base.parentId,
+      mentionsSelf: false,
+      deepLinkUri: null,
+      participants: [
+        {
+          role: 'sender',
+          self: base.direction === 'outgoing',
+          name: base.direction === 'outgoing' ? null : author,
+          address: base.direction === 'outgoing' ? 'me' : author.toLowerCase().replace(/\s/g, '-'),
+          contact: null,
+        },
+      ],
+      reactions: [],
+      files: files.map((name, index) => ({ id: `file-${index}`, name })),
+      editedAt: null,
+      teamsRevision: 1,
+      fields: [],
+    },
+  };
+}

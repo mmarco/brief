@@ -4,6 +4,8 @@
  * as Status Marks, the reach ruler for a date-ordered walk, and Small facts.
  * Built from the view model in lib/settingsBrands.ts, which holds every word.
  */
+import type { ReactNode } from 'react';
+import { Popover, PopoverTrigger, PopoverContent } from '../ui/popover.js';
 import { StatusMark, type StatusMarkKind } from '../StatusMark';
 import type { ImportEntryView, ImportStepView } from '../../lib/settingsBrands';
 
@@ -34,8 +36,10 @@ export function ImportEntry({
   view,
   testId,
   stateNames,
+  phaseDetails,
 }: {
   view: ImportEntryView;
+  phaseDetails?: ReactNode;
   testId?: string | undefined;
   /**
    * The words of each step state for a screen reader. When given, each step says its state in visually hidden text,
@@ -43,6 +47,7 @@ export function ImportEntry({
    */
   stateNames?: Readonly<Record<ImportStepView['state'], string>> | undefined;
 }): JSX.Element {
+  const activeDetails = phaseDetails && view.steps.some((step) => step.state === 'now');
   return (
     <div className="settings-import" data-testid={testId}>
       <ol className="settings-import__steps">
@@ -52,14 +57,36 @@ export function ImportEntry({
             data-state={step.state}
             aria-current={stateNames && step.state === 'now' ? 'step' : undefined}
           >
-            <StatusMark kind={MARK[step.state]}>{step.label}</StatusMark>
+            {activeDetails && step.state === 'now' ? (
+              <Popover>
+                <PopoverTrigger asChild>
+                  <button className="settings-phase-details" type="button" aria-label={`Import details: ${step.label}`}>
+                    <StatusMark kind={MARK[step.state]}>{step.label}</StatusMark>
+                    {step.detail && <span className="settings-import__detail">{step.detail}</span>}
+                  </button>
+                </PopoverTrigger>
+                <PopoverContent>
+                  {view.facts.map((fact) => (
+                    <p key={fact} className="settings-note">
+                      {fact}
+                    </p>
+                  ))}
+                  {phaseDetails}
+                </PopoverContent>
+              </Popover>
+            ) : (
+              <StatusMark kind={MARK[step.state]}>{step.label}</StatusMark>
+            )}
             {stateNames ? <span className="brief-visually-hidden">{`, ${stateNames[step.state]}`}</span> : null}
-            {step.detail ? <span className="settings-import__detail">{step.detail}</span> : null}
+            {step.detail && !(activeDetails && step.state === 'now') ? (
+              <span className="settings-import__detail">{step.detail}</span>
+            ) : null}
           </li>
         ))}
       </ol>
       {view.reach ? <Reach reach={view.reach} /> : null}
-      {view.facts.length ? <p className="settings-import__facts">{view.facts.join(' · ')}</p> : null}
+      {!activeDetails && phaseDetails}
+      {!activeDetails && view.facts.length ? <p className="settings-import__facts">{view.facts.join(' · ')}</p> : null}
     </div>
   );
 }

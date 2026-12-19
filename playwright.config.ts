@@ -16,7 +16,8 @@
  */
 
 import { defineConfig } from '@playwright/test';
-import { REAL_SPEC, REFERENCE_SPEC } from './e2e/helpers/projects';
+import { GATE_IGNORE, REAL_SPEC, optInProjects } from './e2e/helpers/projects';
+import { personalRootFromEnv, personalTestOutput } from './e2e/helpers/personalProfiles';
 import { existsSync, lstatSync, mkdirSync, realpathSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { isAbsolute, join, relative } from 'node:path';
@@ -52,9 +53,20 @@ const privateEvidence = (() => {
   return evidence;
 })();
 
+// The personal and live projects (add-personal-test-profiles D10 and D11) run on personal data: their failure
+// artifacts and the HTML report go to the owned root's test output folder (mode 0700), never to the synced checkout.
+// A root that is not ready stops the run here, and the message names npm run test:personal:setup.
+let personalEvidence: string | null = null;
+const optIn = optInProjects(process.env, () => {
+  personalEvidence ??= personalTestOutput(personalRootFromEnv(process.env));
+  return join(personalEvidence, 'playwright-output');
+});
+
 export default defineConfig({
   testDir: './e2e',
   testMatch: /.*\.spec\.ts/,
+  // Records every app the run launches and stops any that a spec left running (e2e/helpers/launchedApps.ts).
+  globalSetup: './e2e/helpers/launchLedger.ts',
   // Tests in one file share one app (a beforeAll launch) and some continue
   // from the previous test, so a file's tests run in order on one worker.
   fullyParallel: false,
@@ -66,16 +78,17 @@ export default defineConfig({
   workers: process.platform === 'win32' ? 1 : 3,
   timeout: 60_000,
   projects: [
-    { name: 'gate', testIgnore: [REAL_SPEC, REFERENCE_SPEC] },
+    { name: 'gate', testIgnore: [...GATE_IGNORE] },
     // Real stores and accounts, and anything shared outside the machine (the
     // LLM API's request limit, Google consent, WhatsApp linking, the
     // Manuscript evidence folder): one at a time, beside `gate`.
     { name: 'real', testMatch: REAL_SPEC, workers: 1 },
-    // Opt-in reference captures (compact-inbox-density-and-controls D11): screenshots for manual scoring, written
-    // into docs/validation/. Only `BRIEF_REFERENCE_CAPTURE=1 npx playwright test <spec> --project=references` runs them.
-    ...(process.env.BRIEF_REFERENCE_CAPTURE === '1'
-      ? [{ name: 'references', testMatch: REFERENCE_SPEC, workers: 1 }]
-      : []),
+    // Opt-in projects (e2e/helpers/projects.ts), each only while its switch is 1. Reference captures
+    // (compact-inbox-density-and-controls D11) write screenshots into docs/validation/:
+    // `BRIEF_REFERENCE_CAPTURE=1 npx playwright test <spec> --project=references`. Personal specs run on a clone of the
+    // personal fixture (`BRIEF_PERSONAL_TESTS=1 ... --project=personal`), and live specs send from the live profile
+    // behind the send guard (`BRIEF_LIVE_TESTS=1 ... --project=live`, add-personal-test-profiles D10 and D11).
+    ...optIn,
   ],
   reporter: [
     ['list'],
@@ -85,7 +98,9 @@ export default defineConfig({
         open: 'never',
         outputFolder: privateEvidence
           ? join(privateEvidence, 'playwright-report')
-          : '.gstack/qa-reports/playwright-report',
+          : personalEvidence
+            ? join(personalEvidence, 'playwright-report')
+            : '.gstack/qa-reports/playwright-report',
       },
     ],
   ],

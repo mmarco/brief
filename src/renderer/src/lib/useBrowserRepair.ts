@@ -5,6 +5,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { brief } from './brief.js';
+import { useBrowserSignInTakeover } from './browserSignInTakeoverContext.js';
 import type { BrowserRepairCandidate, BrowserRepairProgress } from '../../../shared/web/browserSession.js';
 
 export interface BrowserRepairView {
@@ -18,6 +19,7 @@ export interface BrowserRepairView {
 }
 
 export function useBrowserRepair(): BrowserRepairView {
+  const signIn = useBrowserSignInTakeover();
   const [candidates, setCandidates] = useState<readonly BrowserRepairCandidate[]>([]);
   const [progress, setProgress] = useState<BrowserRepairProgress | null>(null);
   const [running, setRunning] = useState(false);
@@ -36,16 +38,27 @@ export function useBrowserRepair(): BrowserRepairView {
   useEffect(() => brief().onBrowserRepairCandidatesChanged?.(read), [read]);
   useEffect(() => brief().onBrowserRepairProgress?.((next) => setProgress(next)), []);
   const start = useCallback(async () => {
+    if (signIn?.isBlocked()) return;
     setRunning(true);
     setUnavailable(false);
     try {
-      const result = await brief().browserRepairStart();
-      if (result.kind === 'closed') setProgress(result.progress);
-      if (result.kind === 'unavailable') setUnavailable(true);
+      const work = () => brief().browserRepairStart();
+      const result = signIn
+        ? await signIn.run(
+            {
+              mode: 'repair',
+              provider: candidates[0]?.account.provider,
+              accountCount: candidates.length,
+            },
+            (requestId) => brief().browserRepairStart(requestId),
+          )
+        : await work();
+      if (result?.kind === 'closed') setProgress(result.progress);
+      if (result?.kind === 'unavailable') setUnavailable(true);
     } finally {
       setRunning(false);
       read();
     }
-  }, [read]);
+  }, [candidates, read, signIn]);
   return { candidates, progress, running, unavailable, start };
 }

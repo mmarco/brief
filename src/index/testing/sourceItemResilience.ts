@@ -7,8 +7,7 @@
  *   stays connected.
  * - `dead-container`: the run completes, the other containers' records are stored, and 1 container is set aside. A
  *   source with no container skips this fault with its reason.
- * - `bad-page`: the run stops the account (or the source, for a source with no browser account), nothing new is
- *   stored, and nothing is set aside.
+ * - `bad-page`: the run stops only the source, preserves committed pages and their checkpoint, and sets nothing aside.
  * - `item-returns`: after the wait, the healed item is stored and leaves the set-aside list.
  *
  * 2 optional faults run only for a harness that names them in `optional` (review of 2026-12-09):
@@ -82,11 +81,6 @@ export interface ResilienceHarness {
   /** `true`, or the reason why the source has no container. */
   containers: true | { none: string };
   /**
-   * The scope of the stop of `bad-page`. Default `account`: a browser account stops. A source that has no browser
-   * account (iMessage, Obsidian) is its account's only source, so its page fault stops the source, with the reason.
-   */
-  pageStop?: { scope: 'source'; reason: string };
-  /**
    * The optional faults that the source runs, each with its own setup, or the reason why the source cannot run it. A
    * fault that is not named is skipped as not yet given (the registry test lists the sources of each optional fault).
    */
@@ -126,6 +120,13 @@ function liveRecords(db: Db, accountId: string): number {
     .prepare("SELECT count(*) AS n FROM source_records WHERE account_id=? AND state='live'")
     .get(accountId) as { n: number };
   return row.n;
+}
+
+/** The durable position of each stream, including a page committed before a later page fails. */
+function checkpoints(db: Db, accountId: string): Array<{ stream_id: string; checkpoint_json: string }> {
+  return db
+    .prepare('SELECT stream_id, checkpoint_json FROM source_checkpoints WHERE account_id=? ORDER BY stream_id')
+    .all(accountId) as Array<{ stream_id: string; checkpoint_json: string }>;
 }
 
 /**
@@ -209,13 +210,17 @@ export async function checkResilienceFault(
       case 'bad-page': {
         expect(first.state, `${where}: the run fails`).toBe('failed');
         expect(first.errorCode, `${where}: the run gives a failure code`).toBeDefined();
-        const stop = harness.pageStop?.scope ?? 'account';
-        expect(failureScope(first.errorCode ?? ''), `${where}: the failure stops the ${stop}`).toBe(stop);
+        expect(failureScope(first.errorCode ?? ''), `${where}: the failure stops only the source`).toBe('source');
         expect(liveRecords(db, accountId), `${where}: nothing of the page is stored and nothing is lost`).toBe(
           expected.stored,
         );
         expect(setAsideKinds(db, accountId, time), `${where}: nothing is set aside`).toEqual([]);
-        if (s.accountStopped) expect(s.accountStopped(), `${where}: the account is stopped`).toBe(true);
+        if (s.accountStopped) expect(s.accountStopped(), `${where}: sibling readers stay eligible`).toBe(false);
+        if (expected.stored > 0)
+          expect(
+            checkpoints(db, accountId).length,
+            `${where}: the earlier page kept its committed checkpoint`,
+          ).toBeGreaterThan(0);
         break;
       }
       case 'item-returns': {

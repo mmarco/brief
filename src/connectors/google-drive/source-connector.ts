@@ -176,7 +176,11 @@ export class GoogleDriveSourceConnector implements Connector<SourceEnvelope> {
     this.tally.read('file', read + entries.length);
     const corpus = this.opts.driveId ?? 'user';
     const out = entries.map((key): SetAsideItem => {
-      this.tally.failed('file', FILE_UNREADABLE);
+      this.tally.failed(
+        'file',
+        FILE_UNREADABLE,
+        typeof key === 'string' ? key : `page:google-drive:${corpus}:${key.digest}`,
+      );
       return {
         kind: 'file',
         key: typeof key === 'string' ? key : `page:google-drive:${corpus}:${key.digest}`,

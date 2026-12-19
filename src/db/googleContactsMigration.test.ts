@@ -23,7 +23,8 @@ it('upgrades a populated version-18 profile additively without activating Google
         source !== 'obsidian' &&
         source !== 'google-drive' &&
         source !== 'slack' &&
-        source !== 'outlook-mail',
+        source !== 'outlook-mail' &&
+        source !== 'teams',
     );
     const siblingIds = known
       .filter((source) => source !== 'google-contacts')

@@ -31,3 +31,6 @@ export const MailAttachment: StoryObj<typeof meta> = {
     onClose: () => {},
   },
 };
+export const ContextPane: StoryObj<typeof meta> = {
+  args: { ...MailAttachment.args, backToFile: false, contextPane: true },
+};

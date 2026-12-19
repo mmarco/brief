@@ -35,8 +35,9 @@ buckets count conversations, with separate qualifying-message totals.
 **Priorities** is the home page: the user's own priorities in 4 quadrants, each with
 an optional Today mark (see [Priorities](priorities.md)). A priority is **active** when
 it is in Urgent and important, in Important and not urgent, or has a Today mark.
-**Priority matching** is the background job that ranks eligible incoming messages for active priorities,
-then classifies the two shortlist waves. A stored answer of 0.5 or more is a **match**. The
+**Priority matching** is the background job that selects up to 80 eligible incoming messages for active priorities,
+then classifies them in two waves. On OpenRouter, a **Shortlist model** ranks them first; every vendor's **Matching
+model** classifies them. A stored answer of 0.5 or more is a **match**. The
 Today calendar page is removed; calendar events stay in Content, Search and Ask.
 **Files** remains a separate, deferred visual
 presentation; saved Ask sources are the exact evidence a tool sent (owned by the record's source version), not
@@ -133,9 +134,8 @@ Design: canonical-contact-dedup.
 - **What joins identities**, strongest first: the user's merge or attach,
   identities on one card, the same normalized value (except a shared identity:
   a phone on two cards merges them only when their first names agree, user
-  decision 2026-10-07), and
-  the same folded verified name of at least two tokens that is not generic and not a
-  service.
+  decision 2026-10-07), and historical name links saved at upgrade.
+  New name matches need user confirmation in People.
   Nothing else: no fuzzy, nickname, domain or semantic match.
   [`src/db/contacts/contactClustering.ts`](../src/db/contacts/contactClustering.ts) recomputes
   the whole graph.
@@ -287,7 +287,7 @@ Provider **Chat** is a source/account/native conversation from Slack,
 WhatsApp or iMessage (`shared/web/chat.ts`). Slack and iMessage discussions
 use native reply evidence; WhatsApp quotes remain quotes. Local preparation
 drafts, file copies, favorites and follows live outside Content and Ask.
-MS Teams is inactive. Slack text Send is explicit and revision-bound in existing conversations/threads. WhatsApp Send is also explicit and revision-bound, bound to one linked account and helper-store epoch; a selected quote, mention, new number or group membership is revalidated at dispatch. A **send attempt** is private durable local work; **Sent** requires exact provider confirmation and **Delivery uncertain** requires checking or an explicit duplicate-risk repeat. Attempts are never Content or Ask evidence. Other sources remain local-only.
+Microsoft Teams is also a chat source of the shared Chat and Inbox owners (unify-teams-shared-surfaces). Slack text Send is explicit and revision-bound in existing conversations/threads. WhatsApp Send is also explicit and revision-bound, bound to one linked account and helper-store epoch; a selected quote, mention, new number or group membership is revalidated at dispatch. A **send attempt** is private durable local work; **Sent** requires exact provider confirmation and **Delivery uncertain** requires checking or an explicit duplicate-risk repeat. Attempts are never Content or Ask evidence. Other sources remain local-only.
 
 The **Brief** rail reopens one saved Ask session across the app. Legacy
 internal **Chat** names continue to mean one saved Ask conversation: the questions, the answers, the tool

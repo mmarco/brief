@@ -38,7 +38,8 @@ import type { ProviderOriginSet } from '../../shared/node/browser-session/provid
 import { ChromeUnavailableError, type BrowserSession } from './index';
 import { identityUrl, type SignedInIdentity } from './identity';
 import { accountLimit } from './limits';
-import { newIdentities, readSignedInIdentities, signedInLast } from './signedInIdentities';
+import { newIdentities, readSignedInIdentityList, signedInLast } from './signedInIdentities';
+import { identitiesBefore, markSessionUnusable, recordSignedIn } from './signedInRecord';
 import { removeProviderSiteData } from './siteData';
 import type { VisibleSessionEnd } from './visibility';
 
@@ -68,6 +69,9 @@ export type SignInSession = Pick<BrowserSession, 'visibility' | 'origins' | 'sit
 export interface BrowserSignInDeps {
   db: Db;
   now(): number;
+  profileExists?(): boolean;
+  log?(line: string): void;
+  monotonic?(): number;
   /** The browser session. Rejects with `ChromeUnavailableError` while Chrome is unavailable. */
   session(): Promise<SignInSession>;
   /** How long one identity read of a loaded app page waits for its signals. */
@@ -160,9 +164,18 @@ export async function readIdentitiesHidden(
   origins: ProviderOriginSet,
   o: { probeTimeoutMs?: number } = {},
 ): Promise<SignedInIdentity[]> {
+  return (await readIdentityListHidden(browser, provider, origins, o)).identities;
+}
+
+export async function readIdentityListHidden(
+  browser: AttachedBrowser,
+  provider: BrowserProvider,
+  origins: ProviderOriginSet,
+  o: { probeTimeoutMs?: number } = {},
+): ReturnType<typeof readSignedInIdentityList> {
   const { page } = await browser.newPage();
   try {
-    return await readSignedInIdentities(page as Page, provider, origins, {
+    return await readSignedInIdentityList(page as Page, provider, origins, {
       ...(o.probeTimeoutMs !== undefined ? { timeoutMs: o.probeTimeoutMs } : {}),
     });
   } finally {
@@ -215,10 +228,32 @@ export async function bindSignedInIdentities(
   return { kind: 'closed' };
 }
 
+export function signInWindowTiming({
+  log = console.log,
+  monotonic = () => performance.now(),
+}: Pick<BrowserSignInDeps, 'log' | 'monotonic'>) {
+  const start = monotonic();
+  const elapsed = () => Math.round(monotonic() - start);
+  let session = 0;
+  let line: string | undefined;
+  return {
+    sessionReady: () => {
+      session = elapsed();
+    },
+    shown: (details: string) => {
+      line = `[browser-session] ${details} session=${session}ms shown=${elapsed()}ms`;
+    },
+    write: () => {
+      if (line) log(line);
+    },
+  };
+}
+
 export async function runBrowserSignIn(
   request: BrowserSignInRequest,
   deps: BrowserSignInDeps,
 ): Promise<BrowserSignInResult> {
+  const timing = signInWindowTiming(deps);
   // `opening` comes first: the account-limit read and the start of the browser session can take time.
   deps.onPhase?.('opening');
   let entry: BrowserSignInResultEntry = {
@@ -227,10 +262,11 @@ export async function runBrowserSignIn(
     outcome: 'failed',
   };
   try {
-    const { result, ended } = await signIn(request, deps);
+    const { result, ended } = await signIn(request, deps, timing);
     entry = browserSignInResultEntry(request, result, ended);
     return result;
   } finally {
+    timing.write();
     deps.onPhase?.('done', entry);
   }
 }
@@ -238,6 +274,7 @@ export async function runBrowserSignIn(
 async function signIn(
   request: BrowserSignInRequest,
   deps: BrowserSignInDeps,
+  timing: ReturnType<typeof signInWindowTiming>,
 ): Promise<{ result: BrowserSignInResult; ended?: VisibleSessionEnd }> {
   if (request.mode !== 'connect' && request.expected?.provider !== request.provider)
     throw new Error('Reconnect and Choose need the account of the same provider');
@@ -246,23 +283,26 @@ async function signIn(
   let session: SignInSession;
   try {
     session = await deps.session();
+    timing.sessionReady();
   } catch (error) {
     if (error instanceof ChromeUnavailableError) return { result: { kind: 'unavailable', reason: error.reason } };
     throw error;
   }
   const origins = session.origins(request.provider);
   const read = (browser: AttachedBrowser) =>
-    readIdentitiesHidden(browser, request.provider, origins, {
+    readIdentityListHidden(browser, request.provider, origins, {
       ...(deps.probeTimeoutMs !== undefined ? { probeTimeoutMs: deps.probeTimeoutMs } : {}),
     });
   if (request.mode === 'choose') {
     const chosen = request.expected!;
     try {
       const result = await session.visibility.readHidden(async (browser): Promise<BrowserSignInResult> => {
-        const identity = (await read(browser)).find((each) => each.accountKey === chosen.accountKey);
+        const { identities, complete } = await read(browser);
+        const now = deps.now();
+        if (complete) recordSignedIn(deps.db, request.provider, identities, now);
+        const identity = identities.find((each) => each.accountKey === chosen.accountKey);
         if (!identity) return { kind: 'closed' };
         if (browserAccountState(deps.db, chosen) === 'connected') return { kind: 'already-connected', identity };
-        const now = deps.now();
         setBrowserAccountState(deps.db, chosen, 'connected', now, { label: identity.label, signedInAt: now });
         return { kind: 'signed-in', identity };
       });
@@ -272,19 +312,28 @@ async function signIn(
       throw error;
     }
   }
+  const initial = identitiesBefore(deps.db, request.provider, deps.profileExists?.() ?? true);
   try {
     const shown = await session.visibility.openSession<SignedInIdentity[], BrowserSignInResult>({
       urls: [signInUrl(request, origins)],
       ...(request.signal ? { signal: request.signal } : {}),
       ...(deps.onPhase ? { onPhase: deps.onPhase } : {}),
-      before: read,
+      ...(initial.source === 'live'
+        ? { before: async (browser: AttachedBrowser) => (await read(browser)).identities }
+        : {}),
+      shown: () => {
+        timing.shown(`sign-in window provider=${request.provider} mode=${request.mode} before=${initial.source}`);
+        markSessionUnusable(deps.db, [request.provider]);
+      },
       after: async (browser, { before, ended }) => {
         if (ended === 'cancelled') return { kind: 'closed' };
-        const after = await read(browser);
+        const { identities: after, complete } = await read(browser);
+        const now = deps.now();
+        if (complete) recordSignedIn(deps.db, request.provider, after, now);
         return bindSignedInIdentities(
           request,
-          { before: before ?? [], after },
-          { db: deps.db, now: deps.now(), session, browser },
+          { before: initial.source === 'live' ? (before ?? []) : initial.identities, after },
+          { db: deps.db, now, session, browser },
         );
       },
     });

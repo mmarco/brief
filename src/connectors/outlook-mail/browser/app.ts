@@ -99,6 +99,7 @@ export function createOwaAppSession(page: Page, o: OwaAppOptions): OwaAppSession
   const address = o.account.trim().toLowerCase();
   const webApp = createWebAppSession(page, {
     origin: o.origins.app.mail,
+    signInOrigin: o.origins.signIn,
     // The plain app page first: the real app (2026-12-06) starts a silent authorize (a hidden `prompt=none` frame) on
     // each load of the `login_hint` page, and a run of such loads ended the session once. The plain page only
     // refreshes its token. The `login_hint` page opens only when the plain page shows another account.
@@ -128,6 +129,7 @@ export function createOwaAppSession(page: Page, o: OwaAppOptions): OwaAppSession
       if (!/^[A-Za-z]{1,64}$/.test(action)) throw new BrowserNeedsUpdateError('outlook.action');
       return webApp.call(
         {
+          download: action === 'GetAttachment',
           path: OWA_SERVICE_PATH,
           method: 'POST',
           query: { action, app: 'Mail' },

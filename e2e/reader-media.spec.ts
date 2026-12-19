@@ -1,3 +1,4 @@
+import { requestAppleMediaFixture } from './helpers/appleMediaFixture';
 import { createTestProfile } from './helpers/profileOwnership';
 import { seedRetainedAppleFixtures } from './helpers/retainedAppleFixtures';
 /** Real library/decoder flow over four existing source fixtures, in an owned profile. */
@@ -8,8 +9,9 @@ import { createHash } from 'node:crypto';
 import Database from 'better-sqlite3';
 import { openSettings } from './helpers/settings';
 import { settledInboxFixtures } from './helpers/inbox';
-import { connectGoogleFixture } from './helpers/googleBrowserFixture';
-import { connectAppleFixture, holdAppleCalendarBack } from './helpers/appleBrowserFixture';
+import { connectGmailDefaultSix } from './helpers/fixtureMailSources';
+import { DEFAULT_SIX_IDS, defaultSixWithQ3Files, fixtureFile } from './helpers/gmailFixtureMail';
+import { connectAppleFixture, waitForAppleCalendarPause } from './helpers/appleBrowserFixture';
 import { pairWhatsappFixture } from './helpers/whatsappSending';
 
 test('four source readers use local library media only on detail open, with playback and safe lifecycle', async ({}, info) => {
@@ -49,30 +51,24 @@ test('four source readers use local library media only on detail open, with play
       if (source === 'whatsapp') {
         await openSettings(page, 'whatsapp');
         await pairWhatsappFixture(running, profile, () => page.getByTestId('add-whatsapp-account').click());
-      } else if (source === 'gmail') await connectGoogleFixture(running, page, profile);
+      } else if (source === 'gmail')
+        // The Gmail record needs 2 files: the reader shows the first, and the second arrives while the reader is open.
+        // The fixture Gmail's default mailbox has 1 file per message, so "Q3 launch sync" gets a second file.
+        await connectGmailDefaultSix(
+          running,
+          page,
+          profile,
+          defaultSixWithQ3Files().map((m) =>
+            m.id === DEFAULT_SIX_IDS.q3
+              ? { ...m, files: [...(m.files ?? []), fixtureFile('notes.txt', 'text/plain', 'Second file.\n')] }
+              : m,
+          ),
+        );
       else if (source === 'apple-mail' && process.platform !== 'win32') {
         const result = await connectAppleFixture(running, page, profile);
         expect(result.status, result.error).toBe('connected');
-        await holdAppleCalendarBack(page, profile);
-        // The fixture iCloud's file (fixture.txt) waits on demand: the iCloud page gives no size for it. The user
-        // starts its download, as the reader's Download does.
-        let file: string | undefined;
-        await expect
-          .poll(
-            () => {
-              const db = new Database(join(profile, 'brief.db'), { readonly: true });
-              try {
-                file = (db.prepare('SELECT id FROM apple_mail_attachments LIMIT 1').get() as { id: string } | undefined)
-                  ?.id;
-                return file;
-              } finally {
-                db.close();
-              }
-            },
-            { timeout: 60_000 },
-          )
-          .toBeTruthy();
-        await page.evaluate((id) => window.brief.attachmentAction(id, 'fetch'), file!);
+        await waitForAppleCalendarPause(page);
+        await requestAppleMediaFixture(page, profile);
       } else if (process.platform !== 'win32') {
         const result = await page.evaluate((s) => window.brief.connectConnector(s), source);
         expect(result.status, result.error).toBe('connected');
@@ -189,14 +185,17 @@ test('four source readers use local library media only on detail open, with play
         },
         `/inbox?source=${source}&account=${encodeURIComponent(r.account)}&record=${encodeURIComponent(r.id)}`,
       );
+      // The Inbox reader shows a thumbnail strip; Preview opens the file in the viewer (message-attachment-previews).
+      await page.getByRole('button', { name: /^Preview reader-photo\.(png|jpg)$/ }).click();
       await expect
         .poll(() =>
           page
-            .getByTestId('content-media')
+            .getByTestId('pane-media-preview')
             .locator('.yarl__slide_current img')
             .evaluate((el: HTMLImageElement) => el.naturalWidth),
         )
         .toBe(128);
+      await page.getByTestId('pane-media-preview').getByRole('button', { name: 'Close preview' }).click();
       await page.getByTestId('inbox-close-reader').click();
       await expect(page.getByTestId('content-media')).toHaveCount(0);
     }
@@ -208,30 +207,43 @@ test('four source readers use local library media only on detail open, with play
       },
       `/inbox?source=gmail&account=${gmail.account}&record=${encodeURIComponent(gmail.id)}`,
     );
-    const gallery = page.getByTestId('content-media');
+    await page.getByRole('button', { name: /^Preview reader-photo\.(png|jpg)$/ }).click();
+    const gallery = page.locator('[data-testid=pane-media-preview], [data-testid=content-media]:has(.yarl__container)');
     await expect(gallery.getByRole('button', { name: 'Zoom in' })).toBeVisible();
     await gallery.getByRole('button', { name: 'Zoom in' }).click();
     await gallery.getByRole('button', { name: 'Zoom out' }).click();
-    // Reader fullscreen is an HTML transition; the app disables native window fullscreen.
-    // A bounded DOM assertion also avoids a missed native event hanging the gate.
-    await gallery.getByRole('button', { name: 'Enter Fullscreen' }).click();
-    await expect.poll(() => page.evaluate(() => !!document.fullscreenElement)).toBe(true);
-    await gallery.getByRole('button', { name: 'Exit Fullscreen' }).focus();
-    await app.evaluate(({ app, BrowserWindow }) => {
-      app.focus({ steal: true });
-      const window = BrowserWindow.getAllWindows()[0]!;
-      window.show();
-      window.focus();
-      window.webContents.focus();
-    });
-    await page.bringToFront();
-    await gallery.getByRole('button', { name: 'Exit Fullscreen' }).focus();
-    await expect(gallery.getByRole('button', { name: 'Exit Fullscreen' })).toBeFocused();
-    // Electron's HTML flag precedes macOS presentation completion. Native exit
-    // issued during that transition can remain pending; settle it before one Escape.
-    await page.waitForTimeout(1000);
+    const preview = page.getByTestId('pane-media-preview');
+    const frame = page.getByTestId('conversation-reader-frame');
+    const windowState = () =>
+      app!.evaluate(({ BrowserWindow }) => {
+        const w = BrowserWindow.getAllWindows()[0]!;
+        return { bounds: w.getBounds(), fullscreen: w.isFullScreen() };
+      });
+    const before = await windowState();
+    const checkBounds = async () => {
+      const bounds = (await frame.boundingBox())!;
+      const actual = (await preview.boundingBox())!;
+      for (const k of ['x', 'y', 'width', 'height'] as const)
+        expect(Math.abs(bounds[k] - actual[k])).toBeLessThanOrEqual(1);
+      expect(await windowState()).toEqual(before);
+      expect(await page.evaluate(() => document.fullscreenElement)).toBeNull();
+    };
+    await expect(preview).toBeVisible();
+    await checkBounds();
+    await preview.getByRole('button', { name: 'Full screen', exact: true }).click();
+    await expect(preview.getByRole('button', { name: 'Close preview' })).toBeHidden();
+    await checkBounds();
+    await preview.hover();
+    await expect(preview.getByRole('button', { name: 'Exit full screen' })).toBeVisible();
+    const actions = preview.getByRole('button', { name: 'File actions' });
+    await actions.click();
+    await expect(page.getByRole('menuitem', { name: 'Save a copy' })).toBeVisible();
     await page.keyboard.press('Escape');
-    await expect.poll(() => page.evaluate(() => !!document.fullscreenElement)).toBe(false);
+    await expect(actions).toBeFocused();
+    await expect(preview.getByRole('button', { name: 'Exit full screen' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(preview.getByRole('button', { name: 'Full screen', exact: true })).toBeVisible();
+    await checkBounds();
     for (const theme of ['light', 'dark'] as const) {
       await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
       await page.evaluate(() => {
@@ -319,6 +331,14 @@ test('four source readers use local library media only on detail open, with play
       .toBe(128);
     console.log('Retained copy checked');
     // A second existing attachment completes while the reader is open. No adjacent fetch.
+    // The compact Inbox reader previews 1 file at a time (message-attachment-previews). The full reader in Content
+    // shows every file of the record in one viewer, so the arrival of the second file is checked there.
+    await page.evaluate((id) => {
+      location.hash = '/content/' + encodeURIComponent(id);
+    }, gmail.id);
+    await expect
+      .poll(() => gallery.locator('.yarl__slide_current img').evaluate((i: HTMLImageElement) => i.naturalWidth))
+      .toBe(128);
     const mixed = new Database(join(profile, 'brief.db'));
     const second = mixed
       .prepare(

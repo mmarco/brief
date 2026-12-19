@@ -588,7 +588,7 @@ it('narrows Starred to the conversations with an unread qualifying message', () 
   gmail('all-read-reply', ['INBOX'], 40, 't-all-read');
   const ids = (rows: ReadonlyArray<{ conversation: { identity: { id: string } } }>) =>
     rows.map((r) => r.conversation.identity.id);
-  expect(ids(listInboxStarred(db, { choice: all }, NOW).rows)).toEqual([
+  expect(ids(listInboxStarred(db, { choice: all }, 1000).rows)).toEqual([
     't-read-a',
     't-unread-in',
     't-read-b',
@@ -598,28 +598,28 @@ it('narrows Starred to the conversations with an unread qualifying message', () 
     't-out',
     't-all-read',
   ]);
-  const narrowed = listInboxStarred(db, { choice: all, unread: true }, NOW);
+  const narrowed = listInboxStarred(db, { choice: all, unread: true }, 1000);
   expect(ids(narrowed.rows)).toEqual(['t-unread-in', 't-unread-out', 't-thread', 't-exact', 't-out']);
   expect(narrowed.conversationCount).toBe(5);
   // A row opens where it opens on the full list: the narrowing chooses conversations, not messages.
-  const fullRows = listInboxStarred(db, { choice: all }, NOW).rows;
+  const fullRows = listInboxStarred(db, { choice: all }, 1000).rows;
   for (const row of narrowed.rows) expect(row.targetId).toBe(fullRows.find((r) => r.key === row.key)?.targetId);
   expect(narrowed.rows.find((r) => r.conversation.identity.id === 't-thread')?.unreadCount).toBe(1);
-  expect(listInboxStarred(db, { choice: all, unread: false }, NOW).rows).toHaveLength(8);
+  expect(listInboxStarred(db, { choice: all, unread: false }, 1000).rows).toHaveLength(8);
   // The grouped read gives the same rows under the Starred scope.
-  expect(ids(listInboxConversations(db, { limit: 25, view: 'starred', unread: true }, NOW).rows)).toEqual(
+  expect(ids(listInboxConversations(db, { limit: 25, view: 'starred', unread: true }, 1000).rows)).toEqual(
     ids(narrowed.rows),
   );
   // A cursor of the full Starred list is refused by the narrowed one, and the other way.
-  const full = listInboxStarred(db, { choice: all, limit: 1 }, NOW);
-  expect(() => listInboxStarred(db, { choice: all, unread: true, cursor: full.nextCursor! }, NOW)).toThrow(
+  const full = listInboxStarred(db, { choice: all, limit: 1 }, 1000);
+  expect(() => listInboxStarred(db, { choice: all, unread: true, cursor: full.nextCursor! }, 1000)).toThrow(
     'invalid-inbox-conversation-cursor',
   );
-  const first = listInboxStarred(db, { choice: all, unread: true, limit: 1 }, NOW);
-  expect(() => listInboxStarred(db, { choice: all, cursor: first.nextCursor! }, NOW)).toThrow(
+  const first = listInboxStarred(db, { choice: all, unread: true, limit: 1 }, 1000);
+  expect(() => listInboxStarred(db, { choice: all, cursor: first.nextCursor! }, 1000)).toThrow(
     'invalid-inbox-conversation-cursor',
   );
-  const second = listInboxStarred(db, { choice: all, unread: true, limit: 1, cursor: first.nextCursor! }, NOW);
+  const second = listInboxStarred(db, { choice: all, unread: true, limit: 1, cursor: first.nextCursor! }, 1000);
   expect(ids(second.rows)).toEqual(['t-unread-out']);
   // The Starred count is the full list's: the flag does not change it.
   expect(starredCount()).toBe(8);

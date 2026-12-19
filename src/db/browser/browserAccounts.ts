@@ -68,6 +68,14 @@ export function browserAccounts(db: Db, provider?: BrowserProvider): BrowserAcco
   return (rows as RawRow[]).map(toRow);
 }
 
+export function browserAccount(db: Db, account: BrowserAccountKey): BrowserAccountRow | null {
+  const row = stmt(db, 'SELECT * FROM browser_accounts WHERE provider=? AND account_key=?').get(
+    account.provider,
+    account.accountKey,
+  ) as RawRow | undefined;
+  return row ? toRow(row) : null;
+}
+
 export function deleteBrowserAccount(db: Db, key: BrowserAccountKey): boolean {
   return (
     stmt(db, 'DELETE FROM browser_accounts WHERE provider = ? AND account_key = ?').run(key.provider, key.accountKey)

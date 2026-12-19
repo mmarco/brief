@@ -1,6 +1,5 @@
 import { useCallback, useState } from 'react';
 import { DEFAULT_BACKFILL_DAYS } from '../../../../shared/web/backfillWindow.js';
-import { brief } from '../brief.js';
 import type { SettingsState } from './shared.js';
 import { runConnect } from './shared.js';
 
@@ -18,10 +17,10 @@ export function useGoogleActions(state: SettingsState) {
     ) => {
       await runConnect(state, id, () =>
         accountKey !== undefined
-          ? brief().connectConnector(id, { accountKey, ...(googlePermissions ? { googlePermissions: true } : {}) })
+          ? state.connectBrowserSource(id, { accountKey, ...(googlePermissions ? { googlePermissions: true } : {}) })
           : id === 'gmail'
-            ? brief().connectConnector(id, { backfillDays: gmailBackfillDays })
-            : brief().connectConnector(id),
+            ? state.connectBrowserSource(id, { backfillDays: gmailBackfillDays })
+            : state.connectBrowserSource(id),
       );
     },
     [state, gmailBackfillDays],

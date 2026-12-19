@@ -14,7 +14,7 @@ import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { connectGoogleFixture } from './helpers/googleBrowserFixture';
 import { addGmailMessages, fixtureFile } from './helpers/gmailFixtureMail';
-import { APPLE_FIXTURE_EMAIL, holdAppleCalendarBack } from './helpers/appleBrowserFixture';
+import { APPLE_FIXTURE_EMAIL, waitForAppleCalendarPause } from './helpers/appleBrowserFixture';
 import { signInInWindow } from './helpers/browserSessionWindow';
 
 /** A note of the fixture iCloud Notes service (`FixtureNote`); U+FFFC marks where an attachment or a table sat. */
@@ -177,7 +177,7 @@ test('Apple Notes body states show text as typed, partial text and distinct noti
       ),
     );
     expect((await connected).status).toBe('connected');
-    await holdAppleCalendarBack(page, dir, 'apple-notes');
+    await waitForAppleCalendarPause(page);
     await expect
       .poll(
         () =>

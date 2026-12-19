@@ -26,7 +26,7 @@ not run. Fixtures and synthetic validator tests cannot satisfy these rows.
 | WhatsApp | Fresh link, history/files, quotes/mentions, approved sends/recipient/group/files, recovery/unlink/erase | Not run |
 | Obsidian | Actual vault identity/exclusions, moves/replacement, links/media, unavailable/retention without writes | Not run |
 | Shared app | FTS/vector queries, Contact rules, anchors/favorites/unread/Threads/scope fences, media revocation | Live acceptance not run |
-| Ask | Anthropic, LLM API, user-run compatible Windows Bonsai; actual answers/tools/stream/cancel/branches/citations | Not run; local server unavailable |
+| Ask | Anthropic, LLM API, the user's own Ollama (Bonsai removed by simplify-ai-provider-settings; evidence ids keep `ask.llamacpp.*`); actual answers/tools/stream/cancel/branches/citations | Not run; local server unavailable |
 | Embeddings | Explicit model setup, real indexing/query, unavailable/recovery | Not run; local runtime unavailable |
 
 Run the aggregate only after separately collecting authorized evidence:

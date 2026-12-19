@@ -31,6 +31,7 @@ function bindingsFor(profileRoot: string) {
     profileRoot,
     markup: {
       import: async (html) => importEmailHtml(html),
+      shape: async (html) => html,
       render: async (_id, _revision, markdown) => renderEmailMarkdown(markdown),
     },
     changed: () => {},

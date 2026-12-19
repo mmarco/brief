@@ -190,9 +190,9 @@ describe('refuseRealProfile', () => {
 
   it('knows the real data folders of each platform', () => {
     expect(realBriefDataFolders('/Users/u', 'darwin', {})).toEqual([
-      '/Users/u/Library/Application Support/Brief',
-      '/Users/u/Library/Application Support/Brief-Dev',
-      '/Users/u/Library/Application Support/brief',
+      join('/Users/u', 'Library', 'Application Support', 'Brief'),
+      join('/Users/u', 'Library', 'Application Support', 'Brief-Dev'),
+      join('/Users/u', 'Library', 'Application Support', 'brief'),
     ]);
     expect(realBriefDataFolders('C:\\Users\\u', 'win32', { APPDATA: 'C:\\Users\\u\\AppData\\Roaming' })).toContain(
       join('C:\\Users\\u\\AppData\\Roaming', 'Brief'),
@@ -203,7 +203,7 @@ describe('refuseRealProfile', () => {
   // folder names tell upper from lower case; fails_when=only `Brief` and `Brief-Dev` are refused; why_new=second review
   // pass 2026-12-07; seam=none
   it('knows the development data folder that Electron names after the package on Linux', () => {
-    expect(realBriefDataFolders('/home/u', 'linux', {})).toContain('/home/u/.config/brief');
+    expect(realBriefDataFolders('/home/u', 'linux', {})).toContain(join('/home/u', '.config', 'brief'));
   });
 });
 
@@ -337,6 +337,7 @@ describe('the iCloud contact group field kinds', () => {
 describe('runCheck', () => {
   it('has the identity check and a read check for each source kind (task 12.3)', () => {
     expect(Object.keys(CHECK_SOURCES)).toEqual([
+      'teams-identity',
       'identity',
       'gmail',
       'google-calendar',
@@ -723,6 +724,7 @@ describe.skipIf(process.platform === 'win32')('the check runner on fixture pages
     expect(counts.message_folder_matches).toBe(counts.messages_read);
     expect(counts.downloads).toBeGreaterThan(0);
     expect(counts.downloads_not_empty).toBe(counts.downloads);
+    expect(counts.download_bytes).toBeGreaterThan(0);
     expect(counts.rest_form_ids).toBe(counts.ids_checked);
     expect(counts.catchup_point_found).toBe(true);
     expectNoFixtureValue(out.join('\n'));

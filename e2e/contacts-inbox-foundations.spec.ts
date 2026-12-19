@@ -3,6 +3,9 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { createTestProfile, launchBriefForTest } from './helpers/platformLaunch';
+import { launchStockElectron } from './helpers/stockElectronLaunch';
+import { connectGmailDefaultSix } from './helpers/fixtureMailSources';
+import { defaultSixWithQ3Files } from './helpers/gmailFixtureMail';
 import { openContactDetails } from './helpers/contactDetails';
 import { acquiredMediaRecord } from './helpers/mediaFixtures';
 import { captureFinder, finderPaths } from './helpers/attachmentNames';
@@ -138,24 +141,13 @@ test('Contacts fields preserve native editing, error recovery and compact layout
 test('Inbox stars retain independent activation, shortcut and coarse targets', async ({}, info) => {
   test.setTimeout(180_000);
   const owned = createTestProfile();
-  const app = await launchBriefForTest({
-    profileDir: owned.profileDir,
-    fixtureEnv: { BRIEF_GMAIL_FIXTURE: '1', BRIEF_SETUP_FIXTURE: 'skipped' },
-  });
+  const app = await launchStockElectron(owned.profileDir, { BRIEF_GMAIL_FIXTURE: '1', BRIEF_SETUP_FIXTURE: 'skipped' });
   try {
     const page = await app.firstWindow();
     await expect(page.getByTestId('app-shell')).toBeVisible();
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.evaluate(() => window.brief.connectConnector('gmail'));
-    await expect
-      .poll(
-        () =>
-          page.evaluate(
-            async () => (await window.brief.inspectionSummaries()).find((s) => s.source === 'gmail')?.count,
-          ),
-        { timeout: 60_000 },
-      )
-      .toBe(6);
+    // Gmail signs in through the browser-session fixture with the removed gog fixture's default six.
+    await connectGmailDefaultSix(app, page, owned.profileDir);
     await page.evaluate(() => {
       location.hash = '/inbox?source=gmail&mode=standard';
     });
@@ -170,7 +162,9 @@ test('Inbox stars retain independent activation, shortcut and coarse targets', a
     const record = (await row.getAttribute('data-inbox-record'))!;
     const before = readState(owned.profileDir, record);
     const date = item.locator('.inbox-row__date');
-    // At rest More and an unset star take no space: the date sits at the end edge (unify-inbox-stars D7).
+    // At rest More and an unset star take no space: the date sits at the end edge (unify-inbox-stars D7). The window
+    // can open under the system pointer, so park the pointer off the rows first.
+    await page.mouse.move(0, 0);
     await expect(more).toBeHidden();
     await expect(star).toBeHidden();
     const restDate = (await date.boundingBox())!;
@@ -264,7 +258,11 @@ test('Inbox stars retain independent activation, shortcut and coarse targets', a
     await cdp.detach();
     await page.setViewportSize({ width: 1440, height: 900 });
     await row.click();
-    const readerStar = page.getByTestId('inbox-reader-star');
+    // A mail reader shows one star, the selected message's, in its sender line (unify-inbox-reader-headers D3, #302).
+    const readerStar = page
+      .locator('[data-selected-email-actions]')
+      .getByRole('group', { name: 'Message actions' })
+      .getByRole('button', { name: 'Star', exact: true });
     await expect(readerStar).toBeVisible();
     await readerStar.focus();
     await readerStar.press('s');
@@ -284,15 +282,13 @@ test('Inbox stars retain independent activation, shortcut and coarse targets', a
 test('Mail file actions retain exact native activation and disconnected recovery', async ({}, info) => {
   test.setTimeout(180_000);
   const owned = createTestProfile();
-  const app = await launchBriefForTest({
-    profileDir: owned.profileDir,
-    fixtureEnv: { BRIEF_GMAIL_FIXTURE: '1', BRIEF_SETUP_FIXTURE: 'skipped' },
-  });
+  const app = await launchStockElectron(owned.profileDir, { BRIEF_GMAIL_FIXTURE: '1', BRIEF_SETUP_FIXTURE: 'skipped' });
   try {
     const page = await app.firstWindow();
     await expect(page.getByTestId('app-shell')).toBeVisible();
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.evaluate(() => window.brief.connectConnector('gmail'));
+    // The default six with report.pdf on "Q3 launch sync", as the removed in-process Gmail fixture held it.
+    await connectGmailDefaultSix(app, page, owned.profileDir, defaultSixWithQ3Files());
     await expect
       .poll(
         () => {
@@ -310,16 +306,17 @@ test('Mail file actions retain exact native activation and disconnected recovery
     await page.evaluate((id) => {
       location.hash = `/content/${encodeURIComponent(id)}`;
     }, record.id);
-    const file = page
-      .locator('.content-inspector__attachments > li')
-      .filter({ has: page.locator(`span[id$="-${record.attachment}"]`) });
-    const reveal = file.getByRole('button', {
-      name: process.platform === 'win32' ? 'Show in File Explorer' : 'Reveal in Finder',
-      exact: true,
-    });
-    const save = file.getByRole('button', { name: 'Save a copy', exact: true });
-    await expect(reveal).toBeVisible();
-    await reveal.press('Enter');
+    // A mail file is a chip whose File actions menu holds Reveal and Save a copy (unify-inbox-reader-headers D4, #302).
+    const file = page.locator(`.mail-attachment-chips li[data-attachment-id="${record.attachment}"]`);
+    const revealName = process.platform === 'win32' ? 'Show in File Explorer' : 'Reveal in Finder';
+    const save = file.getByRole('button', { name: 'File actions', exact: true });
+    /** The keyboard path to a file action: the chip's menu, then its item. */
+    const choose = async (item: string, key: 'Enter' | 'Space'): Promise<void> => {
+      await save.press(key);
+      await page.getByRole('menuitem', { name: item, exact: true }).press('Enter');
+    };
+    await expect(save).toBeVisible();
+    await choose(revealName, 'Enter');
     await expect.poll(async () => (await finderPaths(app)).length).toBe(1);
     const original = readFileSync((await finderPaths(app))[0]!);
     const destination = join(owned.profileDir, 'pilot-copy.bin');
@@ -331,7 +328,7 @@ test('Mail file actions retain exact native activation and disconnected recovery
         return { canceled: false, filePath };
       }) as unknown as typeof dialog.showSaveDialog;
     }, destination);
-    await save.press('Space');
+    await choose('Save a copy', 'Space');
     await expect.poll(() => existsSync(destination)).toBe(true);
     expect(readFileSync(destination).equals(original)).toBe(true);
     expect(

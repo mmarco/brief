@@ -255,6 +255,12 @@ export interface BrowserSignInResultEntry {
 /** The progress of the sign-in of 1 provider, which main keeps in memory and sends to the windows (D1). */
 export interface BrowserSignInProgress {
   provider: BrowserProvider;
+  /** Main's cancellation key for this visible session. All entries of one repair share it. */
+  attemptId?: number;
+  /** Correlates a phase with the renderer request that started it, including before an attempt ID arrives. */
+  requestId?: string;
+  /** Number of requested accounts, when this progress describes a repair. */
+  repairAccountCount?: number;
   /** The source whose Connect started it. */
   source: string;
   mode: 'connect' | 'reconnect' | 'choose' | 'repair';
@@ -375,6 +381,8 @@ export const BROWSER_CONNECT_STEP_STATES = {
 } as const;
 
 /** The state line of the connect block in a phase. A result uses `browserSignInOutcomeText`. */
+export const BROWSER_LAUNCHING_LABEL = 'Launching browser…';
+
 export function browserConnectStateLine(
   provider: BrowserProvider,
   phase: BrowserConnectPhase,
@@ -384,7 +392,7 @@ export function browserConnectStateLine(
     case 'idle':
       return additionalAccount ? 'Connect another account.' : CONNECT_IDLE_LINE[provider];
     case 'opening':
-      return 'Opening Chrome. Imports pause until the window closes.';
+      return `${BROWSER_LAUNCHING_LABEL} Imports pause until the window closes.`;
     case 'open':
       return CONNECT_OPEN_LINE[provider];
     case 'checking':

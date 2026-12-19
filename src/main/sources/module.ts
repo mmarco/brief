@@ -9,7 +9,7 @@ import type { SourceKind } from '../../source/contract.js';
 import type { ConnectorState } from '../../shared/web/types.js';
 import type { InspectionDetail, InspectionSummary } from '../../shared/web/sourceInspection.js';
 import type { RetentionMode } from '../../db/source/sourceRetention.js';
-import type { SyncRunResult } from '../sourceSyncScheduler.js';
+import type { SyncRunResult, SyncScope } from '../sourceSyncScheduler.js';
 import type { RetentionScope } from '../sourceRetention.js';
 
 export interface ConnectOptions {
@@ -74,8 +74,11 @@ export interface SourceModule {
    * one check for every account of its store.
    */
   scheduledKey?(accountId: string): string;
-  /** One scheduled check of one account (src/main/sourceSyncScheduler.ts). */
-  runScheduled?(accountId: string, generation: number, executionKey: string): Promise<SyncRunResult>;
+  /**
+   * One scheduled check of one account (src/main/sourceSyncScheduler.ts). `scope` narrows it to the conversations a
+   * send asked for (messaging-polish D6); a source without a per-conversation read ignores it.
+   */
+  runScheduled?(accountId: string, generation: number, executionKey: string, scope?: SyncScope): Promise<SyncRunResult>;
   /** Boot, after pending deletions finished: retry housekeeping a previous launch left (Apple Mail's orphaned copies). */
   afterReplay?(): Promise<void>;
   /** Quit: cancel work held outside the run slots and wait for it. */

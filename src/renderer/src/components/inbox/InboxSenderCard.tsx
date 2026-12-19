@@ -61,21 +61,29 @@ export function InboxSenderCard({
   onSave(level: AttentionLevel): Promise<unknown>;
   onReset(): Promise<unknown>;
 }): JSX.Element {
+  const sourceLine = (
+    <span className="inbox-sender-card__head" data-testid="inbox-sender-card-head">
+      <SourceLogo source={source} size={14} />
+      <span className="inbox-sender-card__place">
+        {[CONTENT_SOURCE_LABELS[source], place].filter(Boolean).join(' · ')}
+      </span>
+    </span>
+  );
   const name = contactName ?? 'this sender';
   return (
     <div className="inbox-sender-card" data-testid="inbox-sender-card">
       <div className="inbox-sender-card__identity">
         {contacts.length ? (
-          <ContactProfileLinks contacts={contacts} identity={identity} loadedProfile={loadedProfile} />
+          <ContactProfileLinks
+            sourceLine={sourceLine}
+            contacts={contacts}
+            identity={identity}
+            loadedProfile={loadedProfile}
+          />
         ) : contact && contactName ? (
           <strong>{contactName}</strong>
         ) : null}
-        <p className="inbox-sender-card__head" data-testid="inbox-sender-card-head">
-          <SourceLogo source={source} size={14} />
-          <span className="inbox-sender-card__place">
-            {[CONTENT_SOURCE_LABELS[source], place].filter(Boolean).join(' · ')}
-          </span>
-        </p>
+        {!contacts.length && sourceLine}
       </div>
       {contact || contactError || priorities?.length ? (
         <div className="inbox-sender-card__body" data-testid="inbox-sender-card-body">

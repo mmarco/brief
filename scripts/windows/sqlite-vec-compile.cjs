@@ -13,14 +13,18 @@ function compilerEnvironment(pin) {
       '*',
       '-requires',
       'Microsoft.VisualStudio.Component.VC.Tools.ARM64',
-      '-property',
-      'installationPath',
+      '-format',
+      'json',
+      '-utf8',
     ],
     { encoding: 'utf8', windowsHide: true, shell: false },
   );
   if (found.status !== 0 || !found.stdout.trim()) throw Error('sqlite-vec-msvc-missing');
+  const [installation] = JSON.parse(found.stdout);
+  const installationPath = installation?.resolvedInstallationPath || installation?.installationPath;
+  if (!installationPath) throw Error('sqlite-vec-msvc-missing');
   if (!/^[0-9.]+$/.test(pin.compiler.sdk)) throw Error('sqlite-vec-sdk-invalid');
-  const devcmd = path.join(found.stdout.trim(), 'Common7/Tools/VsDevCmd.bat');
+  const devcmd = path.join(installationPath, 'Common7/Tools/VsDevCmd.bat');
   // The path is data in a quoted environment expansion. No CALL/double expansion or delayed expansion.
   // Capture privately: inherited environment values must never be written to logs.
   const command =

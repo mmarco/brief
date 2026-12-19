@@ -49,6 +49,8 @@ export interface SlackMessageRow {
   subtype: string | null;
   thread_ts: string | null;
   text: string;
+  incomplete?: boolean;
+  structured?: boolean;
   reply_count: number;
   latest_reply: string | null;
   edited_ts: string | null;

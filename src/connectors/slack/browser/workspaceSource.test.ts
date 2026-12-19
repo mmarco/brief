@@ -40,12 +40,19 @@ let page: Page;
 /** A path whose requests the server never answers: they end only when the page gives them up. */
 let stuck: string | null = null;
 
+// Node fetch does not use Chromium's resolver for fixture subdomains of localhost.
+const emojiOrigin = (): string => `http://127.0.0.1:${server.address().port}`;
+
 beforeAll(async () => {
   server = await startFixturePageServer(join(tmpdir(), 'brief-no-static-pages'), {
     route: (request) =>
       stuck && request.path.startsWith(stuck)
         ? new Promise<undefined>((resolve) => request.closed?.addEventListener('abort', () => resolve(undefined)))
-        : fixture.route(request),
+        : fixture.route(
+            request.headers.host === new URL(emojiOrigin()).host
+              ? { ...request, provider: 'slack', app: 'emoji' }
+              : request,
+          ),
   });
   profileDir = mkdtempSync(join(tmpdir(), 'brief-slack-browser-'));
   workDir = mkdtempSync(join(tmpdir(), 'brief-slack-work-'));
@@ -64,7 +71,7 @@ afterAll(async () => {
 beforeEach(async () => {
   stuck = null;
   teams = [{ team: 'T0001', user: 'U0001', name: 'Acme' }];
-  fixture = createSlackWebFixture({ teams: () => teams, emojiOrigin: () => server.origins('slack').app.emoji! });
+  fixture = createSlackWebFixture({ teams: () => teams, emojiOrigin });
   page = (await browser.newPage()).page;
   return async () => {
     await page.close().catch(() => undefined);
@@ -93,11 +100,12 @@ function source(
     callTimeoutMs?: number;
   } = {},
 ) {
+  const origins = server.origins('slack');
   return createSlackBrowserWorkspaceSource(page, {
     ...(o.pageLimit ? { pageLimit: o.pageLimit } : {}),
     ...(o.maxHistoryPages ? { maxHistoryPages: o.maxHistoryPages } : {}),
     ...(o.callTimeoutMs ? { callTimeoutMs: o.callTimeoutMs } : {}),
-    origins: server.origins('slack'),
+    origins: { ...origins, app: { ...origins.app, emoji: emojiOrigin() } },
     pacer: o.pacer ?? recordingPacer(),
     signal: o.signal ?? new AbortController().signal,
     team: o.team ?? 'T0001',
@@ -229,8 +237,8 @@ describe('Slack browser workspace source: catalog, users, emoji and files (D5, D
     expect(text).not.toContain('xoxc-');
   });
 
-  it('a page for a signed-out workspace or for another user needs a sign-in', async () => {
-    await expect(source({ user: 'U0002' }).readCatalog(PACE)).rejects.toBeInstanceOf(BrowserSignInNeededError);
+  it('a sibling user is inconclusive and a signed-out workspace needs a sign-in', async () => {
+    await expect(source({ user: 'U0002' }).readCatalog(PACE)).rejects.toMatchObject({ code: 'slack-offline' });
     teams = [];
     await expect(source().readCatalog(PACE)).rejects.toBeInstanceOf(BrowserSignInNeededError);
   });

@@ -121,10 +121,12 @@ type Story = StoryObj<typeof meta>;
 
 /** Before connecting: "Not connected", Connect, and 4 steps not started. */
 export const MicrosoftNotConnected: Story = {};
+/** The compact source-page block uses the 19px account heading and close spacing. */
+export const GoogleCompact: Story = { args: { ...props('google', null), compact: true } };
 /** A second Microsoft sign-in starts from an explicit additional-account prompt. */
 export const MicrosoftAnotherAccount: Story = { args: { additionalAccount: true } };
 /** Chrome opens: step 1 is current, and Cancel ends the sign-in. */
-export const MicrosoftOpening: Story = { args: { progress: phase('microsoft', 'opening') } };
+export const MicrosoftLaunching: Story = { args: { progress: phase('microsoft', 'opening') } };
 /** Chrome is open: the user signs in, then closes the window. */
 export const MicrosoftOpen: Story = { args: { progress: phase('microsoft', 'open') } };
 /** The window closed: Brief checks which account is signed in. No action. */

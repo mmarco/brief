@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import type { ChatMessage, ContextItem } from '../../../../shared/web/types.js';
+import type { ChatMessage, ContextItem, SavedFileCitation } from '../../../../shared/web/types.js';
 import { citationDestinationHref, dockCitationHref } from '../../lib/askCitationInbox.js';
 import { citationMapsByAnswer } from './citationMaps.js';
 
@@ -29,4 +29,21 @@ it('builds each citation link with the host’s destination', () => {
   // Titles and copies do not depend on the destination.
   expect(dock.titles).toEqual(page.titles);
   expect(dock.copies.get('content:gmail:one')).toBe(item);
+});
+
+it('links only sent file pages to their exact live revision', () => {
+  const file = {
+    id: 'f1',
+    chatId: 'chat/1',
+    messageId: 'a',
+    citationId: 'file:added%3Aa:r2:3',
+    fileId: 'added:a',
+    revision: 'r2',
+    page: 3,
+    title: 'Agenda.pdf',
+    live: true,
+  } as SavedFileCitation;
+  const map = citationMapsByAnswer(messages, [], citationDestinationHref, [file]).get('a')!;
+  expect(map.hrefs.get(file.citationId)).toBe('/knowledge?file=added%3Aa&revision=r2&page=3');
+  expect(map.hrefs.has('file:added%3Aa:r2:4')).toBe(false);
 });

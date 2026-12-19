@@ -338,7 +338,7 @@ describe('Google Calendar item faults (make-source-imports-resilient 5.2)', () =
     }
   });
 
-  it('stops the account when most events of a run have another form, and sets none aside', async () => {
+  it('stops the source when most events of a run have another form, and sets none aside', async () => {
     // 5 of the 8 events of the primary calendar have another form.
     const s = await calendarSetup(
       clock,
@@ -349,7 +349,7 @@ describe('Google Calendar item faults (make-source-imports-resilient 5.2)', () =
       { changed: 4 },
     );
     try {
-      expect(await s.run()).toEqual({ state: 'failed', errorCode: 'needs-update' });
+      expect(await s.run()).toEqual({ state: 'failed', errorCode: 'source-needs-update' });
       expect(setAsideRows(s)).toEqual([]);
       expect(liveRecords(s)).toBe(0);
     } finally {

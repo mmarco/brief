@@ -24,6 +24,7 @@ function boot(platform: 'win32' | 'darwin') {
     bundle: true,
     platform: 'node',
     format: 'esm',
+    define: { __BRIEF_DEV_SWITCHES__: 'true' },
     logLevel: 'silent',
     banner: { js: 'Object.defineProperty(process, "platform", { value: ' + JSON.stringify(platform) + ' });' },
   });

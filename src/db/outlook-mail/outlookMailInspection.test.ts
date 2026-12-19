@@ -8,6 +8,7 @@ import { beginSourceOperation, getSourceAccount, setSourceEnabled } from '../sou
 import { SourceIngestion } from '../../index/sourceIngestion';
 import { fixturePayload } from '../../index/testing/sourceFixture';
 import { inspectContent, inspectionSummaries, listInspectedContent } from '../source/sourceInspection';
+import { knowledgeAttachmentSourceSql } from '../source/sourceAttachments';
 import type { OutlookMailPayload } from '../../source/payloads/outlook-mail';
 import { outlookMailRepository } from './outlookMail';
 import { activateOutlookMail, finishOutlookMailImport } from './outlookMailAccounts';
@@ -348,6 +349,19 @@ describe('Outlook Mail detail', () => {
       failedAttachments: 0,
       storedAttachments: 1,
     });
+    db.prepare(
+      "UPDATE outlook_mail_attachment_downloads SET state='downloaded',byte_count=120,relative_path=account_id||'/Outlook preview - Earlier thread.txt' WHERE attachment_id=(SELECT id FROM outlook_mail_attachments WHERE attachment_key='att-mail')",
+    ).run();
+    expect(
+      inspectOutlookMail(db, recordId('full'), getSourceAccount(db, id))!.attachments.find((a) => a.kind === 'item'),
+    ).toMatchObject({ filename: 'Outlook preview - Earlier thread.txt', mimeType: 'text/plain', size: 120 });
+    expect(
+      db
+        .prepare(
+          `SELECT title,mime,sizeBytes FROM (${knowledgeAttachmentSourceSql('outlook-mail')}) WHERE title LIKE 'Outlook preview%'`,
+        )
+        .get(),
+    ).toEqual({ title: 'Outlook preview - Earlier thread.txt', mime: 'text/plain', sizeBytes: 120 });
   });
   it('returns null for a message outside the held folders, and refuses a record whose message row is missing', () => {
     const id = account('me@outlook.example');

@@ -15,6 +15,32 @@ import { setAccountMode, setAccountKind } from '../accountMode';
 import { knowledgeAttachmentSourceSql } from './sourceAttachments';
 
 it.each([
+  ['gmail', 'google'],
+  ['apple-mail', 'apple'],
+  ['outlook-mail', 'microsoft'],
+  ['imessage', 'apple'],
+  ['whatsapp', 'whatsapp'],
+  ['slack', 'slack'],
+  ['google-calendar', 'google'],
+  ['apple-calendar', 'apple'],
+  ['apple-notes', 'apple'],
+  ['obsidian', 'obsidian'],
+  ['google-drive', 'google'],
+] as const)('prepares the readonly issue query for %s', (source, brand) => {
+  const db = open(':memory:');
+  try {
+    ensureSourceAccount(db, source, `issue-${source}`);
+    expect(readAccountContent(db, { brand, key: `key:issue-${source}`, limit: 25 }).issues).toEqual({
+      rows: [],
+      total: 0,
+      nextCursor: null,
+    });
+  } finally {
+    db.close();
+  }
+});
+
+it.each([
   ['gmail', 'gmail_attachments', 'gmail_attachment_downloads'],
   ['apple-mail', 'apple_mail_attachments', 'apple_mail_attachment_downloads'],
   ['outlook-mail', 'outlook_mail_attachments', 'outlook_mail_attachment_downloads'],
@@ -113,6 +139,27 @@ it.each([
     expect((db.prepare(knowledgeAttachmentSourceSql(source)).get() as { availability: string }).availability).toBe(
       'online',
     );
+    const accountKey = db
+      .prepare('SELECT account_key FROM source_accounts WHERE id=?')
+      .pluck()
+      .get(record.account_id) as string;
+    const issueRequest = {
+      brand:
+        source === 'gmail'
+          ? ('google' as const)
+          : source === 'outlook-mail'
+            ? ('microsoft' as const)
+            : ('apple' as const),
+      key: `key:${accountKey}`,
+      limit: 25,
+    };
+    expect(readAccountContent(db, issueRequest).issues.rows.some((row) => row.recordId === record.id)).toBe(false);
+    db.prepare(`UPDATE ${jobs} SET state='failed',error_code='network-failed' WHERE attachment_id=?`).run(id);
+    expect(readAccountContent(db, issueRequest).issues.rows).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ recordId: record.id, mediaUnavailableCount: 1, mediaFailureCode: null }),
+      ]),
+    );
   } finally {
     db.close();
   }
@@ -206,6 +253,46 @@ it('reads only exact group members and hides out-of-mode accounts', () => {
     setAccountMode(db, 'personal');
     expect(readAccountContent(db, request)).toMatchObject({ state: 'outside-mode', page: { rows: [] } });
     expect(inspectContent(db, 'gmail:work-message', { scope: request })).toBeNull();
+  } finally {
+    db.close();
+  }
+});
+
+it('pages only issue records in the exact account and invalidates a changed group cursor', () => {
+  const db = open(':memory:');
+  try {
+    const work = ensureSourceAccount(db, 'gmail', 'issue-work');
+    const other = ensureSourceAccount(db, 'gmail', 'issue-other');
+    for (const key of ['one', 'two', 'empty']) seedRecord(db, 'gmail', key, { accountId: work.id });
+    seedRecord(db, 'gmail', 'neighbor', { accountId: other.id });
+    db.prepare("UPDATE gmail_messages SET body_status='failed' WHERE record_id IN (?, ?, ?)").run(
+      'gmail:one',
+      'gmail:two',
+      'gmail:neighbor',
+    );
+    db.prepare("UPDATE gmail_messages SET body_status='source-empty' WHERE record_id=?").run('gmail:empty');
+    db.prepare('UPDATE gmail_messages SET title=?, timestamp=? WHERE record_id=?').run(
+      'Local subject',
+      1_700_000_000_000,
+      'gmail:one',
+    );
+    const request = { brand: 'google' as const, key: 'key:issue-work', limit: 1 };
+    const first = readAccountContent(db, request).issues;
+    expect(first.total).toBe(2);
+    expect(first.rows).toHaveLength(1);
+    expect(first.rows[0]?.recordId).not.toBe('gmail:neighbor');
+    expect(first.nextCursor).toBeTruthy();
+    const second = readAccountContent(db, { ...request, issueCursor: first.nextCursor! }).issues;
+    expect(second.rows).toHaveLength(1);
+    expect(second.nextCursor).toBeNull();
+    expect(new Set([...first.rows, ...second.rows].map((row) => row.recordId)).size).toBe(2);
+    expect([...first.rows, ...second.rows].find((row) => row.recordId === 'gmail:one')).toMatchObject({
+      title: 'Local subject',
+      timestamp: 1_700_000_000_000,
+    });
+    expect(() =>
+      readAccountContent(db, { ...request, key: 'key:issue-other', issueCursor: first.nextCursor! }),
+    ).toThrow('invalid-cursor');
   } finally {
     db.close();
   }

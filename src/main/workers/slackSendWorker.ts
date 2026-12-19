@@ -72,7 +72,7 @@ export async function runSlackSendWorker(
     // The workspace's page under its lease (add-browser-session-sources task 8.6). A lease is granted only for a
     // connected account, so a Disconnect fences the waiting work before any claim.
     return withWorkerAccountPage(
-      spec.browser,
+      { ...spec.browser, feature: 'slack.send' },
       (page) => sendWork(o.browserClient?.(page) ?? browserSendClient(db, spec, page, o.signal)),
       o.signal,
       o.lease ?? {},

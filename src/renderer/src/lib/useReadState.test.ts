@@ -16,7 +16,7 @@ import type { ChatLocalChange, ChatReadJob } from '../../../shared/web/chat';
 import { setBriefForTests } from './brief.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-const row = { id: 'gmail:1', unread: true } as InspectionItem;
+const row = { id: 'gmail:1', timestamp: Date.now(), unread: true } as InspectionItem;
 let host: HTMLDivElement, root: Root, state: ReadState | undefined;
 function Probe(): null {
   state = useReadState([row], null);
@@ -34,6 +34,12 @@ afterEach(() => {
   act(() => root.unmount());
   host.remove();
   window.removeEventListener(READ_STATE_CHANGED, heard);
+});
+
+it('drops the read action on a held item when it expires', async () => {
+  await act(async () => root.render(React.createElement(Probe)));
+  expect(state!.unreadOf({ ...row, timestamp: Date.now() - 32 * 86400000 })).toBeUndefined();
+  expect(state!.unreadOf({ ...row, timestamp: null })).toBeUndefined();
 });
 
 it('tells the sidebar once a read choice is saved, not before', async () => {
@@ -163,7 +169,7 @@ it('ignores stale unread settlement after a newer choice for the same message', 
 // Value: protects=choosing an Inbox group marks its target read at once, chats also start the conversation Mark read job, and the row and count show it until the list carries it; fails_when=choose writes for a read group, a chat skips the job, a failed save or job leaves the row drawn read, a finished job leaves the sidebar stale, or a later opening marks the target twice; why_new=read on choosing (speed-inbox-and-unread D5) is new; seam=none
 const chatRef = { source: 'slack', accountId: 'S', nativeConversationId: 'C' } as const;
 const runningJob: ChatReadJob = { id: 'j', state: 'running', total: 3, processed: 0, skipped: 0, error: null };
-const target = { id: 't', unread: true } as InspectionItem;
+const target = { id: 't', timestamp: Date.now(), unread: true } as InspectionItem;
 interface GroupProps {
   listed: ReadonlyMap<string, number>;
   jobs?: readonly ChatReadJob[];
@@ -460,7 +466,7 @@ it('read choices pend their count change in the Inbox count store until saved, a
   let save!: () => void;
   const setRecordRead = vi.fn().mockImplementationOnce(() => new Promise<void>((resolve) => (save = resolve)));
   setBriefForTests({ setRecordRead, markChatConversationRead: vi.fn() });
-  const mailRow = { id: 'm', unread: true, source: 'gmail', accountId: 'G' } as InspectionItem;
+  const mailRow = { id: 'm', timestamp: Date.now(), unread: true, source: 'gmail', accountId: 'G' } as InspectionItem;
   await act(async () => root.render(React.createElement(Group, { listed: listed2, rows: [mailRow] })));
   await act(async () => state!.choose({ ...mailGroup(2), account: { source: 'gmail', accountId: 'G' } }));
   // Choosing the group pends its target once, not again for the target's own mark.
@@ -596,7 +602,13 @@ it('pendCounts false saves choices without pending Inbox count changes', async (
   inboxFilterCounts.clear();
   const setRecordRead = vi.fn(async () => {});
   setBriefForTests({ setRecordRead, markChatConversationRead: vi.fn(() => new Promise(() => {})) });
-  const held = { id: 'gmail:held', unread: true, source: 'gmail', accountId: 'G' } as InspectionItem;
+  const held = {
+    id: 'gmail:held',
+    timestamp: Date.now(),
+    unread: true,
+    source: 'gmail',
+    accountId: 'G',
+  } as InspectionItem;
   function Ask(): null {
     state = useReadState([held], null, null, { pendCounts: false });
     return null;
@@ -628,7 +640,7 @@ it('pendCounts false saves choices without pending Inbox count changes', async (
 // complete-uat-ws10-navigation-recovery D5: an address Brief opens by itself (launch restoration, a crash reload) is
 // the document's entry, and marks nothing read on display until the user acts.
 describe('the document entry', () => {
-  const second = { id: 'gmail:2', unread: true } as InspectionItem;
+  const second = { id: 'gmail:2', timestamp: Date.now(), unread: true } as InspectionItem;
   async function renderAt(save: ReturnType<typeof vi.fn>, opened: string | null) {
     setBriefForTests({ setRecordRead: save });
     const { MemoryRouter } = await import('react-router-dom');

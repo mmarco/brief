@@ -26,6 +26,8 @@ import { sentWhereSql } from './inboxSentRule';
 import { chatDescriptor } from '../chat/chatLabels';
 import { appleMailRoleMailboxKeys } from '../apple/appleMailMailboxRole';
 import { inboxHeldWhere, inboxScopeAccounts } from './inboxConversations';
+import { newTeamsChatPending, teamsSendPendingSql } from '../teams/teamsDrafts';
+import { untouchedNewEmailDraftSql } from '../email-compose/drafts';
 import { INBOX_NATIVE_COLUMN, INBOX_TABLE, accountHeldWhere, type InboxAccount } from './inboxMembership';
 
 type Tab = 'drafts' | 'sent';
@@ -43,6 +45,8 @@ interface Item extends Position {
   subject: string | null;
   excerpt: string;
   toJson: string | null;
+  /** A Teams draft whose send is pending (in flight or uncertain): its row shows "Send status unknown". */
+  pending: boolean;
 }
 /** One stream: a record table walked down `index`, narrowed by `where` (alias `m`, `@account` bound). */
 interface Stream {
@@ -139,26 +143,49 @@ function streamSql(source: InboxSource, stream: Stream, count: boolean): string 
 }
 const countOf = (db: Db, sql: string, params: Record<string, string | number>): number =>
   (stmt(db, sql).get(params) as { n: number }).n;
+/**
+ * A cleared Teams draft keeps its row and version, so a delayed save cannot bring back a discarded draft
+ * (teamsDrafts.ts); it is not a draft to list.
+ */
+const LISTED_DRAFT = "NOT (d.source='teams' AND d.body='')";
+/**
+ * A Teams conversation draft is pending by teamsSendPendingSql. A new Teams chat's draft (no conversation) reads its
+ * account key and its people in order, so the mapper can ask newTeamsChatPending: the same rules as the Teams drafts.
+ */
 const DRAFTS_SQL = `SELECT d.id draftId,d.updated_at timestamp,d.source source,d.account_id accountId,d.conversation_id native,
-  substr(d.body,1,${EXCERPT_CHARS}) excerpt
+  substr(d.body,1,${EXCERPT_CHARS}) excerpt,
+  CASE WHEN d.source='teams' AND d.conversation_id IS NOT NULL
+    THEN ${teamsSendPendingSql('d.account_id', 'd.conversation_id', "nullif(d.parent_id,'')")} END pending,
+  CASE WHEN d.source='teams' AND d.conversation_id IS NULL
+    THEN (SELECT a.account_key FROM source_accounts a WHERE a.id=d.account_id) END teamsKey,
+  CASE WHEN d.source='teams' AND d.conversation_id IS NULL
+    THEN (SELECT json_group_array(native_id) FROM (SELECT p.native_id FROM chat_draft_recipients p
+      WHERE p.draft_id=d.id ORDER BY p.ordinal)) END teamsPeople
   FROM chat_drafts d INDEXED BY chat_drafts_updated WHERE d.account_id IN (SELECT value FROM json_each(@accounts)) AND d.updated_at<=@before
+    AND ${LISTED_DRAFT}
   ORDER BY d.updated_at DESC,d.id DESC`;
-const DRAFTS_COUNT_SQL =
-  'SELECT count(*) n FROM chat_drafts WHERE account_id IN (SELECT value FROM json_each(@accounts))';
-/** Private mail preparation is display-only here; a committed exact native binding suppresses its imported twin. */
+const DRAFTS_COUNT_SQL = `SELECT count(*) n FROM chat_drafts d WHERE d.account_id IN (SELECT value FROM json_each(@accounts))
+  AND ${LISTED_DRAFT}`;
+/** A verified origin or a committed provider binding suppresses its imported twin. */
 const EMAIL_DRAFTS_SQL = `SELECT d.id draftId,d.updated_at timestamp,d.provider source,d.account_id accountId,
   json_extract(d.fields_json,'$.subject') subject,substr(json_extract(d.fields_json,'$.markdown'),1,${EXCERPT_CHARS}) excerpt,
   json_array(json_extract(d.fields_json,'$.to')) toJson
   FROM email_compose_drafts d INDEXED BY email_compose_drafts_account_page
   WHERE d.account_id IN (SELECT value FROM json_each(@accounts)) AND d.state='active' AND d.updated_at<=@before
+    AND NOT ${untouchedNewEmailDraftSql('d')}
   ORDER BY d.updated_at DESC,d.id DESC`;
-const EMAIL_DRAFTS_COUNT_SQL =
-  "SELECT count(*) n FROM email_compose_drafts WHERE account_id IN (SELECT value FROM json_each(@accounts)) AND state='active'";
+const EMAIL_DRAFTS_COUNT_SQL = `SELECT count(*) n FROM email_compose_drafts d
+  WHERE d.account_id IN (SELECT value FROM json_each(@accounts)) AND d.state='active'
+    AND NOT ${untouchedNewEmailDraftSql('d')}`;
 const boundPrivateDraft = (source: InboxSource): string => {
   if (source !== 'gmail' && source !== 'apple-mail' && source !== 'outlook-mail') return '';
   const mailbox =
     source === 'apple-mail' ? "AND json_extract(r.snapshot_json,'$.binding.mailboxId')=m.mailbox_key" : '';
-  return ` AND NOT EXISTS (SELECT 1 FROM email_compose_drafts d INDEXED BY email_compose_drafts_account_page
+  return ` AND NOT EXISTS (SELECT 1 FROM email_compose_drafts d
+    JOIN source_connections c ON c.account_id=d.account_id AND c.generation=d.generation
+    WHERE d.account_id=m.account_id AND d.provider='${source}' AND d.state='active'
+      AND d.origin_record_id=m.record_id AND d.save_policy='local')
+  AND NOT EXISTS (SELECT 1 FROM email_compose_drafts d INDEXED BY email_compose_drafts_account_page
     JOIN email_compose_provider_revisions r ON r.id=d.provider_revision_id
     WHERE d.account_id=m.account_id AND d.state='active' AND d.provider='${source}'
       AND r.stage='committed' AND r.local_revision=d.provider_saved_revision
@@ -192,6 +219,7 @@ function read(db: Db, tab: Tab, req: InboxChoicePageRequest): InboxOutboxPage {
             subject: (r.subject as string | null) ?? null,
             excerpt: cleanText(String(r.excerpt ?? '')),
             toJson: (r.toJson as string | null) ?? null,
+            pending: false,
           })),
         );
       }
@@ -212,6 +240,10 @@ function read(db: Db, tab: Tab, req: InboxChoicePageRequest): InboxOutboxPage {
           subject: null,
           excerpt: cleanText(String(r.excerpt ?? '')),
           toJson: null,
+          pending:
+            r.pending === 1 ||
+            (typeof r.teamsKey === 'string' &&
+              newTeamsChatPending(db, r.teamsKey, JSON.parse(String(r.teamsPeople ?? '[]')) as string[])),
         })),
       );
     }
@@ -232,6 +264,7 @@ function read(db: Db, tab: Tab, req: InboxChoicePageRequest): InboxOutboxPage {
           subject: (r.subject as string | null) ?? null,
           excerpt: cleanText(String(r.excerpt ?? '')),
           toJson: (r.toJson as string | null) ?? null,
+          pending: false,
         })),
       );
     }
@@ -293,6 +326,7 @@ function toRow(db: Db, item: Item, labels: Map<string, string>): InboxOutboxRow 
     excerpt: item.excerpt,
     timestamp: item.timestamp,
     conversation,
+    ...(item.pending ? { pending: true as const } : {}),
   };
 }
 

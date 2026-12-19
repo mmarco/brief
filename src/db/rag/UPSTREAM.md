@@ -19,6 +19,8 @@ adding it here.
 
 ## Deliberate differences
 
+Brief ranks file pages separately from record chunks. Each page has independent text and visual vectors. A quoted phrase must match one field on one page. Source and account filters apply before ranking. The result groups matching pages by file occurrence and keeps record counts unchanged.
+
 1. **Documents are source records, not files.** The document text is rendered
    from the sanitized retrieval reader (`documentText`): title, body or preview,
    participants, metadata. The title is the record's own title rather than the

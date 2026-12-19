@@ -50,3 +50,7 @@ and [browser-session sources](../designs/browser-session-sources.md).
   - Retry unit: a read of the event's day. The key holds the guid and the UTC day of the start. An event that its day no
     longer gives leaves the list with no change. The completion pass never marks a set-aside occurrence as removed.
   - A failed walk stores the safe code, not the class name of the error. Content and Inbox show the catalog text.
+
+## Import recovery
+
+A changed Calendar response pauses Calendar for that Apple Account. Mail, Contacts and Notes continue through the shared sign-in. A malformed shared identity response stops the account for verification.

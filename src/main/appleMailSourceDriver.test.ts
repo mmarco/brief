@@ -46,6 +46,24 @@ const options = (db: Db, dir: string): AppleMailRunOptions => ({
 });
 
 describe('Apple Mail driver', () => {
+  it('refreshes Seen without a new UID or message body', async () => {
+    const { dir, db } = tempDb();
+    try {
+      await runAppleMailSource(db, options(db, dir));
+      for (const flags of [32, 0]) {
+        const o = options(db, dir);
+        const list = o.client.list;
+        o.client.list = async (...args) => (await list(...args)).map((row) => ({ ...row, flags }));
+        await runAppleMailSource(db, o);
+        expect(db.prepare('SELECT read,body FROM apple_mail_messages').get()).toEqual({
+          read: flags ? 1 : 0,
+          body: 'Hi Ada',
+        });
+      }
+    } finally {
+      db.close();
+    }
+  });
   it('reads through a fake client of the seam for 1 run', async () => {
     const { dir, db } = tempDb();
     try {
@@ -130,10 +148,10 @@ describe('Apple Mail driver', () => {
       const { dir, db } = tempDb();
       try {
         await expect(runAppleMailSource(db, { ...options(db, dir), client: broken() })).rejects.toMatchObject({
-          code: 'needs-update',
+          code: 'source-needs-update',
         });
         // The code stays as a log field; no page shows it.
-        expect(state(db)).toEqual({ phase: 'importing', cleanup_error: 'needs-update', importing: true });
+        expect(state(db)).toEqual({ phase: 'importing', cleanup_error: 'source-needs-update', importing: true });
       } finally {
         db.close();
       }
@@ -147,8 +165,12 @@ describe('Apple Mail driver', () => {
         expect(before).toMatchObject({ phase: 'complete', importing: false });
         await expect(
           runAppleMailSource(db, { ...options(db, dir), activate: false, client: broken() }),
-        ).rejects.toMatchObject({ code: 'needs-update' });
-        expect(state(db)).toEqual({ phase: 'complete', cleanup_error: 'needs-update', importing: before.importing });
+        ).rejects.toMatchObject({ code: 'source-needs-update' });
+        expect(state(db)).toEqual({
+          phase: 'complete',
+          cleanup_error: 'source-needs-update',
+          importing: before.importing,
+        });
       } finally {
         db.close();
       }

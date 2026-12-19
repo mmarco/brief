@@ -1,13 +1,14 @@
 /**
  * The in-process route to the Brief MCP server: an SDK client and the server
- * joined by the SDK's linked in-memory transport. Loop backends (Anthropic,
- * llama.cpp) call tools through real MCP `tools/list` and `tools/call`, so a
+ * joined by the SDK's linked in-memory transport. Loop backends (every AI
+ * vendor) call tools through real MCP `tools/list` and `tools/call`, so a
  * later network transport serves exactly what they use.
  */
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import type { CallToolResult, Tool } from '@modelcontextprotocol/sdk/types.js';
-import { BRIEF_TOOL_NAMES, createBriefMcpServer, segmentOwners, sentRecords } from './server';
+import { BRIEF_TOOL_NAMES, createBriefMcpServer, segmentOwners, sentFiles, sentRecords } from './server';
+import type { SentFile } from './tools/files';
 import type { SegmentOwners, SentRecord, ToolDeps } from './tools/types';
 
 import type { ToolDefinition } from '../llm/providers/types';
@@ -16,6 +17,7 @@ export interface ToolCallResult {
   ok: boolean;
   text: string;
   sent: SentRecord[];
+  files?: SentFile[];
   /** Record-derived values and the records each came from (internal: Ask's evidence capture, never the model). */
   owners?: SegmentOwners[];
 }
@@ -82,7 +84,7 @@ export async function connectInProcess(
       const text = result.content.map((part) => (part.type === 'text' ? part.text : '')).join('');
       return result.isError
         ? { ok: false, text, sent: [] }
-        : { ok: true, text, sent: sentRecords(result), owners: segmentOwners(result) };
+        : { ok: true, text, sent: sentRecords(result), files: sentFiles(result), owners: segmentOwners(result) };
     },
     async close() {
       await client.close();

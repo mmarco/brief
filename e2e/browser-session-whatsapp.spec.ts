@@ -15,7 +15,7 @@ import Database from 'better-sqlite3';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { createTestProfile } from './helpers/profileOwnership';
-import { signInInWindow } from './helpers/browserSessionWindow';
+import { expectFeaturePages, signInInWindow } from './helpers/browserSessionWindow';
 import { openSettings } from './helpers/settings';
 import { openConversation } from './helpers/whatsappSending';
 
@@ -101,16 +101,44 @@ test('WhatsApp pairs in the Brief-owned window, imports, sends, reacts and disco
     const messages = () => count('SELECT count(*) n FROM whatsapp_messages WHERE account_id=?', account.id);
     await expect.poll(messages, { timeout: CHECK_MS }).toBe(6);
     expect(count("SELECT count(*) n FROM whatsapp_messages WHERE chat_jid LIKE '%@newsletter'")).toBe(0);
+    await expect
+      .poll(
+        () =>
+          count(
+            `SELECT count(*) n FROM chat_read_observations o
+             JOIN whatsapp_messages m ON m.record_id=o.record_id
+             WHERE m.account_id=? AND m.chat_jid=? AND m.message_id='ANA1' AND o.read=1`,
+            account.id,
+            ANA,
+          ),
+        { timeout: CHECK_MS },
+      )
+      .toBe(1);
+    expect(
+      count(
+        `SELECT count(*) n FROM chat_read_observations o
+         JOIN whatsapp_messages m ON m.record_id=o.record_id
+         WHERE m.account_id=? AND m.chat_jid=? AND m.message_id='ANA2'`,
+        account.id,
+        ANA,
+      ),
+    ).toBe(0);
+    // A chat count alone cannot identify an unread message.
+    const unread = await page.evaluate(() =>
+      window.brief.listInboxConversations({ source: 'whatsapp', mode: 'standard', unread: true, limit: 25 }),
+    );
+    expect(unread.rows).toHaveLength(0);
     const providers = await running.evaluate(() => [
       ...new Set(globalThis.__briefBrowserFixture!.requests().map((r) => r.provider)),
     ]);
+    await expectFeaturePages(profile.profileDir, 5);
     expect(providers).toEqual(['whatsapp']);
 
     // 3. Send text in Ana's chat: dispatched once, confirmed from the rendered chat.
     await openConversation(page, account.id, ANA);
     const body = `On my way ${Date.now()}`;
     await page.getByRole('textbox', { name: 'Message', exact: true }).fill(body);
-    await expect(page.locator('.chat-composer__status')).toContainText('Saved locally');
+    await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeEnabled();
     await page.getByRole('button', { name: 'Send', exact: true }).click();
     await expect
       .poll(() => count("SELECT count(*) n FROM whatsapp_send_operations WHERE state='sent'"), { timeout: CHECK_MS })
@@ -147,6 +175,7 @@ test('WhatsApp pairs in the Brief-owned window, imports, sends, reacts and disco
 
     // 5. Disconnect with Keep: the dialog says the phone can still list the device and links to WhatsApp's page.
     await openSettings(page, 'whatsapp');
+    await page.getByTestId(`account-whatsapp-${KEY}-menu`).click();
     await page.getByTestId(`disconnect-whatsapp-${KEY}`).click();
     const dialog = page.getByTestId('disconnect-dialog-whatsapp');
     await expect(dialog).toContainText('Your phone can still list Brief as a linked device');

@@ -12,6 +12,7 @@ vi.mock('yet-another-react-lightbox', () => ({
   },
 }));
 vi.mock('./AudioPreview', () => ({ default: () => null }));
+import Fullscreen from 'yet-another-react-lightbox/plugins/fullscreen';
 import MediaGallery from './MediaGallery';
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 it('uses supplied controls with no autoplay/preload and preserves the current attachment when another arrives', async () => {
@@ -67,8 +68,23 @@ it('uses supplied controls with no autoplay/preload and preserves the current at
       type: 'video',
       sources: [{ src: 'brief-media://clip', type: 'video/webm' }],
     });
+    expect(props.current?.plugins).toContain(Fullscreen);
+    const pane = { index: 1, count: 6, onIndexChange: vi.fn() };
+    await act(async () =>
+      root.render(
+        React.createElement(MediaGallery, { manifest: { ...manifest, attachments: [manifest.attachments[0]!] }, pane }),
+      ),
+    );
+    expect(props.current?.plugins).not.toContain(Fullscreen);
+    expect(props.current?.index).toBe(1);
+    expect(props.current?.slides).toHaveLength(6);
+    expect(props.current?.slides?.[1]).toMatchObject({ src: 'brief-media://photo' });
+    expect(props.current?.video?.controlsList).toContain('nofullscreen');
+    await act(async () => props.current?.on?.view?.({ index: 2 }));
+    expect(pane.onIndexChange).toHaveBeenCalledWith(2);
   } finally {
     act(() => root.unmount());
+
     node.remove();
   }
 });

@@ -1,10 +1,11 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LATEST_SCHEMA_VERSION, type Db } from '../../db/index';
 import { openAt } from '../../db/testing/openAt';
 import { browserAccountState, setBrowserAccountState } from '../../db/browser/browserAccounts';
+import { signedInRecord, writeSignedInRecord } from '../../db/browser/browserSignedInRecords';
 import { slackAccountKey } from '../../db/slack/slackAccounts';
 import { microsoftAccountKey } from '../../source/accountKeys';
 import { TEST_CHROMIUM_ARGS, testChromiumPath } from '../../shared/node/browser-session/testing/chromium';
@@ -18,6 +19,9 @@ import { ChromeUnavailableError, createBrowserSession, type BrowserSession } fro
 import { dbSiteDataJournal } from './siteData';
 import { runBrowserRepair, type BrowserRepairDeps } from './repair';
 import { headlessOnly, quitVisibleChrome } from './testing/fakes';
+import { browserProfileDir, ensureBrowserProfile } from './profile';
+import * as signedInIdentities from './signedInIdentities';
+import { stubSignInWindow } from './testing/signInWindow';
 
 let fixture: SignInFixture;
 let server: FixturePageServer;
@@ -40,6 +44,99 @@ const carol: BrowserAccountKey = { provider: 'google', accountKey: 'carol@exampl
 const team: BrowserAccountKey = { provider: 'slack', accountKey: slackAccountKey('T0001', 'U0001') };
 const first: BrowserAccountKey = { provider: 'whatsapp', accountKey: 'whatsapp:+15550001' };
 const second: BrowserAccountKey = { provider: 'whatsapp', accountKey: 'whatsapp:+15550002' };
+
+describe('the signed-in records of a repair', () => {
+  const google = { ...ada, label: ada.accountKey, tenant: null };
+  const slack = { ...team, label: 'Fixture workspace', tenant: 'T0001' };
+  let db: Db;
+  let deps: BrowserRepairDeps;
+  let reads: BrowserProvider[];
+  let onOpen: () => void;
+
+  beforeEach(() => {
+    db = openAt(':memory:', LATEST_SCHEMA_VERSION);
+    for (const account of [ada, team]) setBrowserAccountState(db, account, 'sign-in-needed', 1);
+    reads = [];
+    onOpen = () => undefined;
+    vi.spyOn(signedInIdentities, 'readSignedInIdentityList').mockImplementation(async (_page, provider) => {
+      reads.push(provider);
+      return { identities: [provider === 'google' ? google : slack], complete: true };
+    });
+    deps = {
+      db,
+      now: () => 5,
+      profileExists: () => true,
+      log: vi.fn(),
+      session: async () => ({
+        visibility: stubSignInWindow(() => onOpen()),
+        origins: server.origins,
+        removeSiteData: async () => {
+          throw new Error('Unexpected site-data removal');
+        },
+      }),
+    };
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    db.close();
+  });
+
+  const repair = () => runBrowserRepair({ accounts: [ada, team] }, deps, () => undefined);
+  const storeBoth = () => {
+    writeSignedInRecord(db, 'google', [], 4);
+    writeSignedInRecord(db, 'slack', [], 4);
+  };
+
+  it('reads no page before the window when every provider has a usable record', async () => {
+    storeBoth();
+    onOpen = () => expect(reads).toEqual([]);
+    await repair();
+    expect(reads).toEqual(['google', 'slack']);
+  });
+
+  it('reads live only the provider with no record', async () => {
+    writeSignedInRecord(db, 'google', [], 4);
+    onOpen = () => expect(reads).toEqual(['slack']);
+    await repair();
+    expect(reads).toEqual(['slack', 'google', 'slack']);
+  });
+
+  it('records each provider after the window closed', async () => {
+    await repair();
+    expect(signedInRecord(db, 'google')).toEqual({
+      identities: [{ accountKey: ada.accountKey, label: ada.accountKey, tenant: null }],
+      usable: true,
+      recordedAt: 5,
+    });
+    expect(signedInRecord(db, 'slack')).toEqual({
+      identities: [{ accountKey: team.accountKey, label: 'Fixture workspace', tenant: 'T0001' }],
+      usable: true,
+      recordedAt: 5,
+    });
+  });
+
+  it('a cancelled repair leaves both records not usable', async () => {
+    storeBoth();
+    const cancel = new AbortController();
+    deps.signal = cancel.signal;
+    onOpen = () => cancel.abort();
+    await repair();
+    expect(signedInRecord(db, 'google')?.usable).toBe(false);
+    expect(signedInRecord(db, 'slack')?.usable).toBe(false);
+    expect(reads).toEqual([]);
+  });
+
+  it('writes 1 timing line without account keys', async () => {
+    writeSignedInRecord(db, 'google', [], 4);
+    await repair();
+    expect(deps.log).toHaveBeenCalledTimes(1);
+    expect(deps.log).toHaveBeenCalledWith(
+      expect.stringMatching(
+        /^\[browser-session\] repair window providers=google,slack before=record,live session=\d+ms shown=\d+ms$/,
+      ),
+    );
+  });
+});
 
 describe.skipIf(process.platform === 'win32')('runBrowserRepair on fixture pages', () => {
   let userData: string;
@@ -93,6 +190,26 @@ describe.skipIf(process.platform === 'win32')('runBrowserRepair on fixture pages
   const windowOpen = () => until(() => session.runtime.mode() === 'visible');
   /** The user closes the visible window: Chrome quits. */
   const closeWindow = () => quitVisibleChrome(userData);
+
+  it('serves app pages only for the provider with no record before the window opens', async () => {
+    await ensureBrowserProfile(userData);
+    writeSignedInRecord(db, 'google', [], 4);
+    const counts = [fixture.appPagesServed('google'), fixture.appPagesServed('slack')];
+    const result = runBrowserRepair(
+      { accounts: [ada, team] },
+      {
+        ...deps,
+        profileExists: () => existsSync(browserProfileDir(userData)),
+      },
+      onProgress,
+    );
+    await windowOpen();
+    const atOpen = [fixture.appPagesServed('google'), fixture.appPagesServed('slack')];
+    await closeWindow();
+    await result;
+    expect(atOpen[0]).toBe(counts[0]);
+    expect(atOpen[1]).toBeGreaterThan(counts[1]!);
+  }, 90_000);
 
   it('binds each account whose identity signed in, and keeps the others when the window closes', async () => {
     // Spec: scenarios "One tab for each account" and "Partial repair".

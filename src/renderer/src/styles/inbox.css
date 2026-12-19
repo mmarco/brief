@@ -1222,21 +1222,6 @@ html:has(#root .brief-inbox) {
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
-.brief-theme .inbox-card__open {
-  display: inline-flex;
-  justify-self: start;
-  align-items: center;
-  gap: var(--brief-space-1);
-  margin-top: var(--brief-space-2);
-  color: var(--brief-brand-text);
-  font: var(--brief-type-body-line);
-  font-weight: 700;
-  text-decoration: none;
-}
-.brief-theme .inbox-card__open:hover {
-  text-decoration: underline;
-}
-
 /* The reader's actions: the date, then Mark as read/unread and Close as icon buttons. */
 .brief-theme .brief-inbox__reader-actions {
   display: inline-flex;
@@ -2126,10 +2111,8 @@ html:has(#root .brief-inbox) {
 }
 .brief-theme .inbox-sender-card__identity {
   display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 8px;
+  flex-direction: column;
+  gap: 4px;
   min-width: 0;
   padding: 14px 16px;
 }
@@ -2137,19 +2120,13 @@ html:has(#root .brief-inbox) {
   min-width: 0;
   max-width: 100%;
 }
-.brief-theme .inbox-sender-card__identity > a.contact-profile-card__person {
-  flex-grow: 1;
-}
 .brief-theme .inbox-sender-card__head {
   display: flex;
   align-items: center;
   gap: 6px;
   margin: 0;
-  padding-bottom: 2px;
+  min-width: 0;
   color: var(--brief-muted);
-}
-.brief-theme .inbox-sender-card__head:not(:first-child) {
-  margin-inline-start: auto;
 }
 .brief-theme .inbox-sender-card__head > .brief-source-logo {
   flex: none;

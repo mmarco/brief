@@ -8,9 +8,26 @@ import {
 } from '../../src/shared/web/types/settings';
 import { DEFAULT_EMBEDDING_MODEL, type EmbeddingSnapshot } from '../../src/shared/web/embeddingModels';
 import { DEFAULT_GROUP_SUGGESTION_SETTINGS } from '../../src/shared/web/contactGroupSuggestions';
-import type { LocalAskState } from '../../src/shared/web/localAskModels';
 import type { SandboxAccount, SandboxWorkspace } from './workspace';
 import type { SandboxRuntime } from './runtime';
+import type { OllamaCatalog, OllamaModel } from '../../src/shared/web/ollama';
+
+const sandboxOllamaModel = (name: string, tools: boolean): OllamaModel => ({
+  name,
+  digest: `sha256:sandbox-${name}`,
+  modifiedAt: '2026-01-01T09:00:00Z',
+  tools,
+  completion: true,
+});
+
+/** A fictional running Ollama; the sandbox makes no network calls. */
+const SANDBOX_OLLAMA_CATALOG: OllamaCatalog = {
+  state: 'running',
+  version: '0.13.0',
+  installed: 2,
+  ask: [sandboxOllamaModel('sandbox-chat:7b', true)],
+  matching: [sandboxOllamaModel('sandbox-chat:7b', true), sandboxOllamaModel('sandbox-small:1b', false)],
+};
 
 type AccountState = NonNullable<ConnectorState['accounts']>[number]['state'];
 export function providerAccountKey(account: SandboxAccount) {
@@ -144,10 +161,6 @@ export function sourceSettings(ws: SandboxWorkspace, rt: SandboxRuntime): Previe
       modelId: null,
       routeFingerprint: 'sandbox',
     });
-  const local = (state: LocalAskState) => {
-    rt.write('localModel', state);
-    rt.notify('Local model simulation updated.');
-  };
   const picker = (id: string): RequestResult<'getSlackPicker'> => ({
     rows: ws.conversations
       .filter((row) => row.conversation.accountId === id)
@@ -244,10 +257,13 @@ export function sourceSettings(ws: SandboxWorkspace, rt: SandboxRuntime): Previe
     browserUpgradeNoticeShown: () => undefined,
     browserRepairCandidates: () => ({ count: 0, candidates: [] }),
     browserRepairStart: () => ({ kind: 'unavailable', reason: 'not-installed' }),
+    browserSignInCancel: () => false,
     checkBrowserAccount: () => 'needs-update',
     browserSignedInChoices: () => [],
     browserSignInProgress: () => [],
     sourceSetAside: () => [],
+    // No sandbox source has a stopped read, so a retry has no check to start.
+    retrySourceRead: () => false,
     dismissBrowserSignedInChoice: () => undefined,
     setObsidianVaultContext: (id, context) => {
       rt.write('context:' + id, context);
@@ -287,10 +303,14 @@ export function sourceSettings(ws: SandboxWorkspace, rt: SandboxRuntime): Previe
     getAppBundlePath: () => 'Brief sandbox',
     getLlmSettings: model,
     setLlmSettings: (p) => {
-      const base = model();
+      // A sandbox state saved before v24 lacks the newer fields; the defaults fill them, as prefs-store does.
+      const base = { ...DEFAULT_LLM_SETTINGS, ...model() };
       return rt.write('models', {
         priorityMatching: p.priorityMatching ?? base.priorityMatching,
         decisionModels: merge(base.decisionModels ?? DEFAULT_LLM_SETTINGS.decisionModels, p.decisionModels ?? {}),
+        matchingModels: merge(base.matchingModels, p.matchingModels ?? {}),
+        shortlistModel: p.shortlistModel !== undefined ? p.shortlistModel : base.shortlistModel,
+        priorityMatchingConsent: p.priorityMatchingConsent ?? base.priorityMatchingConsent,
         ask: {
           ...base.ask,
           backend: p.ask?.backend ?? base.ask.backend,
@@ -334,17 +354,10 @@ export function sourceSettings(ws: SandboxWorkspace, rt: SandboxRuntime): Previe
     }),
     getDecisionModels: () => ({ status: 'unavailable' }),
     getOpenAiModels: () => ({ status: 'unavailable' }),
-    getLocalAskStatus: () => ({
-      state: rt.read<LocalAskState>('localModel', 'not-downloaded'),
-      managed: true,
-      foundPath: null,
-      progress: null,
-      error: null,
-    }),
-    downloadLocalAskModel: () => local('not-running'),
-    useFoundLocalAskModel: () => local('not-running'),
-    startLocalAskModel: () => local('ready'),
-    cancelLocalAskModel: () => local('not-downloaded'),
+    getOllamaCatalog: () => SANDBOX_OLLAMA_CATALOG,
+    ollamaAppInstalled: () => false,
+    openOllama: () => undefined,
+    getOllama: () => undefined,
     getSourceEmbeddings: () => embed(rt.read('embedding', false)),
     downloadSourceEmbedding: () => embedSet(true),
     useInstalledSourceEmbedding: () => embedSet(true),

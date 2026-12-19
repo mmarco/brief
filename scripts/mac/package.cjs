@@ -32,7 +32,7 @@ const { runCommand } = require('../dev.cjs');
 const ROOT = path.resolve(__dirname, '../..');
 const BRIEF_DEV_APP = path.join(os.homedir(), 'Library', 'Application Support', 'Brief-Dev', 'Brief-Dev.app');
 /** Contents/Resources folders whose Mach-O files must carry Brief's own signature. */
-const HELPERS = ['imsg', 'ollama', 'llama-prism'];
+const HELPERS = ['imsg', 'ollama'];
 const SMOKE_TIMEOUT_MS = 60_000;
 
 // ─── preflight ────────────────────────────────────────────────────────────

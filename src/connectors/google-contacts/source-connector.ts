@@ -159,8 +159,9 @@ export class GoogleContactsSourceConnector implements Connector<SourceEnvelope> 
     const bad = page.bad ?? [];
     tally.read('contact', page.connections.length + bad.length);
     const out = bad.map((key, index): SetAsideItem => {
-      tally.failed('contact', CONTACT_UNREADABLE);
-      return { kind: 'contact', key: key ?? `page:${pageKey}:${index}`, code: CONTACT_UNREADABLE };
+      const itemKey = key ?? `page:${pageKey}:${index}`;
+      tally.failed('contact', CONTACT_UNREADABLE, itemKey);
+      return { kind: 'contact', key: itemKey, code: CONTACT_UNREADABLE };
     });
     tally.check();
     return out;
@@ -202,7 +203,7 @@ export class GoogleContactsSourceConnector implements Connector<SourceEnvelope> 
         } catch (error) {
           if (!(error instanceof SourceContractError)) throw error;
           refused.push({ kind: 'contact', key, code: CONTACT_UNREADABLE });
-          tally.failed('contact', CONTACT_UNREADABLE);
+          tally.failed('contact', CONTACT_UNREADABLE, key);
           tally.check();
           continue;
         }

@@ -56,7 +56,7 @@ test("the window's Content and Contacts reads run in the reader, and a dead read
         BRIEF_GMAIL_FIXTURE: '1',
         BRIEF_IMESSAGE_FIXTURE: '1',
         BRIEF_IMSG_BINARY: resolve('seeds/imsg-fixture/imsg-stub.sh'),
-        BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
+        BRIEF_OLLAMA_ORIGIN: 'http://127.0.0.1:1',
       },
     });
     app.process().stdout?.on('data', (chunk) => output.push(String(chunk)));
@@ -152,7 +152,7 @@ async function launchLanes(dir: string): Promise<{ app: ElectronApplication; pag
       BRIEF_GMAIL_FIXTURE: '1',
       BRIEF_IMESSAGE_FIXTURE: '1',
       BRIEF_IMSG_BINARY: resolve('seeds/imsg-fixture/imsg-stub.sh'),
-      BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
+      BRIEF_OLLAMA_ORIGIN: 'http://127.0.0.1:1',
     },
   });
   const page = await app.firstWindow();

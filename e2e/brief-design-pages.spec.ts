@@ -4,10 +4,17 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
-import { launchServices } from './helpers/launchServices';
+import { launchStockElectron } from './helpers/stockElectronLaunch';
 import { refreshInbox } from './helpers/inbox';
 import { connectGmailDefaultSix } from './helpers/fixtureMailSources';
 import { defaultSixWithQ3Files } from './helpers/gmailFixtureMail';
+
+/**
+ * The records of the Gmail account. The Google sign-in also connects Google Calendar and Drive (browser-session D13),
+ * whose first imports can finish while the pages are visited; those records are not the pages' writes.
+ */
+const GMAIL_RECORD_COUNT =
+  "SELECT count(*) n FROM source_records r JOIN source_accounts a ON a.id=r.account_id WHERE a.source='gmail'";
 
 test('five presentations use real stored records and inert unavailable sections', async ({}, testInfo) => {
   test.setTimeout(120_000);
@@ -17,7 +24,7 @@ test('five presentations use real stored records and inert unavailable sections'
     env: {
       ...process.env,
       BRIEF_GMAIL_FIXTURE: '1',
-      BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
+      BRIEF_OLLAMA_ORIGIN: 'http://127.0.0.1:1',
     },
   });
   try {
@@ -37,7 +44,7 @@ test('five presentations use real stored records and inert unavailable sections'
     const contact = await page.evaluate(async () => (await window.brief.listContacts())[0]!);
     const beforeChats = await page.evaluate(() => window.brief.listChats({ cursor: null }));
     const db = new Database(join(dir, 'brief.db'), { readonly: true });
-    const beforeRecords = (db.prepare('SELECT count(*) n FROM source_records').get() as { n: number }).n;
+    const beforeRecords = (db.prepare(GMAIL_RECORD_COUNT).get() as { n: number }).n;
     db.close();
     await page.evaluate(() => {
       location.hash = '/contacts';
@@ -164,17 +171,22 @@ test('five presentations use real stored records and inert unavailable sections'
     if (unreadTab === 0) await expect(unreadCount).toHaveCount(0);
     else await expect(unreadCount.locator('[aria-hidden="true"]')).toHaveText(String(unreadTab));
     await page.getByTestId('inbox-close-reader').click();
-    // Gmail fixture senders are observed-only, so the user must opt Unknown into this positive Prioritized view.
-    await page.evaluate(() => window.brief.setContactLevelDefaults({ unknown: 'usual' }));
+    // Gmail fixture senders are observed-only, so the user must opt Unknown into this positive Prioritized view. Based
+    // on priorities alone no longer makes a message wait (#330): only Always does.
+    await page.evaluate(() => window.brief.setContactLevelDefaults({ unknown: 'forward' }));
     await page.getByRole('tab', { name: 'Prioritized', exact: true }).click();
-    // Prioritized shows the waiting list. The rules preview retains the other classifications.
+    // Prioritized shows the waiting list. For your information and Muted by rule follow it, collapsed (#331).
     await expect(page.getByTestId('inbox-attention-list')).toBeVisible();
-    await expect(page.getByTestId('inbox-muted-bucket')).toHaveCount(0);
+    for (const bucket of ['inbox-caught-up-bucket', 'inbox-muted-bucket'])
+      await expect(page.getByTestId(bucket).locator('.brief-inbox__bucket-toggle')).toHaveAttribute(
+        'aria-expanded',
+        'false',
+      );
     const afterChats = await page.evaluate(() => window.brief.listChats({ cursor: null }));
     expect(afterChats).toEqual(beforeChats);
     const afterDb = new Database(join(dir, 'brief.db'), { readonly: true });
     try {
-      expect((afterDb.prepare('SELECT count(*) n FROM source_records').get() as { n: number }).n).toBe(beforeRecords);
+      expect((afterDb.prepare(GMAIL_RECORD_COUNT).get() as { n: number }).n).toBe(beforeRecords);
       expect((afterDb.prepare('SELECT count(*) n FROM chat_messages').get() as { n: number }).n).toBe(0);
     } finally {
       afterDb.close();
@@ -209,14 +221,15 @@ test('five presentations use real stored records and inert unavailable sections'
 test('Inbox pages a large isolated collection 25 at a time and keeps the page through the reader', async ({}, testInfo) => {
   test.setTimeout(90_000);
   const dir = mkdtempSync(join(tmpdir(), 'brief-design-large-list-'));
-  const app = await launchServices(dir, {
+  const app = await launchStockElectron(dir, {
     BRIEF_GMAIL_FIXTURE: '1',
-    BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
+    BRIEF_OLLAMA_ORIGIN: 'http://127.0.0.1:1',
   });
   try {
     const page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief);
-    await page.evaluate(() => window.brief.connectConnector('gmail'));
+    // Gmail signs in through the browser-session fixture with the removed gog fixture's default six.
+    await connectGmailDefaultSix(app, page, dir);
     await expect
       .poll(() =>
         page.evaluate(async () => (await window.brief.inspectionSummaries()).find((s) => s.source === 'gmail')?.phase),
@@ -302,16 +315,14 @@ test('Inbox pages a large isolated collection 25 at a time and keeps the page th
     await page.evaluate(() => {
       location.hash = '/inbox?source=gmail&mode=prioritized';
     });
-    await expect(page.getByTestId('inbox-attention-list').locator(':scope > li')).toHaveCount(25);
-    await page
-      .getByRole('navigation', { name: 'Needs your attention conversations pages' })
-      .getByTestId('page-next')
-      .click();
-    await expect(
-      page.getByRole('navigation', { name: 'Needs your attention conversations pages' }).getByTestId('page-label'),
-    ).toContainText('Page 2');
+    // The list also holds the priority bands as items (#331); count the conversation rows only.
+    const waitingRows = page.getByTestId('inbox-attention-list').locator(':scope > li > .brief-inbox__item');
+    await expect(waitingRows).toHaveCount(25);
+    // Each priority group pages on its own (#331): the collection is the Always group, with its own pager.
+    const alwaysPager = page.getByTestId('inbox-attention-list').getByRole('navigation', { name: 'Always pages' });
+    await alwaysPager.getByTestId('page-next').click();
+    await expect(alwaysPager.getByTestId('page-label')).toContainText('Page 2');
     // Refresh the held page after changing the policy. Only the original Always conversations can still wait.
-    const waitingRows = page.getByTestId('inbox-attention-list').locator(':scope > li');
     for (const [level, original] of [
       ['usual', usualWaiting],
       ['quiet', quietWaiting],
@@ -320,8 +331,12 @@ test('Inbox pages a large isolated collection 25 at a time and keeps the page th
       await refreshInbox(page);
       await expect(waitingRows).toHaveCount(original.length);
       await expect(waitingRows.filter({ hasText: /Design list record/ })).toHaveCount(0);
-      await expect(page.getByTestId('inbox-caught-up-bucket')).toHaveCount(0);
-      await expect(page.getByTestId('inbox-muted-bucket')).toHaveCount(0);
+      // For your information and Muted by rule stay collapsed below the waiting list (#331).
+      for (const bucket of ['inbox-caught-up-bucket', 'inbox-muted-bucket'])
+        await expect(page.getByTestId(bucket).locator('.brief-inbox__bucket-toggle')).toHaveAttribute(
+          'aria-expanded',
+          'false',
+        );
     }
     await page.getByRole('tab', { name: 'Standard', exact: true }).click();
     await expect(page.getByTestId('inbox-row').first()).toBeVisible();

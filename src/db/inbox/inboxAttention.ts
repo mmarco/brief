@@ -709,7 +709,7 @@ export function inboxAttentionCounts(
       sql = attentionSql(db, source, policy, sender.sql);
     const row = db
       .prepare(attentionCountSql(source, sql, filter.unread === true))
-      .get({ ...readStateParams(id), ...params, ...sender.params }) as {
+      .get({ ...readStateParams(id, now), ...params, ...sender.params }) as {
       count: number;
       caughtUp: number;
       muted: number;

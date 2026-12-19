@@ -7,7 +7,9 @@ import type { ImessageExecutionContext, ImessageSendWork } from '../workers/imes
 import { inProcessReader } from './testing/reader';
 import { createImessageSendIpc } from './imessageSend';
 import { createChatIpc } from './chat';
+import { requestConversationImport } from '../conversationImport';
 vi.mock('electron', () => ({ app: { getAppPath: () => '/app', getPath: () => '/owned', isPackaged: true } }));
+vi.mock('../conversationImport', () => ({ requestConversationImport: vi.fn() }));
 
 let db: Db;
 afterEach(() => {
@@ -172,6 +174,28 @@ describe('Messages send main authorization flow', () => {
     const repeat = await s.handlers.imessageSendAction(null as never, action);
     expect(repeat?.id).toBe(first?.id);
     expect(s.execute).toHaveBeenCalledOnce();
+  });
+  // Value: protects=a dispatched iMessage send imports at once through the ordinary check (messaging-polish D6);
+  // fails_when=the send owner never asks, asks twice for one batch, or names another account or generation;
+  // why_new=task 4.4; seam=requestConversationImport
+  it('asks for an import of the conversation after the first dispatched part', async () => {
+    vi.mocked(requestConversationImport).mockClear();
+    const s = setup(),
+      draft = await draftFor(s);
+    await s.handlers.imessageSendAction(null as never, {
+      action: 'accept',
+      expectedService: 'sms',
+      draftId: draft.id,
+      revision: draft.revision,
+      requestId: 'explicit-import',
+    });
+    expect(requestConversationImport).toHaveBeenCalledTimes(1);
+    expect(requestConversationImport).toHaveBeenCalledWith({
+      accountId: s.accountId,
+      generation: s.context.accountGeneration,
+      source: 'imessage',
+      nativeConversationId: '+14155550102',
+    });
   });
   it('rejects stale revisions without dispatching or losing newer edits', async () => {
     const s = setup(),

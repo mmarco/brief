@@ -24,6 +24,7 @@ describe('Windows ARM64 packaging', () => {
     expect(config.mac.extraResources.map((r: { to: string }) => r.to)).toContain('imsg');
     expect(config.win.extraResources.map((r: { to: string }) => r.to).sort()).toEqual([
       'media-notices',
+      'ollama',
       'pdfjs-host',
       'reader-media',
       'windows-package-manifest.json',
@@ -54,7 +55,12 @@ describe('Windows ARM64 packaging', () => {
     const manifest = JSON.parse(readFileSync(p, 'utf8'));
     expect(manifest.target).toBe('win32-arm64');
     expect(manifest.appleResources).toEqual([]);
-    expect(manifest.helpers).toEqual([]);
+    expect(manifest.helpers).toEqual([{ path: 'ollama/ollama.exe', lock: 'ollama.lock.json' }]);
+    expect(config.win.extraResources).toContainEqual({
+      from: 'resources/ollama',
+      to: 'ollama',
+      filter: ['ollama.exe'],
+    });
   });
   it('rejects missing and changed staged resources using exact lock bytes', () => {
     const { verifyWindowsResources } = require(resolve('scripts/windows/package-resources.cjs'));

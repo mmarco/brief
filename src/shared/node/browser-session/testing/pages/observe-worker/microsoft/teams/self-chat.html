@@ -1,0 +1,23 @@
+<!doctype html>
+<html>
+  <head>
+    <title>self-chat fixture</title>
+  </head>
+  <body>
+    <input id="search" role="combobox" aria-label="Search or ask Copilot" />
+    <div id="people-box" hidden>
+      <input id="people" role="combobox" aria-label="Look for people" />
+    </div>
+    <div id="results" role="listbox" aria-label="People"></div>
+    <div role="tree" aria-label="Chats">
+      <div role="treeitem" data-conversation="19:fixture-chat@unq.gbl.spaces" aria-label="Chat Fixture Chat">
+        Fixture Chat
+      </div>
+      <div role="treeitem" data-conversation="19:fixture-group@thread.v2" aria-label="Chat Fixture Group">
+        Fixture Group
+      </div>
+    </div>
+    <ul id="open-chat" aria-label="Open chat"></ul>
+    <script src="/self-chat.js"></script>
+  </body>
+</html>

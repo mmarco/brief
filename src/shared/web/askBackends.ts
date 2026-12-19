@@ -1,23 +1,30 @@
 /**
- * The Ask backends Settings can pick (openspec mcp-tool-ask,
- * replace-ollama-ask-with-bonsai, add-llmapi-ask-backend). Shared by main, the prompt of
- * preferences.json and the renderer; the backend adapters live in
- * src/ask/backends/. A new kind (Codex) adds its id here and one adapter there.
+ * The AI vendors Settings can pick (openspec mcp-tool-ask, add-llmapi-ask-backend, simplify-ai-provider-settings).
+ * The saved Ask backend is the one vendor for Ask, matching, row summaries and group suggestions. Shared by main, the
+ * prompt of preferences.json and the renderer; the backend adapters live in src/ask/backends/. The order here is the
+ * order of the Settings vendor row.
  */
-export const KEYED_ASK_BACKEND_IDS = ['anthropic', 'llmapi', 'openrouter', 'openai'] as const;
-export const ASK_BACKEND_IDS = [...KEYED_ASK_BACKEND_IDS, 'llamacpp'] as const;
+export const ASK_BACKEND_IDS = ['openrouter', 'anthropic', 'openai', 'ollama', 'llmapi'] as const;
 export type AskBackendId = (typeof ASK_BACKEND_IDS)[number];
 
+/** The vendors that need their own API key (complete-uat-ws06-ask-sessions, REV-24), in the vendor order. */
+export const KEYED_ASK_BACKEND_IDS = ['openrouter', 'anthropic', 'openai', 'llmapi'] as const;
+
 export const ASK_BACKEND_LABELS: Record<AskBackendId, string> = {
-  anthropic: 'Claude (Anthropic API)',
-  llmapi: 'LLM API (llmapi.ai gateway)',
   openrouter: 'OpenRouter',
+  anthropic: 'Claude',
   openai: 'OpenAI',
-  llamacpp: 'Bonsai (llama.cpp on this Mac)',
+  ollama: 'Ollama · this Mac',
+  llmapi: 'LLM API',
 };
 
-/** The Ask backends that need their own API key (complete-uat-ws06-ask-sessions, REV-24). */
+/** The vendors that need their own API key (complete-uat-ws06-ask-sessions, REV-24). */
 export type KeyedAskBackendId = (typeof KEYED_ASK_BACKEND_IDS)[number];
+
+/** The one vendor that runs on this Mac: it needs no key, and nothing it reads leaves the Mac. */
+export function isLocalVendor(id: AskBackendId): id is 'ollama' {
+  return id === 'ollama';
+}
 
 /** Main's refusal codes when the selected backend has no key: no chat, row or model request follows. */
 export const ASK_KEY_MISSING_CODES = {
@@ -83,6 +90,7 @@ export const ASK_KEY_REJECTED_CODES = {
 
 /** Whether each cloud backend's key is present: presence and its source only, never the key (getAskBackendReadiness). */
 export interface AskBackendReadiness {
+  keyRevision?: Partial<Record<KeyedAskBackendId, number>>;
   anthropic: boolean;
   llmapi: boolean;
   openrouter: boolean;
@@ -90,16 +98,16 @@ export interface AskBackendReadiness {
   keyStatus: Record<KeyedAskBackendId, AskKeyStatus>;
 }
 
-/** llama-server as Settings reports it: `/health` 200, 503, or no answer. */
+/** Bonsai's llama-server status as Settings reported it; unused since simplify-ai-provider-settings D5. */
 export type LocalAskStatus = 'ready' | 'loading' | 'not-running';
 
 export function isAskBackendId(value: unknown): value is AskBackendId {
   return typeof value === 'string' && (ASK_BACKEND_IDS as readonly string[]).includes(value);
 }
 
-/** A saved id this build does not know reads as Claude, the default. */
+/** A saved id this build does not know reads as OpenRouter, the default vendor. */
 export function resolveAskBackendId(value: unknown): AskBackendId {
-  return isAskBackendId(value) ? value : 'anthropic';
+  return isAskBackendId(value) ? value : 'openrouter';
 }
 
 /** A text model from a gateway's public list, as shown in Ask settings. */

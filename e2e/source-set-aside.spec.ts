@@ -55,7 +55,7 @@ test('a Gmail account with 1 bad message shows it set aside, stays connected, an
       { timeout: 90_000 },
     );
     // The set-aside part stays on its app row: the account stays connected.
-    await expect(page.getByTestId(`google-account-${ME}-status`)).toContainText(/^Connected\./);
+    await expect(page.getByTestId(`google-account-${ME}-status`)).toHaveText('Connected');
     await expect(page.getByTestId(`reconnect-google-${ME}`)).toHaveCount(0);
     expect(
       await page.evaluate(

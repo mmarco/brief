@@ -6,6 +6,7 @@ import './ui.css';
 const DropdownMenu = DropdownMenuPrimitive.Root;
 const DropdownMenuTrigger = DropdownMenuPrimitive.Trigger;
 const DropdownMenuGroup = DropdownMenuPrimitive.Group;
+const DropdownMenuCheckboxItem = DropdownMenuPrimitive.CheckboxItem;
 const DropdownMenuLabel = DropdownMenuPrimitive.Label;
 
 const DropdownMenuContent = React.forwardRef<
@@ -67,6 +68,7 @@ export {
   DropdownMenuGroup,
   DropdownMenuLabel,
   DropdownMenuItem,
+  DropdownMenuCheckboxItem,
   DropdownMenuSeparator,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,

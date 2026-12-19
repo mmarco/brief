@@ -214,7 +214,7 @@ export const slackChatAdapter: ChatSourceAdapter = {
   },
   threadCompareOrder: (a, b) => Buffer.compare(Buffer.from(a.order), Buffer.from(b.order)),
   descriptorUsesParties: false,
-  descriptorLabel: (db, ref, row) => slackChatLabel(db, ref, row),
+  descriptorLabel: (db, ref, row, _parties, heading) => slackChatLabel(db, ref, row, heading),
   descriptorMute: (row) =>
     row.muted ? { state: 'permanent' } : { state: row.acquired === null ? 'unknown' : 'unmuted' },
   historyMainClause: (excludeReplies: boolean) =>

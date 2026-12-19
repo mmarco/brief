@@ -15,7 +15,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { signInInWindow } from './helpers/browserSessionWindow';
 import { GOOGLE_FIXTURE_EMAIL } from './helpers/googleBrowserFixture';
-import { connectAppleFixture, holdAppleCalendarBack } from './helpers/appleBrowserFixture';
+import { connectAppleFixture, waitForAppleCalendarPause } from './helpers/appleBrowserFixture';
 
 /** The fixture user completes the Google sign-in in the visible window that Add Google account opened. */
 const signInGoogle = (app: ElectronApplication, userDataDir: string) =>
@@ -150,7 +150,7 @@ test('A. fixture mode: full Gmail lifecycle through the UI', async () => {
     await window.getByTestId('add-google-account').click();
     // Add opens the visible sign-in window; the fixture user signs in and closes it.
     await signInGoogle(app, userDataDir);
-    await window.locator('[data-testid^="disconnect-google-"]').first().waitFor({ timeout: 30_000 });
+    await window.locator('[data-testid^="google-account-"][data-testid$="-menu"]').first().waitFor({ timeout: 30_000 });
     await window.waitForTimeout(800);
     note('gmail-row-after-connect', await rowState(window, 'gmail'));
     note('error-banner', { text: await text(window, '.settings-page__error') });
@@ -190,12 +190,12 @@ test('A. fixture mode: full Gmail lifecycle through the UI', async () => {
       ).rejects.toThrow('source-platform-unsupported');
       note('apple-mail-capability', { available: false });
     } else {
-      // The fixture user signs in to the fixture Apple Account; the Apple Calendar run is held back.
+      // The fixture user signs in to the fixture Apple Account; the missing Calendar service pauses its reader.
       note('apple-mail-connect', await connectAppleFixture(app, window, userDataDir));
-      // Evidence, not a gate: an Apple Account that stays on "Brief needs an update" is noted, and the walk goes on.
+      // Evidence, not a gate: the result of the Calendar check is recorded, and the walk goes on.
       note(
         'apple-account-after-calendar',
-        await holdAppleCalendarBack(window, userDataDir).then(
+        await waitForAppleCalendarPause(window).then(
           () => ({ connected: true }),
           (error: unknown) => ({ connected: false, error: String(error).slice(0, 200) }),
         ),
@@ -218,6 +218,7 @@ test('A. fixture mode: full Gmail lifecycle through the UI', async () => {
     await window.setViewportSize({ width: 1200, height: 800 });
 
     step = 'A9-disconnect';
+    await window.locator('[data-testid^="google-account-"][data-testid$="-menu"]').first().click();
     await window.locator('[data-testid^="disconnect-google-"]').first().click();
     // Disconnect opens the keep/delete dialog; this walkthrough deletes, as the old flow did.
     await window.getByTestId('delete-imported-data').check();
@@ -244,7 +245,7 @@ test('A. fixture mode: full Gmail lifecycle through the UI', async () => {
     // before, and it is the only unconnected Google session, so the Connect binds it at once (D3, owner decision of
     // 2026-12-08): no signed-in chooser and no second click.
     await signInGoogle(app, userDataDir);
-    await window.locator('[data-testid^="disconnect-google-"]').first().waitFor({ timeout: 30_000 });
+    await window.locator('[data-testid^="google-account-"][data-testid$="-menu"]').first().waitFor({ timeout: 30_000 });
     expect(await window.locator('[data-testid^="signed-in-choice-"]').count()).toBe(0);
     await window.waitForTimeout(800);
     note('gmail-row-reconnected', await rowState(window, 'gmail'));

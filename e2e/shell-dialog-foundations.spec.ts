@@ -99,7 +99,9 @@ test('shell foundations retain native activation, compact focus and geometry', a
     await page.evaluate(() => {
       location.hash = '/search';
     });
-    await expect(page.locator('.top-bar input')).toHaveCount(0);
+    // On /search the top bar keeps the query in the page's own search field, beside Back and Forward (#303).
+    await expect(page.locator('.top-bar input')).toHaveCount(1);
+    await expect(page.locator('.top-bar .search-bar--page').getByRole('combobox', { name: 'Search' })).toBeVisible();
     await expect(history).toBeVisible();
   } finally {
     await app.close();

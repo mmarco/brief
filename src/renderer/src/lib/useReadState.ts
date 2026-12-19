@@ -31,6 +31,7 @@
  * back when it fails. A host that cannot tell whether a record is in Inbox (Ask's thread pane) passes `pendCounts: false`:
  * its saves only ask the counts to re-read.
  */
+import { hasReadStatus } from '../../../shared/web/inboxDateRange';
 import { brief } from './brief.js';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ChatReadJob, SourceConversationRef } from '../../../shared/web/chat';
@@ -162,7 +163,11 @@ export function useReadState(
   }, []);
   const unreadOf = useCallback(
     (row: InspectionItem): boolean | undefined =>
-      row.unread === undefined ? undefined : choices.has(row.id) ? !choices.get(row.id) : row.unread,
+      !hasReadStatus(row.timestamp) || row.unread === undefined
+        ? undefined
+        : choices.has(row.id)
+          ? !choices.get(row.id)
+          : row.unread,
     [choices],
   );
   /** Pends the count change a direct choice makes: only when the record's state now is known and changes. */
@@ -256,7 +261,14 @@ export function useReadState(
     },
     [setChoice, dropOverlay, supersede],
   );
-  const mark = useCallback((id: string, read: boolean): void => save(id, read, pendFor(id, read)), [save, pendFor]);
+  const mark = useCallback(
+    (id: string, read: boolean): void => {
+      const row = rowsRef.current.find((item) => item.id === id);
+      if (row && !hasReadStatus(row.timestamp)) return;
+      save(id, read, pendFor(id, read));
+    },
+    [save, pendFor],
+  );
   // A chat group's Mark read job, by job ID, with the choice generation that started it, until it completes or fails.
   const jobGroups = useRef(
       new Map<string, { group: ChosenGroup; generation: number; pending: PendingHandle | null }>(),

@@ -26,6 +26,10 @@ import { browserAccountState, setBrowserAccountState } from '../../../db/browser
 import { microsoftAccount, microsoftAccounts } from '../../../db/microsoft/microsoftAccounts';
 import { outlookMailAccounts } from '../../../db/outlook-mail/outlookMailAccounts';
 import { getSourceConnection } from '../../../db/source/sourceAccounts';
+import { beginSourceOperation } from '../../../db/source/sourceAccounts';
+import { outlookMailRepository } from '../../../db/outlook-mail/outlookMail';
+import { fixturePayload } from '../../../index/testing/sourceFixture';
+import { SourceIngestion } from '../../../index/sourceIngestion';
 import { runAsBrowserCheck } from '../../browser-session/checkRuns';
 import { removeSourceRecords } from '../../../db/source/sourceRetention';
 import { removeInboxAccountState } from '../../../db/inbox/inboxRetention';
@@ -135,6 +139,71 @@ const specs = (): Array<Extract<BackfillSpec, { kind: 'outlook-mail' }>> =>
 const rows = () => h.module.statusExtras!().accounts!;
 
 describe('Microsoft accounts through the browser sign-in (add-browser-session-sources 7.4)', () => {
+  it('starts queued Outlook files while the metadata walk is still running', async () => {
+    fake.next({ kind: 'signed-in', identity: who(WORK, 'me@contoso.com') });
+    await h.module.connect();
+    await h.settled();
+    const id = rows()[0]!.id;
+    const base = fixturePayload('concurrent-file', 'outlook-mail');
+    if (base.source !== 'outlook-mail') throw new Error('fixture-source');
+    const op = beginSourceOperation(h.db, id, 'outlook-mail-v1');
+    new SourceIngestion(
+      h.db,
+      { 'outlook-mail': outlookMailRepository },
+      { limits: { records: 100, bytes: 1_000_000 } },
+    ).accept(
+      {
+        contractVersion: 1,
+        source: 'outlook-mail',
+        accountId: id,
+        streamId: 'outlook-mail-v1',
+        ingestionOperationId: op.ingestion_operation_id!,
+        generation: op.generation,
+        batchId: 'file-page',
+        sequence: 0,
+        checkpoint: null,
+        type: 'batch',
+        terminal: true,
+        mutations: [
+          {
+            type: 'upsert',
+            payload: {
+              ...base,
+              attachments: [
+                {
+                  attachmentId: 'queued-file',
+                  kind: 'file',
+                  filename: 'queued.pdf',
+                  mimeType: 'application/pdf',
+                  size: 8,
+                  isInline: false,
+                  contentId: null,
+                  link: null,
+                },
+              ],
+            },
+          },
+        ],
+      },
+      'available',
+    );
+    let release: () => void = () => {};
+    vi.mocked(h.ctx.backfill).mockImplementation((spec) =>
+      spec.kind === 'outlook-mail' && spec.step === 'metadata'
+        ? new Promise((resolve) => {
+            release = () => void completed(spec).then(resolve);
+          })
+        : completed(spec),
+    );
+    try {
+      await h.module.resume!([]);
+      await vi.waitFor(() => expect(specs().some((s) => s.step === 'files')).toBe(true));
+      expect(h.runs.running(outlookSlot(id))).not.toBeNull();
+    } finally {
+      release();
+      await h.settled();
+    }
+  });
   it('Add Microsoft account signs in in the browser and stores the address and the tenant, with no token', async () => {
     fake.next({ kind: 'signed-in', identity: who(WORK, 'me@contoso.com') });
     await h.module.connect({ backfillDays: 365 });

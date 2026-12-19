@@ -1,24 +1,12 @@
-/**
- * Page leases (add-browser-session-sources D1, D2). Brief uses 1 page for each account and 1 request at a time
- * for each account, and main is the one owner of that rule. A process uses an account's page only while it
- * holds that account's lease, and the lease names the page by its DevTools target id.
- *
- * - `acquire` starts Chrome hidden when it is stopped and opens the account's page on first use. Leases of 1
- *   account are granted one after the other. Leases of different accounts do not wait for each other.
- * - `holdAll` waits until every held lease is released and then grants no lease until the hold is released.
- *   A visible sign-in uses it, so hidden work waits and does not fail (D3).
- * - Fair inside an account: the sources of 1 account share its 1 page. When another request of the same account waits
- *   and the held lease has held the page for `fairSliceMs`, the held lease that can yield is asked to yield, the same
- *   yield that a waiting sign-in uses (D3). The run ends at its next committed page (`runYieldingBrowserWork`), the
- *   waiter gets the page, and the yielded run asks again behind the others, so the sources take turns. A write does not
- *   yield, and a waiting write asks the held run to yield at once, with no slice.
- * - A write can also wait outside the leases: a WhatsApp write waits in its account's lane (`whatsappWork.ts`) while a
- *   history or media turn holds the page. `urgeYield` makes such a write count as a waiting write of the account: the
- *   held run is asked at once, and so is a run that gets the page while the ask is out (owner decision 2026-12-08).
- * - With no lease, no waiter and no hold, Chrome stops after `idleStopMs`.
- * - `blockProviders` grants no lease of those providers and no hold until a task ends: the replay of a journaled
- *   site-data removal (D11) runs first.
+import { PACING } from '../../shared/node/browser-session/pacing';
+import { abortableSleep } from '../../shared/node/browser-session/clock';
+import type { RequestTurns } from '../../shared/node/browser-session/requestTurns';
+/** Main owns persistent feature targets. Grants serialize only users of the same target.
+ * Exclusive sign-in, site-data holds and account disconnect still drain all affected grants.
  */
+import { browserFeatureFor, tabForFeature, type BrowserFeature } from '../../shared/web/browserFeatures';
+import type { FeatureTabKey } from './featureTabs';
+import { checkConflict, connectionCheckLimit } from './checkPolicy';
 import { randomUUID } from 'node:crypto';
 import type { Page } from 'playwright-core';
 import type { Db } from '../../db/index';
@@ -29,6 +17,7 @@ import type { Clock } from './clock';
 import type { BrowserRuntime } from './runtime';
 
 export interface PageLease {
+  turns?: RequestTurns;
   leaseId: string;
   targetId: string;
   release(): void;
@@ -39,6 +28,7 @@ export interface LeaseHold {
 }
 
 export interface AcquireOptions {
+  feature?: BrowserFeature;
   /**
    * Called when another request waits for this held lease. With no reason, a source or a write of the same account
    * waits: an acquisition run ends at its next committed page and releases the lease. With `sign-in`, a hold waits
@@ -53,6 +43,8 @@ export interface AcquireOptions {
    * (`checkRuns.ts`). Both only read.
    */
   purpose?: LeasePurpose;
+  /** An identity check. It declines an exclusive hold or a duplicate check. */
+  background?: boolean;
 }
 
 export type LeasePurpose = 'work' | 'check';
@@ -75,7 +67,10 @@ export interface BrowserPageLeasesDeps {
   attach?(endpoint: string): Promise<AttachedBrowser>;
 }
 
+const FILE_GRANTS_PER_PAGE = 10;
+
 interface Waiter {
+  warmup: boolean;
   account: BrowserAccountKey;
   key: string;
   signal: AbortSignal;
@@ -84,6 +79,15 @@ interface Waiter {
   onAbort(): void;
   onYield?: YieldCallback;
   purpose: LeasePurpose;
+  background: boolean;
+  generation?: string;
+}
+
+export class BackgroundLeaseBusyError extends Error {
+  constructor() {
+    super('background-lease-busy');
+    this.name = 'BackgroundLeaseBusyError';
+  }
 }
 
 export class AccountNotUsableError extends Error {
@@ -93,6 +97,8 @@ export class AccountNotUsableError extends Error {
   }
 }
 
+const tabKey = (account: BrowserAccountKey, feature?: BrowserFeature): string =>
+  feature ? accountKey(account) + '\0' + tabForFeature(feature) : accountKey(account);
 const accountKey = (account: BrowserAccountKey): string => `${account.provider}\u0000${account.accountKey}`;
 
 /**
@@ -118,10 +124,22 @@ function abortError(signal: AbortSignal): Error {
 }
 
 export class BrowserPageLeases {
-  /** Account key to the lease id that holds it, from the grant decision until the release. */
+  /** Main keeps these targets until the source or account changes. */
+  private desired = new Map<string, FeatureTabKey>();
+  private readonly retiring = new Set<string>();
+  private readonly opening = new Set<string>();
+  private warming: Promise<void> | null = null;
+  private stopped = false;
+  private retryTimer: unknown = null;
+  private retryDelay = 1000;
+  private readonly requestLanes = new Map<string, { tail: Promise<void>; due: number }>();
+  private readonly teamsActions = new Set<string>();
+  private maintenance: { owner: string; ready: () => void } | null = null;
   private readonly held = new Map<string, string>();
   /** The yield callback of each held lease that can yield and was not asked yet, by lease id. */
   private readonly yielders = new Map<string, YieldCallback>();
+  /** Identity checks share a concurrency limit and yield to exclusive holds. */
+  private readonly background = new Map<string, BrowserAccountKey>();
   /** The held leases that a hold has not asked yet. A lease stays here after a waiter of its account asked it. */
   private readonly holdYielders = new Map<string, YieldCallback>();
   private readonly waiters: Waiter[] = [];
@@ -133,8 +151,9 @@ export class BrowserPageLeases {
   private holdActive = false;
   /** Providers whose leases wait, and the count of blocks of each. */
   private readonly blocked = new Map<BrowserProvider, number>();
-  /** The page of each account, valid only for the Chrome run of `endpoint`. */
-  private readonly pages = new Map<string, { endpoint: string; targetId: string }>();
+  /** The page of each feature, valid only for the Chrome run of `endpoint`. */
+  private readonly fileGrants = new WeakMap<Page, number>();
+  private readonly pages = new Map<string, { endpoint: string; targetId: string; page: Page }>();
   private attached: { endpoint: string; browser: Promise<AttachedBrowser> } | null = null;
   private idleTimer: unknown = null;
   /** When each held lease was granted, by lease id: the start of its fair slice. */
@@ -143,6 +162,101 @@ export class BrowserPageLeases {
   private stopping: Promise<void> | null = null;
 
   constructor(private readonly deps: BrowserPageLeasesDeps) {}
+
+  /** Refresh the enabled set. A generation change retires the old page only after its active grant settles. */
+  reconcile(tabs: readonly FeatureTabKey[]): Promise<void> {
+    if (this.stopped) return Promise.resolve();
+    const next = new Map(tabs.map((tab) => [tabKey(tab, tab.feature), tab]));
+    for (const [key, previous] of this.desired) {
+      if (next.get(key)?.generation === previous.generation) continue;
+      if (this.held.has(key)) this.retiring.add(key);
+      else this.retire(key);
+    }
+    this.desired = next;
+    if (next.size) this.cancelIdleStop();
+    else {
+      this.cancelRetry();
+      this.scheduleIdleStop();
+    }
+    return this.warm();
+  }
+
+  private retire(key: string): void {
+    this.retiring.delete(key);
+    const known = this.pages.get(key);
+    this.pages.delete(key);
+    if (known) void known.page.close().catch(() => undefined);
+  }
+
+  private cancelRetry(): void {
+    if (this.retryTimer !== null) this.deps.clock.clearTimeout(this.retryTimer);
+    this.retryTimer = null;
+    this.retryDelay = 1000;
+  }
+
+  private retry(): void {
+    if (this.retryTimer !== null || this.stopped || !this.desired.size) return;
+    this.retryTimer = this.deps.clock.setTimeout(() => {
+      this.retryTimer = null;
+      void this.warm();
+    }, this.retryDelay);
+    this.retryDelay = Math.min(60000, this.retryDelay * 2);
+  }
+
+  private warm(): Promise<void> {
+    if (this.warming) return this.warming;
+    if (
+      this.stopped ||
+      this.holdActive ||
+      this.pendingHolds.length ||
+      this.blocked.size ||
+      this.retryTimer !== null ||
+      !this.desired.size
+    )
+      return Promise.resolve();
+    const next = async () => {
+      while (
+        !this.stopped &&
+        !this.holdActive &&
+        !this.pendingHolds.length &&
+        !this.blocked.size &&
+        this.retryTimer === null
+      ) {
+        const entry = [...this.desired].find(
+          ([key, tab]) =>
+            tab.feature !== 'verify' &&
+            !this.held.has(key) &&
+            !this.opening.has(key) &&
+            this.pages.get(key)?.endpoint !== this.deps.runtime.endpoint(),
+        );
+        if (!entry) return;
+        const [key, tab] = entry;
+        this.opening.add(key);
+        try {
+          const grant = await this.enqueue(tab, new AbortController().signal, { feature: tab.feature }, true);
+          grant.release();
+        } catch {
+          this.retry();
+          return;
+        } finally {
+          this.opening.delete(key);
+        }
+      }
+    };
+    const run = Promise.all([next(), next()]).then(() => undefined);
+    this.warming = run;
+    void run.finally(() => {
+      if (this.warming === run) this.warming = null;
+    });
+    return run;
+  }
+
+  /** Aggregate counts only. Neither account keys nor target IDs leave the broker. */
+  tabCounts(): { enabled: number; open: number } {
+    let open = 0;
+    for (const key of this.desired.keys()) if (this.pages.get(key)?.endpoint === this.deps.runtime.endpoint()) open++;
+    return { enabled: this.desired.size, open };
+  }
 
   /** True while a lease is held, a request waits or a hold is active or waiting. */
   busy(): boolean {
@@ -156,18 +270,53 @@ export class BrowserPageLeases {
   }
 
   acquire(account: BrowserAccountKey, signal: AbortSignal, o: AcquireOptions = {}): Promise<PageLease> {
+    return this.enqueue(account, signal, o, false);
+  }
+
+  private enqueue(
+    account: BrowserAccountKey,
+    signal: AbortSignal,
+    o: AcquireOptions,
+    warmup: boolean,
+  ): Promise<PageLease> {
     if (signal.aborted) return Promise.reject(abortError(signal));
     const purpose = o.purpose ?? 'work';
+    const feature = o.feature ?? (purpose === 'check' ? 'verify' : undefined);
+    const key = tabKey(account, feature);
+    if (
+      this.stopped ||
+      (feature && (!browserFeatureFor(account.provider, feature) || (feature === 'verify' && purpose !== 'check')))
+    )
+      return Promise.reject(new AccountNotUsableError(account));
+    const generation = this.desired.get(key)?.generation;
     if (!this.deps.isUsable(account, purpose)) return Promise.reject(new AccountNotUsableError(account));
+    if (o.background) {
+      if (purpose !== 'check' || !o.onYield) return Promise.reject(new Error('background-check-requires-yield'));
+      if (
+        (this.held.has(key) && !this.opening.has(key)) ||
+        this.background.size >= connectionCheckLimit('startup') ||
+        [...this.background.values()].some((other) => checkConflict(account, other)) ||
+        this.waiters.some((w) => w.key === key) ||
+        this.holdActive ||
+        this.pendingHolds.length > 0 ||
+        this.blocked.has(account.provider) ||
+        this.stopping ||
+        this.deps.runtime.mode() === 'visible'
+      )
+        return Promise.reject(new BackgroundLeaseBusyError());
+    }
     this.cancelIdleStop();
     return new Promise<PageLease>((resolve, reject) => {
       const waiter: Waiter = {
+        warmup,
         account,
-        key: accountKey(account),
+        key,
         signal,
         resolve,
         reject,
         purpose,
+        background: o.background === true,
+        ...(generation !== undefined ? { generation } : {}),
         ...(o.onYield ? { onYield: o.onYield } : {}),
         onAbort: () => {
           const index = this.waiters.indexOf(waiter);
@@ -185,6 +334,7 @@ export class BrowserPageLeases {
 
   holdAll(): Promise<LeaseHold> {
     this.cancelIdleStop();
+    this.yieldBackground('sign-in');
     return new Promise<LeaseHold>((resolve) => {
       this.pendingHolds.push(resolve);
       this.pump();
@@ -198,6 +348,7 @@ export class BrowserPageLeases {
   blockProviders(providers: readonly BrowserProvider[], until: Promise<unknown>): void {
     if (providers.length === 0) return;
     this.cancelIdleStop();
+    this.yieldBackground();
     for (const provider of providers) this.blocked.set(provider, (this.blocked.get(provider) ?? 0) + 1);
     const unblock = (): void => {
       for (const provider of providers) {
@@ -207,7 +358,10 @@ export class BrowserPageLeases {
       }
       this.pump();
     };
-    until.then(unblock, unblock);
+    until
+      .then(unblock, unblock)
+      .then(() => this.warm())
+      .catch(() => undefined);
   }
 
   /**
@@ -235,19 +389,32 @@ export class BrowserPageLeases {
    */
   whenReleased(account: BrowserAccountKey): Promise<void> {
     const key = accountKey(account);
-    if (!this.held.has(key)) return Promise.resolve();
+    if (!this.accountHeld(key)) return Promise.resolve();
     return new Promise<void>((resolve) => this.releaseWaiters.push({ key, resolve }));
+  }
+
+  private accountHeld(key: string): boolean {
+    return [...this.held.keys()].some((k) => k === key || k.startsWith(key + '\0'));
   }
 
   /** The page of a held lease, through main's own attachment. */
   async pageOf(lease: PageLease): Promise<Page> {
     const endpoint = this.deps.runtime.endpoint();
     if (!endpoint) throw new Error('Chrome is not running');
+    if (![...this.held].some(([key, id]) => id === lease.leaseId && this.pages.get(key)?.targetId === lease.targetId))
+      throw Error('stale-browser-lease');
     return (await this.attachment(endpoint)).pageByTarget(lease.targetId);
   }
 
   /** Cancels the idle stop and ends main's attachment. The caller stops the runtime. */
   async shutdown(): Promise<void> {
+    this.stopped = true;
+    this.cancelRetry();
+    this.desired.clear();
+    for (const waiter of this.waiters.splice(0)) {
+      waiter.signal.removeEventListener('abort', waiter.onAbort);
+      waiter.reject(new AccountNotUsableError(waiter.account));
+    }
     this.cancelIdleStop();
     this.cancelFairTimer();
     this.pages.clear();
@@ -256,6 +423,7 @@ export class BrowserPageLeases {
 
   /** Grants what can be granted now. Runs after every change of state. */
   private pump(): void {
+    if (this.stopped) return;
     if (this.holdActive) return;
     const nextHold = this.pendingHolds[0];
     if (nextHold && this.blocked.size > 0) return;
@@ -277,25 +445,40 @@ export class BrowserPageLeases {
           if (released) return;
           released = true;
           this.holdActive = false;
+          void this.warm();
           this.pump();
         },
       });
       return;
     }
     for (const waiter of [...this.waiters]) {
+      const teamsAction = /\0teams\.(send|edit|delete)$/.test(waiter.key);
+      if (teamsAction && this.maintenance) continue;
       if (this.held.has(waiter.key) || this.blocked.has(waiter.account.provider)) continue;
       this.waiters.splice(this.waiters.indexOf(waiter), 1);
       waiter.signal.removeEventListener('abort', waiter.onAbort);
-      if (!this.deps.isUsable(waiter.account, waiter.purpose)) {
+      if (!this.valid(waiter)) {
         waiter.reject(new AccountNotUsableError(waiter.account));
         continue;
       }
       const leaseId = randomUUID();
       this.held.set(waiter.key, leaseId);
+      if (teamsAction) this.teamsActions.add(leaseId);
+      if (waiter.background) this.background.set(leaseId, waiter.account);
       void this.grant(waiter, leaseId);
     }
     this.yieldToWaiters();
     this.scheduleIdleStop();
+  }
+
+  private yieldBackground(why?: YieldReason): void {
+    for (const leaseId of this.background.keys()) {
+      const onYield = this.yielders.get(leaseId);
+      if (!onYield) continue;
+      this.yielders.delete(leaseId);
+      this.holdYielders.delete(leaseId);
+      onYield(why);
+    }
   }
 
   /**
@@ -306,13 +489,18 @@ export class BrowserPageLeases {
     const now = this.deps.clock.now();
     const slice = this.deps.fairSliceMs ?? FAIR_SLICE_MS;
     let next = Number.POSITIVE_INFINITY;
-    for (const key of new Set([...this.waiters.map((waiter) => waiter.key), ...this.urgent.keys()])) {
+    const priorityKeys = new Set<string>();
+    for (const account of this.urgent.keys()) {
+      priorityKeys.add(account);
+      for (const key of this.held.keys()) if (key.startsWith(account + '\0whatsapp.')) priorityKeys.add(key);
+    }
+    for (const key of new Set([...this.waiters.map((waiter) => waiter.key), ...priorityKeys])) {
       const leaseId = this.held.get(key);
       const onYield = leaseId === undefined ? undefined : this.yielders.get(leaseId);
       if (leaseId === undefined || !onYield) continue;
       // A waiter that cannot yield (a write, or a read for the user) gets no slice to wait out: the run is asked at once
       // and ends at its next committed page (task 17.13). A write that waits outside the leases counts the same.
-      const urgent = this.urgent.has(key) || this.waiters.some((waiter) => waiter.key === key && !waiter.onYield);
+      const urgent = priorityKeys.has(key) || this.waiters.some((waiter) => waiter.key === key && !waiter.onYield);
       const ends = urgent ? now : (this.grantedAt.get(leaseId) ?? now) + slice;
       if (ends > now) {
         next = Math.min(next, ends);
@@ -340,6 +528,92 @@ export class BrowserPageLeases {
     this.fairTimer = null;
   }
 
+  // Pace after acquiring a turn. Provider delays belong to the identity, including across process boundaries.
+  private requestTurns(waiter: Waiter, id: string): RequestTurns & { dispose(): void } {
+    const key = accountKey(waiter.account);
+    const abort = new AbortController();
+    const signal = AbortSignal.any([abort.signal, waiter.signal]);
+    const clock = this.deps.clock;
+    let finish: ((retry?: number) => void) | undefined;
+    const end: RequestTurns['end'] = (kind, retry) => {
+      if (kind === 'maintenance') {
+        if (this.maintenance?.owner === id) {
+          this.maintenance.ready();
+          this.maintenance = null;
+          this.pump();
+        }
+      } else {
+        finish?.(retry);
+        finish = undefined;
+      }
+    };
+    const begin: RequestTurns['begin'] = async (kind) => {
+      signal.throwIfAborted();
+      if (!this.valid(waiter) || this.held.get(waiter.key) !== id) throw new AccountNotUsableError(waiter.account);
+      if (kind === 'maintenance') {
+        if (!waiter.key.endsWith('\0teams.history') || this.maintenance) throw Error('teams-origin-busy');
+        await new Promise<void>((resolve) => {
+          this.maintenance = { owner: id, ready: resolve };
+          if (!this.teamsActions.size) resolve();
+        });
+        signal.throwIfAborted();
+        return;
+      }
+      if (finish) throw Error('request-already-active');
+      const lane = this.requestLanes.get(key) ?? { tail: Promise.resolve(), due: 0 };
+      this.requestLanes.set(key, lane);
+      const previous = lane.tail;
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      lane.tail = previous.then(() => held);
+      let started = false;
+      const complete = (retry?: number) => {
+        if (started && retry !== undefined) lane.due = Math.max(lane.due, clock.now() + retry);
+        release();
+      };
+      finish = complete;
+      try {
+        await new Promise<void>((resolve, reject) => {
+          const cancel = () => reject(abortError(signal));
+          signal.addEventListener('abort', cancel, { once: true });
+          void previous.then(() => {
+            signal.removeEventListener('abort', cancel);
+            resolve();
+          });
+        });
+        signal.throwIfAborted();
+        const delay = lane.due - clock.now();
+        if (delay > 0) await abortableSleep(clock, delay, signal);
+        signal.throwIfAborted();
+        if (finish !== complete || !this.valid(waiter)) throw new AccountNotUsableError(waiter.account);
+        lane.due = clock.now() + PACING[waiter.account.provider].delayMs;
+        started = true;
+      } catch (error) {
+        complete();
+        throw error;
+      }
+    };
+    return {
+      begin,
+      end,
+      dispose: () => {
+        abort.abort();
+        end('request');
+        end('maintenance');
+      },
+    };
+  }
+
+  private valid(waiter: Waiter): boolean {
+    return (
+      !this.stopped &&
+      this.deps.isUsable(waiter.account, waiter.purpose) &&
+      (waiter.generation === undefined || this.desired.get(waiter.key)?.generation === waiter.generation)
+    );
+  }
+
   private async grant(waiter: Waiter, leaseId: string): Promise<void> {
     let targetId: string;
     try {
@@ -349,14 +623,35 @@ export class BrowserPageLeases {
       waiter.reject(error instanceof Error ? error : new Error(String(error)));
       return;
     }
+    if (!this.valid(waiter)) {
+      this.retiring.add(waiter.key);
+      this.releaseSlot(waiter.key, leaseId);
+      waiter.reject(new AccountNotUsableError(waiter.account));
+      return;
+    }
     if (waiter.signal.aborted) {
       this.releaseSlot(waiter.key, leaseId);
       waiter.reject(abortError(waiter.signal));
       return;
     }
     this.grantedAt.set(leaseId, this.deps.clock.now());
-    waiter.resolve({ leaseId, targetId, release: () => this.releaseSlot(waiter.key, leaseId) });
+    const turns = this.requestTurns(waiter, leaseId);
+    waiter.resolve({
+      leaseId,
+      targetId,
+      turns,
+      release: () => {
+        turns.dispose();
+        this.releaseSlot(waiter.key, leaseId, waiter);
+      },
+    });
     if (!waiter.onYield || this.held.get(waiter.key) !== leaseId) return;
+    if (waiter.background) {
+      this.yielders.set(leaseId, waiter.onYield);
+      this.holdYielders.set(leaseId, waiter.onYield);
+      if (this.pendingHolds.length > 0) this.yieldBackground('sign-in');
+      return;
+    }
     // A hold that started to wait while this grant opened the page asks at once.
     if (this.pendingHolds.length > 0 && !this.holdActive) waiter.onYield('sign-in');
     else {
@@ -367,20 +662,33 @@ export class BrowserPageLeases {
     }
   }
 
-  private releaseSlot(key: string, leaseId: string): void {
+  private releaseSlot(key: string, leaseId: string, completed?: Waiter): void {
     if (this.held.get(key) !== leaseId) return;
     this.held.delete(key);
+    if (this.teamsActions.delete(leaseId) && !this.teamsActions.size) this.maintenance?.ready();
     this.yielders.delete(leaseId);
+    this.background.delete(leaseId);
     this.holdYielders.delete(leaseId);
     this.grantedAt.delete(leaseId);
-    for (const waiter of this.releaseWaiters.filter((w) => w.key === key)) {
+    const feature = key.split('\0')[2];
+    const page = this.pages.get(key)?.page;
+    if (feature === 'verify') this.retire(key);
+    else if (page && completed && !completed.warmup && feature?.endsWith('.files')) {
+      // One file grant covers one queue job. Wait for release even when the job is cancelled.
+      const count = (this.fileGrants.get(page) ?? 0) + 1;
+      if (completed.signal.aborted || count >= FILE_GRANTS_PER_PAGE) this.retire(key);
+      else this.fileGrants.set(page, count);
+    }
+    if (this.retiring.has(key)) this.retire(key);
+    for (const waiter of this.releaseWaiters.filter((w) => !this.accountHeld(w.key))) {
       this.releaseWaiters.splice(this.releaseWaiters.indexOf(waiter), 1);
       waiter.resolve();
     }
     this.pump();
+    if (!this.pages.has(key) && this.desired.has(key)) void this.warm();
   }
 
-  /** The target id of the account's page in the running hidden Chrome. Opens the page if necessary. */
+  /** The target id of the feature page in the running hidden Chrome. Opens the page if necessary. */
   private async pageFor(key: string): Promise<string> {
     await this.stopping;
     const { endpoint } = await this.deps.runtime.start('hidden');
@@ -388,8 +696,22 @@ export class BrowserPageLeases {
     const known = this.pages.get(key);
     if (known?.endpoint === endpoint && (await browser.pages()).some((entry) => entry.targetId === known.targetId))
       return known.targetId;
-    const { targetId } = await browser.newPage();
-    this.pages.set(key, { endpoint, targetId });
+    const { targetId, page } = await browser.newPage();
+    if (this.stopped) {
+      await page.close().catch(() => undefined);
+      throw Error('browser-session-stopped');
+    }
+    this.pages.set(key, { endpoint, targetId, page });
+    const lost = () => {
+      if (this.pages.get(key)?.page !== page) return;
+      this.pages.delete(key);
+      if (this.desired.has(key)) this.retry();
+    };
+    page.once('close', lost);
+    page.once('crash', () => {
+      lost();
+      void page.close().catch(() => undefined);
+    });
     return targetId;
   }
 
@@ -417,10 +739,17 @@ export class BrowserPageLeases {
   }
 
   private scheduleIdleStop(): void {
-    if (this.busy() || this.idleTimer !== null || this.deps.runtime.mode() === 'stopped') return;
+    if (
+      this.stopped ||
+      this.desired.size ||
+      this.busy() ||
+      this.idleTimer !== null ||
+      this.deps.runtime.mode() === 'stopped'
+    )
+      return;
     this.idleTimer = this.deps.clock.setTimeout(() => {
       this.idleTimer = null;
-      if (this.busy()) return;
+      if (this.desired.size || this.busy()) return;
       const stopping = this.idleStop();
       this.stopping = stopping;
       void stopping.finally(() => {

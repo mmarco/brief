@@ -56,6 +56,16 @@ describe('navigationLayout', () => {
     expect(seen).toEqual({ collapsed: true, peopleOpen: true });
   });
 
+  it('keeps the expanded rail on reload but not in a fresh window', () => {
+    act(() => setNavigationCollapsed(false));
+    resetNavigationLayoutForTests(true);
+    render();
+    expect(seen.collapsed).toBe(false);
+    resetNavigationLayoutForTests();
+    render();
+    expect(seen.collapsed).toBe(true);
+  });
+
   it('reads stored choices back', () => {
     window.localStorage.setItem('brief.navigation.collapsed', 'false');
     window.localStorage.setItem('brief.navigation.peopleOpen', 'false');

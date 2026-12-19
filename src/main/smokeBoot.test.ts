@@ -3,7 +3,8 @@ import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('electron', () => ({ app: { isPackaged: false, exit: vi.fn() } }));
-const { briefSmokeRequested, devSwitchesLine, packagedChecks, runBriefSmoke } = await import('./smokeBoot');
+const { briefSmokeRequested, devSwitchesLine, liveTestGuardLine, packagedChecks, runBriefSmoke } =
+  await import('./smokeBoot');
 
 const OFF = { compiled: false, env: {} };
 
@@ -97,5 +98,40 @@ describe('--brief-smoke development switches line', () => {
     });
     expect(code).toBe(0);
     expect(lines).toEqual(['[smoke] sqlite-vec ok', '[smoke] development-switches on', '[smoke] passed']);
+  });
+});
+
+// Value: protects=add-personal-test-profiles D12 (the live tests confirm the guard before the first test); fails_when=
+// the smoke run does not report the guard, or the line holds an allowlist value; why_new=task 7.5; seam=liveTestGuardLine
+describe('--brief-smoke live test guard line', () => {
+  it('reports an inactive guard', () => {
+    expect(liveTestGuardLine({ active: false, allowlistValid: false, entries: {}, limit: null, dispatched: 0 })).toBe(
+      '[smoke] live-test-guard inactive',
+    );
+  });
+
+  it('reports an active guard by counts only', () => {
+    const line = liveTestGuardLine({
+      active: true,
+      allowlistValid: true,
+      entries: { gmail: 2, slack: 1 },
+      limit: 5,
+      dispatched: 0,
+    });
+    expect(line).toBe('[smoke] live-test-guard active allowlist=valid entries=gmail:2,slack:1 limit=5');
+    expect(liveTestGuardLine({ active: true, allowlistValid: false, entries: {}, limit: null, dispatched: 0 })).toBe(
+      '[smoke] live-test-guard active allowlist=invalid entries=none limit=none',
+    );
+  });
+
+  it('follows the development switches line when the run is given the guard state', () => {
+    const lines: string[] = [];
+    const guard = { active: true, allowlistValid: true, entries: { gmail: 1 }, limit: 5, dispatched: 0 };
+    runBriefSmoke([], (line) => lines.push(line), { compiled: true, env: {} }, guard);
+    expect(lines).toEqual([
+      '[smoke] development-switches on',
+      '[smoke] live-test-guard active allowlist=valid entries=gmail:1 limit=5',
+      '[smoke] passed',
+    ]);
   });
 });

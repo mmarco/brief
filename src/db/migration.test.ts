@@ -12,8 +12,121 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { open, readProfileVersion, type Db } from './index.js';
+import { open, ProfileTooNewError, readProfileVersion, type Db } from './index.js';
 import { openAt } from './testing/openAt.js';
+import { seedRecord } from './rag/testing.js';
+import {
+  EXPECTED_TEAMS_126_COUNTS,
+  fillTeams126,
+  OUTLOOK_ACCOUNT_ID,
+  OUTLOOK_KEY,
+  otherSourceRows,
+  PRIORITY_ID,
+  SLACK_ACCOUNT_ID,
+  teams126Counts,
+  teams126Message,
+  TEAMS_ONLY_KEY,
+} from './testing/teams126Fixture.js';
+import { RETRIEVAL_REPOSITORIES } from './source/sourceRetrieval.js';
+import type { SourceRecord } from './source/sourceRecords.js';
+import { activateAccount } from './source/sourceRepositoryHelpers';
+import { accountsInMode } from './accountMode';
+import { teamsScope } from './teams/teamsScope';
+
+test('130 preserves existing messages without seeding observations or read choices', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'brief-mig-130-'));
+  const path = join(directory, 'brief.db');
+  try {
+    const old = openAt(path, 129);
+    const record = seedRecord(old, 'imessage', 'held');
+    old.close();
+    const upgraded = open(path);
+    try {
+      expect(upgraded.prepare('SELECT revision FROM source_records WHERE id=?').pluck().get(record.id)).toBe(
+        record.revision,
+      );
+      for (const table of ['chat_read_observations', 'record_read_state'])
+        expect(
+          upgraded
+            .prepare('SELECT count(*) FROM ' + table)
+            .pluck()
+            .get(),
+        ).toBe(0);
+    } finally {
+      upgraded.close();
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('126 preserves the browser sign-in record and unresolved provider work while moving settled drafts local', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'brief-email-policy-'));
+  const path = join(directory, 'brief.db');
+  try {
+    const old = openAt(path, 125);
+    old
+      .prepare(
+        "INSERT INTO browser_signed_in_records (provider, identities_json, usable, recorded_at) VALUES ('google','[]',1,5)",
+      )
+      .run();
+    const active = activateAccount(old, 'gmail', 'me@example.test', null, 'unavailable');
+    const fields = JSON.stringify({ to: 'a@example.test', cc: '', bcc: '', subject: 'S', markdown: 'B' });
+    for (const id of ['settled', 'unresolved'])
+      old
+        .prepare(
+          `INSERT INTO email_compose_drafts
+      (id,account_id,provider,generation,kind,revision,fields_json,created_at,updated_at)
+      VALUES(?,?,?,?,'new',1,?,?,?)`,
+        )
+        .run(id, active.account.id, 'gmail', active.connection.generation, fields, 1, 1);
+    old
+      .prepare(
+        `INSERT INTO email_compose_operations
+      (id,draft_id,local_revision,kind,state,created_at,updated_at)
+      VALUES('pending','unresolved',1,'save','unknown',1,1)`,
+      )
+      .run();
+    for (const [id, inReplyTo] of [
+      ['plain-import', null],
+      ['reply-import', '<held@example.test>'],
+    ] as const) {
+      old
+        .prepare(
+          `INSERT INTO email_compose_drafts
+         (id,account_id,provider,generation,kind,parent_record_id,revision,fields_json,provider_revision_id,created_at,updated_at)
+         VALUES(?,?,?,?,'draft',?,1,?,?,1,1)`,
+        )
+        .run(id, active.account.id, 'gmail', active.connection.generation, `record-${id}`, fields, `revision-${id}`);
+      old
+        .prepare(
+          `INSERT INTO email_compose_provider_revisions
+         (id,draft_id,operation_id,local_revision,stage,snapshot_json,created_at,updated_at)
+         VALUES(?,?,?,1,'committed',?,1,1)`,
+        )
+        .run(`revision-${id}`, id, `operation-${id}`, JSON.stringify({ message: { inReplyTo, thread: null } }));
+    }
+    old.close();
+    const applied: number[] = [];
+    // Migration 126 only: the Teams migrations 127 and 128 follow it and have their own tests.
+    const current = openAt(path, 126, (versions) => applied.push(...versions));
+    const signedIn = current.prepare('SELECT provider, recorded_at FROM browser_signed_in_records').all();
+    const policies = current.prepare('SELECT id,save_policy AS policy FROM email_compose_drafts ORDER BY id').all();
+    const issues = current.prepare('SELECT draft_id FROM email_compose_import_issues').pluck().all();
+    current.close();
+    expect(applied).toEqual([126]);
+    expect(signedIn).toEqual([{ provider: 'google', recorded_at: 5 }]);
+    expect(policies).toEqual([
+      { id: 'plain-import', policy: 'local' },
+      { id: 'reply-import', policy: 'local' },
+      { id: 'settled', policy: 'local' },
+      { id: 'unresolved', policy: 'provider' },
+    ]);
+    expect(issues).toEqual(['reply-import']);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
 
 /**
  * Migration 035 drops the legacy tables these historical tests exercise, so
@@ -83,7 +196,8 @@ describe('migration runner', () => {
       1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31,
       32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59,
       60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87,
-      88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109,
+      88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112,
+      113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130, 131, 132,
     ]);
     // 035 (the legacy tables dropped) and 036 (the rag repair's own cursor) by refactor-reliability-foundation.
     // 038 (memory policy, journal and the always-registered memory target) by integrate-hindsight-memory,
@@ -853,7 +967,7 @@ describe('109_source_set_aside migration', () => {
     const path = join(dataDir, 'brief.db');
     openAt(path, 108).close();
     const applied: number[] = [];
-    const db = open(path, { onMigrated: (versions) => applied.push(...versions) });
+    const db = openAt(path, 109, (versions) => applied.push(...versions));
     try {
       expect(applied).toEqual([109]);
       expect(columns(db, 'source_set_aside_items')).toEqual([
@@ -880,9 +994,473 @@ describe('109_source_set_aside migration', () => {
 
   test('stamps 109, so a build that knows only 108 sees a newer profile and refuses it', () => {
     const path = join(dataDir, 'brief.db');
-    open(path).close();
+    openAt(path, 109).close();
     // open() refuses every profile whose version is above the build's latest (migrationGuards.test.ts).
     expect(readProfileVersion(path)).toBe(109);
     expect(readProfileVersion(path)).toBeGreaterThan(108);
+  });
+});
+
+// unify-teams-shared-surfaces tasks 2.1 to 2.3: Teams moves onto source_accounts and source_records.
+describe('migration 127 (Teams on the shared source model)', () => {
+  let dataDir: string;
+  beforeEach(() => {
+    dataDir = mkdtempSync(join(tmpdir(), 'brief-mig-127-'));
+  });
+  afterEach(() => {
+    rmSync(dataDir, { recursive: true, force: true });
+  });
+
+  /** A profile at 126 with every Teams table filled; returns its path, its counts and the other sources' rows. */
+  function profile126() {
+    const path = join(dataDir, 'brief.db');
+    const db = openAt(path, 126);
+    const counts = fillTeams126(db);
+    const others = otherSourceRows(db);
+    const outlook = db.prepare('SELECT * FROM source_accounts WHERE id=?').get(OUTLOOK_ACCOUNT_ID);
+    const citations = db
+      .prepare('SELECT record_id citation,account_key,conversation,message FROM teams_citations ORDER BY record_id')
+      .all() as Array<{ citation: string; account_key: string; conversation: string; message: string }>;
+    const attempts = db.prepare('SELECT * FROM teams_attempts ORDER BY id').all() as Array<Record<string, unknown>>;
+    db.close();
+    return { path, counts, others, outlook, citations, attempts };
+  }
+  const teamsAccount = (db: Db, key: string): string =>
+    db.prepare("SELECT id FROM source_accounts WHERE source='teams' AND account_key=?").pluck().get(key) as string;
+
+  test('the 126 fixture holds every Teams table, filled for both Microsoft accounts', () => {
+    const { counts } = profile126();
+    expect(counts).toEqual(EXPECTED_TEAMS_126_COUNTS);
+  });
+
+  test('moves every Teams row to the shared model and keeps the counts', () => {
+    const before = profile126();
+    const db = openAt(before.path, 127);
+    try {
+      expect(readProfileVersion(before.path)).toBe(127);
+      expect(db.prepare("SELECT 1 FROM source_kinds WHERE source='teams'").get()).toBeTruthy();
+      const outlookTeams = teamsAccount(db, OUTLOOK_KEY);
+      const onlyTeams = teamsAccount(db, TEAMS_ONLY_KEY);
+      expect(outlookTeams).toBeTruthy();
+      expect(onlyTeams).toBeTruthy();
+      // Outlook Mail of the same Microsoft account is a separate account and is unchanged.
+      expect(outlookTeams).not.toBe(OUTLOOK_ACCOUNT_ID);
+      expect(db.prepare('SELECT * FROM source_accounts WHERE id=?').get(OUTLOOK_ACCOUNT_ID)).toEqual(before.outlook);
+      // Enabled and generation move to the connection; the Teams phase stays beside it.
+      expect(
+        db.prepare('SELECT enabled,generation,phase FROM source_connections WHERE account_id=?').get(outlookTeams),
+      ).toEqual({ enabled: 1, generation: 3, phase: 'idle' });
+      expect(db.prepare('SELECT enabled,generation FROM source_connections WHERE account_id=?').get(onlyTeams)).toEqual(
+        { enabled: 0, generation: 2 },
+      );
+      expect(
+        db
+          .prepare('SELECT phase,last_success_at,error_code FROM teams_account_state WHERE account_id=?')
+          .get(onlyTeams),
+      ).toEqual({ phase: 'disconnected-retained', last_success_at: 222, error_code: null });
+
+      // Each message is one source record: live with its payload, or deleted.
+      const records = db
+        .prepare(
+          `SELECT r.state,r.kind,r.native_key,m.message,m.payload IS NOT NULL held,m.direction,m.mentions_self
+           FROM source_records r JOIN teams_messages m ON m.record_id=r.id WHERE r.kind='teams' ORDER BY m.message`,
+        )
+        .all() as Array<{ state: string; message: string; held: number; direction: string; mentions_self: number }>;
+      expect(records).toHaveLength(EXPECTED_TEAMS_126_COUNTS.messages);
+      expect(records.filter((r) => r.state === 'live')).toHaveLength(EXPECTED_TEAMS_126_COUNTS.liveMessages);
+      expect(records.filter((r) => r.state === 'deleted').map((r) => r.message)).toEqual(['d3', 'gone']);
+      for (const r of records) expect(r.held).toBe(r.state === 'live' ? 1 : 0);
+      expect(records.find((r) => r.message === 'd2')?.direction).toBe('outgoing');
+      expect(records.find((r) => r.message === 'd1')?.mentions_self).toBe(1);
+      expect(db.prepare('SELECT count(*) FROM teams_conversations').pluck().get()).toBe(
+        EXPECTED_TEAMS_126_COUNTS.conversations,
+      );
+      expect(
+        db
+          .prepare(
+            "SELECT parent FROM teams_messages WHERE account_id=? AND conversation='19:channel@thread.tacv2' AND message='reply'",
+          )
+          .pluck()
+          .get(outlookTeams),
+      ).toBe('root');
+      // The live payload reads back through the Teams repository with its normalized text.
+      const d1 = db
+        .prepare("SELECT r.* FROM source_records r JOIN teams_messages m ON m.record_id=r.id WHERE m.message='d1'")
+        .get() as SourceRecord;
+      expect(RETRIEVAL_REPOSITORIES.teams.readStored(db, d1)).toMatchObject({
+        payload: { source: 'teams', conversationId: '19:direct', messageId: 'd1', body: 'Body of d1' },
+        normalized: { body: 'Body of d1' },
+      });
+
+      // Local choices are in the shared tables, under the Teams account.
+      expect(
+        db
+          .prepare(
+            "SELECT account_id,conversation_id,created_at FROM chat_favorites WHERE source='teams' ORDER BY created_at",
+          )
+          .all(),
+      ).toEqual([
+        { account_id: outlookTeams, conversation_id: '19:direct', created_at: 10 },
+        { account_id: onlyTeams, conversation_id: '19:bo-direct', created_at: 11 },
+      ]);
+      expect(
+        db
+          .prepare(
+            "SELECT s.account_id,m.message,s.sync,s.updated_at FROM message_stars s JOIN teams_messages m ON m.record_id=s.record_id WHERE s.source='teams' ORDER BY m.message",
+          )
+          .all(),
+      ).toEqual([
+        { account_id: outlookTeams, message: 'd1', sync: 'local', updated_at: 20 },
+        { account_id: outlookTeams, message: 'reply', sync: 'local', updated_at: 21 },
+      ]);
+      expect(
+        db
+          .prepare(
+            "SELECT account_id,conversation_id,parent_id,body,revision FROM chat_drafts WHERE source='teams' ORDER BY updated_at",
+          )
+          .all(),
+      ).toEqual([
+        { account_id: outlookTeams, conversation_id: '19:direct', parent_id: null, body: 'Chat draft', revision: 2 },
+        {
+          account_id: outlookTeams,
+          conversation_id: '19:channel@thread.tacv2',
+          parent_id: 'root',
+          body: 'Reply draft',
+          revision: 1,
+        },
+        { account_id: onlyTeams, conversation_id: '19:bo-direct', parent_id: null, body: '', revision: 3 },
+      ]);
+      expect(
+        db
+          .prepare(
+            "SELECT account_id,parent_id,followed,updated_at FROM chat_follow_overrides WHERE source='teams' ORDER BY updated_at",
+          )
+          .all(),
+      ).toEqual([
+        { account_id: outlookTeams, parent_id: 'root', followed: 1, updated_at: 40 },
+        { account_id: outlookTeams, parent_id: 'other-root', followed: 0, updated_at: 41 },
+      ]);
+      expect(
+        db
+          .prepare('SELECT account_id,conversation,attention FROM teams_conversation_attention ORDER BY updated_at')
+          .all(),
+      ).toEqual([
+        { account_id: outlookTeams, conversation: '19:group', attention: 'never' },
+        { account_id: onlyTeams, conversation: '19:bo-direct', attention: 'always' },
+      ]);
+
+      // Attempts keep their state and proof: nothing becomes sendable again.
+      const ids = new Map([
+        [OUTLOOK_KEY, outlookTeams],
+        [TEAMS_ONLY_KEY, onlyTeams],
+      ]);
+      expect(db.prepare('SELECT * FROM teams_attempts ORDER BY id').all()).toEqual(
+        before.attempts.map(({ account_key, ...rest }) => ({ account_id: ids.get(account_key as string), ...rest })),
+      );
+
+      // Every citation Ask handed out still names the same message; the priority answers keep their citation IDs.
+      const cited = db
+        .prepare(
+          `SELECT t.citation_id citation,s.account_key,m.conversation,m.message FROM teams_citations t
+           JOIN teams_messages m ON m.record_id=t.record_id JOIN source_accounts s ON s.id=m.account_id ORDER BY t.citation_id`,
+        )
+        .all();
+      expect(cited).toEqual(before.citations);
+      expect(db.prepare('SELECT count(*) FROM teams_priority_answers').pluck().get()).toBe(
+        EXPECTED_TEAMS_126_COUNTS.priorityAnswers,
+      );
+      expect(db.prepare('SELECT count(*) FROM teams_priority_decision_cache').pluck().get()).toBe(
+        EXPECTED_TEAMS_126_COUNTS.priorityCache,
+      );
+      for (const [table, expected] of [
+        ['teams_members', 'members'],
+        ['teams_verified_emails', 'verifiedEmails'],
+        ['teams_private_channels', 'privateChannels'],
+        ['teams_checkpoints', 'checkpoints'],
+        ['teams_import_settings', 'importSettings'],
+        ['teams_import_choices', 'importChoices'],
+      ] as const)
+        expect(db.prepare(`SELECT count(*) FROM ${table}`).pluck().get(), table).toBe(
+          EXPECTED_TEAMS_126_COUNTS[expected],
+        );
+
+      // Rows of other sources in the rebuilt tables are equal row for row.
+      expect(otherSourceRows(db)).toEqual(before.others);
+      expect(db.pragma('foreign_key_check')).toEqual([]);
+    } finally {
+      db.close();
+    }
+  });
+
+  test('drops and counts a star whose message was deleted', () => {
+    const before = profile126();
+    expect(before.counts.orphanStars).toBe(1);
+    const db = openAt(before.path, 127);
+    try {
+      expect(db.prepare("SELECT count(*) FROM message_stars WHERE source='teams'").pluck().get()).toBe(
+        before.counts.stars - before.counts.orphanStars,
+      );
+    } finally {
+      db.close();
+    }
+  });
+
+  test('raises on an inconsistent profile and leaves it at 126 with every row', () => {
+    const path = join(dataDir, 'brief.db');
+    const db = openAt(path, 126);
+    fillTeams126(db);
+    // A message whose conversation is missing, as only a damaged profile holds.
+    db.pragma('foreign_keys = OFF');
+    db.prepare('INSERT INTO teams_messages VALUES(?,?,?,?,?,?,?)').run(
+      OUTLOOK_KEY,
+      '19:missing',
+      'x1',
+      null,
+      1,
+      1,
+      JSON.stringify({ version: 1, message: teams126Message('19:missing', 'x1') }),
+    );
+    db.pragma('foreign_keys = ON');
+    const counts = teams126Counts(db);
+    db.close();
+    expect(() => open(path)).toThrow(/migration 127: Teams row counts differ/);
+    expect(readProfileVersion(path)).toBe(126);
+    const after = openAt(path, 126);
+    try {
+      expect(teams126Counts(after)).toEqual(counts);
+      expect(after.prepare("SELECT 1 FROM source_kinds WHERE source='teams'").get()).toBeUndefined();
+    } finally {
+      after.close();
+    }
+  });
+
+  // Review D1: before 127, Teams visibility used the kind the user set on the Outlook Mail account of the same
+  // Microsoft account. The Teams account that 127 creates keeps that visibility in each mode, in the view that Ask
+  // reads and in the account-mode reads.
+  test.each(['personal', 'both'] as const)(
+    'an Outlook Mail account marked %s keeps the same Teams visibility in each mode',
+    (kind) => {
+      const modes = ['all', 'work', 'personal'] as const;
+      const setMode = (db: Db, mode: (typeof modes)[number]) =>
+        db
+          .prepare(
+            `INSERT INTO account_mode_state(id,mode,updated_at) VALUES(1,?,1)
+             ON CONFLICT(id) DO UPDATE SET mode=excluded.mode`,
+          )
+          .run(mode);
+      const viewKeys = (db: Db) =>
+        db.prepare('SELECT DISTINCT account_key FROM teams_visible_citations ORDER BY 1').pluck().all() as string[];
+      const path = join(dataDir, 'brief.db');
+      const old = openAt(path, 126);
+      fillTeams126(old);
+      old
+        .prepare('INSERT INTO account_mode_kinds(account_id,kind,updated_at) VALUES(?,?,1)')
+        .run(OUTLOOK_ACCOUNT_ID, kind);
+      const before = {} as Record<(typeof modes)[number], string[]>;
+      for (const mode of modes) {
+        setMode(old, mode);
+        before[mode] = viewKeys(old);
+      }
+      old.close();
+      // The Outlook kind decides: personal hides the account under Work; both shows it in every mode.
+      expect(before.work.includes(OUTLOOK_KEY)).toBe(kind === 'both');
+      expect(before.personal.includes(OUTLOOK_KEY)).toBe(true);
+      const db = openAt(path, 127);
+      try {
+        const teams = teamsAccount(db, OUTLOOK_KEY);
+        for (const mode of modes) {
+          setMode(db, mode);
+          expect(viewKeys(db), `view, ${mode}`).toEqual(before[mode]);
+          expect(
+            teamsScope(db)
+              .map((row) => row.key)
+              .sort(),
+            `teamsScope, ${mode}`,
+          ).toEqual(before[mode]);
+          expect(accountsInMode(db)?.has(teams) ?? true, `accountsInMode, ${mode}`).toBe(
+            before[mode].includes(OUTLOOK_KEY),
+          );
+        }
+        // The Teams account holds the kind as its own choice, so a later change of the Outlook Mail account alone
+        // does not move it.
+        expect(db.prepare('SELECT kind FROM account_mode_kinds WHERE account_id=?').pluck().get(teams)).toBe(kind);
+        // A Teams account with no kind of its own: the view's Outlook fallback and accountsInMode still agree.
+        db.prepare('DELETE FROM account_mode_kinds WHERE account_id=?').run(teams);
+        for (const mode of modes) {
+          setMode(db, mode);
+          expect(viewKeys(db).includes(OUTLOOK_KEY), `fallback, ${mode}`).toBe(accountsInMode(db)?.has(teams) ?? true);
+        }
+      } finally {
+        db.close();
+      }
+    },
+  );
+
+  // Review D2: a profile that already holds foreign-key orphans in the tables that 127 rebuilds, and an orphan
+  // shared priority answer and decision, still moves to 132. Each rebuilt orphan gets a new rowid.
+  test('a profile at 126 with pre-existing orphans in the rebuilt tables migrates to 132', () => {
+    const path = join(dataDir, 'brief.db');
+    const db = openAt(path, 126);
+    fillTeams126(db);
+    db.pragma('foreign_keys = OFF');
+    // A row inserted and deleted before each orphan leaves a rowid gap, so the copy gives the orphan a new rowid.
+    db.prepare(
+      `INSERT INTO chat_drafts(id,account_id,source,conversation_id,body,revision,created_at,updated_at)
+       VALUES('gap',?,'slack','C9','',1,1,1)`,
+    ).run(SLACK_ACCOUNT_ID);
+    db.prepare(
+      `INSERT INTO chat_drafts(id,account_id,source,conversation_id,body,revision,created_at,updated_at)
+       VALUES('orphan-draft','gone-account','slack','C9','x',1,1,1)`,
+    ).run();
+    db.prepare("DELETE FROM chat_drafts WHERE id='gap'").run();
+    db.prepare(
+      `INSERT INTO chat_favorites(id,target_key,kind,account_id,source,conversation_id,created_at)
+       VALUES('gap','gap','conversation',?,'slack','C9',1)`,
+    ).run(SLACK_ACCOUNT_ID);
+    db.prepare(
+      `INSERT INTO chat_favorites(id,target_key,kind,account_id,source,conversation_id,created_at)
+       VALUES('orphan-favorite','orphan','conversation','gone-account','slack','C9',1)`,
+    ).run();
+    db.prepare("DELETE FROM chat_favorites WHERE id='gap'").run();
+    db.prepare("INSERT INTO chat_follow_overrides VALUES(?,'slack','C9','gap',1,1)").run(SLACK_ACCOUNT_ID);
+    db.prepare("INSERT INTO chat_follow_overrides VALUES('gone-account','slack','C9','p',1,1)").run();
+    db.prepare("DELETE FROM chat_follow_overrides WHERE parent_id='gap'").run();
+    db.prepare(
+      "INSERT INTO inbox_priority_answers(record_id,priority_id,probability,answered_at) VALUES('gone-record',?,0.5,1)",
+    ).run(PRIORITY_ID);
+    db.prepare(
+      "INSERT INTO inbox_priority_decision_cache(record_id,input_key,scores_json) VALUES('gone-record','k','{}')",
+    ).run();
+    db.pragma('foreign_keys = ON');
+    db.close();
+    const current = open(path);
+    try {
+      expect(readProfileVersion(path)).toBe(132);
+      // The rebuilt orphans are copied unchanged; the orphan answer and decision have no record and are dropped.
+      expect(current.prepare("SELECT count(*) FROM chat_drafts WHERE id='orphan-draft'").pluck().get()).toBe(1);
+      expect(current.prepare("SELECT count(*) FROM chat_favorites WHERE id='orphan-favorite'").pluck().get()).toBe(1);
+      expect(
+        current.prepare("SELECT count(*) FROM chat_follow_overrides WHERE account_id='gone-account'").pluck().get(),
+      ).toBe(1);
+      expect(
+        current.prepare("SELECT count(*) FROM inbox_priority_answers WHERE record_id='gone-record'").pluck().get(),
+      ).toBe(0);
+      expect(
+        current
+          .prepare("SELECT count(*) FROM inbox_priority_decision_cache WHERE record_id='gone-record'")
+          .pluck()
+          .get(),
+      ).toBe(0);
+    } finally {
+      current.close();
+    }
+  });
+
+  test('a profile at 133 is refused before any write', () => {
+    const path = join(dataDir, 'brief.db');
+    const db = open(path);
+    db.prepare('INSERT INTO schema_migrations(version,applied_at) VALUES(133,1)').run();
+    db.close();
+    expect(() => open(path)).toThrow(ProfileTooNewError);
+    expect(readProfileVersion(path)).toBe(133);
+  });
+});
+
+// unify-teams-shared-surfaces task 5.5: Teams priority answers and decisions move to the shared tables.
+describe('migration 128 (Teams as an Inbox source)', () => {
+  let dataDir: string;
+  beforeEach(() => {
+    dataDir = mkdtempSync(join(tmpdir(), 'brief-mig-128-'));
+  });
+  afterEach(() => {
+    rmSync(dataDir, { recursive: true, force: true });
+  });
+
+  /** A profile at 127 that holds the 126 fixture's Teams answers and decision, keyed by citation. */
+  function profile127() {
+    const path = join(dataDir, 'brief.db');
+    const old = openAt(path, 126);
+    fillTeams126(old);
+    old.close();
+    const db = openAt(path, 127);
+    const answers = db
+      .prepare(
+        `SELECT c.record_id,a.priority_id,a.probability,a.answered_at,a.mode_revision,a.evidence_signature,a.budget
+         FROM teams_priority_answers a JOIN teams_citations c ON c.citation_id=a.record_id ORDER BY c.record_id`,
+      )
+      .all() as Array<Record<string, unknown>>;
+    const caches = db
+      .prepare(
+        `SELECT c.record_id,d.input_key,d.scores_json FROM teams_priority_decision_cache d
+         JOIN teams_citations c ON c.citation_id=d.record_id`,
+      )
+      .all();
+    const shared = db.prepare('SELECT * FROM inbox_priority_answers ORDER BY record_id,priority_id').all();
+    return { path, db, answers, caches, shared };
+  }
+
+  test('moves each Teams answer and decision to the shared tables under its record and keeps its facts', () => {
+    const before = profile127();
+    expect(before.answers).toHaveLength(EXPECTED_TEAMS_126_COUNTS.priorityAnswers);
+    expect(before.caches).toHaveLength(EXPECTED_TEAMS_126_COUNTS.priorityCache);
+    before.db.close();
+    const db = open(before.path);
+    try {
+      expect(readProfileVersion(before.path)).toBe(132);
+      expect(
+        db.prepare("SELECT name FROM sqlite_master WHERE name LIKE 'teams_priority_%' AND type='table'").all(),
+      ).toEqual([]);
+      expect(
+        db
+          .prepare(
+            `SELECT a.record_id,a.priority_id,a.probability,a.answered_at,a.mode_revision,a.evidence_signature,
+             json_extract(a.evidence_dependencies_json,'$.budget') budget
+             FROM inbox_priority_answers a JOIN source_records r ON r.id=a.record_id WHERE r.kind='teams' ORDER BY a.record_id`,
+          )
+          .all(),
+      ).toEqual(before.answers);
+      expect(
+        db
+          .prepare(
+            `SELECT d.record_id,d.input_key,d.scores_json FROM inbox_priority_decision_cache d
+             JOIN source_records r ON r.id=d.record_id WHERE r.kind='teams'`,
+          )
+          .all(),
+      ).toEqual(before.caches);
+      // Other sources' answers are unchanged.
+      expect(
+        db
+          .prepare(
+            `SELECT a.* FROM inbox_priority_answers a JOIN source_records r ON r.id=a.record_id WHERE r.kind<>'teams'
+             ORDER BY a.record_id,a.priority_id`,
+          )
+          .all(),
+      ).toEqual(before.shared);
+      expect(db.pragma('foreign_key_check')).toEqual([]);
+    } finally {
+      db.close();
+    }
+  });
+
+  test('raises when the Teams answer counts differ and leaves the profile at 127 with every row', () => {
+    const before = profile127();
+    // A damaged profile: a Teams citation that names a mail record, with an answer on it.
+    const mail = seedRecord(before.db, 'gmail', 'cited-by-mistake').id;
+    before.db.pragma('foreign_keys = OFF');
+    before.db.prepare("INSERT INTO teams_citations(record_id,citation_id) VALUES(?,'teams:damaged')").run(mail);
+    before.db
+      .prepare("INSERT INTO teams_priority_answers VALUES('teams:damaged',?,0.5,1,0,'sig-x',600)")
+      .run(before.answers[0]!.priority_id);
+    before.db.pragma('foreign_keys = ON');
+    const answers = before.db.prepare('SELECT count(*) FROM teams_priority_answers').pluck().get() as number;
+    before.db.close();
+    expect(() => open(before.path)).toThrow(/migration 128: Teams priority answer counts differ/);
+    expect(readProfileVersion(before.path)).toBe(127);
+    const after = openAt(before.path, 127);
+    try {
+      expect(after.prepare('SELECT count(*) FROM teams_priority_answers').pluck().get()).toBe(answers);
+    } finally {
+      after.close();
+    }
   });
 });

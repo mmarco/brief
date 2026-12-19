@@ -71,7 +71,7 @@ describe('parseShape', () => {
     }
     expect(thrown).toBeInstanceOf(BrowserNeedsUpdateError);
     const error = thrown as BrowserNeedsUpdateError;
-    expect(error.code).toBe('needs-update');
+    expect(error.code).toBe('source-needs-update');
     expect(error.where).toBe('fixture.list');
     const everything = `${error.message}\n${error.stack}\n${JSON.stringify(error)}\n${String(error.cause ?? '')}`;
     expect(everything).not.toContain('PAGE-CONTENT');
@@ -98,7 +98,7 @@ describe('the two failure kinds', () => {
     expect(signedOut.code).toBe('sign-in-needed');
     expect(signedOut.name).toBe('BrowserSignInNeededError');
     const changed = new BrowserNeedsUpdateError('gmail.thread');
-    expect(changed.code).toBe('needs-update');
+    expect(changed.code).toBe('source-needs-update');
     expect(changed.name).toBe('BrowserNeedsUpdateError');
     expect(changed.message).toContain('gmail.thread');
   });

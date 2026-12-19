@@ -48,6 +48,9 @@ export function conversationSender(
       if (m.record !== 'message') return NONE;
       if (m.direction === 'outgoing') return { kind: 'self', name: null, identity: null };
       return senderOf(parties.find((p) => p.role === 'sender' && !p.self && !p.resource));
+    // A Teams record names no parties (its member ids are not verified addresses); only its direction is known.
+    case 'teams':
+      return m.direction === 'outgoing' ? { kind: 'self', name: null, identity: null } : NONE;
     case 'gmail':
     case 'outlook-mail':
     case 'apple-mail':
@@ -81,6 +84,10 @@ export function conversationThread(
     case 'slack':
       if (m.record !== 'message') return null;
       kind = m.chatKind === 'im' ? 'direct' : 'group';
+      break;
+    // A meeting chat and a channel are group conversations, as in the Chat adapter (design D3).
+    case 'teams':
+      kind = m.chatKind === 'direct' ? 'direct' : 'group';
       break;
     case 'imessage':
       kind = memberCount > 2 ? 'group' : 'direct';

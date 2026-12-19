@@ -25,6 +25,7 @@ export interface WhatsappReadOptions {
    * The chat marks of the last committed check (a chat's mark says whether it changed), and the chats a bounded
    * reconciliation reads again.
    */
+  historyAnchor?: string;
   marks?: ReadonlyMap<string, string>;
   revisit?: readonly string[];
   /**
@@ -47,9 +48,16 @@ export interface WhatsappPageChat {
   /** When the reads last brought this chat's messages (ms), or undefined when no read opened it. */
   readAt?: number;
   /** A read still found an unacknowledged outgoing message; the committed mark must stay due after a restart. */
+  historyPartial?: boolean;
+  historyAnchor?: string;
   pendingAck?: boolean;
   /** The chat list shows an unread count for the chat (browser source only). */
   unread?: boolean;
+  /** Exact count, including zero and manual negative marks; null when unavailable. */
+  unreadCount?: number | null;
+  /** A verified incoming message through which the zero count covers read state. */
+  readBoundary?: { msgId: string; at: number };
+  coveredIncomingIds?: string[];
   /** The user's own "message yourself" chat (browser source only). */
   self?: boolean;
   /**
@@ -93,6 +101,8 @@ export interface WhatsappSourceView extends WhatsappMessageReader {
   starObservations?(): Array<{ chatJid: string; msgId: string; starred: boolean; heldOnly?: boolean }>;
   /** Each chat's messages that the reads brought, oldest first. */
   chatMessages(chatJid: string): WhatsappMessageRow[];
+  /** Only repair a matching legacy import. Never import a notice as a new message. */
+  historyNotices?(chatJid: string): { id: string; ts: number; fromMe: boolean }[];
   /** The chat list, in its order (newest activity first). */
   pageChats(): WhatsappPageChat[];
   /**

@@ -51,6 +51,7 @@ it('tabs sources with an account, retained data or a state that asks the user to
     none('google-drive'),
     none('slack'),
     none('outlook-mail'),
+    none('teams'),
   ];
   const { tabs, notConnected } = contentSourceTabs(summaries, true, 'gmail');
   expect(tabs).toEqual(
@@ -60,7 +61,7 @@ it('tabs sources with an account, retained data or a state that asks the user to
   );
   expect(notConnected).toEqual(
     INSPECTION_SOURCES.filter((source) =>
-      ['apple-mail', 'apple-notes', 'google-drive', 'slack', 'outlook-mail'].includes(source),
+      ['apple-mail', 'apple-notes', 'google-drive', 'slack', 'outlook-mail', 'teams'].includes(source),
     ),
   );
 });

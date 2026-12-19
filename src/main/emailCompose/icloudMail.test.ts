@@ -243,6 +243,14 @@ describe('iCloud Mail compose provider', () => {
       messageFingerprint: saved.snapshot.message.semanticFingerprint,
       message: saved.snapshot.message,
     };
+    const uid = Number(saved.snapshot.binding.messageId);
+    const original = icloud.drafts.get(uid)!;
+    icloud.drafts.set(uid, Buffer.concat([Buffer.from('X-Edit: changed\r\n'), original]));
+    expect(await port.dispatch(attempt, signal)).toMatchObject({ kind: 'conflict' });
+    icloud.drafts.delete(uid);
+    expect(await port.dispatch(attempt, signal)).toMatchObject({ kind: 'conflict' });
+    expect(icloud.state.sends).toBe(0);
+    icloud.drafts.set(uid, original);
     icloud.state.signedIn = false;
     expect(await port.dispatch(attempt, signal)).toEqual({ kind: 'not-sent', code: 'sign-in-needed' });
     expect(icloud.state.sends).toBe(0);

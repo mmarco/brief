@@ -3,6 +3,7 @@
  * account's iCloud Mail page. Bytes never cross main/renderer IPC.
  */
 import { writeFile } from 'node:fs/promises';
+import { automaticDownloadLimitBytesFor, isMailBodyOrInlineImage } from '../../shared/web/messageAttachmentSize';
 import type { Db } from '../../db/index';
 import { requireSource } from '../../source/contract';
 import { appleMailCleanupPage, appleMailFileEngine, type AppleMailFileJob } from '../../db/apple/appleMailFiles';
@@ -61,6 +62,8 @@ export async function downloadIcloudMailFiles(
   await publishSourceFiles(db, appleMailFileJobs(db), root, account, generation, signal, {
     cancelledCode: 'download-cancelled',
     failedCode: 'download-failed',
+    automaticLimitBytes: () => automaticDownloadLimitBytesFor('apple-mail'),
+    automaticLimitExempt: (job) => isMailBodyOrInlineImage(job),
     ...(maxJobs === undefined ? {} : { maxJobs }),
     async acquire(job, tempPath) {
       const match = /^(.*):(\d+):(\d+)$/.exec(job.message_id);

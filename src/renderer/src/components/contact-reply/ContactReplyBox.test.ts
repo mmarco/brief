@@ -8,6 +8,7 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { ChatStateProvider } from '../../lib/chatState';
+import { ComposeGuard } from '../compose/ComposeGuard';
 import { setBriefForTests } from '../../lib/brief.js';
 import { clearComposeSessionsForTests } from '../../lib/composeSessions';
 import { CHAT_CAPABILITIES, type ChatDraft, type ChatLocalChange } from '../../../../shared/web/chat';
@@ -226,6 +227,7 @@ beforeEach(() => {
       return () => {};
     },
     onSourceDataChanged: () => () => {},
+    onComposeQuit: () => () => {},
     onConnectorStatusChanged: (fn: () => void) => {
       statusListener = fn;
       return () => {};
@@ -273,16 +275,21 @@ function Shown(): React.JSX.Element {
   showContact = setShown;
   return React.createElement(ContactReplyBox, { contact: shown });
 }
-async function mount(): Promise<void> {
+async function mount(state?: unknown): Promise<void> {
   router = createMemoryRouter(
     [
       {
         path: '/contacts/:id',
-        element: React.createElement(ChatStateProvider, null, React.createElement(Shown)),
+        element: React.createElement(
+          ChatStateProvider,
+          null,
+          React.createElement(ComposeGuard),
+          React.createElement(Shown),
+        ),
       },
       { path: '/settings/:section', element: React.createElement('p', null, 'Settings') },
     ],
-    { initialEntries: ['/contacts/contact-jonas'] },
+    { initialEntries: [{ pathname: '/contacts/contact-jonas', state }] },
   );
   await act(async () => root.render(React.createElement(RouterProvider, { router })));
   await act(async () => vi.advanceTimersByTimeAsync(0));
@@ -340,6 +347,20 @@ it('no channels renders nothing', async () => {
   expect(host.innerHTML).toBe('');
 });
 
+it('prefers the originating account for this visit without saving a choice', async () => {
+  channels = [{ ...whatsappChat, chosenAt: 50 }, slackDm];
+  await mount({ replyOrigin: { source: 'slack', accountId: 'T1' } });
+  expect(picker().textContent).toContain('Slack DM');
+  expect(api.setContactReplyChannel).not.toHaveBeenCalled();
+  expect(api.chatDraftForConversation).toHaveBeenCalledWith(slackDm.conversation, null);
+});
+
+it('falls back to the remembered channel when the account does not match', async () => {
+  channels = [{ ...whatsappChat, chosenAt: 50 }, slackDm];
+  await mount({ replyOrigin: { source: 'slack', accountId: 'other' } });
+  expect(picker().textContent).toContain('WhatsApp');
+});
+
 it('opens on chosen channel', async () => {
   channels = [{ ...whatsappChat, chosenAt: 50 }, slackDm];
   await mount();
@@ -366,9 +387,8 @@ it('slack mounts conversation composer without Attach files', async () => {
   expect(visibleTextarea()?.value).toBe('Hi');
   expect(iconButton('Attach files')).toBeNull();
   expect(button('Send')).toBeDefined();
-  // The composer's own saved state and note; the box draws no second copy of either.
   expect(host.querySelector('.chat-composer__status')?.textContent).toContain('Saved locally · ');
-  expect(host.textContent?.match(/Local draft · Send only when ready/g)).toHaveLength(1);
+  expect(host.textContent).not.toContain('Local draft \u00b7 Send only when ready');
   // composer-controls: the box shows the channel's format row; the saved time as a list date.
   expect(host.querySelector('[role="toolbar"][aria-label="Slack formatting"]')).not.toBeNull();
   const saved = conversationDrafts.get('D1')!.updatedAt;
@@ -485,7 +505,9 @@ it('imessage address states service', async () => {
   expect(picker().getAttribute('aria-label')).toContain('+1 555 0123');
   await click(button('Write to Jonas…'));
   expect(api.imessageStartDraft).toHaveBeenCalledWith({ accountId: 'im1', address: '+15550123', service: 'sms' });
-  expect(host.querySelector('.chat-imessage-destination')?.textContent).toContain('SMS/MMS · To +15550123');
+  // The service shows beside Send, the destination above the message (composer-controls, messaging-polish D8).
+  expect(host.querySelector('.chat-imessage-destination')?.textContent).toBe('To +15550123');
+  expect(host.querySelector('.chat-composer__service')?.textContent).toBe('SMS');
   expect(iconButton('Attach files')).not.toBeNull();
 });
 
@@ -619,8 +641,7 @@ it('a switch that cannot save stays on the channel and says why', async () => {
 });
 
 it('leaving the page inside the save delay saves the draft first', async () => {
-  // Another chat channel opened earlier registers no leave guard of its own: only the shown composer is mounted, so
-  // the router consults its guard (it keeps one blocker, the last registered).
+  // The shared guard must flush the visible channel after the user switches twice.
   channels = [slackDm, whatsappChat];
   await mount();
   await choose('WhatsApp');

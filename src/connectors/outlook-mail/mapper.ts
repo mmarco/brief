@@ -64,6 +64,7 @@ export function mapOutlookMessage(
 ): OutlookMailPayload {
   const receivedAt = time(msg.receivedDateTime);
   requireSource(receivedAt !== null, 'outlook-mail-missing-received-time');
+  requireSource(!msg.bodyEvidence || msg.bodyEvidence === 'full', 'outlook-mail-body-fallback');
   const content = msg.body?.content ?? '';
   const preview = msg.bodyPreview ?? '';
   requireSource(!(preview.length >= PREVIEW_LIMIT && content === preview), 'outlook-mail-body-fallback');

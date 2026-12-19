@@ -4,37 +4,54 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
-import { launchServices } from './helpers/launchServices';
+import { launchStockElectron } from './helpers/stockElectronLaunch';
+import { connectGmailDefaultSix } from './helpers/fixtureMailSources';
+import { DEFAULT_SIX_IDS } from './helpers/gmailFixtureMail';
 
 test('Inbox shows source Inbox mail across All and one account while Content retains sent and filed mail', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'brief-inbox-membership-'));
-  let app: Awaited<ReturnType<typeof launchServices>> | undefined;
+  let app: Awaited<ReturnType<typeof launchStockElectron>> | undefined;
   try {
-    app = await launchServices(dir, { BRIEF_GMAIL_FIXTURE: '1' });
+    // Gmail signs in through the browser-session fixture with the removed gog fixture's default six.
+    app = await launchStockElectron(dir, { BRIEF_GMAIL_FIXTURE: '1' });
     const page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief);
-    await page.evaluate(() => window.brief.connectConnector('gmail'));
-    await expect
-      .poll(() =>
-        page.evaluate(async () => (await window.brief.inspectionSummaries()).find((s) => s.source === 'gmail')?.count),
-      )
-      .toBe(6);
+    await connectGmailDefaultSix(app, page, dir);
     const db = new Database(join(dir, 'brief.db'));
     const ids = db
       .prepare(
-        "SELECT message_id messageId,record_id recordId,account_id accountId FROM gmail_messages WHERE message_id IN ('fx000001','fx000002','fx000004')",
+        'SELECT message_id messageId,record_id recordId,account_id accountId FROM gmail_messages WHERE message_id IN (?,?)',
       )
-      .all() as Array<{ messageId: string; recordId: string; accountId: string }>;
+      .all(DEFAULT_SIX_IDS.q3Reply, DEFAULT_SIX_IDS.security) as Array<{
+      messageId: string;
+      recordId: string;
+      accountId: string;
+    }>;
     const byMessage = new Map(ids.map((item) => [item.messageId, item]));
-    const sent = byMessage.get('fx000002')!;
-    const filed = byMessage.get('fx000004')!;
+    const sent = byMessage.get(DEFAULT_SIX_IDS.q3Reply)!;
+    const filed = byMessage.get(DEFAULT_SIX_IDS.security)!;
     db.transaction(() => {
       for (const item of [sent, filed])
         db.prepare("DELETE FROM gmail_message_labels WHERE record_id=? AND label='INBOX'").run(item.recordId);
       db.prepare('INSERT INTO gmail_message_labels(record_id,label) VALUES(?,?)').run(sent.recordId, 'SENT');
       db.prepare('INSERT INTO gmail_message_labels(record_id,label) VALUES(?,?)').run(filed.recordId, 'Auto filed');
     })();
+    const oldTime = Date.now() - 40 * 86400000;
+    db.prepare('UPDATE gmail_messages SET timestamp=?,provider_unread=1 WHERE record_id=?').run(
+      oldTime,
+      filed.recordId,
+    );
     db.close();
+    await page.evaluate(async (id) => {
+      try {
+        await window.brief.setRecordRead(id, false);
+      } catch {
+        /* Expired targets can be refused. */
+      }
+    }, filed.recordId);
+    const checked = new Database(join(dir, 'brief.db'), { readonly: true });
+    expect(checked.prepare('SELECT 1 FROM record_read_state WHERE record_id=?').get(filed.recordId)).toBeUndefined();
+    checked.close();
     // Direct fixture SQL emits no source-change event. Drop any Inbox page
     // warmed before those label edits before checking the prepared state.
     await page.reload();

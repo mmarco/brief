@@ -1,13 +1,70 @@
 import { Button } from '../ui/button';
 import { brief } from '../../lib/brief.js';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Virtuoso, type VirtuosoHandle, type ListRange } from 'react-virtuoso';
-import type { ChatHistoryRequest, ChatMessage } from '../../../../shared/web/chat';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Virtuoso, type FlatIndexLocationWithAlign, type VirtuosoHandle, type ListRange } from 'react-virtuoso';
+import type { ChatHistory, ChatHistoryRequest, ChatMessage } from '../../../../shared/web/chat';
 import { useChatHistory } from '../../lib/useChatHistory';
 import { ChatMessageView } from './ChatMessageView';
-import { messageRunPosition } from './messageRuns';
+import {
+  albumLayout,
+  albumRecordIds,
+  albumRowKey,
+  messageRunPosition,
+  spanRunPosition,
+  type AlbumLayout,
+  type AlbumRow,
+} from './messageRuns';
+import { useRowFirstIndex } from '../../lib/useRowFirstIndex';
 import { useChatState } from '../../lib/chatState';
 import { dayLabel, dayOf } from '../../lib/conversationLayout';
+import { ConversationImportGap } from '../content-detail/ImportIssueView';
+import { placeConversationSends, type ConversationSend } from '../../lib/useConversationSends';
+import { PendingSendView } from './PendingSendView';
+
+type HistoryItem =
+  { kind: 'message'; message: ChatMessage; index: number; album?: AlbumRow } | { kind: 'send'; send: ConversationSend };
+const NO_SENDS: readonly ConversationSend[] = [];
+
+/** The row's stable key: an album keeps its key while older members join above its first one. */
+function itemKey(item: HistoryItem): string {
+  if (item.kind === 'send') return `send:${item.send.source}:${item.send.partId}`;
+  return item.album ? albumRowKey(item.album) : item.message.id;
+}
+/** The records one row shows: an album row shows each member and each member's HD copy. */
+function itemRecords(item: HistoryItem): string[] {
+  if (item.kind === 'send') return [];
+  return item.album ? albumRecordIds(item.album) : [item.message.id];
+}
+
+/**
+ * The imported messages with each pending send at its dispatch time (messaging-polish D4). A send outside the loaded
+ * window waits until that part of the history is loaded, so it never shows beside messages from another time.
+ */
+function historyItems(
+  messages: ChatMessage[],
+  pending: readonly ConversationSend[],
+  history: Pick<ChatHistory, 'olderCursor' | 'newerCursor'> | null,
+  albums: AlbumLayout,
+): HistoryItem[] {
+  const first = messages[0]?.timestamp,
+    last = messages.at(-1)?.timestamp;
+  const sends = pending.filter(
+    (send) =>
+      (!history?.olderCursor || first === undefined || send.dispatchedAt >= first) &&
+      (!history?.newerCursor || last === undefined || send.dispatchedAt <= last),
+  );
+  const items: HistoryItem[] = [];
+  let next = 0;
+  messages.forEach((message, index) => {
+    if (albums.hidden.has(message.id)) return;
+    while (next < sends.length && sends[next]!.dispatchedAt < message.timestamp)
+      items.push({ kind: 'send', send: sends[next++]! });
+    const album = albums.rows.get(message.id);
+    items.push({ kind: 'message', message, index, ...(album ? { album } : {}) });
+  });
+  while (next < sends.length) items.push({ kind: 'send', send: sends[next++]! });
+  return items;
+}
 export function ChatHistoryList({
   request,
   inThread = false,
@@ -15,6 +72,8 @@ export function ChatHistoryList({
   visitId,
   contextOnly = false,
   selectedParentId,
+  sends = NO_SENDS,
+  renderSendState,
 }: {
   request: ChatHistoryRequest;
   inThread?: boolean;
@@ -22,6 +81,10 @@ export function ChatHistoryList({
   visitId?: string | undefined;
   contextOnly?: boolean;
   selectedParentId?: string | null;
+  /** The user's sends to this conversation or thread, oldest first (useConversationSends). Context rows show none. */
+  sends?: readonly ConversationSend[];
+  /** The delivery state under one send, with its actions. */
+  renderSendState?: ((send: ConversationSend) => ReactNode) | undefined;
 }): JSX.Element {
   const window = useChatHistory(request, visitId),
     messages = window.history?.messages ?? [],
@@ -47,6 +110,18 @@ export function ChatHistoryList({
     { refresh } = useChatState();
   const visibleKey = visible.join('\u0000'),
     shown = useMemo(() => new Set(visible), [visibleKey]);
+  // A send whose native identity matches an imported message attaches to it; the rest show at their dispatch time.
+  const placed = useMemo(
+    () => placeConversationSends(contextOnly ? NO_SENDS : sends, messages),
+    [sends, messages, contextOnly],
+  );
+  const albums = useMemo(() => albumLayout(messages), [messages]);
+  const items = useMemo(
+    () => historyItems(messages, placed.pending, window.history, albums),
+    [messages, placed, window.history, albums],
+  );
+  // An album draws several messages in 1 row, so Virtuoso's first index follows the rows (useRowFirstIndex).
+  const firstIndex = useRowFirstIndex(items, itemKey, window.firstIndex);
   useEffect(() => {
     activeReplyOwner.current = replyOwner;
     ++replyEpoch.current;
@@ -119,9 +194,9 @@ export function ChatHistoryList({
   }, [messages, replyOwner, replyRetry, inThread, contextOnly]);
   const range = useCallback(
     (range: ListRange) => {
-      const ids = messages
-        .slice(Math.max(0, range.startIndex - window.firstIndex), range.endIndex - window.firstIndex + 1)
-        .map((m) => m.id);
+      const ids = items
+        .slice(Math.max(0, range.startIndex - firstIndex), range.endIndex - firstIndex + 1)
+        .flatMap(itemRecords);
       setVisible((previous) => (previous.join('\u0000') === ids.join('\u0000') ? previous : ids));
       if (ids[0] && initialFocus.current) {
         const scroller = root.current?.querySelector<HTMLElement>('.chat-history__list');
@@ -134,7 +209,7 @@ export function ChatHistoryList({
         );
       }
     },
-    [messages, window.firstIndex],
+    [items, firstIndex],
   );
   useEffect(() => {
     if (contextOnly || inThread) return;
@@ -158,17 +233,39 @@ export function ChatHistoryList({
     }, 200);
     return () => clearTimeout(timer);
   }, [visibleKey, messages, contextOnly, inThread]);
+  const selected = window.focusId ?? request.aroundId;
+  // A member of an album, or its HD copy, opens and focuses at the album's row.
+  const selectedRow = selected === undefined ? undefined : (albums.leadOf.get(selected) ?? selected);
+  // A fresh open at the newest message ends with any send after it, so the newest send is in view.
+  const atEnd =
+    !request.aroundId &&
+    window.viewportOffset === undefined &&
+    items.length > 0 &&
+    (messages.length === 0 || selected === messages.at(-1)?.id);
+  const currentIndex = atEnd
+    ? items.length - 1
+    : items.findIndex((item) => item.kind === 'message' && item.message.id === selectedRow);
+  const openingPosition: FlatIndexLocationWithAlign = {
+    index: Math.max(0, currentIndex),
+    align:
+      window.viewportOffset !== undefined
+        ? 'start'
+        : request.aroundId
+          ? 'center'
+          : inThread || contextOnly
+            ? 'start'
+            : 'end',
+    offset: window.viewportOffset ? -window.viewportOffset : 0,
+  };
   useEffect(() => {
     if (!window.history || initialFocus.current || !messages.length) return;
     if (!focusOrigin.current) focusOrigin.current = document.activeElement;
-    const selected = window.focusId ?? request.aroundId,
-      index = messages.findIndex((m) => m.id === selected);
-    if (index >= 0) virtuoso.current?.scrollToIndex({ index, align: request.aroundId ? 'center' : 'start' });
+    if (currentIndex >= 0) virtuoso.current?.scrollToIndex(openingPosition);
     let remaining = 40,
       frame = 0;
     const focus = (): void => {
       const node = [...(root.current?.querySelectorAll<HTMLElement>('[data-chat-record]') ?? [])].find(
-        (n) => n.dataset.chatRecord === selected,
+        (n) => n.dataset.chatRecord === selectedRow,
       );
       if (node) {
         const shouldFocus =
@@ -185,24 +282,35 @@ export function ChatHistoryList({
     frame = requestAnimationFrame(focus);
     return () => cancelAnimationFrame(frame);
   }, [window.history]);
-  const currentIndex = messages.findIndex((m) => m.id === (window.focusId ?? request.aroundId));
+  // A send the user just made shows last and comes into view, as a sent message does. A history opened at one exact
+  // message stays there.
+  const shownSends = useRef(new Set<string>());
+  const lastItem = items.at(-1);
+  const lastSend = lastItem?.kind === 'send' ? `${lastItem.send.source}:${lastItem.send.partId}` : null;
+  useEffect(() => {
+    const fresh = !!lastSend && !shownSends.current.has(lastSend);
+    for (const item of items)
+      if (item.kind === 'send') shownSends.current.add(`${item.send.source}:${item.send.partId}`);
+    if (fresh && !request.aroundId) virtuoso.current?.scrollToIndex({ index: 'LAST', align: 'end' });
+  }, [lastSend]);
   const days = useMemo(() => {
     if (inThread) return [];
     const clock = { now: Date.now(), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone };
     let previous: string | null | undefined;
     const compactDate = new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
-    return messages.map(({ timestamp, conversation }) => {
+    return items.map((item) => {
+      const timestamp = item.kind === 'message' ? item.message.timestamp : item.send.dispatchedAt;
       const day = dayOf({ timestamp, allDay: false }, clock.timeZone);
       const label =
         day === previous
           ? null
-          : conversation.source === 'imessage'
+          : request.conversation.source === 'imessage'
             ? dayLabel(day, clock)
             : compactDate.format(timestamp);
       previous = day;
       return label;
     });
-  }, [messages, inThread]);
+  }, [items, inThread]);
   const slackThread = inThread && !contextOnly && request.conversation.source === 'slack';
   const firstSlackReply = slackThread ? messages.find((message) => message.nativeId !== request.parentId)?.id : null;
   const replyTotal = window.history ? Math.max(0, window.history.total - Number(window.history.parentImported)) : 0;
@@ -267,18 +375,24 @@ export function ChatHistoryList({
           </Button>
         </p>
       )}
-      {window.history && !messages.length && (
+      {window.history && !items.length && (
         <p className="chat-empty">No imported messages in this conversation window.</p>
       )}
       {window.history && inThread && (!window.history.parentImported || window.history.incompleteContext) && (
-        <p className="chat-missing-context">
-          {!window.history.parentImported ? 'The parent message is outside the imported history. ' : ''}
-          {window.history.incompleteContext
-            ? 'Some replies or ancestors are not imported. Only held messages are shown.'
-            : ''}
-        </p>
+        <div className="chat-missing-context">
+          <p>
+            {!window.history.parentImported ? 'The parent message is outside the imported history. ' : ''}
+            {window.history.incompleteContext
+              ? 'Some replies or ancestors are not imported. Only held messages are shown.'
+              : ''}
+          </p>
+          <ConversationImportGap
+            source={request.conversation.source}
+            missing={!window.history.parentImported ? 'Original message' : 'Some replies or ancestors'}
+          />
+        </div>
       )}
-      {messages.length > 0 && (
+      {items.length > 0 && (
         <Virtuoso
           ref={virtuoso}
           className="chat-history__list"
@@ -287,14 +401,10 @@ export function ChatHistoryList({
               ? { height: threadListHeight === null ? 'min(60vh, 600px)' : threadListHeight }
               : undefined
           }
-          data={messages}
-          firstItemIndex={window.firstIndex}
-          initialTopMostItemIndex={{
-            index: Math.max(0, currentIndex),
-            align: 'start',
-            offset: -(window.viewportOffset ?? 0),
-          }}
-          computeItemKey={(_, message) => message.id}
+          data={items}
+          firstItemIndex={firstIndex}
+          initialTopMostItemIndex={openingPosition}
+          computeItemKey={(_, item) => itemKey(item)}
           followOutput={false}
           rangeChanged={range}
           increaseViewportBy={inThread ? 128 : 0}
@@ -326,15 +436,26 @@ export function ChatHistoryList({
                 </div>
               ) : null,
           }}
-          itemContent={(_, message) => {
-            const index = messages.indexOf(message);
+          itemContent={(_, item) => {
+            const position = items.indexOf(item);
+            const day = days[position] && (
+              <div className="reader-chat-day chat-history__day">
+                <span>{days[position]}</span>
+              </div>
+            );
+            if (item.kind === 'send')
+              return (
+                <>
+                  {day}
+                  <PendingSendView send={item.send} sendState={renderSendState?.(item.send)} />
+                </>
+              );
+            const { message, index, album } = item;
+            // An imported Sent part shows no state of its own; only its batch's remaining work stays under it.
+            const attached = placed.attached.get(message.id);
             return (
               <>
-                {days[index] && (
-                  <div className="reader-chat-day chat-history__day">
-                    <span>{days[index]}</span>
-                  </div>
-                )}
+                {day}
                 {message.id === firstSlackReply && (
                   <div className="chat-thread-pane__reply-count">
                     {replyTotal} {replyTotal === 1 ? 'reply' : 'replies'}
@@ -342,8 +463,17 @@ export function ChatHistoryList({
                 )}
                 <ChatMessageView
                   message={message}
-                  runPosition={messageRunPosition(messages, index, request.aroundId)}
-                  current={!contextOnly && (message.id === request.aroundId || message.nativeId === selectedParentId)}
+                  runPosition={
+                    album
+                      ? spanRunPosition(messages, index, album.last, request.aroundId)
+                      : messageRunPosition(messages, index, request.aroundId)
+                  }
+                  album={album ? { members: album.members, hdCopies: album.hdCopies } : undefined}
+                  current={
+                    !contextOnly &&
+                    ((request.aroundId !== undefined && itemRecords(item).includes(request.aroundId)) ||
+                      message.nativeId === selectedParentId)
+                  }
                   inboxContext={contextOnly}
                   inThread={inThread}
                   // The bounded thread pane has the thread field; an expanded discussion in a history has none.
@@ -362,6 +492,7 @@ export function ChatHistoryList({
                     explicitChoices.current.add(id);
                     marked.current.add(id);
                   }}
+                  sendState={attached && attached.remaining !== 'none' ? renderSendState?.(attached) : undefined}
                 />
               </>
             );

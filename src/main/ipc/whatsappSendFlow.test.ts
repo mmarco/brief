@@ -1,4 +1,6 @@
-import { expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { requestConversationImport } from '../conversationImport';
+import { installOrdinaryLiveGuard, installTestLiveGuard } from '../testing/liveTestGuard';
 import { open } from '../../db';
 import { activateWhatsapp, whatsappStoreFor } from '../../db/whatsapp/whatsappAccounts';
 import { createWhatsappSendIpc } from './whatsappSend';
@@ -8,6 +10,8 @@ import { setSourceEnabled } from '../../db/source/sourceAccounts';
 import { whatsappSendContext } from './whatsappSendContext';
 import { removeDraftFile, stageDraftFileIntents } from '../../db/chat/chatDraftFiles';
 import { getWhatsappPreparation } from '../../db/whatsapp/whatsappSendPreparationStore';
+
+vi.mock('../conversationImport', () => ({ requestConversationImport: vi.fn() }));
 
 it('uses the enabled production action but refuses a disabled account before dispatch', async () => {
   expect(CHAT_CAPABILITIES.whatsapp.sending).toBe(true);
@@ -467,4 +471,154 @@ it('prepares no WhatsApp group: a held draft with 2 recipients is refused before
   } finally {
     db.close();
   }
+});
+
+describe('the live test send guard (add-personal-test-profiles task 7.3)', () => {
+  let remove = (): void => {};
+  afterEach(() => remove());
+  async function prepared(): Promise<{
+    accept: (requestId: string) => Promise<unknown>;
+    dispatched: unknown[];
+    batches: () => number;
+    close: () => void;
+    account: { id: string; generation: number };
+  }> {
+    const db = open(':memory:');
+    const account = activateWhatsapp(db, {
+      e164: '+14155552699',
+      rebind: true,
+      ownJid: '14155552699@s.whatsapp.net',
+      lowerBound: 0,
+      now: 1,
+    });
+    const store = whatsappStoreFor(db, account.id)!;
+    const binding = { accountId: account.id, accountGeneration: account.generation, storeBinding: store.epoch };
+    const draft = createWhatsappPendingDraft(
+      db,
+      {
+        proofKind: 'new-number',
+        ...binding,
+        selectedIdentity: '+14155550101',
+        normalizedPhone: '+14155550101',
+        verifiedJid: '14155550101@s.whatsapp.net',
+        verifiedAliases: ['14155550101@s.whatsapp.net'],
+        draftRevision: 1,
+        verifiedAt: 2,
+      },
+      binding,
+      2,
+    );
+    const saved = saveWhatsappPendingDraft(db, { draftId: draft.id, revision: 1, body: 'Reviewed text' }, binding, 3);
+    const dispatched: unknown[] = [];
+    const handlers = createWhatsappSendIpc({
+      db: () => db,
+      reader: () => null as never,
+      backfill: () =>
+        ({
+          whatsappRecipientCheck: async () => ({
+            protocolVersion: 1,
+            accountJid: '14155552699@s.whatsapp.net',
+            storeBinding: store.epoch,
+            phone: '14155550101',
+            verified: true,
+            targetJid: '14155550101@s.whatsapp.net',
+            phoneJid: '14155550101@s.whatsapp.net',
+          }),
+          whatsappSend: async (work: { operationId: string }) => {
+            dispatched.push(work);
+            return { id: work.operationId, state: 'sent', nativeMessageId: 'native', synchronizationPending: false };
+          },
+        }) as never,
+      context: () => ({
+        ...binding,
+        accountJid: '14155552699@s.whatsapp.net',
+        storeDir: '/unused',
+        binaryPath: '/unused',
+        draftFileRoot: '/unused',
+      }),
+      region: () => 'US',
+      send: (() => {}) as never,
+      now: () => 4,
+    });
+    const accept = (requestId: string) =>
+      handlers.whatsappSendAction(null as never, {
+        action: 'accept',
+        draftId: draft.id,
+        revision: saved.revision,
+        requestId,
+      });
+    const batches = () => db.prepare('SELECT count(*) FROM whatsapp_send_batches').pluck().get() as number;
+    return { accept, dispatched, batches, close: () => db.close(), account };
+  }
+
+  it('refuses a number that the allowlist holds only for iMessage, before any batch is recorded', async () => {
+    remove = installTestLiveGuard([{ role: 'phone', sourceKind: 'imessage', value: '+1 415 555 0101' }]);
+    const s = await prepared();
+    try {
+      await expect(s.accept('click')).rejects.toThrow('live-test-recipient-refused');
+      expect(s.dispatched).toEqual([]);
+      expect(s.batches()).toBe(0);
+    } finally {
+      s.close();
+    }
+  });
+
+  it('dispatches the same draft revision once the number is allowlisted after a refusal', async () => {
+    remove = installTestLiveGuard([{ role: 'phone', sourceKind: 'imessage', value: '+1 415 555 0101' }]);
+    const s = await prepared();
+    try {
+      await expect(s.accept('click')).rejects.toThrow('live-test-recipient-refused');
+      remove();
+      remove = installTestLiveGuard([{ role: 'chat-phone', sourceKind: 'whatsapp', value: '+1 415 555 0101' }]);
+      await expect(s.accept('again')).resolves.toMatchObject({ state: 'accepted' });
+      expect(s.dispatched).toHaveLength(1);
+    } finally {
+      s.close();
+    }
+  });
+
+  it('dispatches to an allowlisted WhatsApp number', async () => {
+    remove = installTestLiveGuard([{ role: 'chat-phone', sourceKind: 'whatsapp', value: '(415) 555-0101' }]);
+    const s = await prepared();
+    try {
+      await expect(s.accept('click')).resolves.toMatchObject({ state: 'accepted' });
+      expect(s.dispatched).toHaveLength(1);
+    } finally {
+      s.close();
+    }
+  });
+
+  // Value: protects=a dispatched WhatsApp send imports its chat at once (messaging-polish D6); fails_when=the send
+  // owner never asks, asks before dispatch, or names another account, generation or chat; why_new=task 4.4;
+  // seam=requestConversationImport
+  it('asks for an import of the chat after the first dispatched part', async () => {
+    remove = installTestLiveGuard([{ role: 'chat-phone', sourceKind: 'whatsapp', value: '(415) 555-0101' }]);
+    vi.mocked(requestConversationImport).mockClear();
+    const s = await prepared();
+    try {
+      await expect(s.accept('click')).resolves.toMatchObject({ state: 'accepted' });
+      expect(requestConversationImport).toHaveBeenCalledTimes(1);
+      expect(requestConversationImport).toHaveBeenCalledWith({
+        accountId: s.account.id,
+        generation: s.account.generation,
+        source: 'whatsapp',
+        nativeConversationId: '14155550101@s.whatsapp.net',
+      });
+    } finally {
+      s.close();
+    }
+  });
+
+  it('dispatches as before under the guard of an ordinary profile', async () => {
+    const ordinary = installOrdinaryLiveGuard();
+    remove = ordinary.remove;
+    const s = await prepared();
+    try {
+      await expect(s.accept('click')).resolves.toMatchObject({ state: 'accepted' });
+      expect(s.dispatched).toHaveLength(1);
+      expect(ordinary.lines).toEqual([]);
+    } finally {
+      s.close();
+    }
+  });
 });

@@ -20,7 +20,7 @@ The reply box SHALL sit below a Contact's conversation. Its channel picker SHALL
 
 Each entry SHALL show the source, the account when the source has two or more, and the address, handle or number it writes to. When a channel has several addresses, the entry SHALL use the one either person used most recently.
 
-The picker SHALL open on the channel the user last chose for this Contact. When there is none, it SHALL open on the channel of the newest record either person sent.
+On entry from any source conversation, the picker SHALL prefer the unique eligible direct destination for that Contact on the originating source and account. It SHALL preserve each destination's draft and any explicit selection during this visit. It SHALL NOT save the automatic choice as a preference, select a group or channel as the recipient, or send. For ordinary entry or an unavailable or ambiguous match, the picker SHALL use the last eligible choice, then the channel of the newest eligible record.
 
 A Contact with no channel Brief can write to SHALL show no reply box and no placeholder. Its records keep their own actions.
 
@@ -39,6 +39,20 @@ A Contact with no channel Brief can write to SHALL show no reply box and no plac
 #### Scenario: Nobody to write to
 - **WHEN** a Contact's only identity is a calendar organizer address with no mail account that can compose
 - **THEN** the page shows no reply box, and the conversation ends at the newest record
+
+#### Scenario: Enter from a Slack channel
+- **WHEN** the user opens a sender with a saved eligible DM in that workspace and a remembered email choice
+- **THEN** the box shows the DM and its own draft
+- **AND** the email draft and remembered choice remain intact
+
+#### Scenario: No matching direct destination
+- **WHEN** the source account has no eligible match and the Contact has a remembered eligible email choice
+- **THEN** the picker retains the email choice without creating a DM or requesting permission
+
+#### Scenario: Multiple source accounts
+- **WHEN** the user opens a Contact from a message and the same service has multiple accounts
+- **THEN** a unique eligible match on that account takes precedence over a remembered choice
+- **AND** the user can change the selection without a late lookup reversing it
 
 ### Requirement: The reply box tells the truth about a channel that cannot send yet
 A channel that needs a step before it can send SHALL say so, and SHALL take the user to that step. It SHALL NOT pretend to send:
@@ -81,13 +95,13 @@ The reply box SHALL write through the chosen channel's existing composer:
 Send SHALL use the source's existing explicit writer, with its own rules:
 - grants and permissions;
 - immutable attempts;
-- Undo for mail;
+- immediate mail preparation without Undo Send;
 - checking an uncertain delivery, with no automatic resend;
 - recovery after quit or crash.
 
 The attach control SHALL be offered only on channels whose writer accepts files (WhatsApp, iMessage, SMS and mail), not Slack.
 
-The box SHALL show the chosen channel's composer controls under composer-controls: the formatting row for Slack, WhatsApp and mail, and the footer actions (attach, mention, Slack preview) the channel allows. This reverses align-contact-page-with-mocks D6, which hid the Slack toolbar. The box SHALL NOT show Chat's WhatsApp or Messages send preview: the message field shows the exact text, and that conversation's composer in Chat keeps the full send preview. Formatting typed as text or inserted by a control SHALL be kept in the shared draft and sent as Chat sends it. Send SHALL still wait for the same checks those previews report (a WhatsApp draft's verified file presentation, text length and group creation), and the box SHALL say so in one line while one is outstanding. The message field SHALL grow with its text up to a bounded height and SHALL NOT show a resize handle.
+The box SHALL show the chosen channel's composer controls under composer-controls: the formatting row for Slack, WhatsApp and mail, and the footer actions (attach, mention, Slack preview) the channel allows. This reverses align-contact-page-with-mocks D6, which hid the Slack toolbar. The box SHALL NOT show Chat's WhatsApp or Messages send preview: the message field shows the formatted draft for supported sources and literal text for plain-text sources, and that conversation's composer in Chat keeps the full send preview. Formatting typed as text or inserted by a control SHALL be kept in the shared draft and sent as Chat sends it. Send SHALL still wait for the same checks those previews report (a WhatsApp draft's verified file presentation, text length and group creation), and the box SHALL say so in one line while one is outstanding. The message field SHALL grow with its text up to a bounded height and SHALL NOT show a resize handle.
 
 The box SHALL show the draft's saved state, with the time alone for a save made today ("Saved locally · 2:14 PM") and the date and time otherwise. It SHALL show the line "Local draft · Send only when ready" and SHALL have exactly one primary control, Send.
 
@@ -111,7 +125,7 @@ If either draft cannot be saved, the box SHALL stay on its channel and say why, 
 
 #### Scenario: New mail to the Contact
 - **WHEN** the user chooses Gmail, types a subject and a body and activates Send
-- **THEN** the message waits 5 seconds for Undo, then sends from that Gmail account to jonas@northwind.example under email-compose
+- **THEN** the message starts sending immediately from that Gmail account to jonas@northwind.example under email-compose
 
 #### Scenario: iMessage to a number with no chat
 - **WHEN** the user chooses "iMessage +1 555 0123", which has no held chat, and sends
@@ -123,7 +137,7 @@ If either draft cannot be saved, the box SHALL stay on its channel and say why, 
 
 #### Scenario: Slack formatting in the box
 - **WHEN** Slack DM is chosen, the user selects "ship it" in the box and activates the bold icon
-- **THEN** the box holds "*ship it*", the same text appears in that DM's composer in Chat, and Send sends it as Chat would
+- **THEN** the box shows ship it in bold without visible markers, the same formatted text appears in that DM's composer in Chat, and Send sends it as Chat would
 
 #### Scenario: iMessage has no formatting row
 - **WHEN** iMessage is chosen

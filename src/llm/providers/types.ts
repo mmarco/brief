@@ -12,7 +12,7 @@
  * which is what the router's one-retry rule (D56) reads.
  */
 
-export type ProviderId = 'llamacpp' | 'anthropic' | 'llmapi' | 'openrouter' | 'openai';
+export type ProviderId = 'llamacpp' | 'ollama' | 'anthropic' | 'llmapi' | 'openrouter' | 'openai';
 
 export interface ChatTurn {
   role: 'user' | 'assistant';
@@ -43,7 +43,7 @@ export interface StreamingProvider {
 //                  └─▶ AsyncIterable<ToolChatDelta>   text · tool_call · usage · done
 //
 // The transcript is provider-neutral; each adapter converts it at its edge
-// (Anthropic tool_use/tool_result blocks, llama.cpp tool_calls/role 'tool').
+// (Anthropic tool_use/tool_result blocks, OpenAI-format tool_calls/role 'tool').
 
 /** One tool as the model sees it. `inputSchema` is JSON Schema. */
 export interface ToolDefinition {
@@ -288,7 +288,7 @@ async function readMaxOutputFromApi(modelId: string, opts: MaxOutputLookup): Pro
  * NEVER use `node:readline` here (CLAUDE.md): readline also breaks on U+2028
  * and U+2029, which JSON leaves unescaped inside strings. One iMessage
  * containing either split a helper's JSON response in two and hung the
- * request for months. llama-server's and Anthropic's SSE carry model text,
+ * request for months. The OpenAI-format and Anthropic SSE carry model text,
  * so both can contain those characters.
  *
  * TextDecoder with `{stream: true}` also keeps a multi-byte character that

@@ -1,6 +1,6 @@
 /**
  * An explicit Search shortcut sends its query once. Refinement, Assistant resume,
- * reload and navigation do not send it. The scripted Bonsai backend counts requests.
+ * reload and navigation do not send it. The scripted Ollama stand-in counts requests.
  */
 import { expect, test, type Page } from '@playwright/test';
 import { LAB_KEYWORD, LAB_NOTE, createAskLab } from './helpers/askLab';
@@ -27,7 +27,7 @@ test('Search hands its query to Ask once; navigation and reopening send nothing'
     const page = await lab.launch();
     await page.setViewportSize({ width: 1280, height: 860 });
     await lab.connect();
-    await lab.selectBackend('llamacpp');
+    await lab.selectBackend('ollama');
     const id = lab.idOf(LAB_NOTE)!;
     await expect
       .poll(

@@ -18,7 +18,7 @@ import {
 import { requireSource, type SourceEnvelope } from '../source/contract';
 import { readSourceRecords } from '../db/source/sourceRecords';
 import type { RunBackfillResult } from './workers/backfill-protocol.js';
-import { budgetAndBarriers, runExclusive, runSourceStream } from '../index/sourceStream';
+import { budgetAndBarriers, runMailStep, runSourceStream } from '../index/sourceStream';
 import type { IcloudMailReads } from '../connectors/apple-mail/source-client';
 import { ICLOUD_MAIL_STREAM, IcloudMailSourceConnector } from '../connectors/apple-mail/browser/connector';
 import { downloadIcloudMailFiles } from './storage/appleMailFileStore';
@@ -50,7 +50,7 @@ export const icloudMailStoreKey = (address: string): string => `icloud:${address
  */
 export function runAppleMailSource(db: Db, o: AppleMailRunOptions): Promise<RunBackfillResult> {
   const client = o.client;
-  return runExclusive(db, 'apple-mail-store', 'mail-import-already-running', async () => {
+  return runMailStep(db, 'apple-mail-store', o.step, 'mail-import-already-running', async () => {
     const start = Date.now();
     const now = (): number => o.now?.() ?? Date.now();
     o.signal.throwIfAborted();

@@ -48,7 +48,9 @@ try {
     for (let entry; (entry = pending.shift());) {
       errors = [];
       try {
-        await page.goto(origin + '/iframe.html?viewMode=story&id=' + encodeURIComponent(entry.id));
+        await page.goto(origin + '/iframe.html?viewMode=story&id=' + encodeURIComponent(entry.id), {
+          waitUntil: 'domcontentloaded',
+        });
         await page.waitForFunction(() => document.body.matches('.sb-show-main, .sb-show-errordisplay'), undefined, {
           timeout: 8000,
         });

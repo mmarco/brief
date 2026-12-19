@@ -45,6 +45,13 @@ export class EmailMarkupService {
     return reply.result;
   }
 
+  /** The comparison form of a body (`emailHtmlShape`), made off the main thread. */
+  async shape(html: string): Promise<string> {
+    const reply = await this.request({ id: ++this.nextId, kind: 'shape', html });
+    if (reply.kind !== 'shape') throw new EmailMarkupError('markup-unavailable');
+    return reply.shape;
+  }
+
   async prepareReplyQuote(markdown: string): Promise<EmailReplyQuoteResult> {
     const reply = await this.request({ id: ++this.nextId, kind: 'prepare-reply-quote', markdown });
     if (reply.kind !== 'prepare-reply-quote') throw new EmailMarkupError('markup-unavailable');

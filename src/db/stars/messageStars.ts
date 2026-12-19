@@ -68,6 +68,7 @@ const NATIVE_MESSAGE_COLUMN: Record<StarSource, string> = {
   slack: 'ts',
   whatsapp: 'message_id',
   imessage: 'guid',
+  teams: 'message',
 };
 
 /**
@@ -83,6 +84,7 @@ const PROVIDER_MESSAGE_STAR: Record<StarSource, ((a: string) => string) | null> 
     `EXISTS(SELECT 1 FROM whatsapp_starred_messages wsm WHERE wsm.account_id=${a}.account_id AND wsm.chat_jid=${a}.chat_jid AND wsm.msg_id=${a}.message_id)`,
   slack: null,
   imessage: null,
+  teams: null,
 };
 
 /**
@@ -105,6 +107,7 @@ const ORIGIN: Record<StarSource, StarOrigin | null> = {
   whatsapp: 'whatsapp',
   slack: null,
   imessage: null,
+  teams: null,
 };
 
 /**

@@ -1,5 +1,6 @@
 /** Inbox read state: the provider's flag, each chat account's fixed unread start, and the user's choice in Brief winning. */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { observeChatRead } from './chatReadObservations';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MIGRATIONS, open, type Db } from '../index';
 import { seedRecord, startChatUnreadAt } from '../rag/testing';
 import { listInspectedContent } from '../source/sourceInspection';
@@ -10,9 +11,14 @@ import { inboxAccountCounts } from './inboxMembership';
 describe('Inbox read state', () => {
   let db: Db;
   beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
     db = open(':memory:');
   });
-  afterEach(() => db.close());
+  afterEach(() => {
+    vi.useRealTimers();
+    db.close();
+  });
   const NOW = Date.UTC(2026, 9, 1, 12);
   const row = (source: 'gmail' | 'imessage' | 'apple-mail', accountId: string, id: string, now = NOW) =>
     listInspectedContent(db, { source, accountId, limit: 50 }, now).rows.find((r) => r.id === id);
@@ -29,15 +35,61 @@ describe('Inbox read state', () => {
       },
     });
 
+  it('rolls back an interrupted observation and forgets it when the stored record retires', () => {
+    const held = chat('whatsapp', 'retired', NOW);
+    const count = () => db.prepare('SELECT count(*) FROM chat_read_observations').pluck().get();
+    const write = () => observeChatRead(db, held.account_id, held.id, true, NOW);
+    expect(() =>
+      db.transaction(() => {
+        write();
+        throw Error('interrupt');
+      })(),
+    ).toThrow('interrupt');
+    expect(count()).toBe(0);
+    expect(write()).toBe(true);
+    expect(write()).toBe(false);
+    db.prepare("UPDATE source_records SET state='deleted' WHERE id=?").run(held.id);
+    expect(count()).toBe(0);
+    expect(write()).toBe(false);
+  });
+
+  it.each(['imessage', 'whatsapp'] as const)('uses verified %s flags on either side of the start', (source) => {
+    const recent = chat(source, 'recent', NOW);
+    const old = chat(source, 'old', START - 1);
+    const id = recent.account_id;
+    startChatUnreadAt(db, id, START);
+    const unread = () =>
+      listInspectedContent(db, { source, accountId: id, limit: 50 }, NOW)
+        .rows.filter((r) => r.unread)
+        .map((r) => r.id);
+    expect(unread()).toEqual(source === 'whatsapp' ? [] : [recent.id]);
+    expect(observeChatRead(db, 'another', recent.id, true, NOW)).toBe(false);
+    expect(observeChatRead(db, id, recent.id, true, NOW)).toBe(true);
+    expect(observeChatRead(db, id, recent.id, false, NOW - 1)).toBe(false);
+    expect(observeChatRead(db, id, old.id, false, NOW)).toBe(true);
+    expect(unread()).toEqual([old.id]);
+    expect(db.prepare('SELECT count(*) FROM record_read_state').pluck().get()).toBe(0);
+    expect(inboxAccountCounts(db, { unread: true }).find((a) => a.accountId === id)?.count).toBe(1);
+    setRecordRead(db, old.id, true, NOW);
+    setRecordRead(db, recent.id, false, NOW);
+    expect(unread()).toEqual([recent.id]);
+  });
+
   it('reads Gmail unread by its UNREAD label until the user opens it in Brief', () => {
     const fresh = seedRecord(db, 'gmail', 'u1', {
       edit: (p) => {
-        if (p.source === 'gmail') p.labels = ['INBOX', 'UNREAD'];
+        if (p.source === 'gmail') {
+          p.timestamp = NOW;
+          p.labels = ['INBOX', 'UNREAD'];
+        }
       },
     });
     const seen = seedRecord(db, 'gmail', 'r1', {
       edit: (p) => {
-        if (p.source === 'gmail') p.labels = ['INBOX'];
+        if (p.source === 'gmail') {
+          p.timestamp = NOW;
+          p.labels = ['INBOX'];
+        }
       },
     });
     expect(row('gmail', fresh.account_id, fresh.id)?.unread).toBe(true);
@@ -51,8 +103,16 @@ describe('Inbox read state', () => {
 
   // Value: protects=Apple Mail rows follow Mail's own read flag until the user chooses in Brief; fails_when=the read column is dropped or inverted in appleMailInspection; why_new=only Gmail's label and chats were tested; seam=none
   it("reads Apple Mail unread by Mail's own read flag, and the user's choice wins", () => {
-    const fresh = seedRecord(db, 'apple-mail', 'am1');
-    const seen = seedRecord(db, 'apple-mail', 'am2');
+    const fresh = seedRecord(db, 'apple-mail', 'am1', {
+      edit: (p) => {
+        if (p.source === 'apple-mail') p.timestamp = NOW;
+      },
+    });
+    const seen = seedRecord(db, 'apple-mail', 'am2', {
+      edit: (p) => {
+        if (p.source === 'apple-mail') p.timestamp = NOW;
+      },
+    });
     db.prepare('UPDATE apple_mail_messages SET read=? WHERE record_id=?').run(0, fresh.id);
     db.prepare('UPDATE apple_mail_messages SET read=? WHERE record_id=?').run(1, seen.id);
     expect(row('apple-mail', fresh.account_id, fresh.id)?.unread).toBe(true);
@@ -61,13 +121,12 @@ describe('Inbox read state', () => {
     expect(row('apple-mail', fresh.account_id, fresh.id)?.unread).toBe(false);
   });
 
-  // Value: protects=REV-35: an unopened message after its account's start stays unread however much time passes, and a sent one never is; fails_when=the rule reads `now` again (a rolling window); why_new=durable unread replaces the 7-day window; seam=injected now
-  it('an unopened message after the start stays unread when 30 days pass', () => {
+  it('expires an unopened message after 30 local dates', () => {
     const recent = chat('imessage', 'm1', NOW - 60_000);
     const sent = chat('imessage', 'm3', NOW - 60_000, 'outgoing');
     startChatUnreadAt(db, recent.account_id, START);
     for (const now of [NOW, NOW + 8 * DAY, NOW + 30 * DAY]) {
-      expect(row('imessage', recent.account_id, recent.id, now)?.unread).toBe(true);
+      expect(row('imessage', recent.account_id, recent.id, now)?.unread).toBe(now < NOW + 30 * DAY);
       expect(row('imessage', sent.account_id, sent.id, now)?.unread).toBe(false);
     }
   });
@@ -86,7 +145,7 @@ describe('Inbox read state', () => {
         { source: 'whatsapp', accountId: first.account_id, limit: 50 },
         NOW + 30 * DAY,
       ).rows.find((r) => r.id === id)?.unread;
-    expect([unread(before.id), unread(at.id), unread(after.id)]).toEqual([false, true, true]);
+    expect([unread(before.id), unread(at.id), unread(after.id)]).toEqual([false, false, false]);
   });
 
   // Value: protects=Outlook Mail reads unread by Outlook's read flag, the user's choice wins both ways, and a message Brief does not hold (held=0) is never unread; fails_when=PROVIDER_UNREAD_SQL['outlook-mail'] reads another column or drops held; why_new=add-microsoft-outlook-mail 7.1; seam=none
@@ -97,7 +156,10 @@ describe('Inbox read state', () => {
           ? { id: 'f-inbox', role: 'inbox', name: 'Inbox', held: true }
           : { id: 'f-old', role: null, name: 'Old', held: false },
         edit: (p) => {
-          if (p.source === 'outlook-mail') p.isRead = isRead;
+          if (p.source === 'outlook-mail') {
+            p.timestamp = NOW;
+            p.isRead = isRead;
+          }
         },
       });
     const fresh = outlook('o1', false);
@@ -123,7 +185,11 @@ describe('Inbox read state', () => {
 
   it('marks only a live record, and a deleted record takes its choice with it', () => {
     expect(setRecordRead(db, 'gmail:missing', true, NOW)).toBe(false);
-    const mail = seedRecord(db, 'gmail', 'd1');
+    const mail = seedRecord(db, 'gmail', 'd1', {
+      edit: (p) => {
+        if (p.source === 'gmail') p.timestamp = NOW;
+      },
+    });
     setRecordRead(db, mail.id, true, NOW);
     expect(db.prepare('SELECT read FROM record_read_state WHERE record_id=?').pluck().get(mail.id)).toBe(1);
     db.prepare('DELETE FROM source_records WHERE id=?').run(mail.id);
@@ -135,6 +201,7 @@ describe('Inbox read state', () => {
     const recent = chat('whatsapp', 'w1', NOW - 60_000);
     const old = chat('whatsapp', 'w2', START - 1);
     startChatUnreadAt(db, recent.account_id, START);
+    observeChatRead(db, recent.account_id, recent.id, false, NOW);
     const unread = (id: string, now = NOW) =>
       listInspectedContent(db, { source: 'whatsapp', accountId: recent.account_id, limit: 50 }, now).rows.find(
         (r) => r.id === id,
@@ -143,11 +210,10 @@ describe('Inbox read state', () => {
     setRecordRead(db, recent.id, true, NOW);
     setRecordRead(db, old.id, false, NOW);
     expect([unread(recent.id), unread(old.id)]).toEqual([false, true]);
-    expect([unread(recent.id, NOW + 30 * DAY), unread(old.id, NOW + 30 * DAY)]).toEqual([false, true]);
+    expect([unread(recent.id, NOW + 30 * DAY), unread(old.id, NOW + 30 * DAY)]).toEqual([false, false]);
   });
 
-  // Value: protects=the chat start applies to iMessage and WhatsApp only: mail and Slack keep their provider state at any time; fails_when=a mail source reads chat_unread_starts or `now`; why_new=durable unread; seam=none
-  it('Gmail/Outlook/Slack/Apple Mail unread is unchanged', () => {
+  it('expires old mail without applying the iMessage start', () => {
     const gmail = seedRecord(db, 'gmail', 'g1', {
       edit: (p) => {
         if (p.source === 'gmail') {
@@ -156,11 +222,15 @@ describe('Inbox read state', () => {
         }
       },
     });
-    const apple = seedRecord(db, 'apple-mail', 'am1');
+    const apple = seedRecord(db, 'apple-mail', 'am1', {
+      edit: (p) => {
+        if (p.source === 'apple-mail') p.timestamp = NOW;
+      },
+    });
     db.prepare('UPDATE apple_mail_messages SET read=0 WHERE record_id=?').run(apple.id);
     for (const now of [NOW, NOW + 30 * DAY]) {
-      expect(row('gmail', gmail.account_id, gmail.id, now)?.unread).toBe(true);
-      expect(row('apple-mail', apple.account_id, apple.id, now)?.unread).toBe(true);
+      expect(row('gmail', gmail.account_id, gmail.id, now)?.unread).toBe(false);
+      expect(row('apple-mail', apple.account_id, apple.id, now)?.unread).toBe(now === NOW);
     }
     // No start is recorded for a mail account, and none is needed.
     expect(

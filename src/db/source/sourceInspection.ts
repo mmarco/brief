@@ -1,3 +1,4 @@
+import { isFailureCode } from '../../shared/web/sourceFailureCodes';
 /**
  * Read-only product shapes for Content. A static reader per storage path:
  * Gmail, Apple Mail (appleMailInspection.ts), Outlook Mail (outlookMailInspection.ts), Google Calendar
@@ -8,7 +9,7 @@
  */
 import { mailBodyOrInlineSql } from './mailAttachmentPolicy';
 import type { Db } from '../index';
-import { MESSAGE_ATTACHMENT_AUTO_LIMIT } from '../../shared/web/messageAttachmentSize';
+import { automaticDownloadLimitBytesFor } from '../../shared/web/messageAttachmentSize';
 import { assertNever } from '../../shared/web/assertNever';
 import {
   appleCalendarSummaries,
@@ -79,6 +80,7 @@ import {
 import { appleNotesSummaries, listAppleNotesContent, inspectAppleNotes } from '../apple/appleNotesInspection';
 import { whatsappSummaries, listWhatsappContent, inspectWhatsapp } from '../whatsapp/whatsappInspection';
 import { slackSummaries, listSlackContent, inspectSlack } from '../slack/slackInspection';
+import { teamsSummaries, listTeamsContent, inspectTeams } from '../teams/teamsInspection';
 import { obsidianSummaries, listObsidianContent, inspectObsidian } from '../obsidian/obsidianInspection';
 import { googleDriveSummaries, listGoogleDriveContent, inspectGoogleDrive } from '../google/googleDriveInspection';
 import { requireSource } from '../../source/contract';
@@ -160,7 +162,7 @@ function gmailSummaries(db: Db): InspectionSummary[] {
     const count = gmailBodyCounts(db, account.id);
     const files = db
       .prepare(
-        `SELECT coalesce(sum(d.state='downloading' OR (d.state='pending' AND (d.requested_at IS NOT NULL OR EXISTS(SELECT 1 FROM gmail_attachments a WHERE a.id=d.attachment_id AND (${mailBodyOrInlineSql} OR (a.declared_size IS NOT NULL AND a.declared_size>=0 AND a.declared_size<${MESSAGE_ATTACHMENT_AUTO_LIMIT})))))),0) pendingAttachments,coalesce(sum(state IN ('failed','missing') AND coalesce(error_code,'')<>'attachment-auto-size-limit'),0) failedAttachments,coalesce(sum(state='downloaded'),0) storedAttachments FROM gmail_attachment_downloads d
+        `SELECT coalesce(sum(d.state='downloading' OR (d.state='pending' AND (d.requested_at IS NOT NULL OR EXISTS(SELECT 1 FROM gmail_attachments a WHERE a.id=d.attachment_id AND (${mailBodyOrInlineSql} OR (a.declared_size IS NOT NULL AND a.declared_size>=0 AND a.declared_size<${automaticDownloadLimitBytesFor('gmail')})))))),0) pendingAttachments,coalesce(sum(state IN ('failed','missing') AND coalesce(error_code,'')<>'attachment-auto-size-limit'),0) failedAttachments,coalesce(sum(state='downloaded'),0) storedAttachments FROM gmail_attachment_downloads d
         WHERE d.account_id=? AND d.attachment_id NOT IN (SELECT a.id FROM gmail_attachments a JOIN source_records r ON r.id=a.record_id WHERE r.account_id=? AND r.state='deleted')`,
       )
       .get(account.id, account.id) as {
@@ -207,7 +209,7 @@ function gmailList(
   WHERE ${listWhere('gmail', inbox)} AND ${currentRecordSql('m', '@account', inbox ? 'active' : 'retrieval')} ${after(cursor, 'm.timestamp', 'm.record_id')}
   ORDER BY coalesce(m.timestamp,${MIN_TIMESTAMP}) DESC,m.record_id DESC LIMIT ?`,
     )
-    .all({ ...readStateParams(accountId), ...inbox?.params }, ...afterArgs(cursor), request.limit + 1) as Array<
+    .all({ ...readStateParams(accountId, _now), ...inbox?.params }, ...afterArgs(cursor), request.limit + 1) as Array<
     Omit<Row, 'unread'> & { unread: number }
   >;
   // Each row names its sender (mailSenderLabel, recordContacts.ts).
@@ -262,7 +264,7 @@ function gmailDetail(db: Db, id: string, account: SourceAccount): GmailDetail {
   const attachments = db
     .prepare(
       `SELECT a.id,CASE WHEN a.body_format IS NOT NULL THEN 'Message body (' || a.body_format || ')' ELSE a.filename END filename,a.mime_type mimeType,a.declared_size size,d.byte_count bytes,
-       CASE WHEN (d.state='pending' AND d.requested_at IS NULL AND NOT ${mailBodyOrInlineSql} AND (a.declared_size IS NULL OR a.declared_size<0 OR a.declared_size>=${MESSAGE_ATTACHMENT_AUTO_LIMIT})) OR (d.state='failed' AND d.error_code='attachment-auto-size-limit') THEN 'on-demand' ELSE d.state END state,d.error_code error
+       CASE WHEN (d.state='pending' AND d.requested_at IS NULL AND NOT ${mailBodyOrInlineSql} AND (a.declared_size IS NULL OR a.declared_size<0 OR a.declared_size>=${automaticDownloadLimitBytesFor('gmail')})) OR (d.state='failed' AND d.error_code='attachment-auto-size-limit') THEN 'on-demand' ELSE d.state END state,d.error_code error
   FROM gmail_attachments a JOIN gmail_attachment_downloads d ON d.attachment_id=a.id WHERE a.record_id=? ORDER BY a.part_key`,
     )
     .all(id) as MailAttachment[];
@@ -361,7 +363,7 @@ export function imessageSummaries(db: Db): InspectionSummary[] {
     ).n;
     const files = db
       .prepare(
-        `SELECT coalesce(sum(state='copying' OR (state='pending' AND (requested_at IS NOT NULL OR EXISTS(SELECT 1 FROM imessage_attachments a WHERE a.id=imessage_attachment_copies.attachment_id AND a.declared_size IS NOT NULL AND a.declared_size>=0 AND a.declared_size<${MESSAGE_ATTACHMENT_AUTO_LIMIT})))),0) pendingAttachments,coalesce(sum(state IN ('failed','missing') AND coalesce(error_code,'')<>'attachment-auto-size-limit'),0) failedAttachments,
+        `SELECT coalesce(sum(state='copying' OR (state='pending' AND (requested_at IS NOT NULL OR EXISTS(SELECT 1 FROM imessage_attachments a WHERE a.id=imessage_attachment_copies.attachment_id AND a.declared_size IS NOT NULL AND a.declared_size>=0 AND a.declared_size<${automaticDownloadLimitBytesFor('imessage')})))),0) pendingAttachments,coalesce(sum(state IN ('failed','missing') AND coalesce(error_code,'')<>'attachment-auto-size-limit'),0) failedAttachments,
    coalesce(sum(state='copied'),0) storedAttachments,coalesce(sum(state='unavailable'),0) unavailableAttachments FROM imessage_attachment_copies WHERE account_id=?`,
       )
       .get(account.id) as {
@@ -412,7 +414,7 @@ function imessageList(
   WHERE ${listWhere('imessage', inbox)} AND ${currentRecordSql('m', '@account', inbox ? 'active' : 'retrieval')} ${after(cursor, 'm.timestamp', 'm.record_id')}
   ORDER BY m.timestamp DESC,m.record_id DESC LIMIT ?`,
     )
-    .all({ ...readStateParams(accountId), ...inbox?.params }, ...afterArgs(cursor), request.limit + 1) as Array<
+    .all({ ...readStateParams(accountId, _now), ...inbox?.params }, ...afterArgs(cursor), request.limit + 1) as Array<
     Omit<Row, 'unread'> & { chatName: string | null; isGroup: number | null; unread: number }
   >;
   // A chat is named by its people's Contacts, never by a raw handle (recordContacts.ts).
@@ -478,7 +480,7 @@ function imessageDetail(db: Db, id: string, account: SourceAccount): ImessageDet
   const attachments = db
     .prepare(
       `SELECT a.id,coalesce(nullif(a.transfer_name,''),a.filename) filename,coalesce(a.mime_type,a.uti,'') mimeType,a.declared_size size,c.byte_count bytes,
-       CASE WHEN (c.state='pending' AND c.requested_at IS NULL AND (a.declared_size IS NULL OR a.declared_size<0 OR a.declared_size>=${MESSAGE_ATTACHMENT_AUTO_LIMIT})) OR (c.state='failed' AND c.error_code='attachment-auto-size-limit') THEN 'on-demand' ELSE c.state END state,c.error_code error
+       CASE WHEN (c.state='pending' AND c.requested_at IS NULL AND (a.declared_size IS NULL OR a.declared_size<0 OR a.declared_size>=${automaticDownloadLimitBytesFor('imessage')})) OR (c.state='failed' AND c.error_code='attachment-auto-size-limit') THEN 'on-demand' ELSE c.state END state,c.error_code error
   FROM imessage_attachments a JOIN imessage_attachment_copies c ON c.attachment_id=a.id WHERE a.record_id=? ORDER BY a.ordinal`,
     )
     .all(id) as MessageAttachment[];
@@ -589,6 +591,8 @@ function sourceSummaries(db: Db, now: number): InspectionSummary[] {
         return appleNotesSummaries(db);
       case 'outlook-mail':
         return outlookMailSummaries(db);
+      case 'teams':
+        return teamsSummaries(db);
       default:
         return assertNever(source);
     }
@@ -652,6 +656,8 @@ function listSourceContent(
       return imessageList(db, request, cursor, now, inbox);
     case 'outlook-mail':
       return listOutlookMailContent(db, request, now, inbox);
+    case 'teams':
+      return listTeamsContent(db, request, now, inbox);
     default:
       return assertNever(request.source);
   }
@@ -718,6 +724,134 @@ function storedContentAccounts(db: Db) {
   }[];
 }
 
+const ISSUE_BODY_TABLES: Partial<Record<InspectionSource, string>> = {
+  gmail: 'gmail_messages',
+  'apple-mail': 'apple_mail_messages',
+  'outlook-mail': 'outlook_mail_messages',
+  imessage: 'imessage_messages',
+  whatsapp: 'whatsapp_messages',
+  slack: 'slack_messages',
+  'google-calendar': 'google_calendar_events',
+  'apple-calendar': 'apple_calendar_events',
+  'apple-notes': 'apple_notes_notes',
+  obsidian: 'obsidian_notes',
+};
+const ISSUE_MEDIA_TABLES: Partial<Record<InspectionSource, { files: string; transfers: string; transferKey: string }>> =
+  {
+    gmail: { files: 'gmail_attachments', transfers: 'gmail_attachment_downloads', transferKey: 'attachment_id' },
+    'apple-mail': {
+      files: 'apple_mail_attachments',
+      transfers: 'apple_mail_attachment_downloads',
+      transferKey: 'attachment_id',
+    },
+    'outlook-mail': {
+      files: 'outlook_mail_attachments',
+      transfers: 'outlook_mail_attachment_downloads',
+      transferKey: 'attachment_id',
+    },
+    imessage: { files: 'imessage_attachments', transfers: 'imessage_attachment_copies', transferKey: 'attachment_id' },
+    whatsapp: {
+      files: 'whatsapp_attachments',
+      transfers: 'whatsapp_attachment_downloads',
+      transferKey: 'attachment_id',
+    },
+    slack: { files: 'slack_attachments', transfers: 'slack_attachment_downloads', transferKey: 'attachment_id' },
+  };
+
+function accountIssuePage(
+  db: Db,
+  members: readonly { source: InspectionSource; accountId: string }[],
+  limit: number,
+  cursor: string | undefined,
+  identity: string,
+): AccountContentResult['issues'] {
+  if (!members.length) return { rows: [], total: 0, nextCursor: null };
+  let offset = 0;
+  if (cursor) {
+    try {
+      const decoded = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')) as {
+        identity?: string;
+        offset?: number;
+      };
+      requireSource(
+        decoded.identity === identity && Number.isSafeInteger(decoded.offset) && decoded.offset! >= 0,
+        'invalid-cursor',
+      );
+      offset = decoded.offset!;
+    } catch {
+      throw new Error('invalid-cursor');
+    }
+  }
+  const membersWithBody = members.filter((member) => ISSUE_BODY_TABLES[member.source]);
+  if (!membersWithBody.length) return { rows: [], total: 0, nextCursor: null };
+  const selects = membersWithBody.map(({ source }) => {
+    const table = ISSUE_BODY_TABLES[source]!;
+    const media = ISSUE_MEDIA_TABLES[source];
+    const mediaWhere = media
+      ? `FROM ${media.files} a JOIN ${media.transfers} d ON d.${media.transferKey}=a.id
+          WHERE a.record_id=m.record_id AND d.state IN ('failed','missing','unavailable')
+            AND coalesce(d.error_code,'')<>'attachment-auto-size-limit'`
+      : null;
+    const mediaSql = mediaWhere ? `(SELECT count(*) ${mediaWhere})` : '0';
+    const codeSql = mediaWhere ? `(SELECT CASE WHEN count(*)=1 THEN max(d.error_code) END ${mediaWhere})` : 'NULL';
+    const attemptSql = mediaWhere ? `(SELECT max(d.updated_at) ${mediaWhere})` : 'NULL';
+    return `SELECT m.record_id recordId, '${source}' source, m.body_status bodyStatus,
+      m.title title, m.preview preview, m.timestamp timestamp,
+      ${mediaSql} mediaUnavailableCount, ${attemptSql} lastAttempt, ${codeSql} mediaFailureCode
+      FROM ${table} m JOIN source_records r ON r.id=m.record_id
+      WHERE r.account_id=? AND (r.state='live' OR EXISTS(SELECT 1 FROM source_record_lifecycle sl
+        WHERE sl.record_id=r.id AND sl.state IN ('deleted-at-source','access-lost') AND sl.current_version_id IS NOT NULL))
+        AND (m.body_status IN ('failed','partial','encrypted') OR ${mediaSql}>0)`;
+  });
+  const sql = selects.join(' UNION ALL ');
+  const args = membersWithBody.map((member) => member.accountId);
+  const total = (db.prepare(`SELECT count(*) n FROM (${sql})`).get(...args) as { n: number }).n;
+  const rows = db
+    .prepare(
+      `SELECT recordId, source, bodyStatus, title, preview, timestamp, mediaUnavailableCount, lastAttempt,mediaFailureCode FROM (${sql})
+    ORDER BY coalesce(timestamp,-8640000000000001) DESC, source, recordId COLLATE BINARY DESC LIMIT ? OFFSET ?`,
+    )
+    .all(...args, limit, offset) as Array<{
+    recordId: string;
+    source: InspectionSource;
+    bodyStatus: AccountContentResult['issues']['rows'][number]['bodyStatus'];
+    mediaUnavailableCount: number;
+    mediaFailureCode: string | null;
+    lastAttempt: number | null;
+    title: string | null;
+    preview: string | null;
+    timestamp: number | null;
+  }>;
+  return {
+    rows: rows.map((row) => ({
+      ...row,
+      mediaFailureCode: isFailureCode(row.mediaFailureCode) ? row.mediaFailureCode : null,
+    })),
+    total,
+    nextCursor:
+      offset + rows.length < total
+        ? Buffer.from(JSON.stringify({ identity, offset: offset + rows.length })).toString('base64url')
+        : null,
+  };
+}
+
+function accountRecordCursors(cursor: string | undefined, identity: string): Record<string, string> {
+  if (!cursor) return {};
+  try {
+    const decoded = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')) as {
+      identity?: string;
+      cursors?: Record<string, string>;
+    };
+    requireSource(
+      decoded.identity === identity && decoded.cursors && typeof decoded.cursors === 'object',
+      'invalid-cursor',
+    );
+    return decoded.cursors;
+  } catch {
+    throw new Error('invalid-cursor');
+  }
+}
+
 /** Resolve current membership before every scoped read; never trust a URL or held renderer summary. */
 export function readAccountContent(db: Db, request: AccountContentRequest): AccountContentResult {
   requireSource(Number.isInteger(request.limit) && request.limit > 0 && request.limit <= 50, 'invalid-limit');
@@ -730,6 +864,7 @@ export function readAccountContent(db: Db, request: AccountContentRequest): Acco
     summaries: [],
     total: 0,
     page: { rows: [], nextCursor: null },
+    issues: { rows: [], total: 0, nextCursor: null },
   };
   const rows = storedContentAccounts(db);
   const found = resolveAccountGroupMembers(rows, request.brand, request.key)?.sort(
@@ -799,22 +934,7 @@ export function readAccountContent(db: Db, request: AccountContentRequest): Acco
     getAccountMode(db),
     eligible.map((row) => [row.source, row.accountId, getSourceConnection(db, row.accountId).generation]),
   ]);
-  let cursors: Record<string, string> = {};
-  if (request.cursor) {
-    try {
-      const decoded = JSON.parse(Buffer.from(request.cursor, 'base64url').toString('utf8')) as {
-        identity?: string;
-        cursors?: Record<string, string>;
-      };
-      requireSource(
-        decoded.identity === identity && decoded.cursors && typeof decoded.cursors === 'object',
-        'invalid-cursor',
-      );
-      cursors = decoded.cursors;
-    } catch {
-      throw new Error('invalid-cursor');
-    }
-  }
+  const cursors = accountRecordCursors(request.cursor, identity);
   const page = accountRecordPage(db, eligible, request.limit, cursors);
   return {
     state:
@@ -836,6 +956,7 @@ export function readAccountContent(db: Db, request: AccountContentRequest): Acco
         ? Buffer.from(JSON.stringify({ identity, cursors: page.cursors })).toString('base64url')
         : null,
     },
+    issues: accountIssuePage(db, eligible, request.limit, request.issueCursor, identity),
   };
 }
 /** Internal bounded walk; merged Inbox owns the outer cursor scope and decorates only rows it keeps. */
@@ -917,6 +1038,7 @@ function inspectSourceContent(db: Db, id: string, includeRetainedSlack: boolean)
   if (record?.kind === 'whatsapp') return inspectWhatsapp(db, id);
   if (record?.kind === 'obsidian') return inspectObsidian(db, id);
   if (record?.kind === 'slack') return inspectSlack(db, id, includeRetainedSlack);
+  if (record?.kind === 'teams') return inspectTeams(db, id);
   if (record?.kind === 'gmail' || record?.kind === 'imessage' || record?.kind === 'outlook-mail') {
     if (!isContentBrowsable(db, record) || deleting(db, record.account_id)) return null;
     const account = getSourceAccount(db, record.account_id);

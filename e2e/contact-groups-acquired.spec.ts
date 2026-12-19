@@ -19,7 +19,7 @@ import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { createTestProfile } from './helpers/profileOwnership';
 import { launchStockElectron } from './helpers/stockElectronLaunch';
-import { connectAppleFixture, holdAppleCalendarBack } from './helpers/appleBrowserFixture';
+import { connectAppleFixture, waitForAppleCalendarPause } from './helpers/appleBrowserFixture';
 
 type GroupFacts = {
   id: string;
@@ -39,7 +39,7 @@ test('acquired Apple Contact Groups are read-only Groups whose level the user se
   const dir = owned.profileDir;
   const env = {
     BRIEF_CONTACTS_FIXTURE: 'groups',
-    BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
+    BRIEF_OLLAMA_ORIGIN: 'http://127.0.0.1:1',
   };
   let app: Awaited<ReturnType<typeof launchStockElectron>> | undefined;
   const read = <T>(sql: string, ...args: unknown[]): T => {
@@ -97,10 +97,10 @@ test('acquired Apple Contact Groups are read-only Groups whose level the user se
 
   try {
     let page = await launch();
-    // The user signs in to the fixture Apple Account; the Apple Calendar run is held back.
+    // The user signs in to the fixture Apple Account; the missing Calendar service pauses its reader.
     const state = await connectAppleFixture(app!, page, dir, 'apple-contacts');
     expect(state.status, `apple-contacts: ${state.error ?? ''}`).toBe('connected');
-    await holdAppleCalendarBack(page, dir, 'apple-contacts');
+    await waitForAppleCalendarPause(page);
 
     // Both acquired groups arrive, source-owned and read-only, with their resolved members counted.
     await expect

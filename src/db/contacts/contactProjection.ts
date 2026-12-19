@@ -34,6 +34,9 @@ export const CONTACT_TARGET = 'canonical-contacts';
 // 'consolidated-identities-v1' also captured identities and the names they
 // carry; v2 (normalize-br-mobile-ninth-digit) writes Brazilian mobiles in their
 // 9-digit form, and the user's choices are re-keyed first (phoneRekey.ts).
+// Teams senders (unify-teams-shared-surfaces design 10, 11) do not bump the recipe: only Teams records need new
+// parties. Migration 127 queues projection work for each live Teams record, once, and the new Teams account has no
+// progress row, so its records are walked; no other source is walked again.
 export const CONTACT_RECIPE = 'consolidated-identities-v4-name-suggestions';
 type Output = { record: SourceRecord; read: ProvenancedRetrievalRead | null };
 type Identifier = { kind: 'email' | 'phone' | 'handle'; value: string };

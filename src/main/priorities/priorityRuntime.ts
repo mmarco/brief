@@ -1,8 +1,10 @@
 /**
  * Main's one priority matcher with its real dependencies (add-inbox-priorities D2, D3, D4).
  *
- *   enabled()     priorityMatchingEnabled(the AI provider, THAT provider's key status, llm.priorityMatching), read fresh
- *                 on each call (unify-ai-provider D5)
+ *   enabled()     read fresh on each call. With rankedRoutes (main's composition): the switch, then for a cloud vendor
+ *                 its consent and its own Settings-saved key, for Ollama a Matching model only (simplify-ai-provider-
+ *                 settings D1, D3). Without it: priorityMatchingEnabled(the AI provider, THAT provider's key status,
+ *                 llm.priorityMatching) (unify-ai-provider D5)
  *   decide        the decision client of the provider at call time (llmapi.ai, OpenRouter or OpenAI), with that
  *                 provider's key and decision model read at call time; no saved key then: key-refused, no request;
  *                 a decision model that the provider's cached list does not hold: unavailable (paused), no request
@@ -33,8 +35,14 @@ import { llmapiDecide } from '../../llm/providers/llmapi';
 import { openAiDecide } from '../../llm/decisions/openAiDecisions';
 import { openRouterDecide } from '../../llm/decisions/openRouterDecisions';
 import { decisionStateBudget, type DecisionClient } from '../../llm/decisions/types';
-import type { AskBackendId, AskModelList } from '../../shared/web/askBackends';
+import {
+  isLocalVendor,
+  type AskBackendId,
+  type AskModelList,
+  type KeyedAskBackendId,
+} from '../../shared/web/askBackends';
 import { decisionProviderOf, type DecisionProviderId } from '../../shared/web/decisionProviders';
+import type { OllamaCatalog } from '../../shared/web/ollama';
 import type { PriorityMatchingStatus } from '../../shared/web/types/priorities';
 import type { AskKeyStatus } from '../askKeys';
 import type { SchedulerClock } from '../contacts/groupSuggestionScheduler';
@@ -45,18 +53,46 @@ import { PRIORITY_RETRY_FIRST_MS, PRIORITY_RETRY_MAX_MS, PriorityMatcher } from 
 
 import { ANTHROPIC_PRIORITY_MODELS } from '../../shared/web/types/settings';
 import { MatchingFailure, RankedSession } from './rankedSession';
-import type { PriorityRerankerRoute, PriorityClassifierRoute } from '../../shared/web/types/settings';
+import type { LlmSettings, PriorityClassifierRoute } from '../../shared/web/types/settings';
+import { matchingRoutes, type MatchingRoutes } from '../../shared/web/matchingRoutes';
 import {
   priorityRankingFence,
   writeRankedPriorityAnswers,
   writeRankedRankingCache,
 } from '../../db/inbox/priorityAnswers';
 
+/** The stages the saved vendor runs (matchingRoutes) and the matching consent (simplify-ai-provider-settings D1, D8). */
+export interface RankedRoutes extends MatchingRoutes {
+  consent: boolean;
+}
+
+/**
+ * The ranked routes of the saved vendor. `ollamaDefault` gives the newest installed Ollama model that can return
+ * structured answers, or null; it is read only while Ollama is the vendor (D4).
+ */
+export function rankedRoutesOf(settings: LlmSettings, ollamaDefault: () => string | null): RankedRoutes {
+  const routes = matchingRoutes(settings, isLocalVendor(settings.ask.backend) ? ollamaDefault() : null);
+  return { ...routes, consent: settings.priorityMatchingConsent };
+}
+
+/**
+ * How many matching requests a run keeps open. On Ollama one: the provider gate stops only new starts when Ask begins,
+ * and requests already queued inside the user's Ollama would run before Ask (simplify-ai-provider-settings D3). A cloud
+ * vendor keeps `windowCapacity` (16 while Priorities or Inbox is visible, else 4).
+ */
+export function matchingCapacity(provider: AskBackendId, windowCapacity: number): number {
+  return isLocalVendor(provider) ? 1 : windowCapacity;
+}
+
 export interface PriorityRuntimeDeps {
   structuredModels?(): Promise<AskModelList>;
-  rankedRoutes?(): { reranker: PriorityRerankerRoute; classifier: PriorityClassifierRoute; consent: boolean };
-  rankedKey?(provider: PriorityClassifierRoute['provider']): string | undefined;
+  /** The user's Ollama, read again: an Ollama route runs only on an installed model that can return structured answers. */
+  ollamaCatalog?(): Promise<OllamaCatalog>;
+  rankedRoutes?(): RankedRoutes;
+  /** One cloud vendor's Settings-saved key for one request; an environment-only key gives undefined. */
+  rankedKey?(provider: KeyedAskBackendId): string | undefined;
   rankedGate?(provider: PriorityClassifierRoute['provider']): MatchingGate;
+  /** A cloud vendor's matching capacity (default 4); Ollama always gets 1 (matchingCapacity). */
   capacity?(): number;
   summaryRoute?(): SummaryRoute | null;
   /** Main's write connection, or undefined before boot and after quit. */
@@ -158,8 +194,15 @@ export function createPriorityRuntime(deps: PriorityRuntimeDeps): PriorityRuntim
     if (fixture) return deps.preference() ? 'on' : 'off';
     const routes = deps.rankedRoutes?.();
     if (routes) {
-      if (!deps.preference() || !routes.consent) return 'off';
-      return deps.rankedKey?.(routes.reranker.provider) && deps.rankedKey(routes.classifier.provider) ? 'on' : 'no-key';
+      if (!deps.preference()) return 'off';
+      const { classifier } = routes;
+      // Only Ollama has no classifier: no saved Matching model and no installed model to default to (D4).
+      if (classifier === null) return 'unavailable';
+      // Nothing leaves the Mac on Ollama: no key and no consent (inbox-priorities, "Ollama needs no consent").
+      if (isLocalVendor(classifier.provider)) return 'on';
+      if (!routes.consent) return 'off';
+      // The shortlist runs on the same vendor, so the vendor's own saved key is the one key; no other key counts.
+      return deps.rankedKey?.(classifier.provider) ? 'on' : 'no-key';
     }
     const provider = deps.provider();
     const decisionProvider = decisionProviderOf(provider);
@@ -241,16 +284,28 @@ export function createPriorityRuntime(deps: PriorityRuntimeDeps): PriorityRuntim
     // Advance this run's expected revision only inside its own successful write transaction.
     let originalFence = '',
       expectedFence = '';
+    const currentRoutes = () => {
+      const { shortlist, classifier } = deps.rankedRoutes!();
+      if (classifier === null) throw new MatchingFailure('unavailable', deps.provider());
+      return { shortlist, classifier };
+    };
     return new RankedSession({
-      routes: deps.rankedRoutes!,
+      routes: currentRoutes,
       options: (route) => {
+        // A route of a vendor that is no longer selected gets no request: its run is over (D1, Review Focus 4).
+        if (route.provider !== deps.provider()) throw new MatchingFailure('stale-corpus', route.provider);
+        if (isLocalVendor(route.provider)) {
+          if (enabled() !== 'on') throw new MatchingFailure('unavailable', route.provider);
+          // Ollama takes no credentials (D3).
+          return { provider: route.provider, model: route.model, apiKey: '', fetchImpl: deps.fetchImpl };
+        }
         const apiKey = deps.rankedKey?.(route.provider);
         if (!apiKey || enabled() !== 'on') throw new MatchingFailure('key-refused', route.provider);
         return { provider: route.provider, model: route.model, apiKey, fetchImpl: deps.fetchImpl };
       },
       gate: (route) =>
         fixture ? { tryStartMatch: () => ({ ok: true }), providerWait: () => {} } : deps.rankedGate!(route.provider),
-      capacity: deps.capacity ?? (() => 4),
+      capacity: () => matchingCapacity(deps.provider(), deps.capacity?.() ?? 4),
       fence: async () => {
         for (;;) {
           const atStart = expectedFence;
@@ -263,6 +318,11 @@ export function createPriorityRuntime(deps: PriorityRuntimeDeps): PriorityRuntim
         if (fixture) return true;
         if (route.kind === 'chat') {
           if (route.provider === 'anthropic') return ANTHROPIC_PRIORITY_MODELS.some((m) => m.id === route.model);
+          // Not running, too old, or the saved model no longer installed: matching waits (D4, D12).
+          if (route.provider === 'ollama') {
+            const catalog = await deps.ollamaCatalog?.();
+            return catalog === undefined || catalog.matching.some((m) => m.name === route.model);
+          }
           const list = await deps.structuredModels?.();
           return list?.status !== 'ok' || list.models.some((m) => m.id === route.model);
         }
@@ -287,7 +347,7 @@ export function createPriorityRuntime(deps: PriorityRuntimeDeps): PriorityRuntim
           if (signal.aborted || enabled() !== 'on') return;
           db.transaction(() => {
             if (priorityRankingFence(db, clock.now()) !== expectedFence)
-              throw new MatchingFailure('stale-corpus', deps.rankedRoutes!().reranker.provider);
+              throw new MatchingFailure('stale-corpus', deps.provider());
             writeRankedRankingCache(db, priorityId, key, scores);
           }).immediate();
         });
@@ -300,7 +360,7 @@ export function createPriorityRuntime(deps: PriorityRuntimeDeps): PriorityRuntim
           const changed = db
             .transaction(() => {
               if (priorityRankingFence(db, now) !== expectedFence)
-                throw new MatchingFailure('stale-corpus', deps.rankedRoutes!().classifier.provider);
+                throw new MatchingFailure('stale-corpus', deps.provider());
               return writeRankedPriorityAnswers(db, answers, now, input, cache);
             })
             .immediate();

@@ -1,3 +1,4 @@
+import type { BrowserFeature } from '../../../shared/web/browserFeatures';
 /**
  * Outlook Mail through the browser session in main (add-browser-session-sources tasks 7.4 to 7.6, 17.3). Add Microsoft
  * account signs in through the visible browser window (D3), and the account's runs, compose writes and flags use the
@@ -41,6 +42,7 @@ export interface MicrosoftBrowserPort {
     accountKey: string,
     run: (page: Page, origins: ProviderOriginSet) => Promise<T>,
     signal: AbortSignal,
+    feature: BrowserFeature,
   ): Promise<T>;
   /** The account's browser state, or null for an account with no browser session. */
   state(accountKey: string): BrowserAccountState | null;
@@ -122,7 +124,10 @@ export function outlookBrowserDraftWriter(
   address: string,
   signal: AbortSignal,
 ): OutlookDraftWriter {
-  const run = async <T>(write: (writer: OutlookDraftWriter) => Promise<T>): Promise<T> => {
+  const run = async <T>(
+    write: (writer: OutlookDraftWriter) => Promise<T>,
+    feature: BrowserFeature = 'outlook-mail.draft',
+  ): Promise<T> => {
     if (port.state(accountKey) !== 'connected') throw new OutlookWriteNotStartedError('reconnect-needed');
     try {
       return await port.withAccountPage(
@@ -139,6 +144,7 @@ export function outlookBrowserDraftWriter(
             }),
           ),
         signal,
+        feature,
       );
     } catch (error) {
       throw pageUnavailable(error) ?? error;
@@ -153,7 +159,7 @@ export function outlookBrowserDraftWriter(
     addFile: (id, file) => run((w) => w.addFile(id, file)),
     removeAttachment: (id, attachmentId) => run((w) => w.removeAttachment(id, attachmentId)),
     discard: (id) => run((w) => w.discard(id)),
-    send: (id, expected) => run((w) => w.send(id, expected)),
+    send: (id, expected) => run((w) => w.send(id, expected), 'outlook-mail.send'),
   };
 }
 
@@ -181,6 +187,7 @@ export async function outlookBrowserDownload(
         account: address,
       }).downloadAttachment(messageId, attachmentId, 'file', destination, signal),
     signal,
+    'outlook-mail.files',
   );
 }
 
@@ -208,6 +215,7 @@ export function outlookBrowserStarWriter(
               writeSignal,
             ),
           signal,
+          'outlook-mail.star',
         );
       } catch (error) {
         if (error instanceof Error && error.name === 'AccountNotUsableError') return { ok: false, failure: 'consent' };

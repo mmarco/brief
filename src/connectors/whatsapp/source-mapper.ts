@@ -189,11 +189,14 @@ export function mapWhatsappMessage(row: WhatsappMessageRow, ctx: WhatsappMapCont
   return {
     ...base,
     body,
-    bodyStatus: body.trim() ? 'ok' : media ? 'source-empty' : 'failed',
+    bodyStatus: body.trim() ? 'ok' : media || (row.evidence === 'field' && row.text === '') ? 'source-empty' : 'failed',
     quotedMessageId: row.quoted_msg_id || null,
     attachments,
     reactions: foldReactions(ctx.reactions, row.msg_id, party, own),
     deleted: null,
+    // messaging-polish D2: absent, not null, without a link, so an earlier import keeps its fingerprint.
+    ...(row.album_key ? { album: { key: row.album_key } } : {}),
+    ...(row.hd_of_key ? { hdOf: { key: row.hd_of_key } } : {}),
   };
 }
 
@@ -306,7 +309,7 @@ export function foldReactions(
 
 /** The deleted version of a message (D89): same identity, parties and times; no content. */
 export function deletedWhatsappPayload(p: Payload, deleted: { at: number; reason: WhatsappDeletionReason }): Payload {
-  const { preview: _preview, ...rest } = p;
+  const { preview: _preview, album: _album, hdOf: _hdOf, ...rest } = p;
   return {
     ...rest,
     body: '',

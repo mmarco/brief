@@ -1,5 +1,7 @@
 # Find your first note
 
+For images and PDFs, see [file search in Knowledge](./knowledge). You can search a visible label, a description or a phrase from a PDF page. Enclose an exact phrase in quotation marks.
+
 Use this walkthrough in a running copy of Brief with Obsidian available as a source. You need a small Obsidian vault and one Markdown note. You can use a new vault created for this exercise.
 
 1. In Obsidian, create a note named **Orchid handoff**. Add the sentence “The review is on Friday.” Save the note.

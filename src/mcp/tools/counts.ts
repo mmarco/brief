@@ -20,12 +20,14 @@ import {
 import { fail, type SegmentOwners, type ToolDeps, type ToolOutcome } from './types';
 import { contactRecognitionOf } from '../../db/contacts/contactRecognition';
 import { contactNameOwners } from '../../db/contacts/contactEvidenceOwners';
+import { fileCoverage } from '../../db/fileIndex/read';
 
 export const COUNT_RECORDS_DESCRIPTION =
-  "Count currently indexed records in a scope instead of paging through them: for how many, how often, who most, which chat or thread most, or when busiest. Takes list_records' filters (sources, from/to, contactId with role, group or relationship, threadId, replyThreadId, mediaKind, and inbox, unread and mentionsMe for Standard Inbox/unread questions, independent of attention preferences; these filters do not verify the Prioritized Needs your attention bucket, e.g. unread: true by source or thread for where unread items are (unread defaults to the last 30 days; tell the user the default was used; when the user names a period, pass from/to for it); leave out the ones the question does not ask for) and groupBy: source, account, day, week (Monday first), month (local calendar of the Mac), contact (each counterpart Contact once per record, people and services labelled, the user excluded) or thread (mail threads, chats and Slack conversations). Returns the total, deletedAtSource (how many of that total are records retained Deleted at source: their source proved them deleted, so they are historical, not current activity; each counts once), the largest groups (periods newest first) and how many groups were not shown. inbox, unread and mentionsMe count current records only. No record text is returned: read records with list_records or get_record. Indexing in progress or unimported history makes counts lower bounds; records deleted from Brief and notes excluded in Obsidian are not counted, nor Slack's profile cards unless a card source is named.";
+  "Count currently indexed records in a scope instead of paging through them: for how many, how often, who most, which chat or thread most, or when busiest. Takes list_records' filters (sources, from/to, contactId with role, group or relationship, threadId, replyThreadId, mediaKind, and inbox, unread and mentionsMe for Standard Inbox/unread questions, independent of attention preferences; these filters do not verify the Prioritized Needs your attention bucket, e.g. unread: true by source or thread for where unread items are (unread covers only the last 30 days. Tell the user about this limit. Use from/to to narrow the period); leave out the ones the question does not ask for) and groupBy: source, account, day, week (Monday first), month (local calendar of the Mac), contact (each counterpart Contact once per record, people and services labelled, the user excluded) or thread (mail threads, chats and Slack conversations). Returns the total, deletedAtSource (how many of that total are records retained Deleted at source: their source proved them deleted, so they are historical, not current activity; each counts once), the largest groups (periods newest first) and how many groups were not shown. inbox, unread and mentionsMe count current records only. No record text is returned: read records with list_records or get_record. Indexing in progress or unimported history makes counts lower bounds; records deleted from Brief and notes excluded in Obsidian are not counted, nor Slack's profile cards unless a card source is named. fileCoverage reports indexed files and pages separately; it never changes record total or groups. Unknown, skipped and partial file coverage limits absence claims.";
 export const COUNT_RECORDS_DEFAULT = 20;
 
 export interface CountRecordsArgs {
+  files?: boolean | undefined;
   groupBy: CountGroupBy;
   sources?: RetrievalMetadata['source'][] | undefined;
   from?: string | undefined;
@@ -112,6 +114,7 @@ export async function countRecordsTool(deps: ToolDeps, given: CountRecordsArgs):
       ...peopleScopeNote(deps.db, scope),
       ...ignoredFields(ignored),
       coverage: 'currently-indexed',
+      ...(args.files ? { fileCoverage: fileCoverage(deps.db, scope) } : {}),
       ...(indexing
         ? { indexing: true, incomplete: 'Records are still being indexed; counts may be lower than the final ones.' }
         : {}),

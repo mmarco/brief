@@ -1,3 +1,4 @@
+import { workerFeatureFor, type BrowserFeature } from '../../shared/web/browserFeatures';
 /**
  * Wire protocol between the main process and the backfill utilityProcess.
  *
@@ -70,6 +71,11 @@ export interface WhatsappSourceSpec {
   historyChats?: number;
   /** false: import what the reads of this worker hold without reading the page first. */
   sync?: boolean;
+  /**
+   * A `messages` step that reads only these chats (record JIDs), each through its recent messages, after a send
+   * (messaging-polish D6). It never walks older history and never completes the account's walk.
+   */
+  conversations?: readonly string[];
   /** The account's WhatsApp Web page in the one Brief-owned Chrome (add-browser-session-sources task 9.2). */
   browser: BrowserSessionSpec;
 }
@@ -84,6 +90,11 @@ export interface SlackSourceSpec {
   /** `emoji` reads the custom emoji list; `emoji-files` downloads one batch of images (add-slack-custom-emoji-images). */
   step: 'catalog' | 'suggest' | 'check' | 'files' | 'free-files' | 'emoji' | 'emoji-files';
   maxConversations?: number;
+  /**
+   * A `check` that reads only the recent history of these selected conversations after a send (messaging-polish D6).
+   * It never walks a conversation toward its window start.
+   */
+  conversations?: readonly string[];
   maxFileJobs?: number;
   /** The workspace's page in the one Brief-owned Chrome (add-browser-session-sources task 8.5). No token and no helper. */
   browser: BrowserSessionSpec;
@@ -197,9 +208,13 @@ export function specWindowStartMs(spec: BackfillSpec, now: number = Date.now()):
 }
 
 /** Filesystem locations the worker cannot derive (no `app` module there). */
-/** Every stored source kind must have a run spec. */
-export const BACKFILL_SPEC_COVERS_SOURCE_KINDS: Exclude<SourceKind, BackfillSpec['kind']> extends never ? true : never =
-  true;
+/**
+ * Every stored source kind must have a run spec. Teams history runs as `TeamsHistoryWork` through the Teams store,
+ * not as a backfill spec (unify-teams-shared-surfaces D4).
+ */
+export const BACKFILL_SPEC_COVERS_SOURCE_KINDS: Exclude<SourceKind, BackfillSpec['kind'] | 'teams'> extends never
+  ? true
+  : never = true;
 
 export interface BackfillPaths {
   dbPath: string;
@@ -207,6 +222,7 @@ export interface BackfillPaths {
 }
 
 export interface BackfillRequest {
+  automaticDownloads?: import('../../shared/web/messageAttachmentSize.js').AutomaticDownloadOverrides;
   id: number;
   type: 'backfill';
   spec: BackfillSpec;
@@ -319,6 +335,7 @@ export interface BrowserSessionSpec {
  */
 export interface BrowserLeaseRequestMessage {
   type: 'browser-lease-request';
+  feature: BrowserFeature;
   requestId: string;
   account: BrowserAccountKey;
   /** The purpose of the run spec (D7). Absent for an ordinary run. */
@@ -349,8 +366,23 @@ export interface BrowserLeaseYieldMessage {
   requestId: string;
   signIn?: true;
 }
-export type WorkerLeaseMessage = BrowserLeaseRequestMessage | BrowserLeaseReleaseMessage;
-export type MainLeaseMessage = BrowserLeaseGrantMessage | BrowserLeaseDeniedMessage | BrowserLeaseYieldMessage;
+export interface BrowserTurnMessage {
+  type: 'browser-turn';
+  requestId: string;
+  turnId: string;
+  kind: 'request' | 'maintenance';
+  action: 'begin' | 'end';
+  retryMs?: number;
+}
+export interface BrowserTurnReady {
+  type: 'browser-turn-ready';
+  requestId: string;
+  turnId: string;
+  ok: boolean;
+}
+export type WorkerLeaseMessage = BrowserLeaseRequestMessage | BrowserLeaseReleaseMessage | BrowserTurnMessage;
+export type MainLeaseMessage =
+  BrowserTurnReady | BrowserLeaseGrantMessage | BrowserLeaseDeniedMessage | BrowserLeaseYieldMessage;
 
 const isRecord = (raw: unknown): raw is Record<string, unknown> => typeof raw === 'object' && raw !== null;
 const isText = (value: unknown): value is string => typeof value === 'string' && value.length > 0;
@@ -364,12 +396,40 @@ function browserAccountKey(raw: unknown): BrowserAccountKey | null {
 /** A lease message from the worker, or null for anything else. Main reads these from the worker's side channel. */
 export function parseWorkerLeaseMessage(raw: unknown): WorkerLeaseMessage | null {
   if (!isRecord(raw) || !isText(raw.requestId)) return null;
+  if (raw.type === 'browser-turn') {
+    if (
+      !isText(raw.turnId) ||
+      (raw.kind !== 'request' && raw.kind !== 'maintenance') ||
+      (raw.action !== 'begin' && raw.action !== 'end')
+    )
+      return null;
+    const delay = raw.retryMs;
+    if (
+      delay !== undefined &&
+      (typeof delay !== 'number' || !Number.isFinite(delay) || delay < 0 || delay > Number.MAX_SAFE_INTEGER)
+    )
+      return null;
+    return {
+      type: raw.type,
+      requestId: raw.requestId,
+      turnId: raw.turnId,
+      kind: raw.kind,
+      action: raw.action,
+      ...(delay !== undefined ? { retryMs: delay } : {}),
+    };
+  }
   if (raw.type === 'browser-lease-release') return { type: 'browser-lease-release', requestId: raw.requestId };
   if (raw.type !== 'browser-lease-request') return null;
   const account = browserAccountKey(raw.account);
-  if (!account) return null;
+  if (
+    !account ||
+    !workerFeatureFor(account.provider, raw.feature) ||
+    (raw.purpose !== undefined && raw.purpose !== 'check')
+  )
+    return null;
   return {
     type: 'browser-lease-request',
+    feature: raw.feature,
     requestId: raw.requestId,
     account,
     ...(raw.purpose === 'check' ? { purpose: 'check' as const } : {}),
@@ -379,6 +439,8 @@ export function parseWorkerLeaseMessage(raw: unknown): WorkerLeaseMessage | null
 /** A lease reply from main, or null for anything else. */
 export function parseMainLeaseMessage(raw: unknown): MainLeaseMessage | null {
   if (!isRecord(raw) || !isText(raw.requestId)) return null;
+  if (raw.type === 'browser-turn-ready' && isText(raw.turnId) && typeof raw.ok === 'boolean')
+    return { type: raw.type, turnId: raw.turnId, requestId: raw.requestId, ok: raw.ok };
   if (raw.type === 'browser-lease-grant') {
     if (!isText(raw.targetId) || !isText(raw.endpoint)) return null;
     return { type: 'browser-lease-grant', requestId: raw.requestId, targetId: raw.targetId, endpoint: raw.endpoint };
@@ -427,7 +489,28 @@ export interface MaintainStorageRequest {
   paths: BackfillPaths;
 }
 
+export interface TeamsHistoryWork {
+  importAll?: boolean;
+  accountKey: string;
+  address: string;
+  tenant: string;
+  generation: number;
+  windowDays: number;
+  selected: string[];
+  browser: BrowserSessionSpec;
+  mode?: 'refresh' | 'backfill';
+}
+export interface TeamsHistoryResult {
+  complete: boolean;
+  outcome?: 'completed' | 'partial' | 'waiting' | 'interrupted' | 'blocked';
+  errorCode?: string;
+}
 export type MainToWorker =
+  | {
+      type: 'automatic-download-policy';
+      automaticDownloads: import('../../shared/web/messageAttachmentSize.js').AutomaticDownloadOverrides;
+    }
+  | { id: number; type: 'teams-history'; paths: BackfillPaths; work: TeamsHistoryWork }
   | SlackSendRequest
   | SlackReactionWorkRequest
   | WhatsappReactionWorkRequest
@@ -620,6 +703,8 @@ export interface ProgressMessage {
   source: ContentSource | 'unknown';
   contentSeen: number;
   accountOutcome?: AccountSyncOutcome;
+  /** An exact-identity live provider read completed in this acquisition run. */
+  authenticatedReadAt?: number;
   /** What the run has done so far, one latest snapshot per account (show-import-progress D1). */
   imports?: import('../../shared/web/importProgress').ImportProgressReport[];
 }
@@ -632,6 +717,8 @@ export interface DoneMessage {
     contactsSeen: number;
     contentSeen: number;
     durationMs: number;
+    readOperations?: string[];
+    yielded?: boolean;
     accountOutcomes?: AccountSyncOutcome[];
     changedAccounts?: string[];
     chatCatalogAccounts?: string[];
@@ -644,6 +731,8 @@ export interface RunBackfillResult {
   contactsSeen: number;
   contentSeen: number;
   durationMs: number;
+  /** Validated operations that returned an accepted source answer during this run. */
+  readOperations?: string[];
   accountOutcomes?: AccountSyncOutcome[];
   /** Accounts with changed records or eligible native follow counts (runTrackedSourceSpec), for main to announce. */
   changedAccounts?: string[];
@@ -658,6 +747,12 @@ export interface AccountSyncOutcome {
   /** A completion is the only state allowed to advance last-check time. */
   checkedAt?: number;
   errorCode?: string;
+  /** A validated code label for the failed or verified source read. */
+  recoveryOperation?: string;
+  /** The warning observed before dispatch; prevents a later warning being cleared by an older read. */
+  recoveryFailedAt?: number;
+  /** Time the matching source read returned successfully. */
+  verifiedAt?: number;
 }
 
 /** What one corpus conversion did. */
@@ -721,6 +816,7 @@ export interface ErrorMessage {
   category?: import('../sourceSyncErrors.js').SyncErrorCategory;
   gmailDiagnostic?: import('../../shared/node/gmailDiagnostics').GmailFailureDiagnostic;
   code?: string;
+  recoveryOperation?: string;
   retryAfterMs?: number | null;
   /** Where the error was thrown in the worker (class and one frame, never message text), for main's log. */
   origin?: import('../sourceSyncErrors.js').ErrorOrigin;
@@ -731,6 +827,7 @@ export interface ErrorMessage {
 }
 
 export type WorkerToMain =
+  | { id: number; type: 'teams-history-done'; result: TeamsHistoryResult }
   | { id: number; type: 'slack-send-progress'; state: import('../../shared/web/slackSend').SlackSendState }
   | { id: number; type: 'imessage-send-done'; result: import('../../shared/web/imessageSend').ImessageSendPart }
   | { id: number; type: 'imessage-send-recovered'; result: { pages: number; checks: number } }

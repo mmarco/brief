@@ -1,7 +1,7 @@
 /**
  * Obsidian in the item resilience suite (make-source-imports-resilient 15.5, D13). The real driver
  * (`runObsidianSource`), the real connector and the real ingestion read a vault in a temporary folder, with the suite's
- * clock. The faults are real faults of the disk: a file and a folder that the user cannot read (mode 000).
+ * clock. The filesystem port reports access errors for the locked files and folders.
  *
  * The vault holds 5 notes. The faults:
  * - `bad-item`: 1 note larger than Brief reads. It is set aside as 1 file.
@@ -12,7 +12,7 @@
  *   check, and every held note stays.
  * - `item-returns`: the note of `dead-item`, made readable before the second check.
  */
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -27,6 +27,7 @@ import {
 } from '../../index/testing/sourceItemResilience';
 import { runObsidianSource } from '../../main/obsidianSourceDriver';
 import { safeSyncError } from '../../main/sourceSyncErrors';
+import { nodeObsidianFs, type ObsidianFs } from './fs';
 import { NOTE_ENVELOPE_LIMIT } from './read';
 
 const NOTES = ['a.md', 'b.md', 'Sub/c.md', 'Sub/d.md', 'e.md'];
@@ -38,6 +39,8 @@ interface Vault {
   db: Db;
   accountId: string;
   write(rel: string, text: string | Buffer): void;
+  lock(rel: string): void;
+  unlock(rel: string): void;
   run(): Promise<{ state: 'completed' | 'yielded' | 'failed'; errorCode?: string }>;
   close(): void;
 }
@@ -54,6 +57,21 @@ function obsidianVault(clock: ResilienceClock): Vault {
   for (const note of NOTES) write(note, `# ${note}`);
   const db = open(join(dir, 'db'));
   const real = realpathSync(vault);
+  const locked = new Set<string>();
+  const checkAccess = (path: string): void => {
+    if (locked.has(path)) throw Object.assign(new Error('Fixture access denied'), { code: 'EACCES' });
+  };
+  const fs: ObsidianFs = {
+    ...nodeObsidianFs,
+    readdirSync(path) {
+      checkAccess(path);
+      return nodeObsidianFs.readdirSync(path);
+    },
+    openSync(path, flags) {
+      checkAccess(path);
+      return nodeObsidianFs.openSync(path, flags);
+    },
+  };
   const st = statSync(real, { bigint: true });
   const accountId = ensureSourceAccount(db, 'obsidian', `obsidian:${real}`).id;
   setSourceEnabled(db, accountId, true);
@@ -64,11 +82,14 @@ function obsidianVault(clock: ResilienceClock): Vault {
     db,
     accountId,
     write,
+    lock: (rel) => void locked.add(join(real, rel)),
+    unlock: (rel) => void locked.delete(join(real, rel)),
     async run() {
       try {
         const result = await runObsidianSource(db, {
           accountId,
           signal: new AbortController().signal,
+          fs,
           timeZone: 'UTC',
           now: () => clock.now(),
         });
@@ -79,26 +100,9 @@ function obsidianVault(clock: ResilienceClock): Vault {
     },
     close() {
       db.close();
-      unlock(dir);
       rmSync(dir, { recursive: true, force: true });
     },
   };
-}
-
-/** Gives the user back every right on the paths a test locked, so that the folder can be removed. */
-const locked: string[] = [];
-function lock(path: string): void {
-  chmodSync(path, 0o000);
-  locked.push(path);
-}
-function unlock(under: string): void {
-  for (const path of locked.filter((p) => p.startsWith(under))) {
-    try {
-      chmodSync(path, statSync(path).isDirectory() ? 0o755 : 0o644);
-    } catch {
-      // Gone already.
-    }
-  }
 }
 
 function setAsideRows(db: Db): Array<{ kind: string; key: string; code: string }> {
@@ -115,21 +119,17 @@ const liveRecords = (db: Db): number =>
 const removedNotes = (db: Db): number =>
   db.prepare('SELECT count(*) FROM obsidian_notes WHERE removed_at IS NOT NULL').pluck().get() as number;
 
-// A user that can read every file (root) cannot make the disk refuse a read.
-const asRoot = process.getuid?.() === 0;
-
-describe.skipIf(asRoot)('obsidian', () => {
+describe('obsidian', () => {
   sourceItemResilienceSuite({
     source: 'obsidian',
     containers: true,
-    pageStop: { scope: 'source', reason: 'Obsidian has no browser account: its account is the 1 vault' },
     optional: {
       // The note stays locked: its due read by path fails again.
       'item-still-fails': {
         async setup(clock) {
           const s = obsidianVault(clock);
           s.write('locked.md', '# locked');
-          lock(join(s.vault, 'locked.md'));
+          s.lock('locked.md');
           return {
             db: s.db,
             accountId: s.accountId,
@@ -149,7 +149,7 @@ describe.skipIf(asRoot)('obsidian', () => {
             // A held note changes, so the check reads it again, and the disk refuses the read.
             refreshFails: () => {
               s.write('a.md', '# a.md changed');
-              lock(join(s.vault, 'a.md'));
+              s.lock('a.md');
               return s.db.prepare("SELECT native_key FROM obsidian_notes WHERE path='a.md'").pluck().get() as string;
             },
             close: () => s.close(),
@@ -164,11 +164,11 @@ describe.skipIf(asRoot)('obsidian', () => {
       if (fault === 'bad-item') s.write('big.md', Buffer.alloc(NOTE_ENVELOPE_LIMIT + 1, 'a'));
       else if (fault === 'dead-item' || fault === 'item-returns') {
         s.write('locked.md', '# locked');
-        lock(join(s.vault, 'locked.md'));
-        heal = () => chmodSync(join(s.vault, 'locked.md'), 0o644);
+        s.lock('locked.md');
+        heal = () => s.unlock('locked.md');
       } else if (fault === 'dead-container') {
         s.write('Locked/x.md', '# x');
-        lock(join(s.vault, 'Locked'));
+        s.lock('Locked');
       } else {
         // A first good check holds every note; then the vault root is a file.
         expect(await s.run()).toEqual({ state: 'completed' });
@@ -206,7 +206,7 @@ describe.skipIf(asRoot)('obsidian', () => {
       const body = () => s.db.prepare("SELECT body FROM obsidian_notes WHERE path='a.md'").pluck().get();
       expect(body()).toBe('# a.md');
       s.write('a.md', '# a.md changed');
-      lock(join(s.vault, 'a.md'));
+      s.lock('a.md');
       expect(await s.run()).toEqual({ state: 'completed' });
       expect(body()).toBe('# a.md');
       expect(setAsideRows(s.db)).toEqual([{ kind: 'file', key: 'a.md', code: 'obsidian-file-unreadable' }]);
@@ -216,9 +216,9 @@ describe.skipIf(asRoot)('obsidian', () => {
     it('does not read a set-aside note before it is due, and restores it when a due read passes', async () => {
       const s = setup();
       s.write('locked.md', '# locked');
-      lock(join(s.vault, 'locked.md'));
+      s.lock('locked.md');
       expect(await s.run()).toEqual({ state: 'completed' });
-      chmodSync(join(s.vault, 'locked.md'), 0o644);
+      s.unlock('locked.md');
       // Not due: the note is not read, and its row keeps its first try.
       expect(await s.run()).toEqual({ state: 'completed' });
       expect(liveRecords(s.db)).toBe(NOTES.length);
@@ -232,7 +232,7 @@ describe.skipIf(asRoot)('obsidian', () => {
     it('lets a due note that is gone leave the list, by the deletion rule of the vault', async () => {
       const s = setup();
       s.write('locked.md', '# locked');
-      lock(join(s.vault, 'locked.md'));
+      s.lock('locked.md');
       expect(await s.run()).toEqual({ state: 'completed' });
       rmSync(join(s.vault, 'locked.md'), { force: true });
       time += SET_ASIDE_MAX_WAIT_MS + 1;
@@ -244,13 +244,13 @@ describe.skipIf(asRoot)('obsidian', () => {
     it('keeps the notes of a set-aside folder, marks nothing removed, and lists the folder again when it is due', async () => {
       const s = setup();
       expect(await s.run()).toEqual({ state: 'completed' });
-      lock(join(s.vault, 'Sub'));
+      s.lock('Sub');
       expect(await s.run()).toEqual({ state: 'completed' });
       expect(setAsideRows(s.db)).toEqual([{ kind: 'folder', key: 'Sub', code: 'obsidian-folder-unreadable' }]);
       // A folder that could not be listed is no evidence that its notes went.
       expect(removedNotes(s.db)).toBe(0);
       expect(liveRecords(s.db)).toBe(NOTES.length);
-      chmodSync(join(s.vault, 'Sub'), 0o755);
+      s.unlock('Sub');
       time += SET_ASIDE_MAX_WAIT_MS + 1;
       expect(await s.run()).toEqual({ state: 'completed' });
       expect(setAsideRows(s.db)).toEqual([]);
@@ -264,7 +264,7 @@ describe.skipIf(asRoot)('obsidian', () => {
       expect(await s.run()).toEqual({ state: 'completed' });
       const paths = () => s.db.prepare('SELECT path FROM obsidian_notes ORDER BY path').pluck().all() as string[];
       // The folder fails in this check, and a new note has the bytes of a note under it.
-      lock(join(s.vault, 'Sub'));
+      s.lock('Sub');
       s.write('copy-c.md', '# Sub/c.md');
       expect(await s.run()).toEqual({ state: 'completed' });
       // The folder is set aside and not due in this check, and a new note has the bytes of the other note under it.

@@ -59,7 +59,7 @@ test('new-number Continue verifies the recipient; duplicate Send and keyboard Se
     });
     await page.getByTestId('inbox-outbox-list').getByText(second).click();
     const resumed = page.getByTestId('inbox-local-draft').getByRole('textbox', { name: 'Message', exact: true });
-    await expect(resumed).toHaveValue(second);
+    await expect(resumed).toHaveText(second);
     await resumed.press('ControlOrMeta+Enter');
     await expect.poll(() => outgoing(second), { timeout: 60_000 }).toBe(1);
     expect((await whatsappFixture(app).sends()).map((s) => s.text)).toEqual([first, second]);

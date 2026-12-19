@@ -1,8 +1,9 @@
+import { Button } from './ui/button';
 import { useState } from 'react';
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import { AiSettingsSection, LlmapiEffortSelect, LocalModelPanel } from './AiSettingsSection';
+import { AiSettingsSection, AskBackendEntry, LlmapiEffortSelect } from './AiSettingsSection';
 import { refreshAskReadiness } from '../lib/useAskReadiness';
-import type { LocalAskModelStatus } from '../../../shared/web/localAskModels';
+import { OLLAMA_STORY_NOT_RUNNING, OLLAMA_STORY_RUNNING } from '../../preview/data/settings';
 import type {
   AskBackendId,
   AskBackendReadiness,
@@ -10,9 +11,15 @@ import type {
   AskModelList,
   KeyedAskBackendId,
   LlmapiEffort,
+  LlmapiModelList,
 } from '../../../shared/web/askBackends';
 import { DEFAULT_LLM_SETTINGS, type LlmSettings } from '../../../shared/web/types/settings';
 
+/**
+ * One story per page of the approved Subframe canvas "AI provider · one vendor unlocks its options"
+ * (simplify-ai-provider-settings 5.3): OpenRouter (default), Claude, OpenAI, Ollama running, Ollama not running and
+ * LLM API. Each vendor has its key saved, matching on and consent given, as the designs show.
+ */
 const meta = {
   title: 'Components/AI settings',
   component: AiSettingsSection,
@@ -25,15 +32,31 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-const settingsOn = (
-  backend: AskBackendId,
-  decisionModels: Partial<LlmSettings['decisionModels']> = {},
-  matching: Partial<Pick<LlmSettings, 'priorityClassifier' | 'priorityMatchingConsent'>> = {},
-): LlmSettings => ({
+export const PreviewBeforeActivation: Story = {
+  render: () => (
+    <AskBackendEntry
+      ask={settingsOn('openrouter').ask}
+      activeVendor="openai"
+      saveControl={
+        <Button type="button" size="compact" disabled>
+          Save
+        </Button>
+      }
+      disabled={false}
+      llmapiModels={null}
+      readiness={keys({ openai: 'saved' })}
+      onBackend={() => {}}
+      onActivate={() => {}}
+      onEffort={() => {}}
+      onModel={() => {}}
+    />
+  ),
+};
+
+const settingsOn = (backend: AskBackendId, extra: Partial<LlmSettings> = {}): LlmSettings => ({
   ...DEFAULT_LLM_SETTINGS,
   ask: { ...DEFAULT_LLM_SETTINGS.ask, backend },
-  decisionModels: { ...DEFAULT_LLM_SETTINGS.decisionModels, ...decisionModels },
-  ...matching,
+  ...extra,
 });
 const keys = (saved: Partial<Record<KeyedAskBackendId, AskKeyStatus>>): AskBackendReadiness => {
   const keyStatus: Record<KeyedAskBackendId, AskKeyStatus> = {
@@ -55,107 +78,126 @@ const models = (...ids: string[]): AskModelList => ({
   status: 'ok',
   models: ids.map((id) => ({ id, name: id, family: id.split(/[-/]/)[0] ?? id, deprecated: false })),
 });
+const llmapiModels: LlmapiModelList = {
+  status: 'ok',
+  models: [
+    { id: 'gpt-6-sol', name: 'gpt-6-sol', family: 'gpt', deprecated: false, reasoningLevels: ['none', 'low', 'high'] },
+    { id: 'gpt-6-luna', name: 'gpt-6-luna', family: 'gpt', deprecated: false, reasoningLevels: ['none', 'low'] },
+  ],
+};
+const history = { historyEnabled: true, includeSentReplies: true, modeRevision: 1 };
 
-/** Ask uses OpenAI while both matching stages use OpenRouter with consent. */
-export const OpenAiMatchingOn: Story = {
+/** Page 1: OpenRouter, the default vendor, with its two links, the Shortlist model and the grouped Matching model. */
+export const OpenRouterDefault: Story = {
   parameters: {
     briefHandlers: {
-      getLlmSettings: () => settingsOn('openai', {}, { priorityMatchingConsent: true }),
-      getAskBackendReadiness: () => keys({ openai: 'saved', openrouter: 'saved' }),
-      getOpenAiModels: () => models('gpt-6-sol', 'gpt-6-luna'),
-      getDecisionModels: () => models('gpt-6-luna'),
+      getLlmSettings: () => settingsOn('openrouter'),
+      getAskBackendReadiness: () => keys({ openrouter: 'saved' }),
+      getOpenRouterModels: () => models('nvidia/nemotron-3.5-lightning:free', 'z-ai/glm-5.3'),
+      getDecisionModels: () => models('~typesafe/jev-latest', 'google/gemini-decision-1'),
+      getOpenRouterStructuredModels: () => models('z-ai/glm-5.3'),
+      getPriorityContextSettings: () => history,
       getPriorityMatchingStatus: () => ({ state: 'idle' }),
     },
   },
 };
 
-/** OpenAI matching with earlier Slack messages and sent replies enabled. */
-export const OpenAiSlackHistoryOn: Story = {
-  parameters: {
-    briefHandlers: {
-      getLlmSettings: () => settingsOn('openai', {}, { priorityMatchingConsent: true }),
-      getPriorityContextSettings: () => ({ historyEnabled: true, includeSentReplies: true, modeRevision: 2 }),
-      getAskBackendReadiness: () => keys({ openai: 'saved', openrouter: 'saved' }),
-      getOpenAiModels: () => models('gpt-6-sol', 'gpt-6-luna'),
-      getDecisionModels: () => models('gpt-6-luna'),
-      getPriorityMatchingStatus: () => ({ state: 'idle' }),
-    },
-  },
-};
-
-/** Ask uses Anthropic while matching waits for its OpenRouter key and consent. */
-export const AnthropicAskMatchingPaused: Story = {
+/** Page 2: Claude, with one Anthropic key, the Claude model lists and no shortlist. */
+export const Claude: Story = {
   parameters: {
     briefHandlers: {
       getLlmSettings: () => settingsOn('anthropic'),
       getAskBackendReadiness: () => keys({ anthropic: 'saved' }),
-      getPriorityMatchingStatus: () => ({ state: 'no-key' }),
-    },
-  },
-};
-
-/** Mock 3: OpenRouter before its key is saved. */
-export const OpenRouterNoKey: Story = {
-  parameters: {
-    briefHandlers: {
-      getLlmSettings: () => settingsOn('openrouter'),
-      getAskBackendReadiness: () => keys({}),
-      getOpenRouterModels: () => models('z-ai/glm-5.3', 'google/gemini-3.8-flash'),
-      getDecisionModels: () => models('~typesafe/jev-latest', 'google/gemini-decision-1'),
-      getPriorityMatchingStatus: () => ({ state: 'no-key' }),
-    },
-  },
-};
-
-/** OpenRouter reranks; Anthropic chat classifies after both keys and disclosure are accepted. */
-export const AnthropicChatClassifier: Story = {
-  parameters: {
-    briefHandlers: {
-      getLlmSettings: () =>
-        settingsOn(
-          'openai',
-          {},
-          {
-            priorityClassifier: { provider: 'anthropic', kind: 'chat', model: 'claude-sonnet-5' },
-            priorityMatchingConsent: true,
-          },
-        ),
-      getAskBackendReadiness: () => keys({ openai: 'saved', openrouter: 'saved', anthropic: 'saved' }),
-      getDecisionModels: () => models('~typesafe/jev-latest'),
-      getOpenRouterStructuredModels: () => models('z-ai/glm-5.3'),
+      getPriorityContextSettings: () => history,
       getPriorityMatchingStatus: () => ({ state: 'idle' }),
     },
   },
 };
 
-export const Setup: Story = { args: { section: 'setup' } };
+/** Page 3: OpenAI, with its account's chat models for Ask and its decision models for matching. */
+export const OpenAi: Story = {
+  parameters: {
+    briefHandlers: {
+      getLlmSettings: () => settingsOn('openai'),
+      getAskBackendReadiness: () => keys({ openai: 'saved' }),
+      getOpenAiModels: () => models('gpt-6-sol', 'gpt-6-luna'),
+      getDecisionModels: () => models('gpt-6-luna'),
+      getPriorityContextSettings: () => history,
+      getPriorityMatchingStatus: () => ({ state: 'idle' }),
+    },
+  },
+};
 
-function LocalModelExample(): JSX.Element {
-  const [status, setStatus] = useState<LocalAskModelStatus>({
-    state: 'not-downloaded',
-    managed: true,
-    progress: null,
-    foundPath: null,
-    error: null,
-  });
-  return (
-    <LocalModelPanel
-      status={status}
-      disabled={false}
-      onDownload={() =>
-        setStatus({ ...status, state: 'downloading', progress: { done: 2_000_000_000, total: 4_000_000_000 } })
-      }
-      onCancel={() =>
-        setStatus({ ...status, state: 'not-downloaded', progress: { done: 2_000_000_000, total: 4_000_000_000 } })
-      }
-      onUseFound={() =>
-        setStatus({ ...status, state: 'verifying', progress: { done: 1_000_000_000, total: 4_000_000_000 } })
-      }
-      onStart={() => setStatus({ ...status, state: 'ready' })}
-    />
-  );
-}
-export const LocalModel: StoryObj = { render: () => <LocalModelExample /> };
+export const OpenAiTeamsHistoryOn: Story = {
+  parameters: {
+    briefHandlers: {
+      getLlmSettings: () => settingsOn('openai'),
+      getAskBackendReadiness: () => keys({ openai: 'saved' }),
+      getOpenAiModels: () => models('gpt-6-sol', 'gpt-6-luna'),
+      getDecisionModels: () => models('gpt-6-luna'),
+      getPriorityContextSettings: () => ({
+        ...history,
+        teamsHistoryEnabled: true,
+        teamsIncludeSentReplies: true,
+        teamsModeRevision: 2,
+      }),
+      getPriorityMatchingStatus: () => ({ state: 'idle' }),
+    },
+  },
+};
+
+/** Page 4: Ollama runs on this Mac; both lists offer the installed models and no key or consent shows. */
+export const OllamaRunning: Story = {
+  parameters: {
+    briefHandlers: {
+      getLlmSettings: () => settingsOn('ollama'),
+      getAskBackendReadiness: () => keys({}),
+      getOllamaCatalog: () => OLLAMA_STORY_RUNNING,
+      ollamaAppInstalled: () => true,
+      getPriorityContextSettings: () => history,
+      getPriorityMatchingStatus: () => ({ state: 'idle' }),
+    },
+  },
+};
+
+/** Page 5: Ollama is installed but not running; both lists keep the saved model and wait. */
+export const OllamaNotRunning: Story = {
+  parameters: {
+    briefHandlers: {
+      getLlmSettings: () =>
+        settingsOn('ollama', {
+          ask: {
+            ...DEFAULT_LLM_SETTINGS.ask,
+            backend: 'ollama',
+            models: { ...DEFAULT_LLM_SETTINGS.ask.models, ollama: 'qwen3:14b' },
+          },
+          matchingModels: { ...DEFAULT_LLM_SETTINGS.matchingModels, ollama: 'qwen3:14b' },
+        }),
+      getAskBackendReadiness: () => keys({}),
+      getOllamaCatalog: () => OLLAMA_STORY_NOT_RUNNING,
+      ollamaAppInstalled: () => true,
+      getPriorityContextSettings: () => history,
+      getPriorityMatchingStatus: () => ({ state: 'idle' }),
+    },
+  },
+};
+
+/** Page 6: LLM API, with the gateway's models, the reasoning effort and its decision models. */
+export const LlmApi: Story = {
+  parameters: {
+    briefHandlers: {
+      getLlmSettings: () => settingsOn('llmapi'),
+      getAskBackendReadiness: () => keys({ llmapi: 'saved' }),
+      getLlmapiModels: () => llmapiModels,
+      getDecisionModels: () => models('jev-latest'),
+      getPriorityContextSettings: () => history,
+      getPriorityMatchingStatus: () => ({ state: 'idle' }),
+    },
+  },
+};
+
+/** First-run Setup shows only the vendor row, its disclosure and its key. */
+export const Setup: Story = { args: { section: 'setup' } };
 
 function EffortExample(): JSX.Element {
   const [effort, setEffort] = useState<LlmapiEffort | null>('medium');
@@ -181,3 +223,30 @@ function EffortExample(): JSX.Element {
   );
 }
 export const ReasoningEffort: StoryObj = { render: () => <EffortExample /> };
+async function stageEdit({ canvasElement }: { canvasElement: HTMLElement }) {
+  const input = canvasElement.querySelector<HTMLInputElement>('[data-testid="ai-priority-consent"]');
+  input?.click();
+}
+export const UnsavedChanges: Story = { ...OpenRouterDefault, play: stageEdit };
+export const SaveFailed: Story = {
+  parameters: {
+    briefHandlers: {
+      ...OpenRouterDefault.parameters?.briefHandlers,
+      saveProviderSettings: async () => ({ saved: [], error: 'llm' }),
+    },
+  },
+  play: async (context) => {
+    await stageEdit(context);
+    context.canvasElement.querySelector<HTMLButtonElement>('[data-testid="ai-provider-save"]')?.click();
+  },
+};
+export const CompactToolbar: Story = {
+  ...OpenRouterDefault,
+  decorators: [
+    (Story) => (
+      <div style={{ width: 330, maxHeight: 520, overflow: 'auto' }}>
+        <Story />
+      </div>
+    ),
+  ],
+};

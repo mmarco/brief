@@ -18,8 +18,8 @@ describe('connectorCopy', () => {
   });
 
   it('unknown ids fall back to the id as label', () => {
-    expect(connectorLabel('teams')).toBe('teams');
-    expect(connectorCopy('teams').revokeLink).toBe('Also revoke macOS access for teams');
+    expect(connectorLabel('not-a-source')).toBe('not-a-source');
+    expect(connectorCopy('not-a-source').revokeLink).toBe('Also revoke macOS access for not-a-source');
     expect(connectorLabel('slack')).toBe('Slack');
   });
 

@@ -67,7 +67,18 @@ export default defineConfig(({ command, mode }) => ({
     },
     build: {
       rollupOptions: {
-        external: ['better-sqlite3', 'sqlite-vec', 'sharp', '@resvg/resvg-js', 'heic-convert', 'libheif-js'],
+        external: [
+          'better-sqlite3',
+          'sqlite-vec',
+          'sharp',
+          '@resvg/resvg-js',
+          'heic-convert',
+          'libheif-js',
+          'onnxruntime-node',
+          'tesseract.js',
+          'pdfjs-dist/legacy/build/pdf.mjs',
+          '@napi-rs/canvas',
+        ],
         // Five entries: the main process and the backfill, retrieval, reader
         // and media utility processes. Each worker is a separate entry rather
         // than a chunk so `utilityProcess.fork()` has a real file to point at.
@@ -77,6 +88,7 @@ export default defineConfig(({ command, mode }) => ({
           'retrieval-worker': resolve('src/main/workers/retrieval-worker.ts'),
           'reader-worker': resolve('src/main/workers/reader-worker.ts'),
           'media-worker': resolve('src/main/workers/media-worker.ts'),
+          'file-media-worker': resolve('src/main/fileMedia/file-media-worker.ts'),
           'email-markup-worker': resolve('src/main/emailCompose/markup-worker.ts'),
         },
       },

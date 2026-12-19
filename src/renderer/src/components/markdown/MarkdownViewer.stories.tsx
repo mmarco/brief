@@ -15,3 +15,10 @@ export const Document: Story = {
 export const SourceLinks: Story = {
   args: { text: 'Read the [team plan](https://example.com/team-plan) and `review` the notes.' },
 };
+
+export const SlackLinks: Story = {
+  args: {
+    dialect: 'slack',
+    text: 'Read [the agenda](https://example.com/agenda) or [the archive](http://example.com/archive).',
+  },
+};

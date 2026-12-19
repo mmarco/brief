@@ -1,4 +1,5 @@
 /** Typed Gmail acquisition. SQLite and acknowledgment ownership live in the injected driver. */
+import { GMAIL_MAILBOX_PAGE, observeSourceRead } from '../../shared/node/sourceReadTrace';
 import { createHash } from 'node:crypto';
 import { canonical } from '../../source/fingerprint';
 import type { Connector, BackfillOptions, ConnectorInitOptions } from '../types';
@@ -18,17 +19,19 @@ import { GmailSourceAbsentError, type GmailListFault, type GmailSourceClient } f
 import { mapGmailSource } from './source-mapper';
 import { ALLOWED_BACKFILL_DAYS, DEFAULT_BACKFILL_DAYS } from '../../shared/web/backfillWindow';
 import { gmailMailboxKey } from '../../source/accountKeys';
+import { noteAuthenticatedRead } from '../../shared/node/authenticatedRead.js';
 
 export interface GmailCheckpoint {
   version: 1;
   days: number;
   lower: number;
   query: string;
-  phase: 'list' | 'history' | 'verify' | 'done';
+  phase: 'list' | 'history' | 'verify' | 'reconcile' | 'done';
   anchor: string;
   page: string | null;
   recovering: boolean;
   verifyAfter: string;
+  reconcileAfter: string;
   restarts: number;
   pending: string[];
   nextPage: string | null;
@@ -37,6 +40,7 @@ export interface GmailCheckpoint {
 export interface GmailSourcePorts {
   progress(): { checkpoint: JsonValue; sequence: number };
   retained(ids: readonly string[]): Set<string>;
+  inboxPage?(after: string, limit: number, lower: number): Array<{ id: string; nativeKey: string; cursor?: string }>;
   retainedPage(after: string, limit: number): Array<{ id: string; nativeKey: string }>;
   /**
    * Held draft records whose message is gone by Brief's own evidence: Brief's read of the same draft showed a newer
@@ -93,7 +97,7 @@ function checkpoint(value: JsonValue): GmailCheckpoint | null {
       typeof value.query === 'string' &&
       typeof value.anchor === 'string' &&
       typeof value.phase === 'string' &&
-      ['list', 'history', 'verify', 'done'].includes(value.phase),
+      ['list', 'history', 'verify', 'reconcile', 'done'].includes(value.phase),
     'invalid-gmail-checkpoint',
   );
   requireSource(
@@ -106,7 +110,11 @@ function checkpoint(value: JsonValue): GmailCheckpoint | null {
   );
   for (const k of ['page', 'nextPage', 'watermark'])
     requireSource(value[k] === null || typeof value[k] === 'string', 'invalid-gmail-checkpoint');
-  return value as unknown as GmailCheckpoint;
+  requireSource(
+    value.reconcileAfter === undefined || typeof value.reconcileAfter === 'string',
+    'invalid-gmail-checkpoint',
+  );
+  return { ...value, reconcileAfter: value.reconcileAfter ?? '' } as unknown as GmailCheckpoint;
 }
 export class GmailSourceConnector implements Connector<SourceEnvelope> {
   readonly id = 'gmail';
@@ -118,6 +126,7 @@ export class GmailSourceConnector implements Connector<SourceEnvelope> {
     this.options.signal?.throwIfAborted();
     this.profile = await this.options.client.getProfile();
     requireSource(gmailMailboxKey(this.profile.emailAddress) === this.options.accountKey, 'gmail-account-mismatch');
+    noteAuthenticatedRead();
   }
   private fresh(days: number, restarts = 0, recovering = false): GmailCheckpoint {
     requireSource(this.profile, 'gmail-not-initialized');
@@ -132,6 +141,7 @@ export class GmailSourceConnector implements Connector<SourceEnvelope> {
       page: null,
       recovering,
       verifyAfter: '',
+      reconcileAfter: '',
       restarts,
       pending: [],
       nextPage: null,
@@ -169,10 +179,15 @@ export class GmailSourceConnector implements Connector<SourceEnvelope> {
    * longer gives: absence without proof of deletion keeps a held record (D5a). A fault of this 1 message is a
    * `SourceItemError`, which `readEach` tries again and then sets aside (make-source-imports-resilient D3).
    */
-  private async readMessage(id: string, lower: number, retained: Set<string>): Promise<SourceMutation | null> {
+  private async readMessage(
+    id: string,
+    lower: number,
+    retained: Set<string>,
+    refreshLabels = false,
+  ): Promise<SourceMutation | null> {
     let raw: Awaited<ReturnType<GmailSourceOptions['client']['getSourceMessage']>>;
     try {
-      raw = await this.options.client.getSourceMessage(id);
+      raw = await this.options.client.getSourceMessage(id, refreshLabels);
     } catch (error) {
       if (error instanceof GmailSourceAbsentError) return null;
       throw error;
@@ -200,30 +215,62 @@ export class GmailSourceConnector implements Connector<SourceEnvelope> {
    * Reads the messages of 1 page through the item guard. `read` lists the ids whose read gave an answer: a message,
    * a message left out, or a message that Gmail no longer gives. The page resolves only when every read settled.
    */
+  private readonly recentReads: string[] = [];
   private async fetch(
     ids: readonly string[],
     lower: number,
     tally: ItemFaultTally,
     pageKey: string,
     listed?: Set<string>,
+    refreshLabels = false,
+    retryingAside = false,
   ): Promise<{ mutations: SourceMutation[]; setAside: SetAsideItem[]; read: string[] }> {
     const retained = this.options.ports.retained(ids);
     // An id that a list page of this run counted already is not counted again (`listFaults`).
     tally.read('message', ids.filter((id) => !listed?.delete(id)).length);
-    const { results, setAside } = await readEach(ids, (id) => this.readMessage(id, lower, retained), {
-      tally,
-      pacer: GUARD_PACER,
-      ...(this.options.signal ? { signal: this.options.signal } : {}),
-      // At most ten reads at a time, as before.
-      parallel: 10,
-      pageKey,
-    });
-    tally.check();
+    // The browser already retried the raw fetch. Wait for independent evidence from this page
+    // before treating one failure as item-specific. Never downgrade a page or session failure.
+    const fetchErrors = new Map<string, GmailApiError>();
+    const { results, setAside } = await readEach(
+      ids,
+      async (id) => {
+        try {
+          return await this.readMessage(id, lower, retained, refreshLabels);
+        } catch (error) {
+          if (!(
+            error instanceof GmailApiError &&
+            error.status === 0 &&
+            'failureClass' in error &&
+            error.failureClass === 'fetch'
+          ))
+            throw error;
+          fetchErrors.set(id, error);
+          return null;
+        }
+      },
+      {
+        tally,
+        pacer: GUARD_PACER,
+        ...(this.options.signal ? { signal: this.options.signal } : {}),
+        // At most ten reads at a time, as before.
+        parallel: 10,
+        pageKey,
+      },
+    );
     this.options.signal?.throwIfAborted();
+    for (const [id, error] of fetchErrors) {
+      if (fetchErrors.size !== 1 || (!retryingAside && !results.some((r) => r.value !== null))) throw error;
+      tally.failed('message', 'gmail-message-unavailable', id);
+      setAside.push({ kind: 'message', key: id, code: 'gmail-message-unavailable' });
+    }
+    tally.check();
+    // Do not download the same messages twice when the arrival and reconciliation pages overlap.
+    this.recentReads.push(...results.filter((r) => r.value !== null).map((r) => r.item));
+    if (this.recentReads.length > 25) this.recentReads.splice(0, this.recentReads.length - 25);
     return {
       mutations: results.flatMap((r) => (r.value ? [r.value] : [])),
       setAside,
-      read: results.map((r) => r.item),
+      read: results.filter((r) => !fetchErrors.has(r.item)).map((r) => r.item),
     };
   }
 
@@ -247,7 +294,7 @@ export class GmailSourceConnector implements Connector<SourceEnvelope> {
     tally.read('message', page.ids.length + entries.length);
     for (const id of page.ids) listed.add(id);
     const out: SetAsideItem[] = entries.map(({ kind, key }) => {
-      tally.failed('message', UNREADABLE);
+      tally.failed('message', UNREADABLE, typeof key === 'string' ? key : `page:gmail:${key.digest}`);
       // An entry with no id: a digest of its stable fields, the same at each read of it (review S5).
       return { kind, key: typeof key === 'string' ? key : `page:gmail:${key.digest}`, code: UNREADABLE };
     });
@@ -286,6 +333,7 @@ export class GmailSourceConnector implements Connector<SourceEnvelope> {
     };
   }
   async *backfill(_opts?: BackfillOptions): AsyncIterable<SourceEnvelope> {
+    this.recentReads.length = 0;
     requireSource(this.profile, 'gmail-not-initialized');
     const days = this.options.days ?? DEFAULT_BACKFILL_DAYS;
     requireSource((ALLOWED_BACKFILL_DAYS as readonly number[]).includes(days), 'invalid-gmail-window');
@@ -313,7 +361,7 @@ export class GmailSourceConnector implements Connector<SourceEnvelope> {
     const dueMessages = due.filter((item) => item.kind === 'message').map((item) => item.key);
     const dueThreads = due.filter((item) => item.kind === 'thread').map((item) => item.key);
     if (dueMessages.length > 0 || dueThreads.length > 0) {
-      const messages = await this.fetch(dueMessages, cp.lower, tally, pageKeyOf(cp));
+      const messages = await this.fetch(dueMessages, cp.lower, tally, pageKeyOf(cp), undefined, false, true);
       const threads = await this.fetchThreads(dueThreads, cp.lower, tally, pageKeyOf(cp));
       yield this.emit(cp, [...messages.mutations, ...threads.mutations], false, {
         setAside: [...messages.setAside, ...threads.setAside],
@@ -343,6 +391,7 @@ export class GmailSourceConnector implements Connector<SourceEnvelope> {
             page: page.nextPageToken ?? null,
             phase: page.nextPageToken ? 'list' : cp.recovering ? 'verify' : 'history',
           };
+          observeSourceRead(GMAIL_MAILBOX_PAGE);
           yield this.emit(cp, mutations, false, { setAside: [...faults, ...setAside] });
         } else if (cp.phase === 'verify') {
           const rows = this.options.ports.retainedPage(cp.verifyAfter, 25);
@@ -353,25 +402,32 @@ export class GmailSourceConnector implements Connector<SourceEnvelope> {
             pageKey,
           );
           cp = { ...cp, verifyAfter: rows.at(-1)?.id ?? cp.verifyAfter, phase: rows.length ? 'verify' : 'history' };
+          if (rows.length) observeSourceRead(GMAIL_MAILBOX_PAGE);
           yield this.emit(cp, mutations, false, { setAside });
         } else if (cp.phase === 'history') {
           if (cp.pending.length) {
-            const { mutations, setAside } = await this.fetch(cp.pending.slice(0, 25), cp.lower, tally, pageKey, listed);
+            const { mutations, setAside } = await this.fetch(
+              cp.pending.slice(0, 25),
+              cp.lower,
+              tally,
+              pageKey,
+              listed,
+              true,
+            );
             const pending = cp.pending.slice(25);
             cp = { ...cp, pending };
             if (!pending.length) {
               cp = {
                 ...cp,
                 page: cp.nextPage,
-                phase: cp.nextPage ? 'history' : 'done',
+                phase: cp.nextPage ? 'history' : 'reconcile',
                 anchor: cp.nextPage ? cp.anchor : cp.watermark!,
                 nextPage: null,
                 watermark: null,
               };
             }
-            if (cp.phase === 'done') cp = { ...cp, recovering: false, restarts: 0 };
-            yield this.emit(cp, mutations, cp.phase === 'done', { setAside });
-            if (cp.phase === 'done') return;
+            observeSourceRead(GMAIL_MAILBOX_PAGE);
+            yield this.emit(cp, mutations, false, { setAside });
           } else {
             const page = await this.options.client.sourceHistory(cp.anchor, cp.page ?? undefined);
             requireSource(page.ids.length <= 2000, 'gmail-history-page-limit');
@@ -386,16 +442,39 @@ export class GmailSourceConnector implements Connector<SourceEnvelope> {
               cp = {
                 ...cp,
                 page: cp.nextPage,
-                phase: cp.nextPage ? 'history' : 'done',
+                phase: cp.nextPage ? 'history' : 'reconcile',
                 anchor: cp.nextPage ? cp.anchor : page.historyId,
                 nextPage: null,
                 watermark: null,
               };
             }
-            if (cp.phase === 'done') cp = { ...cp, recovering: false, restarts: 0 };
-            yield this.emit(cp, [], cp.phase === 'done', { setAside: faults });
-            if (cp.phase === 'done') return;
+            observeSourceRead(GMAIL_MAILBOX_PAGE);
+            yield this.emit(cp, [], false, { setAside: faults });
           }
+        } else if (cp.phase === 'reconcile') {
+          const rows: Array<{ id: string; nativeKey: string; cursor?: string }> = (
+            this.options.ports.inboxPage ?? this.options.ports.retainedPage
+          )(cp.reconcileAfter, 25, cp.lower);
+          const { mutations, setAside } = await this.fetch(
+            rows.map((row) => row.nativeKey).filter((id) => !this.recentReads.includes(id)),
+            cp.lower,
+            tally,
+            pageKey,
+            undefined,
+            true,
+          );
+          // fetch throws on a page failure. An isolated item fault goes to the durable retry
+          // queue in the same transaction as the cursor so it cannot starve older mail.
+          cp = {
+            ...cp,
+            phase: 'done',
+            reconcileAfter: rows.at(-1)?.cursor ?? rows.at(-1)?.id ?? '',
+            recovering: false,
+            restarts: 0,
+          };
+          if (rows.length) observeSourceRead(GMAIL_MAILBOX_PAGE);
+          yield this.emit(cp, mutations, true, { setAside });
+          return;
         } else return;
       } catch (error) {
         const expired = error instanceof GmailHistoryExpiredError;
@@ -405,7 +484,7 @@ export class GmailSourceConnector implements Connector<SourceEnvelope> {
         requireSource(cp.restarts < 2, 'gmail-recovery-exhausted');
         this.profile = await this.options.client.getProfile();
         requireSource(gmailMailboxKey(this.profile.emailAddress) === this.options.accountKey, 'gmail-account-mismatch');
-        cp = this.fresh(days, cp.restarts + 1, expired || cp.recovering);
+        cp = { ...this.fresh(days, cp.restarts + 1, expired || cp.recovering), reconcileAfter: cp.reconcileAfter };
         seen.clear();
         yield this.emit(cp, []);
       }

@@ -52,7 +52,11 @@ Once prepared, use [an isolated development profile](./isolated-profile) for the
 | Messages on this Mac | macOS and the pinned **imsg** helper. The installer downloads its public release. | Grant Full Disk Access for Messages. |
 | Obsidian | The connector reads the local filesystem. It has no helper download of its own. | Select a local vault. The checked-in fixture also works in a prepared development app. |
 
-**Browser-session path.** Gmail, Google Calendar, Google Contacts, Google Drive, Outlook Mail, Slack, WhatsApp and the four Apple sources use one Brief-owned Google Chrome profile. This path needs Google Chrome and a sign-in in its window. It needs no helper release, no OAuth client or app registration, and no macOS access. Reference: `docs/designs/browser-session-sources.md`.
+**Browser-session path.** Gmail, Google Calendar, Google Contacts, Google Drive, Outlook Mail, Microsoft Teams, Slack, WhatsApp and the four Apple sources use one Brief-owned Google Chrome profile. This path needs Google Chrome and a sign-in in its window. It needs no helper release, no OAuth client or app registration, and no macOS access. Reference: `docs/designs/browser-session-sources.md`.
+
+Brief keeps sync, file downloads and actions on separate tabs for each service. Teams history has its own tab, so an Outlook download can continue while Teams imports messages. Each identity check uses a temporary tab. Brief closes the tab when the check ends.
+
+To limit memory use, Brief replaces a download tab after ten file jobs or when a cancelled job releases it. Gmail and Outlook can reuse a verified page between downloads. Each new job checks the account before it reuses the page.
 
 A fresh desktop install downloads pinned artifacts from public releases and verifies their checksums. You can install them without signing in to GitHub. See the [packaging guide](./contribute/packaging) for the checks on the packaged app.
 

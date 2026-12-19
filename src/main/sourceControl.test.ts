@@ -1,3 +1,5 @@
+import { recordSourceNeedsUpdate } from '../db/source/sourceSyncSchedule';
+import { SourceSyncScheduler } from './sourceSyncScheduler';
 import { readSourceStatusFacts, readWhatsappHistory } from '../db/source/sourceStatusMetadata';
 import { listSourceSyncSnapshots } from '../db/source/sourceSyncStatus';
 import { describe, it, expect, vi } from 'vitest';
@@ -32,6 +34,7 @@ function setup(
   deps: Partial<
     Pick<
       import('./sourceControl').SourceControlDeps,
+      | 'scheduler'
       | 'afterDataDeleted'
       | 'backfillClient'
       | 'chatFilesRoot'
@@ -91,6 +94,38 @@ function setup(
   });
   return { ...control, modules, states, statusChanged: ctx.statusChanged, announceSourceChange, importProgress };
 }
+
+it('queues only an enabled source with a current reader warning and joins its pending check', () => {
+  const db = open(':memory:');
+  const queue = new SourceSyncScheduler(
+    { now: () => 0, setTimeout: () => 0, clearTimeout: () => {}, random: () => 0 },
+    {
+      due: () => [],
+      attempt: () => true,
+      held: () => true,
+      settle: () => {},
+      run: async () => ({ state: 'completed' }),
+    },
+  );
+  try {
+    const { operations } = setup(db, undefined, { scheduler: () => queue });
+    const { id } = ensureSourceAccount(db, 'obsidian', 'vault');
+    const { generation } = setSourceEnabled(db, id, true);
+    queue.start();
+    expect(operations.retryRead(id)).toBe(false);
+    expect(recordSourceNeedsUpdate(db, id, generation, 'items.file', 1, 30000)).toBe(true);
+    const request = vi.spyOn(queue, 'request');
+    expect(operations.retryRead(id)).toBe(true);
+    expect(operations.retryRead(id)).toBe(true);
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(request).toHaveBeenCalledWith(expect.objectContaining({ accountId: id, generation, priority: 'manual' }));
+    setSourceEnabled(db, id, false);
+    expect(operations.retryRead(id)).toBe(false);
+  } finally {
+    queue.stop();
+    db.close();
+  }
+});
 
 // Value: protects=Settings' 5 s status read carries an import's progress while it lives and drops it once search has caught up (show-import-progress D3); fails_when=the overlay is missing, outlives search preparation, or shows on a disabled row; why_new=new overlay; seam=none
 it('overlays progress while an import lives and drops it after reading-done with no projection pending', async () => {

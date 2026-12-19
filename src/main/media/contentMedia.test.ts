@@ -881,3 +881,50 @@ it('saved evidence, citation previews and tool activity hold no decoder: no medi
     );
   }
 });
+
+it('uses the shared owner for Teams image and PDF grants and stops after revocation', async () => {
+  let current = true;
+  const open = async (signal: AbortSignal) => {
+    const file = await fsOpen(join(root, relative), 'r');
+    const stat = await file.stat();
+    return {
+      file,
+      identity: { device: stat.dev, inode: stat.ino, size: stat.size, mtimeMs: stat.mtimeMs },
+      mimeType: 'image/png',
+      signal,
+    };
+  };
+  const grant = await media.previewTeams(owner, 'photo.png', () => current, { open, mimeType: 'image/png' });
+  if (!grant) throw Error('expected an image');
+  expect(media.allowed(owner, grant.url)).toBe(true);
+  expect(media.allowed({ ...owner, window: 2 }, grant.url)).toBe(false);
+  expect(Buffer.from(await (await mediaResponse(media, new Request(grant.url))).arrayBuffer())).toEqual(bytes);
+  current = false;
+  expect((await mediaResponse(media, new Request(grant.url))).status).toBe(403);
+  current = true;
+  const pdf = vi.fn(async (_document: PdfDocument) => {});
+  const viewer = createContentMedia({
+    db: () => db,
+    reader: () => inProcessReader(() => db),
+    root: () => root,
+    pdf: { open: pdf, stop: () => {} },
+  });
+  try {
+    await expect(
+      viewer.previewTeams(owner, 'bad.svg', () => current, { open, mimeType: 'image/svg+xml' }),
+    ).rejects.toThrow();
+    await viewer.previewTeams(owner, 'notes.pdf', () => current, {
+      open: async (signal) => ({ ...(await open(signal)), mimeType: 'application/pdf' }),
+      mimeType: 'application/pdf',
+    });
+    expect(pdf).toHaveBeenCalledTimes(1);
+    const doc = pdf.mock.calls[0]![0];
+    const opened = await doc.open();
+    expect(opened?.mimeType).toBe('application/pdf');
+    await opened?.file.close();
+    current = false;
+    expect(await doc.open()).toBeNull();
+  } finally {
+    viewer.dispose();
+  }
+});

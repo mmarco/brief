@@ -254,11 +254,11 @@ describe('Apple Mail item faults (make-source-imports-resilient 11.2, 11.3)', ()
     }
   });
 
-  it('stops the account when most messages of a run have another form, and sets none aside', async () => {
+  it('stops the source when most messages of a run have another form, and sets none aside', async () => {
     // 4 of the 8 messages of the INBOX page have another form.
     const s = await appleMailSetup(clock, (f) => newer(f, 4, 'no-subject'));
     try {
-      expect(await s.run()).toEqual({ state: 'failed', errorCode: 'needs-update' });
+      expect(await s.run()).toEqual({ state: 'failed', errorCode: 'source-needs-update' });
       expect(rows(s)).toEqual([]);
       expect(stored(s)).toBe(0);
     } finally {

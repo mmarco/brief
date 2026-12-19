@@ -43,14 +43,14 @@ const message: ChatMessage = {
   replyCount: null,
   detail: null,
 };
-const port: ConversationReaderPort = {
+const readerPort = (item: ChatMessage): ConversationReaderPort => ({
   readEmail: async () => {
     throw new Error('This story reads chat only.');
   },
   readChat: async () => ({
     history: {
       conversation,
-      messages: [message],
+      messages: [item],
       olderCursor: null,
       newerCursor: null,
       total: 1,
@@ -58,11 +58,12 @@ const port: ConversationReaderPort = {
       incompleteContext: false,
     },
     discussion: null,
-    anchorId: message.id,
+    anchorId: item.id,
     replies: {},
   }),
   inspect: async () => null,
-};
+});
+const port = readerPort(message);
 
 const meta = {
   title: 'Components/Inbox/Chat Reader',
@@ -79,16 +80,20 @@ const meta = {
 export default meta;
 type Story = StoryObj;
 
-export const HeldConversation: Story = {
+const conversationStory = (reader: ConversationReaderPort): Story => ({
   render: () => (
-    <div style={{ minHeight: 600, maxWidth: 860 }}>
+    <div style={{ height: '90vh', width: '100%', background: 'var(--brief-surface)' }}>
       <InboxChatReader
         selection={{ recordId: message.id, conversation: row.conversation }}
-        port={port}
+        port={reader}
         onRecord={() => {}}
         onDisplayed={() => {}}
         onReadChoice={() => {}}
       />
     </div>
   ),
-};
+});
+export const HeldConversation = conversationStory(port);
+export const OutsideReadWindow = conversationStory(
+  readerPort({ ...message, timestamp: Date.now() - 40 * 86400000, unread: false }),
+);

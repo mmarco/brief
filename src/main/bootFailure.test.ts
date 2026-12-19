@@ -53,8 +53,10 @@ describe('boot order (main/index.ts)', () => {
     source.indexOf('async function startBackfillAfterWindow()'),
   );
   it('bootstrap opens the database before any worker or projection starts', () => {
-    const openAt = bootstrap.indexOf('runtime.setDb(openDb(');
+    // openProfileDb opens the database and applies the fresh-profile defaults (simplify-ai-provider-settings D7).
+    const openAt = bootstrap.indexOf('runtime.setDb(openProfileDb(');
     expect(openAt).toBeGreaterThan(0);
+    expect(bootstrap.indexOf('void runtime.priorities.start()'), 'priority matching').toBeGreaterThan(openAt);
     for (const [start, implementation] of [
       ['runtime.reader.create()', 'new ReaderClient('],
       ['await runtime.embeddings.boot()', 'sourceEmbeddings().boot('],

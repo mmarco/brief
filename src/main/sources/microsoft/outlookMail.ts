@@ -156,7 +156,7 @@ export function createOutlookMailSource(
   }
 
   /**
-   * The explicit import: dispatch again while the walk yields after its committed pages, then the file drain. Resolves
+   * The explicit import: start eligible held files, then dispatch again while the walk yields after its committed pages. Resolves
    * once the first dispatch is on its way (or the run ended), never when the import finishes.
    */
   function startImport(a: OutlookMailSourceAccount, account: MicrosoftAccount): Promise<void> {
@@ -170,6 +170,7 @@ export function createOutlookMailSource(
     // failure from there. The run sets no text of its own.
     const run = (async (): Promise<void> => {
       try {
+        startFiles(a.id, account);
         let finished = false;
         let last: { spec: OutlookSpec; result: RunBackfillResult } | null = null;
         for (let i = 0; i < MAX_DISPATCHES && !abort.signal.aborted; i++) {
@@ -178,6 +179,7 @@ export function createOutlookMailSource(
           dispatched();
           const result = await pending;
           last = { spec: dispatch, result };
+          startFiles(a.id, account);
           if (result.accountOutcomes?.some((o) => o.state === 'failed')) return;
           if (!result.yielded) {
             finished = true;
@@ -202,7 +204,6 @@ export function createOutlookMailSource(
           }
           return;
         }
-        startFiles(a.id, account);
       } catch (e) {
         if (!abort.signal.aborted) console.warn('[outlook-mail] import paused:', describeSyncError(e));
       } finally {
@@ -388,6 +389,8 @@ export function createOutlookMailSource(
             reason: 'reconnect-required',
             errorCode: account && browserState(account.key) === 'needs-update' ? 'needs-update' : 'sign-in-needed',
           };
+        const fileConnection = getSourceConnection(db(), accountId);
+        if (fileConnection.enabled && fileConnection.generation === generation) startFiles(accountId, account);
         // The scheduler records the outcome and plans the retry; the row reads its failure from that record (D10).
         const result = await ctx.backfill(
           await spec({ id: accountId, key: account.key, generation }, account, 'metadata'),
@@ -395,7 +398,8 @@ export function createOutlookMailSource(
           'automatic',
           SCHEDULED_COMMITTED_PAGES,
         );
-        startFiles(accountId, account);
+        const afterFiles = getSourceConnection(db(), accountId);
+        if (afterFiles.enabled && afterFiles.generation === generation) startFiles(accountId, account);
         return {
           state: result.yielded ? 'yielded' : 'completed',
           ...(result.accountOutcomes ? { accountOutcomes: result.accountOutcomes } : {}),

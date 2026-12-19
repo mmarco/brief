@@ -38,6 +38,7 @@ import { whatsappRepository } from '../whatsapp/whatsapp';
 import { slackRepository } from '../slack/slack';
 import { obsidianRepository } from '../obsidian/obsidian';
 import { outlookMailRepository } from '../outlook-mail/outlookMail';
+import { teamsRepository } from '../teams/teamsRepository';
 import { appleMailSourceAccounts, beginAppleMailDeletion, keepAppleMailData } from '../apple/appleMailAccounts';
 import { appleNotesAccounts, keepAppleNotesData, startAppleNotesDisconnect } from '../apple/appleNotes';
 import {
@@ -73,6 +74,7 @@ export const MIGRATED_SOURCES = [
   'obsidian',
   'slack',
   'outlook-mail',
+  'teams',
 ] as const;
 export type MigratedSource = (typeof MIGRATED_SOURCES)[number];
 export type RetentionMode = 'keep' | 'delete';
@@ -90,6 +92,7 @@ const REPOSITORIES: Record<MigratedSource, SourceRepository> = {
   obsidian: obsidianRepository,
   slack: slackRepository,
   'outlook-mail': outlookMailRepository,
+  teams: teamsRepository,
 };
 /**
  * Per-account state that is not a source record, reset when a deletion
@@ -124,6 +127,9 @@ const ACCOUNT_STATE_TABLES: Record<MigratedSource, readonly string[]> = {
   slack: ['slack_conversations', 'slack_threads', 'slack_vip_users'],
   // The import window state and the folder tree with its delta links; the Microsoft account rows stay with the sign-in.
   'outlook-mail': ['outlook_mail_account_state', 'outlook_mail_folders'],
+  // The conversations (with their members, choices and attention rules), the walk cursors, the send journal, the
+  // import settings and the import phase; the Microsoft account rows stay with the sign-in.
+  teams: ['teams_conversations', 'teams_checkpoints', 'teams_attempts', 'teams_import_settings', 'teams_account_state'],
 };
 
 /** What a source adds to the shared stages. Every hook runs inside that stage's transaction. */

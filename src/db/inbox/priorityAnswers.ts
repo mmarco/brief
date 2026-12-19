@@ -7,6 +7,7 @@
 import { createHash } from 'node:crypto';
 import { groundPriorityTarget } from '../../shared/node/groundPriorityTarget';
 import { readSlackPriorityHistory } from './slackPriorityHistory';
+import { readTeamsPriorityHistory } from './teamsPriorityHistory';
 import type { Db } from '../index';
 import { stmt } from '../statements';
 import { requireSource } from '../../source/contract';
@@ -15,6 +16,7 @@ import { readProvenancedRetrievalSource } from '../source/sourceRetrieval';
 import { documentTitle, indexFields } from '../rag/indexer';
 import { attentionCursorScope, attentionParams, attentionPolicy, attentionSql, senderLevels } from './inboxAttention';
 import { INBOX_TABLE, inboxIdentitySql, listWhere, connectedInboxAccounts, type InboxAccount } from './inboxMembership';
+import type { InboxSource } from '../../shared/web/sourceInspection';
 import { inboxDateBounds } from '../../shared/web/inboxDateRange';
 import { readStateParams, UNREAD_SQL } from './recordReadState';
 import { listPriorities, priorityContextSettings } from './priorities';
@@ -108,9 +110,21 @@ export function writeRankedRankingCache(
   ).run(key, JSON.stringify(scores), priorityId);
 }
 
+/**
+ * The consent mode revision an answer of `source` was made under: Slack's and Teams' own (each source's earlier
+ * context has its own consent), none for a source that sends no earlier context. An answer from another revision is
+ * missing.
+ */
+const MODE_REVISION_COLUMN: Partial<Record<InboxSource, string>> = {
+  slack: 'mode_revision',
+  teams: 'teams_mode_revision',
+};
 /** True for a row `m` that lacks an answer for at least one current priority. */
-const missingSql = (slack: boolean) => `EXISTS(SELECT 1 FROM inbox_priorities p WHERE NOT EXISTS(
-  SELECT 1 FROM inbox_priority_answers a WHERE a.record_id=m.record_id AND a.priority_id=p.id${slack ? ' AND a.mode_revision=(SELECT mode_revision FROM inbox_priority_state WHERE id=1)' : ''}))`;
+const missingSql = (source: InboxSource) => {
+  const column = MODE_REVISION_COLUMN[source];
+  return `EXISTS(SELECT 1 FROM inbox_priorities p WHERE NOT EXISTS(
+  SELECT 1 FROM inbox_priority_answers a WHERE a.record_id=m.record_id AND a.priority_id=p.id${column ? ` AND a.mode_revision=(SELECT ${column} FROM inbox_priority_state WHERE id=1)` : ''}))`;
+};
 
 function requireTime(now: number): void {
   requireSource(Number.isSafeInteger(now) && now >= 0, 'invalid-priority-time');
@@ -138,7 +152,7 @@ function candidates(
     where: `${listWhere(account.source, { unread: false, where: sql.candidate })}
       AND NOT ${sql.muted} AND ${sql.incoming} AND m.timestamp>=@windowStart AND m.timestamp<@windowEnd`,
     params: {
-      ...readStateParams(account.id),
+      ...readStateParams(account.id, now),
       ...params,
       ...sender?.params,
       windowStart: bounds.from,
@@ -183,7 +197,9 @@ export function priorityRankingCorpus(db: Db, now: number) {
       const thread =
         account.source === 'slack'
           ? "coalesce(nullif(m.thread_ts,''),CASE WHEN m.conversation_kind='im' THEN '' ELSE m.ts END)"
-          : "''";
+          : account.source === 'teams'
+            ? "coalesce(m.parent,'')"
+            : "''";
       const rows = db
         .prepare(
           `SELECT m.record_id id,
@@ -205,6 +221,7 @@ export function priorityRankingFence(db: Db, now: number): string {
     inboxDateBounds('14-days', now).from,
     attentionCursorScope(db, {}, now),
     priorityContextSettings(db).modeRevision,
+    priorityContextSettings(db).teamsModeRevision,
     listPriorities(db)
       .filter((p) => p.groupPosition !== null)
       .map((p) => [p.id, p.textUpdatedAt, p.text])
@@ -232,7 +249,7 @@ export function missingPriorityWork(db: Db, now: number, limit: number): Priorit
     found.push(
       ...(db
         .prepare(
-          `SELECT m.record_id id,m.timestamp at,${UNREAD_SQL[account.source]} unread FROM ${INBOX_TABLE[account.source]} m WHERE ${where} AND ${missingSql(account.source === 'slack')}
+          `SELECT m.record_id id,m.timestamp at,${UNREAD_SQL[account.source]} unread FROM ${INBOX_TABLE[account.source]} m WHERE ${where} AND ${missingSql(account.source)}
            ORDER BY unread DESC,m.timestamp DESC,m.record_id LIMIT @limit`,
         )
         .all({ ...params, limit }) as Array<{ id: string; at: number; unread: number }>),
@@ -246,8 +263,9 @@ export function missingPriorityWork(db: Db, now: number, limit: number): Priorit
       stmt(
         db,
         `SELECT a.record_id,a.priority_id FROM inbox_priority_answers a JOIN source_records r ON r.id=a.record_id
-         WHERE a.record_id IN (SELECT value FROM json_each(?)) AND (r.kind!='slack' OR
-         a.mode_revision=(SELECT mode_revision FROM inbox_priority_state WHERE id=1))`,
+         WHERE a.record_id IN (SELECT value FROM json_each(?)) AND (r.kind NOT IN ('slack','teams') OR
+         a.mode_revision=(SELECT CASE r.kind WHEN 'teams' THEN teams_mode_revision ELSE mode_revision END
+           FROM inbox_priority_state WHERE id=1))`,
       ).all(JSON.stringify(chosen)) as Array<{ record_id: string; priority_id: string }>
     ).map((row) => JSON.stringify([row.record_id, row.priority_id])),
   );
@@ -270,7 +288,7 @@ export function countPriorityWork(db: Db, now: number): { missing: number; total
   for (const { account, where, params } of accountCandidates(db, now)) {
     const row = db
       .prepare(
-        `SELECT count(*) total,coalesce(sum(${missingSql(account.source === 'slack')}),0) missing FROM ${INBOX_TABLE[account.source]} m WHERE ${where}`,
+        `SELECT count(*) total,coalesce(sum(${missingSql(account.source)}),0) missing FROM ${INBOX_TABLE[account.source]} m WHERE ${where}`,
       )
       .get(params) as { missing: number; total: number };
     counts.missing += row.missing;
@@ -323,25 +341,64 @@ export function priorityMatchText(db: Db, recordId: string, now: number): Priori
 
 export function preparePriorityInput(db: Db, recordId: string, now: number, budget: number): PriorityMatchText {
   const target = priorityMatchText(db, recordId, now);
-  if (target.kind === 'ineligible' || getSourceRecord(db, recordId)?.kind !== 'slack') return target;
+  const kind = target.kind === 'ineligible' ? null : getSourceRecord(db, recordId)?.kind;
+  if (target.kind === 'ineligible' || (kind !== 'slack' && kind !== 'teams')) return target;
   const mode = priorityContextSettings(db);
+  // Each source's earlier context has its own consent and its own mode revision (unify-teams-shared-surfaces 5.5).
   const history =
-    target.kind === 'text' && mode.historyEnabled
-      ? readSlackPriorityHistory(db, recordId, mode.includeSentReplies, undefined, now)
-      : [];
+    target.kind !== 'text'
+      ? []
+      : kind === 'slack'
+        ? mode.historyEnabled
+          ? readSlackPriorityHistory(db, recordId, mode.includeSentReplies, undefined, now)
+          : []
+        : mode.teamsHistoryEnabled === true
+          ? teamsHistoryOf(db, recordId, mode.teamsIncludeSentReplies === true, now)
+          : [];
   const { state, used } = groundPriorityTarget(target.kind === 'text' ? target.text : '', history, budget);
   const turns = used.map(({ itemId, outgoing }) => ({ itemId, outgoing }));
   const signature = createHash('sha256')
     .update(JSON.stringify([state, turns]))
     .digest('hex');
-  const evidence = { recordId, signature, turns, modeRevision: mode.modeRevision, budget };
+  const modeRevision = kind === 'teams' ? (mode.teamsModeRevision ?? 0) : mode.modeRevision;
+  const evidence = { recordId, signature, turns, modeRevision, budget };
   return target.kind === 'empty' ? { kind: 'empty', evidence } : { kind: 'text', text: state, evidence };
+}
+
+/** The earlier Teams turns of one Teams record, as groundPriorityTarget takes them. */
+function teamsHistoryOf(
+  db: Db,
+  recordId: string,
+  includeSentReplies: boolean,
+  now: number,
+): { itemId: string; text: string; outgoing: boolean }[] {
+  const target = stmt(
+    db,
+    `SELECT a.account_key account,m.conversation,m.message FROM teams_messages m
+    JOIN source_accounts a ON a.id=m.account_id WHERE m.record_id=?`,
+  ).get(recordId) as { account: string; conversation: string; message: string } | undefined;
+  if (!target) return [];
+  return readTeamsPriorityHistory(db, target, includeSentReplies, now).map((turn) => ({
+    itemId: turn.id,
+    text: turn.text,
+    outgoing: turn.outgoing,
+  }));
 }
 
 /** Honor a narrower disclosure in the same transaction as the setting. Preserve aged matches. */
 export function suppressDisallowedPriorityHistory(db: Db, now: number): void {
   const mode = priorityContextSettings(db);
   const bounds = inboxDateBounds('14-days', now);
+  // A Teams decision of another Teams mode is removed with its cache (migration 128's mode trigger does the same on
+  // every change of the Teams mode).
+  const staleTeams = `SELECT a.record_id FROM inbox_priority_answers a JOIN teams_messages tm ON tm.record_id=a.record_id
+    WHERE a.mode_revision<>?`;
+  stmt(db, `DELETE FROM inbox_priority_decision_cache WHERE record_id IN (${staleTeams})`).run(
+    mode.teamsModeRevision ?? 0,
+  );
+  const teamsRemoved = stmt(db, `DELETE FROM inbox_priority_answers WHERE record_id IN (${staleTeams})`).run(
+    mode.teamsModeRevision ?? 0,
+  );
   const removed = stmt(
     db,
     `DELETE FROM inbox_priority_answers WHERE evidence_dependencies_json IS NOT NULL
@@ -349,7 +406,8 @@ export function suppressDisallowedPriorityHistory(db: Db, now: number): void {
     AND EXISTS (SELECT 1 FROM json_each(evidence_dependencies_json,'$.turns') d
       WHERE ?=0 OR (json_extract(d.value,'$.outgoing')=1 AND ?=0))`,
   ).run(bounds.from, bounds.before, Number(mode.historyEnabled), Number(mode.includeSentReplies));
-  if (removed.changes) stmt(db, 'UPDATE inbox_attention_policy SET revision=revision+1 WHERE id=1').run();
+  if (removed.changes || teamsRemoved.changes)
+    stmt(db, 'UPDATE inbox_attention_policy SET revision=revision+1 WHERE id=1').run();
 }
 
 interface RefreshRow {
@@ -361,7 +419,11 @@ interface RefreshRow {
 
 function evidenceScope(db: Db, now: number): string {
   // Sender recognition can change across accounts. Reuse Inbox's full attention revision fence.
-  return JSON.stringify([inboxDateBounds('14-days', now).from, attentionCursorScope(db, { source: 'slack' }, now)]);
+  return JSON.stringify([
+    inboxDateBounds('14-days', now).from,
+    attentionCursorScope(db, {}, now),
+    priorityContextSettings(db).teamsModeRevision,
+  ]);
 }
 
 /** Identify evidence changes off the main thread. A bounded page lets other reader work proceed. */
@@ -369,17 +431,20 @@ export function priorityEvidencePage(db: Db, now: number, after: string, previou
   const mode = priorityContextSettings(db);
   const changes: { recordId: string; priorityId: string; signature: string; revision: number; suppress: boolean }[] =
     [];
-  const scope = mode.historyEnabled ? evidenceScope(db, now) : '';
-  if (!mode.historyEnabled || (!after && scope === previousScope)) return { changes, scope, next: null };
+  const scope = evidenceScope(db, now);
+  if (!after && scope === previousScope) return { changes, scope, next: null };
   const bounds = inboxDateBounds('14-days', now);
-  const ids = stmt(
-    db,
-    `SELECT m.record_id FROM slack_messages m WHERE m.record_id>? AND m.timestamp>=? AND m.timestamp<?
+  const slackPage = mode.historyEnabled && !after.startsWith('teams:');
+  const ids = slackPage
+    ? (stmt(
+        db,
+        `SELECT m.record_id FROM slack_messages m WHERE m.record_id>? AND m.timestamp>=? AND m.timestamp<?
     AND EXISTS(SELECT 1 FROM inbox_priority_answers a WHERE a.record_id=m.record_id AND a.evidence_signature IS NOT NULL)
     ORDER BY m.record_id LIMIT 32`,
-  )
-    .pluck()
-    .all(after, bounds.from, bounds.before) as string[];
+      )
+        .pluck()
+        .all(after, bounds.from, bounds.before) as string[])
+    : [];
   for (const recordId of ids) {
     const rows = stmt(
       db,
@@ -408,7 +473,47 @@ export function priorityEvidencePage(db: Db, now: number, after: string, previou
         });
     }
   }
-  return { changes, scope, next: ids.length === 32 ? ids[ids.length - 1]! : null };
+  if (ids.length === 32) return { changes, scope, next: ids[ids.length - 1]! };
+  // Teams decisions, after the Slack ones, under a cursor of their own: `teams:` and the last record id.
+  const teamsAfter = after.startsWith('teams:') ? after.slice('teams:'.length) : '';
+  const teamsIds = stmt(
+    db,
+    `SELECT a.record_id FROM inbox_priority_answers a JOIN teams_messages tm ON tm.record_id=a.record_id
+    WHERE a.record_id>? AND a.evidence_signature IS NOT NULL GROUP BY a.record_id ORDER BY a.record_id LIMIT 32`,
+  )
+    .pluck()
+    .all(teamsAfter) as string[];
+  for (const recordId of teamsIds) {
+    const rows = stmt(
+      db,
+      `SELECT priority_id priorityId,evidence_signature signature,mode_revision revision,
+      coalesce(json_extract(evidence_dependencies_json,'$.budget'),0) budget
+      FROM inbox_priority_answers WHERE record_id=? AND evidence_signature IS NOT NULL`,
+    ).all(recordId) as { priorityId: string; signature: string; revision: number; budget: number }[];
+    const current = new Map<number, PriorityMatchText>();
+    for (const row of rows) {
+      const read = current.get(row.budget) ?? preparePriorityInput(db, recordId, now, row.budget);
+      current.set(row.budget, read);
+      if (
+        read.kind !== 'ineligible' &&
+        read.evidence?.signature === row.signature &&
+        read.evidence.modeRevision === row.revision
+      )
+        continue;
+      changes.push({
+        recordId,
+        priorityId: row.priorityId,
+        signature: row.signature,
+        revision: row.revision,
+        suppress: true,
+      });
+    }
+  }
+  return {
+    changes,
+    scope,
+    next: teamsIds.length === 32 ? `teams:${teamsIds[teamsIds.length - 1]!}` : null,
+  };
 }
 
 export function invalidatePriorityEvidence(
@@ -422,6 +527,18 @@ export function invalidatePriorityEvidence(
       let removed = 0;
       for (const { recordId, priorityId, signature, revision, suppress } of page.changes) {
         const predicate = ' WHERE record_id=? AND priority_id=? AND evidence_signature=? AND mode_revision=?';
+        // A Teams decision whose evidence changed is removed with its cache, as before the fold (5.5).
+        if (getSourceRecord(db, recordId)?.kind === 'teams') {
+          const result = stmt(db, 'DELETE FROM inbox_priority_answers' + predicate).run(
+            recordId,
+            priorityId,
+            signature,
+            revision,
+          );
+          removed += result.changes;
+          if (result.changes) stmt(db, 'DELETE FROM inbox_priority_decision_cache WHERE record_id=?').run(recordId);
+          continue;
+        }
         const result = stmt(
           db,
           (suppress ? 'DELETE FROM inbox_priority_answers' : 'UPDATE inbox_priority_answers SET mode_revision=-1') +

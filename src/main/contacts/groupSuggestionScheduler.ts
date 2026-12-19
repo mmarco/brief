@@ -64,6 +64,8 @@ export interface GroupSuggestionAskSelection {
   backend: AskBackendId;
   modelId: string | null;
   llmapiEffort: LlmapiEffort | null;
+  /** Ollama only: the newest installed model that can use tools, when none is saved (main's cached catalog). */
+  ollamaDefault?: string | null | undefined;
 }
 
 export interface GroupSuggestionSchedulerDeps {

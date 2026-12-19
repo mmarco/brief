@@ -27,7 +27,7 @@ export interface GmailComposeProviderDeps {
   /** Materializes every held attachment into a verified private copy before replacement. */
   materialize(draft: GmailDraft, binding: GmailBinding): Promise<RenderedEmail>;
   /** Durable private history commit; failure must stop mutation. */
-  recordObserved(snapshot: ProviderDraftSnapshot): Promise<void>;
+  recordObserved(snapshot: ProviderDraftSnapshot, operationId?: string): Promise<void>;
   /** Proof from acquisition: the attempt's exact Sent message, acquired. The only source of the stored Sent record. */
   readSentEvidence(attempt: ProviderAttemptRef, signal: AbortSignal): Promise<ProviderEvidence | null>;
   /**
@@ -194,6 +194,7 @@ export function createGmailComposeProvider(deps: GmailComposeProviderDeps): Emai
         candidate = bind(ref);
         const after = await snapshot(writer, candidate);
         if (!after) return { kind: 'unknown', operationId: input.operationId, candidate };
+        if (input.stageForAttempt) await deps.recordObserved(after, input.operationId);
         if (!sameMessage(after.message, input.message)) return { kind: 'conflict', current: after, candidate };
         return { kind: 'saved', snapshot: after };
       } catch (error) {

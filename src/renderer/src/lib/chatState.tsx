@@ -32,6 +32,12 @@ interface ChatState {
   jobs: ChatReadJob[];
   fileProgress: Record<string, NonNullable<ChatLocalChange['fileProgress']>>;
   /**
+   * The last change to which files a draft holds (a file added, removed or failed), with its accounts. A copy's
+   * progress is in `fileProgress` instead. A `files` change does not bump `revision`, so an open composer reads its
+   * draft again on this.
+   */
+  draftFiles: { sequence: number; accountIds: string[] };
+  /**
    * Save a Chat choice: the sources and the accounts the user hid (fix-chat-hidden-accounts). Main owns the rule and
    * answers the read scope; a caller may spread `navigation`, since only the choice's own fields are sent.
    */
@@ -57,6 +63,7 @@ export function ChatStateProvider({ children }: { children: ReactNode }): JSX.El
     [summaries, setSummaries] = useState<InspectionSummary[]>([]),
     [jobs, setJobs] = useState<ChatReadJob[]>([]);
   const [statuses, setStatuses] = useState<ConnectorState[]>([]);
+  const [draftFiles, setDraftFiles] = useState<ChatState['draftFiles']>({ sequence: 0, accountIds: [] });
   const [fileProgress, setFileProgress] = useState<ChatState['fileProgress']>({}),
     [error, setError] = useState(''),
     [ready, setReady] = useState(false);
@@ -75,8 +82,6 @@ export function ChatStateProvider({ children }: { children: ReactNode }): JSX.El
   const routePath = useRef(pathname);
   routePath.current = pathname;
   const inChat = pathname === '/chat' || pathname.startsWith('/chat/');
-  const shown = useRef(navigation);
-  shown.current = navigation;
   // The user switched or chose a scope before the saved mode arrived; that choice wins over it.
   const userSelected = useRef(false);
   const selectMode = useCallback((next: 'chat' | 'brief') => {
@@ -129,7 +134,11 @@ export function ChatStateProvider({ children }: { children: ReactNode }): JSX.El
   }, []);
   const choose = useCallback(
     async (choice: ChatNavigationChoice): Promise<void> => {
-      const next = { mode: choice.mode, sources: choice.sources, hiddenAccountIds: choice.hiddenAccountIds };
+      const next = {
+        mode: choice.mode,
+        sources: choice.sources,
+        hiddenAccountIds: choice.hiddenAccountIds,
+      };
       const generation = ++navGeneration.current;
       selectMode(next.mode);
       // Shown at once; the read scope (`accountIds`) stays as it was until main answers with the derived one.
@@ -170,6 +179,8 @@ export function ChatStateProvider({ children }: { children: ReactNode }): JSX.El
         const job = change.readJob;
         setJobs((prev) => [job, ...prev.filter((j) => j.id !== job.id)].slice(0, 20));
       }
+      if (change.kind === 'files' && !change.fileProgress)
+        setDraftFiles({ sequence: change.sequence, accountIds: change.accountIds });
       if (change.fileProgress) {
         const progress = change.fileProgress;
         setFileProgress((prev) => {
@@ -329,6 +340,7 @@ export function ChatStateProvider({ children }: { children: ReactNode }): JSX.El
       statuses,
       jobs,
       fileProgress,
+      draftFiles,
       error,
       ready,
       choose,
@@ -344,6 +356,7 @@ export function ChatStateProvider({ children }: { children: ReactNode }): JSX.El
       statuses,
       jobs,
       fileProgress,
+      draftFiles,
       error,
       ready,
       choose,

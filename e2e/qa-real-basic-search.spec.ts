@@ -10,11 +10,12 @@
  * identifiers or text.
  */
 import { test, expect } from '@playwright/test';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { launchServices } from './helpers/launchServices';
+import { cleanUpSpec, removeTempDir } from './helpers/specCleanup';
 
 interface Judgment {
   source: string;
@@ -31,11 +32,12 @@ test('the basic engine indexes, embeds and searches a copy of the real profile',
     fileMustExist: true,
   });
   let app: Awaited<ReturnType<typeof launchServices>> | undefined;
+  let failed = false;
   try {
     await original.backup(join(dir, 'brief.db'));
     original.close();
     const started = Date.now();
-    app = await launchServices(dir, { BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1' });
+    app = await launchServices(dir, { BRIEF_OLLAMA_ORIGIN: 'http://127.0.0.1:1' });
     const page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief);
     await expect
@@ -112,8 +114,14 @@ test('the basic engine indexes, embeds and searches a copy of the real profile',
       }),
     );
     if (judged.total) expect(judged.top5).toBe(judged.total);
+  } catch (error) {
+    failed = true;
+    throw error;
   } finally {
-    await app?.close();
-    rmSync(dir, { recursive: true, force: true });
+    await cleanUpSpec(
+      failed,
+      () => app?.close(),
+      () => removeTempDir(dir),
+    );
   }
 });

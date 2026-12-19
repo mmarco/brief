@@ -17,11 +17,13 @@
  * another account. A check or a service answer of another form is a changed web app (`BrowserNeedsUpdateError`).
  */
 import { randomUUID } from 'node:crypto';
+import { noteAuthenticatedRead } from '../authenticatedRead.js';
 import type { Page } from 'playwright-core';
+import { providerStartup } from './providerStartup';
 import { z } from 'zod';
 import { BrowserNeedsUpdateError, BrowserSignInNeededError } from './errors';
 import { ABORTS_KEY, IN_PAGE_CALL_TIMEOUT_MS, InPageCallTimeoutError, settleInPage } from './observe';
-import type { Pacer } from './pacing';
+import { pacedRequest, type Pacer } from './pacing';
 import type { ProviderOriginSet } from './providerOrigins';
 import { parseShape } from './shape';
 
@@ -84,7 +86,7 @@ export interface IcloudSessionOptions {
   beforeRequest?: () => void;
   /** Attempts of 1 call after a throttle, a server failure or a lost answer. Default 4. A write passes 1. */
   maxAttempts?: number;
-  /** How long to wait for the app's session check after the page loads. Default 30 s. */
+  /** Optional shorter wait for the session check within the page startup window. */
   validateTimeoutMs?: number;
   /**
    * The time limit of 1 call in the page. Default `IN_PAGE_CALL_TIMEOUT_MS` (60 s). A call past it ends with
@@ -190,10 +192,10 @@ export function assetAllowed(url: string, domains: readonly string[]): boolean {
 
 /** The session check's context, or the error that the answer means. */
 export function icloudContextOf(read: ValidateRead, account: string, domains: readonly string[]): IcloudContext {
-  if (read === null) throw new BrowserNeedsUpdateError('icloud.validate');
+  if (read === null) throw new IcloudUnavailableError(null, true);
   if (SIGNED_OUT.includes(read.status)) throw new BrowserSignInNeededError();
-  if (read.status !== 200) throw new BrowserNeedsUpdateError('icloud.validate');
-  const body = parseShape(validateShape, read.body, 'icloud.validate');
+  if (read.status !== 200) throw new IcloudUnavailableError(read.status, false);
+  const body = parseShape(validateShape, read.body, 'icloud.validate', 'account');
   const info = body.dsInfo;
   const primary = info.appleIdEntries?.find((e) => e?.isPrimary === true && e.value?.includes('@'))?.value;
   const address = lower(primary ?? info.appleId);
@@ -363,16 +365,18 @@ export function createIcloudSession(page: Page, o: IcloudSessionOptions): Icloud
     const setup = o.origins.app.setup;
     if (!app || !setup) throw new BrowserNeedsUpdateError(o.where);
     o.beforeRequest?.();
-    await o.pacer.beforeRequest(o.signal);
+    using _request = await pacedRequest(o.pacer, o.signal);
+    const startup = providerStartup(o.signal);
     try {
-      await page.goto(`${app}/`, { waitUntil: 'domcontentloaded' });
+      await startup.navigate(page, `${app}/`);
     } catch (error) {
       if (isAbort(error, o.signal)) throw error;
+      if (error instanceof Error && error.name === 'TimeoutError') throw new IcloudUnavailableError(null);
       throw new BrowserNeedsUpdateError(o.where);
     }
     const validateUrl = `${setup}${ICLOUD_VALIDATE_PATH}`;
     // The app makes its own session check soon after the page loads; reuse its query.
-    const deadline = Date.now() + (o.validateTimeoutMs ?? 30_000);
+    const deadline = startup.until(o.validateTimeoutMs);
     for (;;) {
       o.signal.throwIfAborted();
       const seen = await page
@@ -391,6 +395,7 @@ export function createIcloudSession(page: Page, o: IcloudSessionOptions): Icloud
     }
     const read = await page.evaluate(validateInPage, { url: validateUrl }).catch(() => null);
     const context = icloudContextOf(read, o.account, o.origins.siteDataDomains);
+    noteAuthenticatedRead();
     const seenQuery = new URLSearchParams(read?.query ?? '');
     const params = new URLSearchParams();
     for (const name of CLIENT_PARAMS) {
@@ -418,7 +423,7 @@ export function createIcloudSession(page: Page, o: IcloudSessionOptions): Icloud
       if (!origin) throw new BrowserNeedsUpdateError(o.where);
       o.assertCall(request.method, service, request.path);
       o.beforeRequest?.();
-      await o.pacer.beforeRequest(o.signal);
+      using _request = await pacedRequest(o.pacer, o.signal);
       const query = new URLSearchParams(request.query ?? {});
       for (const [name, value] of params) query.set(name, value);
       const result = await inPage({
@@ -468,7 +473,7 @@ export function createIcloudSession(page: Page, o: IcloudSessionOptions): Icloud
       o.signal.throwIfAborted();
       await open();
       o.beforeRequest?.();
-      await o.pacer.beforeRequest(o.signal);
+      using _request = await pacedRequest(o.pacer, o.signal);
       const result = await inPage({
         url,
         method: 'GET',
@@ -499,7 +504,7 @@ export function createIcloudSession(page: Page, o: IcloudSessionOptions): Icloud
       if (!origin) throw new BrowserNeedsUpdateError(o.where);
       o.assertCall('GET', service, path);
       o.beforeRequest?.();
-      await o.pacer.beforeRequest(o.signal);
+      using _request = await pacedRequest(o.pacer, o.signal);
       const search = new URLSearchParams(query);
       for (const [name, value] of params) search.set(name, value);
       const result = await inPage({

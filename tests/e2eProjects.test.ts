@@ -7,7 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { e2eProject } from '../e2e/helpers/projects';
+import { GATE_IGNORE, LIVE_SPEC, PERSONAL_SPEC, REAL_SPEC, e2eProject, optInProjects } from '../e2e/helpers/projects';
 
 const specs = readdirSync(join(import.meta.dirname, '..', 'e2e')).filter((f) => f.endsWith('.spec.ts'));
 
@@ -58,5 +58,51 @@ describe('e2e projects', () => {
     }
     // A name that only contains the prefix mid-word stays in gate.
     expect(e2eProject('e2e/not-qa-real-thing.spec.ts')).toBe('gate');
+  });
+
+  // add-personal-test-profiles task 1.3: the personal and live specs run only in their opt-in projects.
+  it('puts the personal- and live- specs in their opt-in projects, never in gate or real', () => {
+    expect(e2eProject('personal-smoke.spec.ts')).toBe('personal');
+    expect(e2eProject('/repo/e2e/personal-smoke.spec.ts')).toBe('personal');
+    expect(e2eProject('live-guard.spec.ts')).toBe('live');
+    expect(e2eProject('C:\\repo\\e2e\\live-send.spec.ts')).toBe('live');
+    // A name that only contains the prefix mid-word stays in gate.
+    expect(e2eProject('e2e/not-live-thing.spec.ts')).toBe('gate');
+    expect(e2eProject('e2e/impersonal-thing.spec.ts')).toBe('gate');
+    for (const file of ['personal-smoke.spec.ts', 'live-send.spec.ts']) expect(REAL_SPEC.test(file), file).toBe(false);
+    expect(GATE_IGNORE).toContain(PERSONAL_SPEC);
+    expect(GATE_IGNORE).toContain(LIVE_SPEC);
+  });
+
+  it('makes each opt-in project only with its switch', () => {
+    expect(optInProjects({})).toEqual([]);
+    expect(optInProjects({ BRIEF_PERSONAL_TESTS: '0', BRIEF_LIVE_TESTS: 'yes' })).toEqual([]);
+    expect(optInProjects({ BRIEF_PERSONAL_TESTS: '1' }).map((p) => p.name)).toEqual(['personal']);
+    expect(optInProjects({ BRIEF_LIVE_TESTS: '1' })).toEqual([
+      { name: 'live', testMatch: LIVE_SPEC, workers: 1, retries: 0 },
+    ]);
+    expect(optInProjects({ BRIEF_PERSONAL_TESTS: '1' })[0]).toMatchObject({ testMatch: PERSONAL_SPEC });
+    expect(
+      optInProjects({ BRIEF_REFERENCE_CAPTURE: '1', BRIEF_PERSONAL_TESTS: '1', BRIEF_LIVE_TESTS: '1' }).map(
+        (p) => p.name,
+      ),
+    ).toEqual(['references', 'personal', 'live']);
+  });
+
+  it('sends the output of the personal and live projects to the folder it is given, and of no other project', () => {
+    const env = { BRIEF_REFERENCE_CAPTURE: '1', BRIEF_PERSONAL_TESTS: '1', BRIEF_LIVE_TESTS: '1' };
+    const projects = optInProjects(env, () => '/owned/test-output');
+    expect(projects.map((p) => [p.name, p.outputDir])).toEqual([
+      ['references', undefined],
+      ['personal', '/owned/test-output'],
+      ['live', '/owned/test-output'],
+    ]);
+    // The folder is asked for only while a personal or live project exists.
+    let asked = 0;
+    optInProjects({ BRIEF_REFERENCE_CAPTURE: '1' }, () => {
+      asked++;
+      return '/owned/test-output';
+    });
+    expect(asked).toBe(0);
   });
 });

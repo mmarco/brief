@@ -56,7 +56,7 @@ export function snapshotChatReadJob(
       if (!scope.sources.includes(conversation.source) || !scope.accountIds.includes(conversation.accountId))
         throw new Error('invalid-chat-scope');
     }
-    const { sql, params } = chatUnreadCandidates(db, scope);
+    const { sql, params } = chatUnreadCandidates(db, scope, now);
     const acceptedScope: ChatScope = {
       sources: [...new Set(accounts.map((a) => a.source))],
       accountIds: accounts.map((a) => a.id),
@@ -199,6 +199,7 @@ export function markVisibleChatRecords(db: Db, ids: string[], read: boolean, now
             throw new Error('chat-message-unavailable');
         }
         if (setRecordRead(db, id, read, now)) changed.add(row.account_id);
+        else if (!read) throw new Error('chat-message-unavailable');
       }
       return [...changed];
     })

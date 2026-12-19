@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import type { ContentMediaManifest } from '../../../../shared/web/contentMedia';
+import type { FileEvidence } from '../../../../shared/web/fileIndex';
 import type {
   KnowledgeFileAction,
   KnowledgeFileDetail,
@@ -20,6 +21,68 @@ import { Icon } from '../ui/Icon';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../ui/dropdown-menu';
 
 type SavedPosition = { version: string; position: KnowledgePdfPosition | null };
+export interface PageInspection {
+  evidence: FileEvidence | null;
+  state: string;
+  pageCount: number;
+  chunks: { field: string; text: string; embedded: boolean }[];
+}
+export function FileSearchDetails({
+  inspection,
+  document,
+  page,
+  pdf,
+}: {
+  inspection: PageInspection | null | undefined;
+  document: FileEvidence | null;
+  page: number;
+  pdf: boolean;
+}): JSX.Element {
+  const evidence = inspection?.evidence;
+  return (
+    <details className="knowledge-file-preview__search-details" data-testid="knowledge-search-details">
+      <summary>Search details</summary>
+      <div>
+        <h3>Document details</h3>
+        <p>
+          {document?.pageCount ?? inspection?.pageCount ?? 0} pages ·{' '}
+          {document?.status ?? inspection?.state ?? 'Not indexed'}
+        </p>
+        {document?.pageCount && document.pageCount > 100 ? <p>Only the first 100 pages are indexed.</p> : null}
+        {document?.model ? <p>Text extraction · {document.model}</p> : null}
+        {document?.indexedAt ? <p>Indexed {new Date(document.indexedAt).toLocaleString()}</p> : null}
+      </div>
+      {pdf ? <h3>Page search details · Page {page}</h3> : <h3>Image search details</h3>}
+      {inspection === undefined ? <p role="status">Checking indexed fields…</p> : null}
+      {inspection === null ? <p>Search details are unavailable for this file.</p> : null}
+      {inspection ? (
+        <div>
+          <p>
+            {inspection.state}
+            {evidence?.status && evidence.status !== inspection.state ? ` · ${evidence.status}` : ''}
+          </p>
+          {inspection.chunks.length ? (
+            <ul>
+              {inspection.chunks.map((chunk, index) => (
+                <li key={`${chunk.field}:${index}`}>
+                  <strong>{chunk.field}</strong>: {chunk.text}
+                  {chunk.embedded ? ' · text embedded' : ''}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p>No indexed text on this page.</p>
+          )}
+          {evidence?.visual ? (
+            <p>Visual vector: image or page embedding · Nomic Embed Vision v1.5 · {pdf ? 'Page ' + page : 'Image'}</p>
+          ) : (
+            <p>Visual embedding unavailable</p>
+          )}
+        </div>
+      ) : null}
+    </details>
+  );
+}
 const MediaGallery = lazy(() => import('../content-detail/MediaGallery'));
 
 function KnowledgeAttachmentImage({
@@ -152,16 +215,20 @@ export function KnowledgeFilePreview({
   row,
   revision,
   savedPosition,
+  matchedPage,
   onPosition,
   onOpenSource,
+  messageVisible = false,
   onClose,
   onRemoved,
 }: {
   row: KnowledgeRow & { key: KnowledgeFileKey };
   revision: number;
   savedPosition: SavedPosition | undefined;
+  matchedPage?: number | null;
   onPosition(value: SavedPosition): void;
   onOpenSource(): void;
+  messageVisible?: boolean;
   onClose(): void;
   onRemoved(): void;
 }): JSX.Element {
@@ -171,6 +238,9 @@ export function KnowledgeFilePreview({
   const [busy, setBusy] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [refresh, setRefresh] = useState(0);
+  const [currentPage, setCurrentPage] = useState(matchedPage ?? 1);
+  const [pageInspection, setPageInspection] = useState<PageInspection | null | undefined>();
+  const [documentEvidence, setDocumentEvidence] = useState<FileEvidence | null>(null);
   const hostRef = useRef<HTMLDivElement>(null);
   const leaseRef = useRef<string | null>(null);
   const pollsRef = useRef(0);
@@ -188,8 +258,28 @@ export function KnowledgeFilePreview({
   }, [keyToken]);
 
   useEffect(() => {
+    if (!detail) return;
     let active = true;
-    setDetail(undefined);
+    setPageInspection(undefined);
+    setDocumentEvidence(null);
+    void brief()
+      .inspectFilePage(row.key, currentPage)
+      .then((value) => {
+        if (!active) return;
+        setPageInspection(value);
+        if (value?.evidence) setDocumentEvidence(value.evidence);
+      })
+      .catch(() => {
+        if (active) setPageInspection(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [keyToken, detail?.version, currentPage, revision]);
+
+  useEffect(() => {
+    let active = true;
+    // The parent keys this viewer by file. Keep the verified host during same-file refreshes.
     void brief()
       .inspectKnowledgeFile(row.key)
       .then(
@@ -235,6 +325,7 @@ export function KnowledgeFilePreview({
     const apply = (event: KnowledgePdfState & { leaseId: string }): void => {
       if (!active || event.leaseId !== leaseId) return;
       setPhase(event.phase);
+      if (event.position?.page) setCurrentPage(event.position.page);
       recordPosition(event.position, detail.version);
     };
     const off = brief().onKnowledgeFilePreviewChanged(apply);
@@ -251,7 +342,11 @@ export function KnowledgeFilePreview({
         frame = requestAnimationFrame(start);
         return;
       }
-      const position = savedPosition?.version === detail.version ? savedPosition.position : null;
+      const position = matchedPage
+        ? { page: matchedPage, scale: 'auto' as const, offset: 0 }
+        : savedPosition?.version === detail.version
+          ? savedPosition.position
+          : null;
       void brief()
         .openKnowledgeFilePreview(row.key, bounds, position, leaseId)
         .then(
@@ -403,7 +498,9 @@ export function KnowledgeFilePreview({
           {row.key.kind === 'attachment' && origin ? (
             <>
               <strong>{[origin.sender, row.detail, origin.subject, sizeLabel].filter(Boolean).join(' · ')}</strong>
-              {origin.excerpt ? <p className="knowledge-file-preview__excerpt">{origin.excerpt}</p> : null}
+              {!messageVisible && origin.excerpt ? (
+                <p className="knowledge-file-preview__excerpt">{origin.excerpt}</p>
+              ) : null}
               <InlineAction
                 size="small"
                 className="reader-source-link"
@@ -420,6 +517,14 @@ export function KnowledgeFilePreview({
             </>
           ) : null}
         </div>
+        {detail && (detail.pdf || row.fileType === 'image') ? (
+          <FileSearchDetails
+            inspection={pageInspection}
+            document={documentEvidence}
+            page={currentPage}
+            pdf={!!detail.pdf}
+          />
+        ) : null}
         {detail === undefined ? (
           <div className="knowledge-file-preview__status" role="status">
             Checking file…

@@ -30,7 +30,7 @@ interface BindingDeps {
   platform?: string;
   db(): Db;
   profileRoot: string;
-  markup: Pick<EmailMarkupService, 'import' | 'render'>;
+  markup: Pick<EmailMarkupService, 'import' | 'render' | 'shape'>;
   changed(): void;
 }
 const supported = (): ComposeCapabilities => ({

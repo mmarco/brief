@@ -20,8 +20,8 @@ export type ComposeState =
   | { state: 'unsupported'; reasons: string[] }
   | { state: 'conflict' | 'draft-gone' }
   | { state: 'unknown'; operation: 'save' | 'discard' | 'send' }
-  | { state: 'undo'; sendsAt: number; attemptId: string; quitting?: true }
-  | { state: 'sending' | 'accepted' | 'sent' }
+  | { state: 'sending'; quitting?: true }
+  | { state: 'accepted' | 'sent' }
   | { state: 'not-sent'; code: string };
 export type ComposeStatus = {
   composeId: string;
@@ -66,6 +66,8 @@ export interface ComposeSession {
   from: string;
   /** The draft's original action, retained when opening it through Resume. */
   kind: 'new' | 'reply' | 'reply-all' | 'forward' | 'draft';
+  /** Local preparation waits for explicit Send before any provider write. */
+  savePolicy?: 'local' | 'provider';
   target: ComposeTarget;
   fields: ComposeFields;
   revision: number;

@@ -180,6 +180,20 @@ export function headlessOnly(base: BrowserRuntime): BrowserRuntimePort {
 /** The browser process of the Chrome on `<userData>/browser-profile` that has no DevTools endpoint: the visible one. */
 export function visibleChromePid(userData: string): number | null {
   const profile = `--user-data-dir=${browserProfileDir(userData)}`;
+  if (process.platform === 'win32') {
+    const out = execFileSync(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        "Get-CimInstance Win32_Process -Filter \"Name = 'chrome.exe'\" | ForEach-Object { if ($_.CommandLine -notmatch '--(type=|remote-debugging-port)' -and ($_.CommandLine -replace '\"','') -match ([regex]::Escape($env:BRIEF_TEST_CHROME_ARGUMENT) + '(?=\\s|$)')) { $_.ProcessId } }",
+      ],
+      { encoding: 'utf8', windowsHide: true, env: { ...process.env, BRIEF_TEST_CHROME_ARGUMENT: profile } },
+    );
+    const pid = Number(out.trim());
+    return Number.isSafeInteger(pid) && pid > 0 ? pid : null;
+  }
   const out = execFileSync('ps', ['-axww', '-o', 'pid=,command='], { encoding: 'utf8' });
   for (const line of out.split('\n')) {
     if (!line.includes(profile) || line.includes('--type=') || line.includes('--remote-debugging-port')) continue;
@@ -223,7 +237,14 @@ export async function quitVisibleChrome(userData: string, timeoutMs = 30_000): P
     if (Date.now() > deadline) throw new Error('the visible Chrome did not quit');
     if (Date.now() - sent >= 1_000) {
       try {
-        process.kill(pid, 'SIGTERM');
+        if (process.platform === 'win32') {
+          if (visibleChromePid(userData) !== pid) return;
+          execFileSync(
+            'powershell.exe',
+            ['-NoProfile', '-NonInteractive', '-Command', '(Get-Process -Id ' + pid + ').CloseMainWindow()'],
+            { windowsHide: true },
+          );
+        } else process.kill(pid, 'SIGTERM');
       } catch {
         // It ended just now.
       }

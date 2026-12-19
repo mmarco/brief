@@ -8,9 +8,9 @@ rules (identity, walks, deletion evidence) are in the source sections of
 [`../AGENTS.md`](../AGENTS.md) and the design and evidence docs linked below;
 the whole system is in [`ARCHITECTURE.md`](ARCHITECTURE.md).
 
-Thirteen sources are read, read-only: Gmail, Apple Mail, iMessage, Apple Notes,
-Apple Calendar, Google Calendar, Apple Contacts, Google Contacts, WhatsApp, Obsidian vaults, Google Drive, Slack
-and Outlook Mail
+Fourteen sources are read, read-only: Gmail, Apple Mail, iMessage, Apple Notes,
+Apple Calendar, Google Calendar, Apple Contacts, Google Contacts, WhatsApp, Obsidian vaults, Google Drive, Slack,
+Outlook Mail and Microsoft Teams
 (`SOURCE_KINDS` in [`src/source/kinds.ts`](../src/source/kinds.ts)).
 
 Email compose is separate from every read-only Connector. Main's neutral
@@ -22,17 +22,17 @@ See [email compose validation](validation/email-compose.md).
 
 Slack's separate explicit composer path may post text/person mentions to existing conversations/threads through the account's Slack page in the Brief-owned Chrome profile. It does not broaden `Connector` acquisition, create rooms or upload files. Verified provider messages re-enter normal Slack ingestion; local attempts and mirrored receipts remain private. See acceptance.
 
-Messages has a separate explicit composer path over the same pinned imsg v0.8.1
+Messages has a separate explicit composer path over the same pinned imsg v0.22.0
 helper. It forces public AppleScript transport for saved text/files, binds the
 canonical live store and exact iMessage or SMS/MMS service, and journals each
 native part privately. Acquisition stays read-only; ordinary native GUID
 ingestion alone creates source evidence. Native replies/new groups open Messages.
 See Messages sending.
 
-**Browser-session path.** 11 sources acquire through 1 Brief-owned
+**Browser-session path.** 12 sources acquire through 1 Brief-owned
 Google Chrome profile: Gmail, Google Calendar, Google Contacts, Google Drive,
-Outlook Mail, Slack, WhatsApp, Apple Mail, Apple Contacts, Apple Calendar and
-Apple Notes. Task group 17 of `add-browser-session-sources` removed their
+Outlook Mail, Microsoft Teams, Slack, WhatsApp, Apple Mail, Apple Contacts, Apple Calendar and
+Apple Notes. Microsoft Teams shares the Microsoft account session with Outlook Mail. Task group 17 of `add-browser-session-sources` removed their
 earlier paths: Google OAuth, the Microsoft sign-in library and Microsoft Graph,
 the source helpers and the local Apple readers. The 4 Apple sources read iCloud
 through 1 Apple Account in this profile (D12), and they need no macOS grant.
@@ -208,7 +208,7 @@ preview?: string;
 | Gmail | `gmail/source-connector.ts` (the Gmail web app in the Brief-owned Chrome, `gmail/browser/`), `gmailSourceDriver.ts` | `gmail_*` (013) | evidence |
 | Apple Mail | `apple-mail/browser/connector.ts` (read-only iCloud Mail import in the Brief-owned Chrome; explicit compose writes), `appleMailSourceDriver.ts` | `apple_mail_*` (014) | [design and evidence](designs/apple-mail-source-storage.md) |
 | iMessage | `imessage/source-connector.ts` (imsg helper), `imessageSourceDriver.ts` | `imessage_*` (015) | evidence |
-| WhatsApp | `whatsapp/web-connector.ts` (WhatsApp Web page), `whatsappSourceDriver.ts` | `whatsapp_*` (041) | [source](sources/whatsapp.md), [design](designs/whatsapp-source-storage.md) |
+| WhatsApp | `whatsapp/web-connector.ts` (WA-JS in the leased WhatsApp Web page), `whatsappSourceDriver.ts` | `whatsapp_*` (041) | [source](sources/whatsapp.md), WA-JS design |
 | Slack | `slack/source-connector.ts` (the browser-session path, `slack/browser/`), `slackSourceDriver.ts` | `slack_*` (055; thread and walk marks 057, 060; refusal marks 061) | [design](designs/slack-source-storage.md), evidence |
 | Apple Notes | `apple-notes/browser/connector.ts` (iCloud Notes zone sync in the Brief-owned Chrome), `appleNotesSourceDriver.ts` | `apple_notes_*` (016) | [design and evidence](designs/notes-source-storage.md) |
 | Obsidian | `obsidian/source-connector.ts` (the vault folder, read in place: walk, compare, read what changed), `obsidianSourceDriver.ts` | `obsidian_*` (049) | [design](designs/obsidian-source-storage.md), evidence |
@@ -218,9 +218,12 @@ preview?: string;
 | Google Drive | `google-drive/source-connector.ts` (the Drive API in the account's Drive page, `google-drive/browser/`), `googleDriveSourceDriver.ts` | `google_drive_*` (051) | [spec](../openspec/specs/google-drive-files/spec.md) |
 | Apple Calendar | `apple-calendar/source-connector.ts` (iCloud Calendar in the Brief-owned Chrome, `browser/client.ts`), `appleCalendarSourceDriver.ts` | `apple_calendar_*` (020) | [design](designs/apple-calendar-source-storage.md), evidence |
 | Outlook Mail | `outlook-mail/owa-source-connector.ts` (the Outlook web app's read actions, `outlook-mail/browser/`), `outlookMailSourceDriver.ts` | `microsoft_*`, `outlook_mail_*` (072) | [sign-in](sources/microsoft.md), [source](sources/outlook-mail.md), evidence |
+| Microsoft Teams | `teams/connector.ts` (the Teams web client's browser cache, in pages), `TeamsStore` (`src/db/teams/store.ts`) | `teams_*` (112–124; on source accounts and source records since 127, Inbox indexes 128) | [sign-in](sources/microsoft.md), [source](sources/teams.md), [evidence](validation/teams.md) |
 
-WhatsApp acquisition remains read-only. Explicit Send writes through WhatsApp
-Web's own composer in the account's leased page; the main boundary and backfill
+WhatsApp acquisition remains read-only. A pinned local WA-JS entry reads eligible
+chats and bounded history in the account's leased page without opening chats.
+Explicit Send writes through WA-JS in that page. The existing composer sends text
+and then files as separate parts of one user action. The main boundary and backfill
 worker enforce revision, account/store, recipient and page proof checks. Brief
 does not create WhatsApp groups (add-browser-session-sources D18). Its private drafts/attempts/receipts are not
 source records. Only exact native confirmation is imported as an ordinary
@@ -596,6 +599,11 @@ the account's worker-owned cleanup, while app-wide favorites and saved Ask
 evidence keep their own lifecycle. Source file Save a copy verifies existing
 local bytes after a native chooser; it makes no provider acquisition request.
 [Chat Option C](designs/chat-option-c.md) records the native distinctions.
+
+Microsoft Teams Chat reads use the same shared owners (unify-teams-shared-surfaces). Its adapters are
+`src/db/chat/adapters/teams.ts` and `teamsInbox.ts`. They read `teams_messages`, the normalized projection of the
+Teams source records, and `teams_conversations`. Teams acquisition and its message actions do not change: the import
+writes only through `TeamsStore.commit`, and sends go through the Teams action owner and `teams_attempts` in main.
 
 
 Chat navigation preferences are acquired presentation facts beside messages.

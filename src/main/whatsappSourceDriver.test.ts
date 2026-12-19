@@ -16,6 +16,7 @@ import {
   activateWhatsapp,
   whatsappStoreFor,
   chatCoverage,
+  setChatCoverage,
   whatsappAccountCoverage,
   whatsappHistorySummary,
 } from '../db/whatsapp/whatsappAccounts';
@@ -93,6 +94,17 @@ const message = (chat: string, id: string) =>
     { body: string; edited_at: number | null; deleted_at: number | null; deletion_reason: string | null } | undefined;
 const revisions = () => db.prepare('SELECT id, revision FROM source_records ORDER BY id').all();
 
+it('skips a direct message replay under a LID but keeps distinct messages and group IDs', async () => {
+  await run();
+  const lid = '12345678901@lid';
+  fake.page.chat(lid, 'Ana', [row(lid, 'ana-1'), row(lid, 'ana-2', { ts: sec(NOW - DAY) }), row(lid, 'fam-1')]);
+  await run();
+  expect(message(lid, 'fam-1')).toBeDefined();
+  expect(message(lid, 'ana-2')).toBeDefined();
+  expect(message(lid, 'ana-1')).toBeUndefined();
+  expect(message(ANA, 'ana-1')).toBeDefined();
+});
+
 // Value: protects=the retry unit of WhatsApp (make-source-imports-resilient D6, 10.4): a due set-aside chat, and the
 // chat of a due set-aside message, are read again in the first read of the next check, and only after their wait;
 // fails_when=a set-aside item is never read again, or is read again at each check; why_new=make-source-imports-resilient
@@ -153,6 +165,57 @@ describe('WhatsApp messages step', () => {
     ).toEqual({ kind: 'group', name: 'Family' });
   });
 
+  // Value: protects=latest accepted edit; fails_when=tied original times restore stale content; why_new=browser edit markers; seam=fake source
+  it('keeps the accepted edit on conflicting equal times until a newer edit arrives', async () => {
+    const edit = (text: string, offset: number) =>
+      fake.page.add(ANA, row(ANA, 'ana-2', { edited: 1, edited_ts: sec(NOW) + offset, text }));
+    edit('accepted', 0);
+    await run();
+    edit('stale', 0);
+    await run({ reconcile: true });
+    expect(message(ANA, 'ana-2')?.body).toBe('accepted');
+    edit('new', 10);
+    await run({ reconcile: true });
+    expect(message(ANA, 'ana-2')?.body).toBe('new');
+  });
+  it('refreshes a quiet chat without advancing content progress past a deferred arrival', async () => {
+    await run();
+    const progress = () =>
+      JSON.parse(
+        db
+          .prepare("SELECT checkpoint_json FROM source_checkpoints WHERE stream_id='whatsapp-web-v1'")
+          .pluck()
+          .get() as string,
+      ).chats[ANA];
+    const initial = progress();
+    const view = fake.source.view.bind(fake.source);
+    // WhatsApp's content mark includes the unread count. A read alone can change it.
+    let mark = initial.mark + ':0';
+    fake.source.view = () => {
+      const reader = view();
+      return {
+        ...reader,
+        pageChats: () =>
+          reader.pageChats().map((c) => {
+            if (c.jid !== ANA) return c;
+            const quiet = {
+              ...c,
+              mark,
+              unreadCount: 0,
+              readBoundary: { msgId: 'ana-2', at: sec(NOW) },
+              coveredIncomingIds: ['ana-2'],
+            };
+            delete quiet.readAt;
+            return quiet;
+          }),
+      };
+    };
+    await run({}, { now: () => NOW + 1000 });
+    expect(count('SELECT count(*) n FROM chat_read_observations WHERE read=1')).toBe(1);
+    mark = 'deferred-arrival';
+    await run({}, { now: () => NOW + 2000 });
+    expect(progress()).toMatchObject({ mark: initial.mark, visited: initial.visited });
+  });
   it('the next check brings a new message, an edit and a deletion; a quiet re-check changes nothing', async () => {
     await run();
     fake.page.add(ANA, row(ANA, 'ana-3', { text: 'Running 10 min late' }));
@@ -211,6 +274,183 @@ describe('WhatsApp stars (consolidate-inbox-filters)', () => {
 });
 
 describe('WhatsApp older history', () => {
+  it('revisits a listed recent gap with no stored span after backoff', async () => {
+    const empty = '14555555555@lid';
+    fake.page.chat(empty, 'Empty', []);
+    await run();
+    const view = fake.source.view.bind(fake.source);
+    fake.source.view = () => {
+      const reader = view();
+      return {
+        ...reader,
+        chatSpans: () => reader.chatSpans().filter((c) => c.chat_jid !== empty),
+        pageChats: () => reader.pageChats().map((c) => (c.jid === empty ? { ...c, historyPartial: true } : c)),
+      };
+    };
+    setChatCoverage(db, spec.sourceAccount.id, empty, 'unanswered', {
+      oldestAt: null,
+      now: NOW,
+      errorCode: 'whatsapp-recent-gap',
+    });
+    const retry = chatCoverage(db, spec.sourceAccount.id, empty)!.next_attempt_at!;
+    await run({ step: 'history', historyChats: 10 });
+    expect(fake.page.calls).not.toContain('older:' + empty);
+    await run({ step: 'history', historyChats: 10 }, { now: () => retry });
+    expect(fake.page.calls).toContain('older:' + empty);
+  });
+
+  // Value: protects=albums imported before migration 132 get their link; fails_when=no reread, a reread of a chat without
+  // media, or a second reread; why_new=messaging-polish D2 backfill; seam=fake page source
+  it('upgrade schedules one album reread per chat with media and no album key, once', async () => {
+    fake.page.add(ANA, photo(ANA, 'ana-photo', NOW - 2 * DAY));
+    await run();
+    // The family chat ends its own older-history walk first, so only repairs ask for history below.
+    await run({ step: 'history', historyChats: 10 });
+    const checkpoint = () =>
+      JSON.parse(
+        db
+          .prepare("SELECT checkpoint_json FROM source_checkpoints WHERE stream_id='whatsapp-web-v1'")
+          .pluck()
+          .get() as string,
+      ) as { albumLinks?: true; chats: Record<string, { historyDue?: number; historyAnchor?: string }> };
+    // A first walk reads every chat with the links: it schedules nothing.
+    expect(checkpoint().albumLinks).toBe(true);
+    expect(checkpoint().chats[ANA]?.historyDue).toBeUndefined();
+    // A profile from before migration 132: its checkpoint has no marker, and an earlier walk left an anchor.
+    db.prepare(
+      "UPDATE source_checkpoints SET checkpoint_json=json_set(json_remove(checkpoint_json,'$.albumLinks'),?,'true_x_ANCHOR') WHERE stream_id='whatsapp-web-v1'",
+    ).run('$.chats."' + ANA + '".historyAnchor');
+    await run();
+    expect(checkpoint().albumLinks).toBe(true);
+    expect(checkpoint().chats[ANA]).toMatchObject({ historyDue: NOW, historyReason: 'gap' });
+    // The reread starts again at the newest message, so it reaches the albums above the old anchor.
+    expect(checkpoint().chats[ANA]?.historyAnchor).toBeUndefined();
+    expect(checkpoint().chats[FAMILY]?.historyDue).toBeUndefined();
+    fake.page.calls.length = 0;
+    await run({ step: 'history', historyChats: 10 });
+    expect(fake.page.calls.filter((call) => call.startsWith('older:'))).toEqual(['older:' + ANA]);
+    // The reread saw every held message: the repair is done, and a later check schedules nothing again.
+    expect(checkpoint().chats[ANA]?.historyDue).toBeUndefined();
+    await run();
+    fake.page.calls.length = 0;
+    await run({ step: 'history', historyChats: 10 });
+    expect(fake.page.calls.filter((call) => call.startsWith('older:'))).toEqual([]);
+    expect(checkpoint().chats[ANA]?.historyDue).toBeUndefined();
+  });
+
+  // Value: protects=the one-time album reread ends (final review I1); fails_when=a chat stays in repair with 1 older-
+  // history read each day because a held message never returns; why_new=messaging-polish D2 backfill; seam=fake page
+  it('an album reread ends when 1 held message is never returned', async () => {
+    fake.page.add(ANA, photo(ANA, 'ana-photo', NOW - 2 * DAY));
+    await run();
+    await run({ step: 'history', historyChats: 10 });
+    const checkpoint = () =>
+      JSON.parse(
+        db
+          .prepare("SELECT checkpoint_json FROM source_checkpoints WHERE stream_id='whatsapp-web-v1'")
+          .pluck()
+          .get() as string,
+      ) as { chats: Record<string, { historyDue?: number; albumReread?: true }> };
+    // The phone deleted ana-1 for the user: the page never serves it again, and Brief keeps it.
+    const rows = fake.source.view().chatMessages(ANA);
+    fake.page.chat(
+      ANA,
+      'Ana',
+      rows.filter((r) => r.msg_id !== 'ana-1'),
+    );
+    // A profile from before migration 132: the next check schedules the album reread.
+    db.prepare(
+      "UPDATE source_checkpoints SET checkpoint_json=json_remove(checkpoint_json,'$.albumLinks') WHERE stream_id='whatsapp-web-v1'",
+    ).run();
+    await run();
+    expect(checkpoint().chats[ANA]).toMatchObject({ historyDue: NOW, albumReread: true });
+    fake.page.calls.length = 0;
+    await run({ step: 'history', historyChats: 10 });
+    expect(fake.page.calls.filter((call) => call.startsWith('older:'))).toEqual(['older:' + ANA]);
+    // The attempt did not advance: the reread ends, though 1 held message is still missing.
+    expect(checkpoint().chats[ANA]?.historyDue).toBeUndefined();
+    expect(checkpoint().chats[ANA]?.albumReread).toBeUndefined();
+    fake.page.calls.length = 0;
+    await run({ step: 'history', historyChats: 10 }, { now: () => NOW + 2 * DAY });
+    expect(fake.page.calls.filter((call) => call.startsWith('older:'))).toEqual([]);
+  });
+
+  it('requests only as many repairs as the worker can commit before yielding', async () => {
+    await run();
+    db.prepare(
+      "UPDATE source_checkpoints SET checkpoint_json=json_set(checkpoint_json,?,0,?,0) WHERE stream_id='whatsapp-web-v1'",
+    ).run('$.chats."' + ANA + '".historyDue', '$.chats."' + FAMILY + '".historyDue');
+    fake.page.calls.length = 0;
+    const result = await run({ step: 'history', historyChats: 2 }, { maxCommittedPages: 1 });
+    expect(fake.page.calls.filter((call) => call.startsWith('older:'))).toHaveLength(1);
+    expect(result.moreDue).toBe(true);
+  });
+
+  // Value: protects=deep history repair; fails_when=progress triggers a day of backoff; why_new=large chats require more than two pages; seam=fake source
+  it('rotates a partially recovered chat and waits only after a stalled read', async () => {
+    fake.page.add(ANA, row(ANA, 'ana-3'));
+    await run();
+    await run({ step: 'history' });
+    db.prepare("UPDATE whatsapp_messages SET body='',body_status='failed' WHERE message_id IN ('ana-1','ana-2')").run();
+    db.prepare(
+      "UPDATE source_checkpoints SET checkpoint_json=json_remove(checkpoint_json,?) WHERE stream_id='whatsapp-web-v1'",
+    ).run('$.chats."' + ANA + '".bodiesChecked');
+    fake.page.chat(ANA, 'Ana', [row(ANA, 'ana-3')]);
+    await run();
+    fake.page.older.set(ANA, [row(ANA, 'ana-2', { text: 'Restored first' })]);
+    await run({ step: 'history' });
+    expect(message(ANA, 'ana-2')?.body).toBe('Restored first');
+    fake.page.older.set(ANA, []);
+    fake.page.calls.length = 0;
+    await run({ step: 'history' });
+    await run({ step: 'history' });
+    expect(fake.page.calls.filter((c) => c === 'older:' + ANA)).toHaveLength(1);
+  });
+
+  // Value: protects=repair inside reached coverage; fails_when=an old gap stays hidden or loops; why_new=legacy marks; seam=fake page source
+  it('fills a legacy gap in reached history once and backs off an unavailable chat', async () => {
+    await run();
+    await run({ step: 'history' });
+    db.prepare(
+      "UPDATE source_checkpoints SET checkpoint_json=json_remove(checkpoint_json,?) WHERE stream_id='whatsapp-web-v1'",
+    ).run('$.chats."' + ANA + '".bodiesChecked');
+    fake.page.chat(ANA, 'Ana', [row(ANA, 'ana-2', { text: 'Yes, 8pm' })]);
+    await run();
+    fake.page.unanswered.add(ANA);
+    fake.page.calls.length = 0;
+    await run({ step: 'history' });
+    await run({ step: 'history' });
+    expect(fake.page.calls.filter((c) => c === 'older:' + ANA)).toHaveLength(1);
+    const repair = () =>
+      JSON.parse(
+        db
+          .prepare("SELECT checkpoint_json FROM source_checkpoints WHERE stream_id='whatsapp-web-v1'")
+          .pluck()
+          .get() as string,
+      ).chats[ANA];
+    expect.soft(repair().historyReason).toBe('unavailable');
+    const due = repair().historyDue;
+    fake.page.unanswered.delete(ANA);
+    fake.page.older.set(ANA, [row(ANA, 'ana-1', { text: 'Recovered 👋' })]);
+    await expect(
+      run(
+        { step: 'history' },
+        {
+          now: () => NOW + 2 * DAY,
+          afterAccept: async () => {
+            throw new Error('interrupted');
+          },
+        },
+      ),
+    ).rejects.toThrow('interrupted');
+    expect.soft(repair().historyDue).toBe(due);
+    await run({ step: 'history' }, { now: () => NOW + 2 * DAY });
+    expect(message(ANA, 'ana-1')?.body).toBe('Recovered 👋');
+    const stable = revisions();
+    await run({ reconcile: true });
+    expect(revisions()).toEqual(stable);
+  });
+
   it('asks chat by chat, records coverage, imports what arrives, and backs off a chat that does not answer', async () => {
     db.prepare('UPDATE whatsapp_account_coverage SET lower_bound=? WHERE account_id=?').run(
       NOW - 730 * DAY,
@@ -319,6 +559,36 @@ describe('WhatsApp older history', () => {
     await run({ step: 'history', backfillDays: 730, historyChats: 10 });
     expect(older()).toEqual([`older:${asked}`, `older:${other}`]);
     expect(count("SELECT count(*) n FROM whatsapp_messages WHERE message_id LIKE '%-older-%'")).toBe(3);
+  });
+
+  it('reports more eligible history after a bounded batch and excludes backed-off chats', async () => {
+    db.prepare('UPDATE whatsapp_account_coverage SET lower_bound=? WHERE account_id=?').run(
+      NOW - 730 * DAY,
+      spec.sourceAccount.id,
+    );
+    fake.page.chat(ANA, 'Ana', [row(ANA, 'ana-1')]);
+    fake.page.unanswered.add(FAMILY);
+    await run({ backfillDays: 730 });
+    const request = { step: 'history' as const, backfillDays: 730, historyChats: 1 };
+    expect((await run(request)).moreDue).toBe(true);
+    expect((await run(request)).moreDue).toBeFalsy();
+    expect(fake.page.calls.filter((call) => call.startsWith('older:'))).toHaveLength(2);
+  });
+
+  it('resumes older messages for a listed chat after the worker lost its held rows', async () => {
+    await run();
+    fake.page.older.set(FAMILY, [row(FAMILY, 'before-restart', { ts: sec(NOW - 20 * DAY) })]);
+    const view = fake.source.view.bind(fake.source);
+    let cold = true;
+    fake.source.view = () => {
+      const reader = view();
+      if (!cold) return reader;
+      cold = false;
+      return { ...reader, chatSpans: () => [], pageChats: () => reader.pageChats().filter((c) => c.jid === FAMILY) };
+    };
+    await run({ step: 'history' });
+    expect(fake.page.calls.filter((call) => call.startsWith('older:'))).toEqual(['older:' + FAMILY]);
+    expect(message(FAMILY, 'before-restart')).toBeDefined();
   });
 
   it('a chat already older than the window is reached without asking', async () => {

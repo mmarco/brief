@@ -83,7 +83,8 @@ export function mailComposerHandlers(attachment = false): PreviewHandlers {
     composeClose: () => ({ kind: 'closed', localSavedRevision: 1, providerSavedRevision: 1 }),
     composeSend: () => ({
       ...session,
-      status: { ...session.status, state: 'undo', sendsAt: Date.now() + 10_000, attemptId: 'storybook-attempt' },
+      status: { ...session.status, state: 'sending' },
+      sendAttemptId: 'storybook-attempt',
     }),
     composePickAttachments: () => ({ session: storyMailSession(target, true), refused: 0, unreadable: 0 }),
     composeRemoveAttachment: () => storyMailSession(target, false),

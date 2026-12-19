@@ -13,6 +13,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { ANSWER_COPY, AnswerMessage, routeLabel } from './AnswerMessage.js';
 import { ToolActivityChoicesProvider } from './AnswerPresentation.js';
 import type { ChatMessage, ChatToolCall, ContextItem } from '../../../../shared/web/types.js';
+import { OLLAMA_NOT_RUNNING } from '../../../../shared/web/ollama.js';
 
 const h = React.createElement;
 const NOW = Date.UTC(2026, 8, 15, 12, 0);
@@ -212,6 +213,14 @@ describe('AnswerMessage', () => {
     expect(testId('ask-regenerate')!.textContent).toBe(ANSWER_COPY.retry);
   });
 
+  // Value: protects=D10 "Ask with no answering Ollama fails ... with 'Ollama is not running on this Mac' and Retry";
+  // fails_when=the failure hides main's text or offers Regenerate; why_new=characterization for the Ollama vendor
+  it('an answer that failed because Ollama stopped shows its text and Retry', () => {
+    mount(message({ status: 'error', finish: null, error: OLLAMA_NOT_RUNNING, content: '', provider: 'local' }));
+    expect(testId('ask-answer-error')!.textContent).toBe('Ollama is not running on this Mac');
+    expect(testId('ask-regenerate')!.textContent).toBe(ANSWER_COPY.retry);
+  });
+
   it('labels a cut-off answer, removed citations, and an answer with no sources', () => {
     mount(message({ finish: 'length', citationsRemoved: true, content: 'text' }), true);
     expect(testId('ask-answer-cut-off')!.textContent).toBe(ANSWER_COPY.cutOff);
@@ -387,6 +396,14 @@ it('formats accumulated deltas and terminal partial answers without changing con
     expect(container.textContent).toContain('{{cite:unfinished');
     expect(testId('ask-copy')).toBeTruthy();
   }
+});
+
+it('keeps HTTP labels and bare HTTPS addresses interactive in Ask', () => {
+  mount(message({ content: 'See [the plan](http://example.org/plan) and https://example.org/notes' }));
+  expect([...container.querySelectorAll('.markdown-link')].map((node) => node.getAttribute('title'))).toEqual([
+    'http://example.org/plan',
+    'https://example.org/notes',
+  ]);
 });
 
 it('completes links and fenced code across accumulated streaming updates', () => {

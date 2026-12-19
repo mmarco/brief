@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { SlackSendAction, SlackSendAttempt } from '../../../shared/web/slackSend';
+import { liveTestRefusalIn, liveTestRefusalText } from '../../../shared/web/liveTestRefusal';
 import { brief } from './brief.js';
 
 /** Durable Slack delivery state. Reading and subscribing never authorize a post. */
@@ -60,10 +61,13 @@ export function useSlackSend(draftId: string | null, accountId: string | null, r
           return result;
         })
         .catch((cause: unknown) => {
+          const refusal = liveTestRefusalIn(cause);
           setError(
-            cause instanceof Error && cause.message
-              ? cause.message
-              : 'The delivery action failed. Your draft remains saved.',
+            refusal
+              ? liveTestRefusalText(refusal)
+              : cause instanceof Error && cause.message
+                ? cause.message
+                : 'The delivery action failed. Your draft remains saved.',
           );
           throw cause;
         })

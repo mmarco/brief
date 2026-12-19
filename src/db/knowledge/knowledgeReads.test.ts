@@ -17,6 +17,11 @@ import {
 import { setSourceEnabled } from '../source/sourceAccounts';
 import { setKnowledgeStar } from './knowledgeStorage';
 import type { GmailAttachment } from '../../source/payloads/gmail';
+import { TeamsStore } from '../teams/store';
+import { setDefaultLevels } from '../contacts/contactGroups';
+import { currentJob, beginSend } from '../fileIndex/queue';
+import { claimPage, discoverFiles, savePage } from '../fileIndex/queue';
+import { readFileEvidence } from '../fileIndex/read';
 
 let db: Db;
 beforeEach(() => {
@@ -56,6 +61,252 @@ const seedMail = (id: string) =>
 const recent = { view: 'all', sort: 'recent' } as const;
 
 describe('Knowledge reads', () => {
+  it('rejects Never before dispatch and read, drops late replies and rebuilds an eligible copy', async () => {
+    seedMail('never-file');
+    await indexAll(db);
+    db.exec('UPDATE source_connections SET enabled=1');
+    db.prepare("UPDATE gmail_attachment_downloads SET state='downloaded',digest=?,byte_count=1024").run('a'.repeat(64));
+    setDefaultLevels(db, { unknown: 'quiet' }, 1);
+    discoverFiles(db, [], {});
+    expect(claimPage(db)).toBeUndefined();
+    setDefaultLevels(db, { unknown: 'usual' }, 2);
+    discoverFiles(db, [], {});
+    const first = claimPage(db)!;
+    const data = {
+      nativeText: 'Arboretum',
+      ocr: '',
+      description: '',
+      model: 'fixture',
+      status: 'ready',
+      pageCount: 2,
+      vector: null,
+    };
+    expect(savePage(db, first, data)).toBe(true);
+    const late = claimPage(db)!;
+    setDefaultLevels(db, { unknown: 'quiet' }, 3);
+    expect(currentJob(db, late)).toBe(false);
+    expect(beginSend(db, late, 1000, new Date())).toBe(false);
+    expect(savePage(db, late, data)).toBe(false);
+    expect(readFileEvidence(db, first.id, first.revision, 1)).toBeNull();
+    expect(listKnowledge(db, { ...recent, q: 'Arboretum' }).rows).toHaveLength(0);
+    discoverFiles(db, [], {});
+    setDefaultLevels(db, { unknown: 'forward' }, 4);
+    discoverFiles(db, [], {});
+    expect(claimPage(db)).toMatchObject({ id: first.id, next_page: 1 });
+  });
+  it('matches a held PDF page and fences account filters, replacements and import windows', async () => {
+    const mail = seedMail('file');
+    setDefaultLevels(db, { unknown: 'usual' }, 0);
+    await indexAll(db);
+    db.prepare('UPDATE source_connections SET enabled=1 WHERE account_id=?').run(mail.account_id);
+    db.prepare("UPDATE gmail_attachment_downloads SET state='downloaded',digest=?,byte_count=1024").run('a'.repeat(64));
+    discoverFiles(db, [], { [mail.account_id]: Number.MAX_SAFE_INTEGER });
+    expect(claimPage(db)).toBeUndefined();
+    discoverFiles(db, [], {});
+    const job = claimPage(db)!;
+    expect(job.title).toBe('Roadmap.pdf');
+    const data = {
+      nativeText: '',
+      description: '',
+      ocr: '',
+      status: 'ready',
+      model: 'fixture',
+      vector: null,
+      pageCount: 2,
+    };
+    savePage(db, job, data);
+    savePage(db, claimPage(db)!, { ...data, ocr: 'Steamboat' });
+    expect(listKnowledge(db, { ...recent, q: 'Steamboat' }).rows[0]?.matchedPage).toBe(2);
+    expect(readFileEvidence(db, job.id, job.revision, 2)?.ocr).toBe('Steamboat');
+    db.prepare('UPDATE source_connections SET generation=generation+1 WHERE account_id=?').run(mail.account_id);
+    expect(readFileEvidence(db, job.id, job.revision, 2)).toBeNull();
+    expect(listKnowledge(db, { ...recent, q: 'Steamboat' }).rows).toHaveLength(0);
+    db.prepare('UPDATE source_connections SET generation=generation-1 WHERE account_id=?').run(mail.account_id);
+    db.prepare('UPDATE gmail_attachment_downloads SET digest=?').run('b'.repeat(64));
+    expect(readFileEvidence(db, job.id, job.revision, 2)).toBeNull();
+  });
+  const inbox = { ...recent, layout: 'inbox', sort: 'name' } as const;
+  function seedPair() {
+    return seedRecord(db, 'gmail', 'multi', {
+      edit(payload) {
+        if (payload.source === 'gmail')
+          payload.attachments = [
+            { ...file, filename: 'A.pdf' },
+            { ...file, filename: 'Z.pdf', partKey: '3', attachmentId: 'third' },
+          ];
+      },
+    });
+  }
+  it('groups only matching Inbox files before paging and keeps each child selectable', () => {
+    seedPair();
+    seedMail('other');
+    const first = listKnowledge(db, { ...inbox, limit: 1 });
+    expect(first.total).toBe(3);
+    expect(first.rows[0]?.messageGroup?.count).toBe(2);
+    const next = listKnowledge(db, { ...inbox, limit: 1, cursor: first.nextCursor! });
+    expect(next.rows.map((r) => r.title)).toEqual(['Roadmap.pdf']);
+    expect(next.nextCursor).toBeNull();
+    const groupKey = first.rows[0]!.messageGroup!.key;
+    const children = listKnowledge(db, { ...inbox, groupKey, limit: 1 });
+    expect(children.rows[0]?.title).toBe('A.pdf');
+    expect(listKnowledge(db, { ...inbox, groupKey, cursor: children.nextCursor! }).rows[0]?.title).toBe('Z.pdf');
+    expect(listKnowledge(db, { ...inbox, q: 'Z.pdf' }).rows[0]?.messageGroup).toBeUndefined();
+    for (const layout of ['table', 'gallery'] as const)
+      expect(listKnowledge(db, { ...inbox, layout }).rows).toHaveLength(3);
+  });
+
+  it('counts distinct other matching messages only for verified local bytes', () => {
+    const pair = seedPair();
+    seedRecord(db, 'gmail', 'copy', {
+      accountKey: 'other@example.test',
+      edit(p) {
+        if (p.source === 'gmail') p.attachments = [file];
+      },
+    });
+    const mark = db.prepare("UPDATE gmail_attachment_downloads SET state='downloaded',digest=?,byte_count=1024");
+    const children = () =>
+      listKnowledge(db, { ...inbox, groupKey: listKnowledge(db, inbox).rows[0]!.messageGroup!.key }).rows;
+    expect(listKnowledge(db, inbox).rows.every((r) => !r.otherMessages)).toBe(true);
+    mark.run('a'.repeat(64));
+    expect(listKnowledge(db, inbox).rows.find((r) => r.title === 'Roadmap.pdf')?.otherMessages).toBe(1);
+    expect(children().map((r) => r.otherMessages)).toEqual([1, 1]);
+    expect(
+      listKnowledge(db, { ...inbox, accountId: pair.account_id, q: 'A.pdf' }).rows[0]?.otherMessages,
+    ).toBeUndefined();
+    db.prepare('UPDATE gmail_attachment_downloads SET digest=? WHERE account_id<>?').run(
+      'b'.repeat(64),
+      pair.account_id,
+    );
+    expect(children().every((r) => !r.otherMessages)).toBe(true);
+  });
+  it('lists a held Teams file by its message and excludes a body link', () => {
+    const account = 'tenant:ada@example.test';
+    db.prepare("INSERT INTO microsoft_accounts VALUES(?,?,?,'work',null,0,0)").run(
+      account,
+      'ada@example.test',
+      'tenant',
+    );
+    db.prepare("INSERT INTO browser_accounts VALUES('microsoft',?,'connected',null,0,0)").run(account);
+    new TeamsStore(db, account).commit({
+      accountKey: account,
+      stream: 'c',
+      previous: null,
+      next: '1',
+      conversations: [{ id: 'c', kind: 'channel', teamId: 't', name: 'Design' }],
+      messages: [
+        {
+          id: 'm',
+          conversation: 'c',
+          author: 'ada',
+          body: 'See https://example.test/linked.pdf',
+          sentAt: 100,
+          revision: 1,
+          parent: null,
+          deleted: false,
+          mentions: [],
+          reactions: [],
+          files: [{ id: 'file-1', name: 'Roadmap.pdf' }],
+        },
+      ],
+    });
+    const page = listKnowledge(db, { ...recent, view: 'attachments', source: 'teams' });
+    expect(page.rows).toMatchObject([{ source: 'teams', title: 'Roadmap.pdf', availability: 'online' }]);
+    expect(page.rows[0]?.key).toMatchObject({ kind: 'attachment', attachmentId: 'file-1' });
+    expect(
+      inspectKnowledgeFile(db, page.rows[0]!.key as { kind: 'attachment'; recordId: string; attachmentId: string }),
+    ).toMatchObject({
+      row: { source: 'teams' },
+      actions: [],
+      pdf: false,
+    });
+  });
+  it('pages conversation groups in the active file sort order', () => {
+    const first = seedMail('sort-one');
+    const second = seedMail('sort-two');
+    const update = db.prepare('UPDATE gmail_messages SET timestamp=?, thread_id=? WHERE record_id=?');
+    update.run(100, 'early', first.id);
+    update.run(200, 'late', second.id);
+    db.prepare("UPDATE gmail_attachments SET filename='A.pdf' WHERE record_id=? AND part_key='1'").run(first.id);
+    for (const sort of ['oldest', 'name'] as const) {
+      const query = { ...recent, layout: 'conversations', sort, limit: 1 } as const;
+      const page = listKnowledge(db, query);
+      expect(page.groups?.[0]?.key).toContain('early');
+      expect(listKnowledge(db, { ...query, cursor: page.nextCursor! }).groups?.[0]?.key).toContain('late');
+      expect(listKnowledge(db, { ...query, sortDirection: 'desc' }).groups?.[0]?.key).toContain('late');
+    }
+  });
+
+  it('pages filtered conversation groups and their children without confusing duplicate filenames', () => {
+    const first = seedMail('group-one');
+    const second = seedMail('group-two');
+    db.prepare('UPDATE gmail_messages SET thread_id=? WHERE record_id=?').run('group-one', first.id);
+    seedRecord(db, 'gmail', 'group-one-more', {
+      edit: (payload) => {
+        if (payload.source === 'gmail') {
+          payload.threadId = 'group-one';
+          payload.attachments = [file];
+        }
+      },
+    });
+    seedRecord(db, 'apple-notes', 'standalone');
+    const root = listKnowledge(db, { ...recent, layout: 'conversations', limit: 1 });
+    expect(root.total).toBe(4);
+    expect(root.groups).toHaveLength(1);
+    expect(root.nextCursor).not.toBeNull();
+    const next = listKnowledge(db, { ...recent, layout: 'conversations', limit: 2, cursor: root.nextCursor! });
+    const groups = [...root.groups!, ...next.groups!];
+    expect(groups.reduce((sum, group) => sum + group.count, 0)).toBe(4);
+    expect(new Set(groups.map((group) => group.key)).size).toBe(3);
+    const selectedKey = listKnowledge(db, { ...recent, view: 'attachments' }).rows.find(
+      (row) => row.key.kind === 'attachment' && row.key.recordId === first.id,
+    )?.key;
+    if (selectedKey?.kind !== 'attachment') throw new Error('Fixture attachment missing');
+    const page = listKnowledge(db, {
+      ...recent,
+      layout: 'conversations',
+      groupKey: groups.find((group) => group.count === 2 && group.source === 'gmail')!.key,
+      selectedKey,
+      limit: 1,
+    });
+    expect(page.rows).toHaveLength(1);
+    expect(page.total).toBe(2);
+    expect(page.nextCursor).not.toBeNull();
+    expect(
+      listKnowledge(db, {
+        ...recent,
+        layout: 'conversations',
+        groupKey: groups.find((group) => group.count === 2 && group.source === 'gmail')!.key,
+        cursor: page.nextCursor!,
+        limit: 1,
+      }).rows,
+    ).toHaveLength(1);
+    expect(page.selected?.key).toEqual(selectedKey);
+    expect(page.rows[0]?.key).not.toEqual({ ...selectedKey, recordId: second.id });
+    expect(() => listKnowledge(db, { ...recent, layout: 'conversations', groupKey: 'invalid' })).toThrow(
+      'invalid-group',
+    );
+  });
+
+  it('sorts seven table fields in both directions with stable pagination', () => {
+    seedMail('sort-one');
+    seedMail('sort-two');
+    for (const sort of ['name', 'sender', 'conversation', 'source', 'size', 'date', 'availability'] as const) {
+      for (const sortDirection of ['asc', 'desc'] as const) {
+        const first = listKnowledge(db, { ...recent, view: 'attachments', sort, sortDirection, limit: 1 });
+        const second = listKnowledge(db, {
+          ...recent,
+          view: 'attachments',
+          sort,
+          sortDirection,
+          limit: 1,
+          cursor: first.nextCursor!,
+        });
+        expect(first.rows).toHaveLength(1);
+        expect(second.rows).toHaveLength(1);
+        expect(first.rows[0]?.key).not.toEqual(second.rows[0]?.key);
+      }
+    }
+  });
   it('reports pending and ready file facts for the exact attachment and rejects another account', () => {
     const first = seedMail('first-copy');
     db.prepare(

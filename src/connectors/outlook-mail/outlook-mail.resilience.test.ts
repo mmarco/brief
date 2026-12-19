@@ -153,7 +153,7 @@ describe('Outlook Mail item faults (make-source-imports-resilient 8.2)', () => {
     }
   });
 
-  it('stops the account when most messages of a run have another form, and sets none aside', async () => {
+  it('stops the source when most messages of a run have another form, and sets none aside', async () => {
     // 5 of the 7 messages of the Inbox page have another form. The folders before the Inbox have none.
     const s = await owaFixtureSetup(browser, clock, (f) => {
       for (let n = 0; n < 4; n++) {
@@ -168,7 +168,7 @@ describe('Outlook Mail item faults (make-source-imports-resilient 8.2)', () => {
       f.changeMessageForm(FAULTY_MESSAGE);
     });
     try {
-      expect(await s.run()).toEqual({ state: 'failed', errorCode: 'needs-update' });
+      expect(await s.run()).toEqual({ state: 'failed', errorCode: 'source-needs-update' });
       expect(setAsideRows(s)).toEqual([]);
       // Nothing of the Inbox page is stored: only the 3 messages of Archive, Clients and Drafts.
       expect(liveRecords(s)).toBe(3);

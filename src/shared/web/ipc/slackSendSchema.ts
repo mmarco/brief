@@ -21,6 +21,8 @@ export const slackSendListSchema = z
   .object({
     accountId: z.string().min(1).max(512),
     draftId: uuid.optional(),
+    /** Only attempts to this one conversation: the conversation's sends (messaging-polish D4). */
+    conversationId: z.string().min(1).max(512).optional(),
     cursor: z.string().max(4096).optional(),
     limit: z.number().int().min(1).max(50).optional(),
   })

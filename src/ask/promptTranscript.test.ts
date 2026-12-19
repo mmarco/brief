@@ -110,7 +110,8 @@ describe('buildAskTranscript', () => {
       'list_records with its contactId',
       'get_record',
       '{{cite:content:<id>}}',
-      'Cite only records',
+      'Cite only evidence',
+      'Never invent a page number',
     ])
       expect(ASK_TOOL_RULES).toContain(rule);
     for (const rule of [
@@ -160,9 +161,8 @@ describe('buildAskTranscript', () => {
       'unread: true',
       'mentionsMe: true',
       'replyThreadId',
-      'unread defaults to the last 30 days',
-      'only the last 30 days were included',
-      'pass from/to for it instead',
+      'Unread covers only the last 30 days',
+      'A date filter can narrow that period',
     ])
       expect(ASK_TOOL_RULES).toContain(rule);
     expect(ASK_TOOL_RULES).not.toMatch(/try again/i);

@@ -1,44 +1,9 @@
 # Ask Backends Specification
 
 ## Purpose
-Let the user choose Claude, LLM API, OpenRouter, or Bonsai for Ask. The selected model gathers sources through Brief's MCP tools.
+Let the user choose one AI vendor for Ask: OpenRouter, Claude, OpenAI, Ollama · this Mac, or LLM API. The selected model gathers sources through Brief's MCP tools.
 
 ## Requirements
-
-### Requirement: One AI provider
-Settings SHALL let the user pick one provider for Ask and group suggestions. Inbox priority matching SHALL use its independent reranker and classifier selections. Brief ships five choices. They are Claude (Anthropic API, the default when no valid provider is saved), LLM API (the llmapi.ai gateway), OpenRouter, OpenAI (the OpenAI API) and Bonsai (a llama.cpp server on this computer, default model `Ternary-Bonsai-2-27B`). The user SHALL pick the Ask model of the provider. LLM API's default model and default reasoning effort SHALL be the pair chosen on a recorded real-data benchmark (`docs/validation/ask-fast-models.md`), and SHALL change only with a new recorded benchmark; since 2026-09-28 that pair is `gpt-6-sol` with effort `none` (user decision). OpenAI's default Ask model SHALL be `gpt-6-sol`. Everything that uses an LLM API model, including Brief's own checks and benchmark scripts, SHALL take it from the user's saved Settings selection, and the shipped default pair only when none is saved. Each provider SHALL keep its own model choices; an empty choice means that provider's default model. Changing the provider SHALL NOT remove a saved key or a saved model of another provider. The Ask system prompt SHALL stay editable, with a reset to the default. The selection SHALL persist across launches and apply to the next answer without a restart. Adding a provider kind in a later change SHALL NOT require changing chat storage, citations or the Ask page.
-
-#### Scenario: Default backend
-- **WHEN** a fresh profile, or an upgraded profile without a valid saved Ask backend, opens Settings
-- **THEN** Settings shows Claude selected with its default model
-
-#### Scenario: Upgrade keeps the Ask backend as the provider
-- **WHEN** an upgraded profile saved Claude for Ask, has a saved LLM API key and had matching on
-- **THEN** Settings shows Claude as the provider, the LLM API key stays saved, and the independent matching settings govern its readiness
-
-#### Scenario: Saved Ollama choice on upgrade
-- **WHEN** an upgraded profile saved Ollama with `qwen2.5:14b` for Ask
-- **THEN** Settings shows Bonsai selected with its default model
-
-#### Scenario: Switch to Bonsai
-- **WHEN** the user selects Bonsai, llama-server is serving the model on this computer, and the user asks a question
-- **THEN** the answer is produced by that local model and the message records provider `local` and the model
-
-#### Scenario: Switch to LLM API
-- **WHEN** the user selects LLM API, `LLMAPI_API_KEY` is set, and the user asks a question without restarting Brief
-- **THEN** the answer is produced through llmapi.ai by the selected model (`gpt-6-sol` with effort `none` when none is chosen), and the message records provider `llmapi`, tier 1 and the model
-
-#### Scenario: Default follows a new benchmark
-- **WHEN** a profile saved no LLM API model and a Brief version with a newly recorded default is installed
-- **THEN** the next LLM API answer uses the new default model and effort, and a profile that saved a model keeps it
-
-#### Scenario: Each backend keeps its model
-- **WHEN** the user picks `gpt-6-sol` for LLM API, switches to Claude, then switches back to LLM API
-- **THEN** Settings shows `gpt-6-sol` for LLM API and Claude's own saved model for Claude
-
-#### Scenario: Unsupported saved backend
-- **WHEN** preferences name a provider kind this build does not know
-- **THEN** Settings shows Claude selected and a note that the saved choice is unavailable
 
 ### Requirement: The model gathers its own sources
 On Send, Brief SHALL give the selected model the chat's head branch, the system prompt and the `brief` tools, and let the model call tools until it answers. There SHALL be no source review step and no source maximum. The page SHALL show each tool call as it happens, as a collapsed block with its name, arguments and a result summary (record count, or error), expandable to the records it returned. Answer text SHALL stream as before, and a window reload SHALL NOT lose it.
@@ -54,69 +19,6 @@ On Send, Brief SHALL give the selected model the chat's head branch, the system 
 #### Scenario: Reload mid-answer
 - **WHEN** the window reloads while tools run or text streams
 - **THEN** the reopened chat shows the tool calls made so far and the text streamed so far, and continues
-
-### Requirement: Local server status
-When Bonsai is selected, Settings SHALL show whether the local model is ready, still loading, not running, not yet downloaded, downloading, or failed verification. It SHALL determine this by reading the local server's health endpoint with a short deadline and from Brief's own model state. Settings SHALL say whether the server is one Brief manages or one already running on this Mac. On macOS, Brief SHALL install, download, start or stop llama-server and its model only as "Brief manages the local model" allows, and SHALL never install anything outside its own app and data folders. On Windows, Brief SHALL NOT install, download, start or stop a local server or model.
-
-#### Scenario: Server ready
-- **WHEN** Bonsai is selected and llama-server answers its health check
-- **THEN** Settings shows that the local model is ready
-
-#### Scenario: Model loading
-- **WHEN** llama-server reports that it is still loading the model
-- **THEN** Settings shows that the model is loading
-
-#### Scenario: Server not running
-- **WHEN** Brief has a verified model, nothing answers at the local address, and Brief's own server has stopped or failed
-- **THEN** Settings shows that the local server is not running and offers Start, and no process is started until Bonsai is selected again or the user chooses Start
-
-#### Scenario: Windows local server
-
-- **WHEN** the user runs a compatible local server/model on Windows and selects Bonsai
-- **THEN** Settings reports ready, loading or not running through the same bounded loopback health contract, and Brief does not install, start or stop the server/model
-
-#### Scenario: Not yet downloaded
-- **WHEN** Bonsai is selected, no server answers and no verified model file is present
-- **THEN** Settings shows the model is not downloaded and offers Download with its size
-
-### Requirement: Tool loop limits, cancellation and errors
-One answer SHALL make at most 100 tool calls. When the limit is reached, Brief SHALL ask the model to answer with what it has, without tools, and the message SHALL note that the limit was reached. Within one answer, a tool call whose tool and arguments (compared after normalizing key order and dropping `null` arguments) equal those of a call that already returned an error result SHALL NOT be run again: it SHALL receive an error result that repeats the first error and directs the model to change the arguments, use another tool or answer, and it SHALL count toward the 100 calls and be shown like any other call. After five tool calls in a row have returned error results, including such refused repeats, Brief SHALL ask the model once to answer with what it has, without tools; a successful call resets the run. Stop SHALL abort the running model request and any running tool call, and save the message as cancelled with the tool calls and text made so far. Deleting a chat while it answers SHALL abort that answer before the chat's rows are removed. A provider error before any text SHALL follow the existing single retry for retryable failures. A rate-limit refusal (HTTP 429) of any model request in the answer that has produced no output for that request SHALL be retried once after the provider's Retry-After, capped at 10 seconds, without re-running any tool call; a second refusal of the same request SHALL fail the answer. Any other error SHALL save the message as an error with Retry, keeping the tool calls made so far.
-
-#### Scenario: Runaway loop
-- **WHEN** a model keeps calling tools
-- **THEN** after 100 calls it is asked to answer without tools, and the answer notes that the tool limit was reached
-
-#### Scenario: Repeating a failed call
-- **WHEN** `search` with `contactId: "c-123"` returned "no such Contact" and the model requests the same call again
-- **THEN** the call is not run, the model receives an error result saying the identical call already failed with that error, and the tool block shows it as an error
-
-#### Scenario: Same call with a null argument
-- **WHEN** a failed call is repeated with an extra argument set to `null` and its other arguments in a different order
-- **THEN** it counts as the same call and is not run
-
-#### Scenario: Five failures in a row
-- **WHEN** five consecutive tool calls in one answer return error results
-- **THEN** Brief asks the model once, without tools, to answer with what it has, and the answer ends with the tool calls made so far shown
-
-#### Scenario: Failures broken by a success
-- **WHEN** four calls fail, the fifth succeeds and the next four fail
-- **THEN** the model may keep calling tools
-
-#### Scenario: Stop during a tool call
-- **WHEN** the user presses Stop while `search` runs
-- **THEN** the search is cancelled, the message is saved as cancelled, and its tool blocks remain visible
-
-#### Scenario: llama-server not running
-- **WHEN** Bonsai is selected and nothing answers at its address
-- **THEN** the message fails with "llama-server is not running on this computer" and Retry, and no tool runs
-
-#### Scenario: Rate limited mid-answer
-- **WHEN** an LLM API answer has run three tool calls and the gateway refuses the fourth model request with 429 and a Retry-After of 4 seconds
-- **THEN** Brief waits 4 seconds, sends the same request once more without re-running the three tool calls, and the answer continues
-
-#### Scenario: Rate limited twice
-- **WHEN** the retried request is refused with 429 again
-- **THEN** the message is saved as an error with the gateway's message and Retry, keeping the tool calls made so far
 
 ### Requirement: OpenRouter gateway backend
 
@@ -217,53 +119,6 @@ For every Ask backend, Brief SHALL convert plain decimal strings to safe integer
 - **WHEN** a model supplies an unsupported string form, an unknown value, or an integer outside the tool's allowed range
 - **THEN** the MCP server returns its validation error and the tool reads no records
 
-### Requirement: Routing without context gates
-Ask SHALL send its prompts and tool results to the selected backend whatever the privacy context of the records involved, including personal records with `BRIEF_LLM_PERSONAL_LOCAL=1`. Ask SHALL answer only on the backend selected in Settings. A cloud backend's key is its key saved in Settings, or else the environment's (`ANTHROPIC_API_KEY` for Claude, `LLMAPI_API_KEY` for LLM API); an unset, empty or undecryptable key counts as missing. When a cloud backend is selected and its key is missing, Brief SHALL refuse the question, its regeneration and Retry before creating any chat, question or answer row and before any model request. It SHALL NOT answer on the local backend, on the other cloud backend or on any other model, and SHALL NOT run a tool. The refusal SHALL name the selected backend and the key it needs, and offer Settings, where the user may save the key or explicitly choose another backend. One cloud backend's key SHALL NOT stand in for the other's. If the selected backend changes to one without its key after a question was accepted but before its first model request, that answer SHALL be saved as an error naming the missing key with Retry, and no model request SHALL be made. Answers saved by an earlier version with the missing-key downgrade SHALL keep their stored route and their "no API key" label; no stored message SHALL be rewritten. No other feature routes content to a model. The local backend SHALL only ever address a loopback host.
-
-#### Scenario: Personal records to Claude
-- **WHEN** Claude is selected, `BRIEF_LLM_PERSONAL_LOCAL=1` is set, and a tool returns personal iMessage records
-- **THEN** the records and the answer go through Claude, and no downgrade is recorded
-
-#### Scenario: Personal records to LLM API
-- **WHEN** LLM API is selected with its key present, and a tool returns personal iMessage records
-- **THEN** the records and the answer go through llmapi.ai, and no downgrade is recorded
-
-#### Scenario: Work and ambiguous records
-- **WHEN** the tools return work and ambiguous records with Claude or LLM API selected and that backend's key present
-- **THEN** the answer runs on the selected cloud backend
-
-#### Scenario: Missing key
-- **WHEN** Claude is selected, no Anthropic key is saved or set, and the user asks a question
-- **THEN** no chat, question or answer row is created, no request reaches llama-server, Anthropic or llmapi.ai, the typed question stays in the box, and Brief says Claude needs its Anthropic key and offers Settings
-
-#### Scenario: Missing LLM API key
-- **WHEN** LLM API is selected with no LLM API key, and an Anthropic key is saved
-- **THEN** the question is refused the same way, nothing is sent to Anthropic, llmapi.ai or llama-server, and the guidance names the LLM API key
-
-#### Scenario: Empty key
-- **WHEN** Claude is selected, no key is saved and `ANTHROPIC_API_KEY` is set to an empty value
-- **THEN** it counts as missing and the question is refused
-
-#### Scenario: Regenerate or Retry without the key
-- **WHEN** a saved chat's selected cloud backend has no key and the user presses Regenerate on an answer or Retry on a failed one
-- **THEN** the refusal is shown, no new answer row or branch is created, the existing answers are unchanged and no model request is made
-
-#### Scenario: Backend changed before the first request
-- **WHEN** a question was accepted for a configured backend and, before the answer's first model request, Settings changes to a cloud backend without its key
-- **THEN** the answer is saved as an error naming the missing key with Retry, and nothing is sent to any model
-
-#### Scenario: Explicit local choice
-- **WHEN** the user chooses Bonsai in Settings, its model is ready, and the user asks a question
-- **THEN** the answer runs on llama-server with provider `local` and no downgrade reason, as any explicit selection does
-
-#### Scenario: Earlier no-key answer
-- **WHEN** a chat holds an answer an earlier version produced through the missing-key downgrade
-- **THEN** it still reads with its local route and the "no API key" label, and opening it sends nothing
-
-#### Scenario: Non-loopback server address
-- **WHEN** `BRIEF_LLM_LLAMACPP_URL` names a host other than 127.0.0.1, localhost or ::1
-- **THEN** the local backend refuses the request with an error and sends nothing
-
 ### Requirement: Citations limited to records the model received
 Answers SHALL cite records with Brief's citation tokens, rendered as numbered chips in order of first appearance. A citation SHALL be kept only when its record was received by the model in a tool result on the chat's head branch. Any other citation SHALL be shown as plain text, and the message SHALL carry the removed-citation count. Opening any validated record chip SHALL reveal current Content through the shared reader in Ask’s right pane; chat and email messages SHALL retain exact native-thread context independently of Inbox membership. If live content is unavailable, the pane SHALL explain why and offer the saved copy the model received while that evidence is retained. Other source citations, including Slack profile cards, SHALL open current source-specific details in the same pane. View saved copy SHALL show the exact evidence received by the model, including a record Deleted at source, labelled Deleted at source. Thread inspection SHALL NOT send a question, call a model, change tool results or add displayed context to model evidence. While that evidence is retained, the saved copy the model received SHALL remain available through View saved copy in every case. After Delete from Brief or account Delete (source-record-lifecycle), the citation SHALL keep its number and show Deleted from Brief with no title, excerpt, body or other source content; activating it SHALL show Deleted from Brief and SHALL show neither live thread content nor a saved copy.
 
@@ -326,11 +181,11 @@ When LLM API is selected, Settings SHALL offer its model as a choice from llmapi
 - **THEN** Settings says the model list is unavailable and offers only the saved model and the default, and the saved selection is unchanged
 
 #### Scenario: No key configured
-- **WHEN** LLM API is selected and `LLMAPI_API_KEY` is unset
-- **THEN** the list still loads, and Settings says Ask cannot answer with LLM API until `LLMAPI_API_KEY` is set and Brief is restarted, or another backend is chosen
+- **WHEN** LLM API is selected and no LLM API key is saved or set
+- **THEN** the list still loads, and Settings says Ask cannot answer with LLM API until its key is saved, or another vendor is chosen
 
 #### Scenario: Other backend selected
-- **WHEN** Claude or Bonsai is selected
+- **WHEN** Claude or Ollama is selected
 - **THEN** Settings makes no request to llmapi.ai
 
 ### Requirement: LLM API disclosure in Settings
@@ -405,58 +260,8 @@ The default Ask system prompt SHALL describe Brief as answering questions about 
 - **WHEN** the user edited their Ask prompt
 - **THEN** their prompt is kept and used unchanged
 
-### Requirement: The selected backend's readiness is shown before Send
-Brief SHALL tell the Ask page and Settings, for each cloud backend, only whether its key is present; the key itself SHALL NOT cross to the window, be shown, logged or stored outside its encrypted saved form. When the selected cloud backend lacks its key, the Ask question box SHALL say that Ask cannot answer until that key is saved in Settings or another backend is chosen, with a link to Ask settings; its Send control SHALL be unavailable and Enter or ⌘↵ SHALL send nothing, while typing, Stop of an already running answer and reading saved chats stay available. When Bonsai is selected and its model is not downloaded or its server is not running, the question box SHALL say so with the same link. Settings SHALL show the same state beside the selected backend. Changing the selected backend, or saving or removing a key, in Settings SHALL update the question box without a restart. Main's refusal SHALL remain authoritative when the window's state is stale.
-
-With the key present, or with Bonsai ready, the question box SHALL show the name of the model that will answer: the model chosen in Settings, or the backend's default model when none is chosen. It SHALL NOT show a fixed provider name in place of the model. An information button with the accessible name "About this model" SHALL follow the model name. On hover and on keyboard focus it SHALL show a tooltip that says where the records the model reads go, derived from the selected backend, followed by "Change the model in Settings.":
-- Claude: "Records Claude reads are sent to Anthropic."
-- LLM API: the records go to llmapi.ai and the model's provider.
-- Bonsai: the records stay on this Mac. The tooltip SHALL NOT say that records go to Anthropic or any other cloud provider.
-
-The question box SHALL NOT offer a model choice. The blocked states above SHALL keep their full text and Settings link in view, in place of the model name.
-
-#### Scenario: Claude selected without its key
-- **WHEN** Claude is selected, no Anthropic key is saved or set and the user opens Ask
-- **THEN** the question box says Claude needs its Anthropic key, links to Ask settings, and its Send control is unavailable
-
-#### Scenario: Enter while unavailable
-- **WHEN** the selected backend lacks its key and the user types a question and presses Enter or ⌘↵
-- **THEN** nothing is sent, the text stays in the box and no chat is created
-
-#### Scenario: Choosing another backend
-- **WHEN** the question box shows the missing-key state and the user selects Bonsai in Settings while its model is ready and returns to Ask
-- **THEN** the box names the local model, its information tooltip says records stay on this Mac, and Send is available
-
-#### Scenario: Key saved while Ask is open
-- **WHEN** the question box shows the missing-key state and the user saves the key in Settings and returns to Ask
-- **THEN** Send is available without restarting Brief
-
-#### Scenario: Key present
-- **WHEN** Claude is selected with no model chosen and its key is saved or set
-- **THEN** the question box shows "claude-sonnet-5" and the "About this model" button, and its tooltip reads "Records Claude reads are sent to Anthropic. Change the model in Settings."
-
-#### Scenario: Tooltip on keyboard focus
-- **WHEN** the user moves keyboard focus to "About this model"
-- **THEN** the tooltip opens and the button is described by its text
-
-#### Scenario: A long model name
-- **WHEN** LLM API is selected with a long model name and the box is in a narrow Contact pane
-- **THEN** the model name is shortened with an ellipsis, and the information button and the Send control stay in view
-
-#### Scenario: Settings shows the state
-- **WHEN** the user opens Ask settings with LLM API selected and no LLM API key
-- **THEN** Settings says LLM API cannot answer until its key is saved, offers the key field, and no key value or fragment appears anywhere in the window
-
-#### Scenario: Bonsai not downloaded
-- **WHEN** Bonsai is selected, no server answers and no verified model is present
-- **THEN** the question box says the local model is not downloaded, links to Ask settings, and Send is unavailable
-
-#### Scenario: Stale window state
-- **WHEN** the window still shows Send available but main finds the selected backend's key missing
-- **THEN** main refuses the question as in "Routing without context gates", and the window then shows the missing-key guidance
-
 ### Requirement: Cloud keys are saved in Settings
-Settings › Search and Assistant › AI provider SHALL let the user save, replace and remove the key of each cloud provider (Claude's Anthropic key, LLM API's key, OpenRouter's key and OpenAI's key) without leaving Brief. Ask settings SHALL show the key control of the selected Ask provider. Matching settings SHALL expose the saved-key status and key controls for both selected matching destinations without changing the Ask provider. A saved key SHALL be stored encrypted on this Mac, SHALL take effect for the next question and the next matching request without a restart, and SHALL NOT be shown again, sent to the window, written to logs or included in any export. Settings SHALL show only whether a key is saved, and whether one is instead provided by Brief's environment. A saved key SHALL take precedence over the environment's. For Ask, removing a saved key SHALL fall back to the environment's key when one is present, and otherwise make the provider unconfigured. Background matching SHALL require a Settings-saved key for each selected cloud route. When the Mac cannot decrypt a saved key, Brief SHALL treat that provider as unconfigured and ask for the key again; it SHALL NOT fall back to another provider.
+Settings › Search and Assistant › AI provider SHALL let the user save, replace and remove the key of each cloud vendor (Claude's Anthropic key, LLM API's key, OpenRouter's key and OpenAI's key) without leaving Brief. Settings SHALL show only the key control of the selected vendor. Ask and matching SHALL use that one key. A saved key SHALL be stored encrypted on this Mac, SHALL take effect for the next question and the next matching request without a restart, and SHALL NOT be shown again, sent to the window, written to logs or included in any export. Settings SHALL show only whether a key is saved, and whether one is instead provided by Brief's environment. A saved key SHALL take precedence over the environment's. For Ask, removing a saved key SHALL fall back to the environment's key when one is present, and otherwise make the vendor unconfigured. Background matching SHALL require a Settings-saved key for the selected cloud vendor. When the Mac cannot decrypt a saved key, Brief SHALL treat that vendor as unconfigured and ask for the key again; it SHALL NOT fall back to another vendor.
 
 #### Scenario: Save a key
 - **WHEN** Claude is selected without a key and the user pastes an Anthropic key in Settings and saves it
@@ -464,7 +269,7 @@ Settings › Search and Assistant › AI provider SHALL let the user save, repla
 
 #### Scenario: Remove a key
 - **WHEN** the user removes the saved LLM API key and Brief's environment has no `LLMAPI_API_KEY`
-- **THEN** LLM API shows as needing a key, and a question to it is refused as in "Routing without context gates"
+- **THEN** LLM API shows as needing a key, and a question to it is refused as in "Routing to the selected vendor without context gates"
 
 #### Scenario: Saved key and environment key
 - **WHEN** a key is saved for Claude and `ANTHROPIC_API_KEY` is also set in the environment
@@ -472,50 +277,15 @@ Settings › Search and Assistant › AI provider SHALL let the user save, repla
 
 #### Scenario: Key can no longer be decrypted
 - **WHEN** a saved key cannot be decrypted after the Mac's Keychain item changed
-- **THEN** that provider shows as needing its key, nothing is sent to any model, and saving the key again restores it
+- **THEN** that vendor shows as needing its key, nothing is sent to any model, and saving the key again restores it
 
 #### Scenario: Keys of other providers stay
-- **WHEN** keys are saved for LLM API and OpenAI and the user switches the provider from OpenAI to LLM API
-- **THEN** Settings shows the LLM API key as saved, and the OpenAI key stays saved for a later switch back
+- **WHEN** keys are saved for LLM API and OpenAI and the user switches the vendor from OpenAI to LLM API
+- **THEN** Settings shows only the LLM API key, as saved, and the OpenAI key stays saved for a later switch back
 
-### Requirement: Brief manages the local model
-When Bonsai is the selected backend and no llama-server already answers at the configured local address, Brief SHALL offer to provide the model itself. It SHALL use its own bundled llama-server with either a Bonsai model file it downloads, or an already downloaded copy found at the documented location. Brief SHALL use a copy only after verifying it against the pinned file identity. Before any download, Brief SHALL name the model, its download size and the free disk space it needs. Download SHALL start only from the user's explicit action, SHALL show progress, and SHALL offer Cancel and Retry. An interrupted download SHALL resume from what it already has. A file failing verification SHALL never be loaded. Once a verified model is present, Brief SHALL start its local server while Bonsai is the selected backend, and SHALL stop it when another backend is selected or Brief quits. Brief's local server SHALL listen only on a loopback address. A server Brief did not start SHALL never be stopped, restarted or replaced by Brief. When the configured local address (`BRIEF_LLM_LLAMACPP_URL`) names a server, that server is the user's: Brief SHALL only read its health and SHALL NOT offer a download or start a server in its place. Download requests SHALL carry only public model information.
-
-#### Scenario: New Mac without llama.cpp
-- **WHEN** the user selects Bonsai on a Mac where no llama-server answers and no model file exists
-- **THEN** Settings offers Download, naming Ternary Bonsai 2 27B and about 7.2 GB, and nothing downloads until the user chooses it
-
-#### Scenario: Download then answer
-- **WHEN** the download completes and verifies
-- **THEN** Brief starts its local server, Settings shows the model loading and then ready, and the next question is answered locally with provider `local`
-
-#### Scenario: Existing hand-run server
-- **WHEN** the owner's own llama-server already answers at the configured address
-- **THEN** Brief uses it as before, offers no download, and never stops it
-
-#### Scenario: Configured server is down
-- **WHEN** `BRIEF_LLM_LLAMACPP_URL` names a server, Bonsai is selected and nothing answers there
-- **THEN** Settings shows the local server as not running, offers no download, and Brief starts no server
-
-#### Scenario: Existing model file
-- **WHEN** the documented `~/Models/Ternary-Bonsai-2-27B/Ternary-Bonsai-2-27B-PQ2_0.gguf` exists and verifies
-- **THEN** Brief offers to use that file instead of downloading, and starts its server with it
-
-#### Scenario: Corrupt or partial file
-- **WHEN** a downloaded or found model file fails verification
-- **THEN** Brief does not start a server with it, Settings says verification failed, and Retry downloads the file again
-
-#### Scenario: Interrupted download
-- **WHEN** Brief quits at 3 GB of a download and the user later presses Retry
-- **THEN** the download continues from about 3 GB
-
-#### Scenario: Server crashes
-- **WHEN** Brief's own local server exits unexpectedly
-- **THEN** Settings and the Ask question box show it as not running with a Start action, and a question is not sent to any other backend
-
-#### Scenario: Switching away
-- **WHEN** the user selects Claude while Brief's own local server is running
-- **THEN** Brief stops that server and frees its memory
+#### Scenario: One key field
+- **WHEN** OpenRouter is selected and matching is on
+- **THEN** Settings shows one key field, for OpenRouter, and no key field for any other vendor
 
 ### Requirement: OpenAI provider
 When OpenAI is the provider, Brief SHALL send each Ask model request to OpenAI's chat completions endpoint (`https://api.openai.com/v1/chat/completions`) over HTTPS, as a streaming request, with Brief's tools as native tool definitions, the saved OpenAI key, and the same tool loop, limits, cancellation and errors as the other cloud providers. Brief SHALL send `reasoning_effort: "none"` with the default model and no reasoning effort with any other model. The message SHALL record provider `openai`, tier 1 and the model. Main SHALL use the saved OpenAI key before `OPENAI_API_KEY`. When no key is usable, a question SHALL be refused with a message that names the OpenAI key and Settings › AI provider, and nothing SHALL be sent to another provider.
@@ -537,3 +307,317 @@ Settings SHALL offer the Ask model as a choice from the account's model list (`G
 #### Scenario: Only chat models are listed
 - **WHEN** the account's model list holds `gpt-6-sol`, `gpt-6-luna`, `text-embedding-3-large` and `gpt-image-2`
 - **THEN** the Ask model list offers `gpt-6-sol` and `gpt-6-luna`, and offers no embedding or image model
+
+### Requirement: One AI vendor for every model feature
+Settings SHALL let the user pick one AI vendor. Ask, Inbox priority matching, Prioritized Inbox row summaries, group suggestions and file analysis SHALL all use the selected vendor and no other. Row summaries SHALL use the vendor's Ask model, and SHALL run on OpenRouter, OpenAI, LLM API and Ollama; Claude offers no row summaries. Brief ships five vendors, in this order: OpenRouter (the default when no valid vendor is saved), Claude (Anthropic API), OpenAI (the OpenAI API), Ollama (the Ollama that runs on this Mac) and LLM API (the llmapi.ai gateway). Settings SHALL show the five vendors as one row of options at the top of Settings › Search and Assistant › AI provider, with exactly one active. Browsing another tab SHALL leave the active provider unchanged. Only **Activate vendor** SHALL switch the provider in Settings. On the active tab, Settings SHALL show only the controls that the active vendor supports: its key or its local status, its Ask settings, its matching settings and its file analysis settings. The user SHALL pick the Ask model of the vendor. LLM API's default model and default reasoning effort SHALL be the pair chosen on a recorded real-data benchmark (`docs/validation/ask-fast-models.md`), and SHALL change only with a new recorded benchmark; since 2026-09-28 that pair is `gpt-6-sol` with effort `none` (user decision). OpenAI's default Ask model SHALL be `gpt-6-sol`. Claude's Ask model SHALL be a choice from Brief's list of Claude models, with `claude-sonnet-5` as the default. Everything that uses an LLM API model, including Brief's own checks and benchmark scripts, SHALL take it from the user's saved Settings selection, and the shipped default pair only when none is saved. Each vendor SHALL keep its own model choices; an empty choice means that vendor's default model. Changing the vendor SHALL NOT remove a saved key or a saved model of another vendor. The Ask system prompt SHALL stay editable, with a reset to the default. The selection SHALL persist across launches and apply to the next answer and the next matching request without a restart. Adding a vendor in a later change SHALL NOT require changing chat storage, citations or the Ask page.
+
+#### Scenario: Default vendor
+- **WHEN** a fresh profile, or an upgraded profile without a valid saved vendor, opens Settings
+- **THEN** Settings shows OpenRouter selected with its default model
+
+#### Scenario: Vendor order
+- **WHEN** the user opens Settings › Search and Assistant › AI provider
+- **THEN** the row shows OpenRouter, Claude, OpenAI, Ollama · this Mac and LLM API, in that order, with one of them selected
+
+#### Scenario: Only the selected vendor's controls show
+- **WHEN** Claude is selected
+- **THEN** Settings shows the Anthropic key, the Claude Ask model, the instructions and Claude's matching settings, and shows no other vendor's key, model list or shortlist control
+
+#### Scenario: One vendor drives every feature
+- **WHEN** the user activates OpenAI with a saved OpenAI key and matching is on
+- **THEN** Ask answers, matching requests, row summaries and group suggestions go to OpenAI, and no request goes to another vendor
+
+#### Scenario: Saved Bonsai or older local choice on upgrade
+- **WHEN** an upgraded profile saved Bonsai (`llamacpp`), `ollama` or `local` for Ask
+- **THEN** Settings shows Ollama selected with no Ollama model saved
+
+#### Scenario: Switch to Ollama
+- **WHEN** the user activates Ollama, Ollama runs on this Mac with an installed model that can use tools, and the user asks a question
+- **THEN** the answer is produced by that model on this Mac and the message records provider `local` and the model name
+
+#### Scenario: Switch to LLM API
+- **WHEN** the user activates LLM API, `LLMAPI_API_KEY` is set, and the user asks a question without restarting Brief
+- **THEN** the answer is produced through llmapi.ai by the selected model (`gpt-6-sol` with effort `none` when none is chosen), and the message records provider `llmapi`, tier 1 and the model
+
+#### Scenario: Default follows a new benchmark
+- **WHEN** a profile saved no LLM API model and a Brief version with a newly recorded default is installed
+- **THEN** the next LLM API answer uses the new default model and effort, and a profile that saved a model keeps it
+
+#### Scenario: Each vendor keeps its model
+- **WHEN** the user picks `gpt-6-sol` for LLM API, switches to Claude, then switches back to LLM API
+- **THEN** Settings shows `gpt-6-sol` for LLM API and Claude's own saved model for Claude
+
+#### Scenario: Saved Claude model not in the list
+- **WHEN** an upgraded profile saved a Claude model name that Brief's Claude list does not hold
+- **THEN** Settings keeps it selected, marks it as not listed, and the next answer uses it
+
+#### Scenario: Unsupported saved vendor
+- **WHEN** preferences name a vendor this build does not know
+- **THEN** Settings shows OpenRouter selected and a note that the saved choice is unavailable
+
+#### Scenario: Preview and activate
+- **WHEN** OpenRouter is active and a user opens the OpenAI tab
+- **THEN** OpenRouter stays active until the user selects **Activate vendor** and the save succeeds
+- **AND** leaving the page without activation discards the tab choice
+
+### Requirement: Ollama status
+When Ollama is selected, Settings SHALL show whether Ollama runs on this Mac, and how many installed models it offers. Brief SHALL read the status from the Ollama at the standard loopback address (`127.0.0.1:11434`) with a short deadline. Settings SHALL show one of four states: running with the count of installed models, not running, running but older than the minimum version Brief supports, or running with no model that Ask can use. For an Ollama older than the minimum version, Settings SHALL say that Ollama needs an update and SHALL offer "Get Ollama" and "Check again", and Ask and matching SHALL send nothing to it. "Check again" SHALL read the status and the model lists again. When Ollama is not running, Settings SHALL offer "Open Ollama" if the Ollama app is installed on this Mac, and otherwise "Get Ollama", which opens Ollama's download page in the browser. Brief SHALL NOT download, install, start, stop or update Ollama or any of its models. Brief SHALL NOT use its own embedding runtime for Ask or matching. On Windows, Settings SHALL offer only "Check again" and "Get Ollama".
+
+#### Scenario: Ollama running
+- **WHEN** Ollama is selected and answers at the standard address with 6 installed models
+- **THEN** Settings shows that Ollama is running with 6 models installed, and offers "Check again"
+
+#### Scenario: Ollama installed but not running
+- **WHEN** Ollama is selected, nothing answers at the standard address, and the Ollama app is installed
+- **THEN** Settings shows that Ollama is not running on this Mac, offers "Open Ollama" and "Check again", and Brief starts no process by itself
+
+#### Scenario: Ollama not installed
+- **WHEN** Ollama is selected, nothing answers, and the Ollama app is not installed
+- **THEN** Settings offers "Get Ollama" and "Check again", and "Get Ollama" opens Ollama's download page in the browser
+
+#### Scenario: Ollama too old
+- **WHEN** Ollama answers with a version older than the minimum that Brief supports
+- **THEN** Settings says that Ollama needs an update, offers "Get Ollama" and "Check again", and does not show "No usable model"
+
+#### Scenario: No usable model
+- **WHEN** Ollama answers but holds only embedding models
+- **THEN** Settings says that no installed model can answer Ask, and the Ask model list is empty
+
+#### Scenario: Only Brief's embedding runtime runs
+- **WHEN** the user's Ollama does not answer and Brief's own Ollama runs on a private port for Search
+- **THEN** Settings shows Ollama as not running, and Ask and matching send nothing to Brief's own Ollama
+
+#### Scenario: Model pulled while Settings is open
+- **WHEN** the user pulls a new model in Ollama and presses "Check again"
+- **THEN** the new model appears in the lists that its capabilities allow
+
+### Requirement: Ask tool loop limits, cancellation and errors
+One answer SHALL make at most 100 tool calls. When the limit is reached, Brief SHALL ask the model to answer with what it has, without tools, and the message SHALL note that the limit was reached. Within one answer, a tool call whose tool and arguments (compared after normalizing key order and dropping `null` arguments) equal those of a call that already returned an error result SHALL NOT be run again: it SHALL receive an error result that repeats the first error and directs the model to change the arguments, use another tool or answer, and it SHALL count toward the 100 calls and be shown like any other call. After five tool calls in a row have returned error results, including such refused repeats, Brief SHALL ask the model once to answer with what it has, without tools; a successful call resets the run. Stop SHALL abort the running model request and any running tool call, and save the message as cancelled with the tool calls and text made so far. Deleting a chat while it answers SHALL abort that answer before the chat's rows are removed. A provider error before any text SHALL follow the existing single retry for retryable failures. A rate-limit refusal (HTTP 429) of any model request in the answer that has produced no output for that request SHALL be retried once after the provider's Retry-After, capped at 10 seconds, without re-running any tool call; a second refusal of the same request SHALL fail the answer. Any other error SHALL save the message as an error with Retry, keeping the tool calls made so far.
+
+#### Scenario: Runaway loop
+- **WHEN** a model keeps calling tools
+- **THEN** after 100 calls it is asked to answer without tools, and the answer notes that the tool limit was reached
+
+#### Scenario: Repeating a failed call
+- **WHEN** `search` with `contactId: "c-123"` returned "no such Contact" and the model requests the same call again
+- **THEN** the call is not run, the model receives an error result saying the identical call already failed with that error, and the tool block shows it as an error
+
+#### Scenario: Same call with a null argument
+- **WHEN** a failed call is repeated with an extra argument set to `null` and its other arguments in a different order
+- **THEN** it counts as the same call and is not run
+
+#### Scenario: Five failures in a row
+- **WHEN** five consecutive tool calls in one answer return error results
+- **THEN** Brief asks the model once, without tools, to answer with what it has, and the answer ends with the tool calls made so far shown
+
+#### Scenario: Failures broken by a success
+- **WHEN** four calls fail, the fifth succeeds and the next four fail
+- **THEN** the model may keep calling tools
+
+#### Scenario: Stop during a tool call
+- **WHEN** the user presses Stop while `search` runs
+- **THEN** the search is cancelled, the message is saved as cancelled, and its tool blocks remain visible
+
+#### Scenario: Ollama not running
+- **WHEN** Ollama is selected and nothing answers at its address
+- **THEN** the message fails with "Ollama is not running on this Mac" and Retry, no tool runs, and nothing is sent to another vendor
+
+#### Scenario: Rate limited mid-answer
+- **WHEN** an LLM API answer has run three tool calls and the gateway refuses the fourth model request with 429 and a Retry-After of 4 seconds
+- **THEN** Brief waits 4 seconds, sends the same request once more without re-running the three tool calls, and the answer continues
+
+#### Scenario: Rate limited twice
+- **WHEN** the retried request is refused with 429 again
+- **THEN** the message is saved as an error with the gateway's message and Retry, keeping the tool calls made so far
+
+### Requirement: Routing to the selected vendor without context gates
+Ask SHALL send its prompts and tool results to the selected vendor whatever the privacy context of the records involved, including personal records with `BRIEF_LLM_PERSONAL_LOCAL=1`. Ask SHALL answer only on the vendor selected in Settings. A cloud vendor's key is its key saved in Settings, or else the environment's (`ANTHROPIC_API_KEY` for Claude, `LLMAPI_API_KEY` for LLM API, `OPENROUTER_API_KEY` for OpenRouter, `OPENAI_API_KEY` for OpenAI); an unset, empty or undecryptable key counts as missing. When a cloud vendor is selected and its key is missing, Brief SHALL refuse the question, its regeneration and Retry before creating any chat, question or answer row and before any model request. It SHALL NOT answer on Ollama, on another cloud vendor or on any other model, and SHALL NOT run a tool. The refusal SHALL name the selected vendor and the key it needs, and offer Settings, where the user may save the key or explicitly choose another vendor. One cloud vendor's key SHALL NOT stand in for another's. If the selected vendor changes to one without its key after a question was accepted but before its first model request, that answer SHALL be saved as an error naming the missing key with Retry, and no model request SHALL be made. Answers saved by an earlier version with the missing-key downgrade SHALL keep their stored route and their "no API key" label; no stored message SHALL be rewritten. No other feature routes content to a model. The Ollama vendor SHALL only ever address a loopback host.
+
+#### Scenario: Personal records to Claude
+- **WHEN** Claude is selected, `BRIEF_LLM_PERSONAL_LOCAL=1` is set, and a tool returns personal iMessage records
+- **THEN** the records and the answer go through Claude, and no downgrade is recorded
+
+#### Scenario: Personal records to LLM API
+- **WHEN** LLM API is selected with its key present, and a tool returns personal iMessage records
+- **THEN** the records and the answer go through llmapi.ai, and no downgrade is recorded
+
+#### Scenario: Work and ambiguous records
+- **WHEN** the tools return work and ambiguous records with a cloud vendor selected and that vendor's key present
+- **THEN** the answer runs on the selected cloud vendor
+
+#### Scenario: Missing key
+- **WHEN** Claude is selected, no Anthropic key is saved or set, and the user asks a question
+- **THEN** no chat, question or answer row is created, no request reaches Ollama, Anthropic or any other vendor, the typed question stays in the box, and Brief says Claude needs its Anthropic key and offers Settings
+
+#### Scenario: Missing LLM API key
+- **WHEN** LLM API is selected with no LLM API key, and an Anthropic key is saved
+- **THEN** the question is refused the same way, nothing is sent to Anthropic, llmapi.ai or Ollama, and the guidance names the LLM API key
+
+#### Scenario: Empty key
+- **WHEN** Claude is selected, no key is saved and `ANTHROPIC_API_KEY` is set to an empty value
+- **THEN** it counts as missing and the question is refused
+
+#### Scenario: Regenerate or Retry without the key
+- **WHEN** a saved chat's selected cloud vendor has no key and the user presses Regenerate on an answer or Retry on a failed one
+- **THEN** the refusal is shown, no new answer row or branch is created, the existing answers are unchanged and no model request is made
+
+#### Scenario: Vendor changed before the first request
+- **WHEN** a question was accepted for a configured vendor and, before the answer's first model request, Settings changes to a cloud vendor without its key
+- **THEN** the answer is saved as an error naming the missing key with Retry, and nothing is sent to any model
+
+#### Scenario: Explicit local choice
+- **WHEN** the user chooses Ollama in Settings, it runs with a usable model, and the user asks a question
+- **THEN** the answer runs on the user's Ollama with provider `local` and no downgrade reason, as any explicit selection does
+
+#### Scenario: Earlier no-key answer
+- **WHEN** a chat holds an answer an earlier version produced through the missing-key downgrade
+- **THEN** it still reads with its local route and the "no API key" label, and opening it sends nothing
+
+#### Scenario: Earlier Bonsai answer
+- **WHEN** a chat holds an answer that Bonsai produced in an earlier version
+- **THEN** it still reads with provider `local` and its model name, and opening it sends nothing
+
+### Requirement: The selected vendor's readiness is shown before Send
+Brief SHALL tell the Ask page and Settings, for each cloud vendor, only whether its key is present; the key itself SHALL NOT cross to the window, be shown, logged or stored outside its encrypted saved form. When the selected cloud vendor lacks its key, the Ask question box SHALL say that Ask cannot answer until that key is saved in Settings or another vendor is chosen, with a link to AI provider settings; its Send control SHALL be unavailable and Enter or ⌘↵ SHALL send nothing, while typing, Stop of an already running answer and reading saved chats stay available. When Ollama is selected and it is not running or has no model that Ask can use, the question box SHALL say so with the same link. Settings SHALL show the same state beside the selected vendor. Changing the selected vendor, or saving or removing a key, in Settings SHALL update the question box without a restart. Main's refusal SHALL remain authoritative when the window's state is stale.
+
+With the key present, or with Ollama ready, the question box SHALL show the name of the model that will answer: the model chosen in Settings, or the vendor's default model when none is chosen. For Ollama with no saved model, this is the model that "Ollama model lists" selects. It SHALL NOT show a fixed vendor name in place of the model. An information button with the accessible name "About this model" SHALL follow the model name. On hover and on keyboard focus it SHALL show a tooltip that says where the records the model reads go, derived from the selected vendor, followed by "Change the model in Settings.":
+- Claude: "Records Claude reads are sent to Anthropic."
+- LLM API: the records go to llmapi.ai and the model's provider.
+- OpenRouter: the records go to OpenRouter and the model's provider.
+- OpenAI: the records go to OpenAI.
+- Ollama: the records stay on this Mac. The tooltip SHALL NOT say that records go to Anthropic or any other cloud vendor.
+
+The question box SHALL NOT offer a model choice. The blocked states above SHALL keep their full text and Settings link in view, in place of the model name.
+
+#### Scenario: Claude selected without its key
+- **WHEN** Claude is selected, no Anthropic key is saved or set and the user opens Ask
+- **THEN** the question box says Claude needs its Anthropic key, links to AI provider settings, and its Send control is unavailable
+
+#### Scenario: Enter while unavailable
+- **WHEN** the selected vendor lacks its key and the user types a question and presses Enter or ⌘↵
+- **THEN** nothing is sent, the text stays in the box and no chat is created
+
+#### Scenario: Choosing another backend
+- **WHEN** the question box shows the missing-key state and the user selects Ollama in Settings while it runs with a usable model and returns to Ask
+- **THEN** the box names the Ollama model, its information tooltip says records stay on this Mac, and Send is available
+
+#### Scenario: Key saved while Ask is open
+- **WHEN** the question box shows the missing-key state and the user saves the key in Settings and returns to Ask
+- **THEN** Send is available without restarting Brief
+
+#### Scenario: Key present
+- **WHEN** Claude is selected with no model chosen and its key is saved or set
+- **THEN** the question box shows "claude-sonnet-5" and the "About this model" button, and its tooltip reads "Records Claude reads are sent to Anthropic. Change the model in Settings."
+
+#### Scenario: Tooltip on keyboard focus
+- **WHEN** the user moves keyboard focus to "About this model"
+- **THEN** the tooltip opens and the button is described by its text
+
+#### Scenario: A long model name
+- **WHEN** LLM API is selected with a long model name and the box is in a narrow Contact pane
+- **THEN** the model name is shortened with an ellipsis, and the information button and the Send control stay in view
+
+#### Scenario: Settings shows the state
+- **WHEN** the user opens AI provider settings with LLM API selected and no LLM API key
+- **THEN** Settings says LLM API cannot answer until its key is saved, offers the key field, and no key value or fragment appears anywhere in the window
+
+#### Scenario: Ollama not running
+- **WHEN** Ollama is selected and nothing answers at the standard address
+- **THEN** the question box says Ollama is not running on this Mac, links to AI provider settings, and Send is unavailable
+
+#### Scenario: Stale window state
+- **WHEN** the window still shows Send available but main finds the selected vendor's key missing
+- **THEN** main refuses the question as in "Routing to the selected vendor without context gates", and the window then shows the missing-key guidance
+
+### Requirement: Ollama model lists
+When Ollama is selected, Settings SHALL offer the Ask model and the Matching model as choices from the models installed in the user's Ollama. Main SHALL read the installed models and each model's declared capabilities from the Ollama at the standard loopback address, with a short deadline. The Ask model list SHALL hold only models that declare tool use. The Matching model list SHALL hold only models that declare text completion. A model that declares only embedding SHALL appear in neither list. When no model is saved for a list, Brief SHALL use the most recently modified model in that list, and Settings SHALL show it as selected. A saved model that is no longer installed SHALL stay selected and be marked as not installed, and a question to it SHALL fail with a message that names the model and Settings. Reading the lists SHALL NOT change a saved selection. The read SHALL carry no user data.
+
+#### Scenario: Lists filter by capability
+- **WHEN** Ollama holds `qwen3:14b` (tools, completion), `gemma3:4b` (completion) and `nomic-embed-text` (embedding)
+- **THEN** the Ask model list offers `qwen3:14b`, the Matching model list offers `qwen3:14b` and `gemma3:4b`, and neither list offers `nomic-embed-text`
+
+#### Scenario: No saved model
+- **WHEN** the user selects Ollama for the first time and `qwen3:14b` is the most recently modified model that can use tools
+- **THEN** Settings shows `qwen3:14b` as the Ask model and the next answer uses it
+
+#### Scenario: Saved model removed
+- **WHEN** the saved Ask model was removed from Ollama
+- **THEN** Settings keeps it selected and marked as not installed, and a question fails with a message that names the model and Settings, and nothing is sent to another model
+
+### Requirement: Background analysis uses the selected vendor
+Brief SHALL enable file analysis by default with the selected provider and remember its analysis model. Settings SHALL identify the active app-wide provider and group its vision model with its other models. Explain automatic sending, exclusions, workload and cost uncertainty. Preserve pauses and local-only choices.
+
+#### Scenario: Upgrade with a saved key
+- **WHEN** a user has already configured Ask and automatic downloads
+- **THEN** Brief starts eligible analysis automatically unless the user has paused it or selected local processing
+
+#### Scenario: Unsupported selection
+- **WHEN** the selected route lacks credentials or image input
+- **THEN** Brief explains the limitation, keeps local results available and sends no request to another route
+
+#### Scenario: Change vendor
+- **WHEN** the user changes the AI vendor
+- **THEN** Brief preserves authorized prior analysis with model labels and uses the selected vendor for new work
+
+#### Scenario: Minimum payload
+- **WHEN** the selected model analyzes a PDF page
+- **THEN** Brief sends only the bounded page image and extraction instructions as model input without tools or unrelated message context
+
+#### Scenario: Separate controls
+- **WHEN** a user changes the vision model for the active provider
+- **THEN** Brief preserves other providers’ models, account choices, pause state and the shared request allowance
+- **AND** Search retains local Nomic Vision controls and usage details
+
+### Requirement: Automatic cloud usage limit
+Brief SHALL default to 1,000 requests per local month across providers. Settings SHALL show remaining requests and allow a new limit or unlimited usage. Count retries and uncertain sends. Exclude local operations and cache hits. Show that limits cannot guarantee a price.
+
+#### Scenario: Concurrent jobs at the limit
+- **WHEN** two pages compete for one remaining request
+- **THEN** Brief dispatches at most one and shows why further cloud work is paused
+
+#### Scenario: Restart or switch provider
+- **WHEN** the monthly limit has been reached and the app restarts or changes vendor
+- **THEN** the allowance stays exhausted until the user raises it or the next month starts
+
+### Requirement: Persistent provider actions in Settings
+Settings SHALL keep the viewed vendor, the active vendor, one Save button and the activation control visible while the form scrolls. The viewed tab SHALL stay distinct from the active provider. Only explicit activation of a clean inactive tab SHALL change the active provider.
+
+#### Scenario: Browse and activate
+- **WHEN** OpenRouter is active and a user browses OpenAI
+- **THEN** the active label still says OpenRouter and the selected tab says OpenAI
+- **AND** Save is disabled until a field changes
+- **AND** Activate vendor remains available for a clean inactive tab under the existing key rules
+
+#### Scenario: Scroll or resize
+- **WHEN** a user scrolls to priority matching or narrows the detail pane
+- **THEN** the tabs and actions remain reachable by keyboard without horizontal page overflow
+- **AND** the header covers no focused field or validation error
+
+### Requirement: One submission for the viewed provider
+Settings SHALL stage edits to keys, Ask, vision, matching and conversation history. Save SHALL submit only the changed fields of the viewed form, preserving the scope of shared preferences. Saving SHALL NOT activate a provider. First-run Setup SHALL keep its current behavior.
+
+#### Scenario: Edit and revert
+- **WHEN** a user changes a model, restores instructions or stages key removal
+- **THEN** the form shows a pending change and no preference write occurs
+- **AND** restoring all saved values disables Save again
+
+#### Scenario: Submit several changes
+- **WHEN** a user submits valid edits to the active vendor
+- **THEN** one submission applies the changes and keeps unrelated settings intact
+- **AND** Save stays disabled while saving and after the confirmed values load
+- **AND** duplicate clicks and keyboard shortcuts cause no additional writes
+
+#### Scenario: Save an inactive key
+- **WHEN** a user saves a key on an inactive provider tab
+- **THEN** only that key changes, the active provider keeps its settings, and no records go to the inactive provider
+
+#### Scenario: Validate and retry
+- **WHEN** a field is invalid or the saved state has changed elsewhere
+- **THEN** Brief explains the issue, preserves the pending non-secret edits and prevents an unintended overwrite
+- **AND** a partial failure identifies which changes succeeded and which still need attention
+- **AND** a submitted secret is never displayed or stored in the draft
+
+#### Scenario: Leave with changes
+- **WHEN** a user tries to change tabs, navigate away or close Settings with pending edits
+- **THEN** Brief offers to keep editing or discard those edits before leaving
+- **AND** activation stays unavailable until the form is saved or discarded

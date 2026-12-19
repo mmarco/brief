@@ -10,28 +10,44 @@
  * `import.meta.url` resolves the worker next to out/main/index.js only because
  * index.ts alone imports this module, so it is bundled into that file.
  */
+import { GMAIL_MAILBOX_PAGE, WHATSAPP_SYNC } from '../shared/node/sourceReadTrace';
+import { randomUUID } from 'node:crypto';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Db } from '../db/index.js';
-import { enabledSourceAccountIds, getSourceConnection, sourceAccountIds } from '../db/source/sourceAccounts.js';
+import { setAutomaticDownloadPolicy } from '../shared/web/messageAttachmentSize.js';
+import {
+  enabledSourceAccountIds,
+  getSourceAccount,
+  getSourceConnection,
+  sourceAccountIds,
+} from '../db/source/sourceAccounts.js';
 import { accountImporting } from '../db/source/accountImporting.js';
 import { throttledReporter, withRunActivity } from '../shared/node/runActivity.js';
+import { withAuthenticatedRead } from '../shared/node/authenticatedRead.js';
 import type { ImportProgressReport } from '../shared/web/importProgress.js';
 import type { SourceKind } from '../source/kinds.js';
 import { ImportProgressStore } from './importProgressStore.js';
 import type { SourceDataChange } from '../shared/web/sourceDataChange.js';
 import { BackfillClient, defaultWorkerPath, type BackfillClientOptions } from './workers/backfill-client.js';
 import { createLocalLeasePort, setBrowserLeasePort, type BrowserLeaseSource } from './workers/browserLeaseClient.js';
-import { specWindowStartMs, type BackfillSpec, type RunBackfillResult } from './workers/backfill-protocol.js';
+import {
+  specWindowStartMs,
+  type AccountSyncOutcome,
+  type BackfillSpec,
+  type RunBackfillResult,
+} from './workers/backfill-protocol.js';
 import { connectorStateDir, dbPath, phoneRegion } from './env.js';
 import { sendToWindows } from './ipc/events.js';
 import { runTrackedSourceSpec, specChangesRecords, specPhase, type SourceDispatchEnv } from './sourceDispatch.js';
 import { backfillExecutionKey, type RunIntent, type SourceSyncCoordinator } from './sourceSyncCoordinator.js';
 import { recordExplicitSyncFailure, recordExplicitSyncResult } from './sourceSyncRuntime.js';
+import { sourceSyncHealth } from '../db/source/sourceSyncSchedule.js';
 import { describeSyncError } from './sourceSyncErrors.js';
 import { browserAccountInCheck, withBrowserCheckPurpose } from './browser-session/checkRuns.js';
 
 export interface SourceBackfillDeps {
+  automaticDownloads?: () => import('../shared/web/messageAttachmentSize.js').AutomaticDownloadOverrides;
   /** The open database, or undefined before boot and after quit. */
   db(): Db | undefined;
   coordinator: SourceSyncCoordinator;
@@ -42,6 +58,8 @@ export interface SourceBackfillDeps {
    * D5: Group suggestions cannot rely on arrivals alone).
    */
   onAnyChange?(accountId: string, removal: boolean): void;
+  /** Observe only exact-identity live provider reads from browser acquisition. */
+  onAuthenticatedRead?(source: SourceKind, accountId: string, generation: number, completedAt: number): void;
   /** What each import has done so far, for Settings (show-import-progress D2); the runtime shares its one store. */
   importProgress?: ImportProgressStore;
   /** Tests: build the worker client. */
@@ -55,7 +73,7 @@ export interface SourceBackfillDeps {
    * A run of one account failed and was not cancelled (add-browser-session-sources D7, D17): main moves a browser
    * account whose session ended to "Sign-in needed". It never opens a window.
    */
-  onRunFailure?(source: SourceKind, accountId: string, error: unknown): void;
+  onRunFailure?(source: SourceKind, accountId: string, generation: number, error: unknown): void;
 }
 
 export interface SourceBackfill {
@@ -93,16 +111,6 @@ function specAccountId(spec: BackfillSpec): string | null {
 }
 
 /**
- * The accounts that a failed run of `spec` reports to main. Apple Mail and Apple Notes run the one Apple Account (D2)
- * and name no account, so main reads their enabled accounts: a changed page must reach that account (D7, task 17.13).
- */
-function failedRunAccountIds(db: Db | undefined, spec: BackfillSpec): string[] {
-  const id = specAccountId(spec);
-  if (id !== null) return [id];
-  return db ? enabledSourceAccountIds(db, spec.kind) : [];
-}
-
-/**
  * The accounts whose import a dispatch may advance, with their generations.
  * None for a files batch, or Slack's sign-in catalog and picker suggestions,
  * which import no history.
@@ -111,7 +119,13 @@ function importAccounts(db: Db, spec: BackfillSpec): { source: SourceKind; id: s
   if (specPhase(spec) === 'files') return [];
   if (spec.kind === 'slack' && (spec.step === 'catalog' || spec.step === 'suggest')) return [];
   const id = specAccountId(spec);
-  const ids = id === null ? sourceAccountIds(db, spec.kind) : [id];
+  const ids =
+    id === null
+      ? sourceAccountIds(db, spec.kind).filter(
+          (accountId) =>
+            !('browser' in spec) || getSourceAccount(db, accountId).account_key === spec.browser.account.accountKey,
+        )
+      : [id];
   return ids.map((accountId) => ({
     source: spec.kind,
     id: accountId,
@@ -127,17 +141,22 @@ export function createSourceBackfill({
   coordinator,
   onSourceDataChanged,
   onAnyChange,
+  onAuthenticatedRead,
   importProgress = new ImportProgressStore(),
   createClient = (options) => new BackfillClient(options),
   browserLeases,
   onRunFailure,
+  automaticDownloads = () => ({}),
 }: SourceBackfillDeps): SourceBackfill {
+  setAutomaticDownloadPolicy(automaticDownloads());
   // The in-process arm runs collectors in main: they take the page lease from main's leases directly.
   if (browserLeases) setBrowserLeasePort(createLocalLeasePort(browserLeases, { checking: browserAccountInCheck }));
   /**
    * Lazily-forked backfill worker. Null until the first production backfill.
    */
   let backfillClientSingleton: BackfillClient | null = null;
+  const readAccounts = new WeakMap<BackfillSpec, Array<{ id: string; generation: number }>>();
+  const progressOperations = new WeakMap<BackfillSpec, string>();
   let catalogSequence = 0;
   const catalogPending = new Set<string>();
   let namesPending = false;
@@ -197,17 +216,43 @@ export function createSourceBackfill({
   }
   function backfillClient(): BackfillClient {
     backfillClientSingleton ??= createClient({
+      automaticDownloads,
       workerPath: defaultWorkerPath(dirname(fileURLToPath(import.meta.url))),
       paths: {
         dbPath: dbPath(),
         stateDir: connectorStateDir(),
       },
-      onSourceProgress: ({ spec, imports }) => {
+      onSourceProgress: ({ spec, imports, authenticatedReadAt }) => {
         if (imports) reportProgress(spec, imports);
+        if (authenticatedReadAt !== undefined) reportAuthenticatedRead(spec, authenticatedReadAt);
       },
       ...(browserLeases ? { browserLeases } : {}),
     });
     return backfillClientSingleton;
+  }
+
+  function reportAuthenticatedRead(spec: BackfillSpec, completedAt: number): void {
+    if (!('browser' in spec) || spec.browser.purpose === 'check') return;
+    const accounts =
+      readAccounts.get(spec) ??
+      ('sourceAccount' in spec
+        ? [spec.sourceAccount]
+        : spec.kind === 'apple-contacts'
+          ? [{ id: spec.sourceModel.accountId, generation: spec.sourceModel.generation }]
+          : []);
+    for (const account of accounts) onAuthenticatedRead?.(spec.kind, account.id, account.generation, completedAt);
+  }
+
+  function captureReadAccounts(open: Db, spec: BackfillSpec): Array<{ id: string; generation: number }> {
+    if (!('browser' in spec) || spec.browser.purpose === 'check') return [];
+    if ('sourceAccount' in spec) return [{ id: spec.sourceAccount.id, generation: spec.sourceAccount.generation }];
+    if (spec.kind === 'apple-contacts')
+      return [{ id: spec.sourceModel.accountId, generation: spec.sourceModel.generation }];
+    // Mail and Notes run store-wide. Only one enabled source account bound to this browser identity is unambiguous.
+    const ids = enabledSourceAccountIds(open, spec.kind).filter(
+      (id) => getSourceAccount(open, id).account_key === spec.browser.account.accountKey,
+    );
+    return ids.length === 1 ? [{ id: ids[0]!, generation: getSourceConnection(open, ids[0]!).generation }] : [];
   }
 
   /**
@@ -240,7 +285,17 @@ export function createSourceBackfill({
       // Connect, Reimport and the launch resume record their failure as a scheduled check does (D10).
       const open = db();
       if (open && priority !== 'automatic' && attemptedAt !== undefined && !signal?.aborted)
-        recordExplicitSyncFailure(open, spec, err, attemptedAt, Date.now());
+        recordExplicitSyncFailure(
+          open,
+          spec,
+          err,
+          attemptedAt,
+          Date.now(),
+          Math.random,
+          'browser' in spec
+            ? (readAccounts.get(spec) ?? []).map((a) => ({ accountId: a.id, generation: a.generation }))
+            : undefined,
+        );
       const changed =
         err !== null && typeof err === 'object' && 'changedAccounts' in err && Array.isArray(err.changedAccounts)
           ? (err.changedAccounts as string[])
@@ -254,8 +309,24 @@ export function createSourceBackfill({
       )
         announceChatCatalog('catalog', err.chatCatalogAccounts);
       if (specChangesRecords(spec)) announceRunChanges(spec, changed);
-      if (!signal?.aborted)
-        for (const failed of failedRunAccountIds(db(), spec)) onRunFailure?.(spec.kind, failed, err);
+      if (!signal?.aborted) {
+        const captured = readAccounts.get(spec) ?? [];
+        const raw =
+          err !== null && typeof err === 'object' && 'accountOutcomes' in err ? err.accountOutcomes : undefined;
+        const failed = Array.isArray(raw)
+          ? captured.filter((a) =>
+              raw.some(
+                (o: unknown) =>
+                  o !== null &&
+                  typeof o === 'object' &&
+                  (o as { accountId?: unknown }).accountId === a.id &&
+                  (o as { generation?: unknown }).generation === a.generation &&
+                  (o as { state?: unknown }).state === 'failed',
+              ),
+            )
+          : captured;
+        for (const account of failed) onRunFailure?.(spec.kind, account.id, account.generation, err);
+      }
       throw err;
     }
     if (result.chatCatalogAccounts?.length) announceChatCatalog('catalog', result.chatCatalogAccounts);
@@ -268,7 +339,7 @@ export function createSourceBackfill({
   /** A run's import reports reach the store; a files batch never changes an import's entry. */
   function reportProgress(spec: BackfillSpec, imports: ImportProgressReport[]): void {
     if (specPhase(spec) === 'files') return;
-    importProgress.report(spec.kind, specAccountId(spec), imports);
+    importProgress.report(spec.kind, specAccountId(spec), imports, progressOperations.get(spec));
   }
 
   /**
@@ -283,7 +354,20 @@ export function createSourceBackfill({
   ): Promise<RunBackfillResult> {
     const open = db();
     if (!open) throw new Error('DB not open');
+    const operationId = randomUUID();
+    progressOperations.set(spec, operationId);
+    readAccounts.set(spec, captureReadAccounts(open, spec));
     const accounts = importAccounts(open, spec);
+    const warnings = new Map(
+      accounts.flatMap((account) => {
+        const row = sourceSyncHealth(open, account.id, account.generation);
+        return row &&
+          (row.error_code === 'needs-update' ||
+            (row.error_code === 'source-needs-update' && row.recovery_operation !== null))
+          ? [[account.id, row] as const]
+          : [];
+      }),
+    );
     const windowStartMs = specWindowStartMs(spec);
     for (const a of accounts)
       importProgress.begin({
@@ -292,9 +376,90 @@ export function createSourceBackfill({
         generation: a.generation,
         windowStartMs,
         importing: accountImporting(open, a.source, a.id),
+        operationId,
       });
     try {
-      const result = await dispatchBackfill(open, spec, signal, maxCommittedPages);
+      // Gmail's anchor is free. Allow one due-item batch and one mailbox page to prove the legacy stop.
+      const checkingGmail = spec.kind === 'gmail' && spec.browser?.purpose === 'check';
+      const budget = checkingGmail ? Math.min(maxCommittedPages ?? 2, 2) : maxCommittedPages;
+      const dispatched = await dispatchBackfill(open, spec, signal, budget);
+      const readOperations = new Set(
+        (dispatched.readOperations ?? []).filter((operation) => /^[A-Za-z][\w.-]{0,63}$/.test(operation)),
+      );
+      const existingOutcomes = dispatched.accountOutcomes ?? [];
+      const outcomes = [
+        ...existingOutcomes,
+        ...accounts
+          .filter(
+            (account) =>
+              !existingOutcomes.some(
+                (outcome) =>
+                  outcome.accountId === account.id &&
+                  outcome.generation === account.generation &&
+                  outcome.state !== 'committed',
+              ),
+          )
+          .map((account) => ({
+            accountId: account.id,
+            generation: account.generation,
+            state: dispatched.yielded ? ('yielded' as const) : ('completed' as const),
+          })),
+      ];
+      const result =
+        accounts.length === 1 && readOperations.size && specPhase(spec) === 'metadata'
+          ? {
+              ...dispatched,
+              accountOutcomes: outcomes.map((outcome) => {
+                const warning = warnings.get(outcome.accountId);
+                const settled: AccountSyncOutcome = { ...outcome };
+                if (dispatched.yielded && settled.state === 'completed') {
+                  settled.state = 'yielded';
+                  delete settled.checkedAt;
+                }
+                if (
+                  spec.kind === 'whatsapp' &&
+                  spec.step === 'messages' &&
+                  spec.browser?.purpose === 'check' &&
+                  warning?.error_code === 'needs-update' &&
+                  warning.generation === outcome.generation &&
+                  settled.state === 'yielded' &&
+                  dispatched.batchesProcessed > 0 &&
+                  readOperations.has(WHATSAPP_SYNC)
+                )
+                  return { ...settled, recoveryOperation: WHATSAPP_SYNC };
+                if (
+                  checkingGmail &&
+                  warning?.error_code === 'needs-update' &&
+                  warning.generation === outcome.generation &&
+                  settled.state === 'yielded' &&
+                  dispatched.batchesProcessed > 1 &&
+                  readOperations.has(GMAIL_MAILBOX_PAGE)
+                )
+                  return { ...settled, recoveryOperation: GMAIL_MAILBOX_PAGE };
+                if (
+                  warning?.error_code === 'needs-update' &&
+                  warning.generation === outcome.generation &&
+                  settled.state === 'completed'
+                ) {
+                  const [operation] = readOperations;
+                  if (operation) return { ...settled, recoveryOperation: operation };
+                }
+                return (settled.state === 'completed' || settled.state === 'yielded') &&
+                  warning?.generation === outcome.generation &&
+                  warning.error_code === 'source-needs-update' &&
+                  warning.recovery_operation !== null &&
+                  warning.failed_at !== null &&
+                  readOperations.has(warning.recovery_operation)
+                  ? {
+                      ...settled,
+                      recoveryOperation: warning.recovery_operation,
+                      recoveryFailedAt: warning.failed_at,
+                      verifiedAt: Date.now(),
+                    }
+                  : settled;
+              }),
+            }
+          : dispatched;
       const after = db();
       // Reading is done only when the run did not yield and the account's durable state no longer imports. A source
       // that records its completion after the dispatch (Gmail) is finished by the status read's reconcile.
@@ -309,13 +474,16 @@ export function createSourceBackfill({
             : yielded || (after && accountImporting(after, a.source, a.id))
               ? 'yielded'
               : 'reading-done',
+          operationId,
         );
       }
+      progressOperations.delete(spec);
       return result;
     } catch (err) {
       for (const a of accounts)
-        if (isAbort(err, signal)) importProgress.clear(a.source, a.id);
-        else importProgress.settle(a.source, a.id, 'failed');
+        if (isAbort(err, signal)) importProgress.clear(a.source, a.id, operationId);
+        else importProgress.settle(a.source, a.id, 'failed', operationId);
+      progressOperations.delete(spec);
       throw err;
     }
   }
@@ -337,17 +505,22 @@ export function createSourceBackfill({
       });
     }
     // The in-process arm notes progress the same way the worker does.
+    setAutomaticDownloadPolicy(automaticDownloads());
     const report = throttledReporter((imports) => {
       if (imports) reportProgress(spec, imports);
     });
     try {
-      const outcome = await withRunActivity(report, () =>
-        runTrackedSourceSpec(
-          open,
-          dbPath(),
-          spec,
-          inProcessEnv(signal ?? new AbortController().signal, maxCommittedPages),
-        ),
+      const outcome = await withAuthenticatedRead(
+        (completedAt) => reportAuthenticatedRead(spec, completedAt),
+        () =>
+          withRunActivity(report, () =>
+            runTrackedSourceSpec(
+              open,
+              dbPath(),
+              spec,
+              inProcessEnv(signal ?? new AbortController().signal, maxCommittedPages),
+            ),
+          ),
       );
       return outcome.result;
     } finally {

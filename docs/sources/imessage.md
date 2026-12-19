@@ -14,9 +14,9 @@ See also: [Option C Chat design](../designs/chat-option-c.md), iMessage validati
   normalized through `src/shared/node/phone.ts`. Every message stores sender and
   recipient roles, with the user as the one `self` party; recipients are the
   chat's members at import, since Messages keeps no per-message list.
-- **imsg v0.8.1 facts:** history is newest first, `start` inclusive, `end`
+- **imsg v0.22.0 facts:** history is newest first, `start` inclusive, `end`
   exclusive; tapbacks ride in `reactions`; an outgoing row's `sender` is never a
-  reliable party; no edit/unsend field and no attachment GUID. The client passes
+  reliable party; Brief stores read observations separately. The client passes
   `rpc --db <probed chat.db>`, gives each request a 60 s deadline
   (`IMSG_REQUEST_TIMEOUT_MS`) and never respawns mid-operation. Paging is
   exhaustive `[lo, hi)`; a full page that cannot move its top fails
@@ -26,20 +26,20 @@ See also: [Option C Chat design](../designs/chat-option-c.md), iMessage validati
   message) is re-read from 7 days before its newest stored message
   (`IMESSAGE_CATCHUP_OVERLAP_MS`); a
   chat with nothing stored reads the backfill window, and one with no known
-  last message is read. A quiet chat is skipped, so a late or changed older
+  last message is read. The content walk skips a quiet chat, so a late or changed older
   message in it arrives with the 15-minute full-window reconciliation
   (`IMESSAGE_RECONCILE_STREAM`), not within a check
   (stop-unchanged-source-rewrites D2). Messages leave Brief only by the user's
   deletion.
-- **Unread is durable** (complete-uat-ws02-inbox-unread-attention; docs/inbox.md
-  "Unread state"): Messages reports no read state, so the store's account gets
-  one fixed unread start at its first activation (`activateImessage` records
-  `now − 7 days` in `chat_unread_starts`, migration 081). An incoming message
-  with no Brief choice dated at or after it is unread until read, however old;
-  one dated before it reads read, older history imported later included.
-  Reimport (the same action as Connect), a keep-Disconnect and reconnect, and
-  Delete followed by a reconnect of the same store keep the start: Delete
-  never removes it. Nothing is written to Messages.
+- **Read status.** Brief reads the incoming `is_read` flag from history. On catch-up it also calls
+  `messages.after` for up to four ranges of 125 row IDs. The first range checks recent incoming messages.
+  The remaining ranges resume the earlier scan. Only the last 30 local dates qualify for read status.
+  Only a matching GUID in the same store can change the observation. A missing flag leaves the last known
+  status in place. If no flag is available, Brief uses the account's original unread start.
+  A choice in Brief takes precedence. Brief sends no read receipt. See [Inbox](../inbox.md#unread-state).
+- **Shared development bundle.** If the embedded helper lacks `messages.after`, content sync continues
+  and retains the previous observations. To test the current pin without replacing the bundle, use
+  `BRIEF_IMSG_BINARY="$PWD/resources/imsg/imsg" npm run dev`. See [Worktrees](../WORKTREES.md).
 - **`chats.list` returns 20 chats unless you pass a `limit`.** For months the
   import covered only the 20 most recent conversations with no error anywhere.
   The walk passes `CHATS_LIST_LIMIT` (100,000; `source-connector.ts`), which
@@ -52,12 +52,12 @@ See also: [Option C Chat design](../designs/chat-option-c.md), iMessage validati
   message containing either hung Connect. `ImsgClient` splits on `'\n'` only via
   `onLines` (StringDecoder across chunks); any line-delimited helper protocol
   needs the same splitter. The LLM provider adapters follow the same rule.
-- **The RPC schema is pinned to v0.8.1** (`imsg.lock.json`; types in
+- **The RPC schema is pinned to v0.22.0** (`imsg.lock.json`; types in
   `source-connector.ts`, the stub in `seeds/imsg-fixture/`). Bumping the lock
   requires re-verifying the schema; `e2e/increment-9.spec.ts` reporting
   `SCHEMA_DRIFT_BUT_TCC_OK` instead of `INHERITANCE_VERIFIED` means schema sync
   is required.
-- Connect returns after the message walk. Brief copies local message attachments with a known size below 25 MB automatically. Choose Download for larger files or files with an unknown size. The worker copies one file at a time
+- Connect returns after the message walk. Brief copies local message attachments with a known size below the size limit in **Settings → Automatic downloads** (25 MB by default) automatically. Choose Download for larger files or files with an unknown size. The worker copies one file at a time
   as a separate worker request (`step: 'files'`), reading originals only inside
   `~/Library/Messages/Attachments` (no symlinks, `O_NOFOLLOW`, stat before and
   after; `src/main/storage/imessageFileStore.ts`). Absent originals are `unavailable`.
@@ -113,7 +113,7 @@ See also: [Option C Chat design](../designs/chat-option-c.md), iMessage validati
 
 ### Explicit sending
 
-The composer uses the same pinned v0.8.1 binary through a separate send-only
+The composer uses the same pinned v0.22.0 binary through a separate send-only
 adapter. Every part forces `transport: applescript`; no private bridge, SIP
 change or Accessibility scripting is used. Production sends require the canonical
 live `~/Library/Messages/chat.db`, matching account generation and store identity.
@@ -168,7 +168,7 @@ Messages, with **Open System Settings** (an allowlisted
 `x-apple.systempreferences:` link; a failed open is reported). A denied part
 offers no duplicate-risk action.
 
-How the pinned imsg v0.8.1 reports it (read from its public source at the
+How the original imsg v0.8.1 reported it (read from its public source at the
 `v0.8.1` tag, `Sources/IMsgCore/MessageSender.swift`, `Errors.swift` and
 `Sources/imsg/RPCServer.swift`; no denial was triggered to find out):
 
@@ -258,3 +258,7 @@ Make-source-imports-resilient 15.3 and 15.4 (`src/connectors/imessage/source-con
 - A bad entry in the chat list sets that chat aside. A chat list of another form is a failure of the source.
 - Retry units: a due message is read again from the readable row before it. A due chat is read again over its whole window.
 - The Messages row and the chat notice read a current failure from the sync status with the catalog's words. Only a lost permission stays a state of the row.
+
+## Import recovery
+
+A malformed chat list pauses the Messages reader for that store. A malformed history response for one known chat uses the chat retry and set-aside rules. A valid chat list, including an empty list, can clear the list warning.

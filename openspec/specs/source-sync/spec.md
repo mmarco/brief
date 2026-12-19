@@ -1004,19 +1004,32 @@ Acceptance SHALL exercise enabled real sources with private, independent expecta
 - **THEN** stable record identities, revisions and files remain unchanged, no redundant embeddings are enqueued, and request counts and CPU/latency costs are measured
 
 ### Requirement: WhatsApp read-only acquisition boundary
-WhatsApp acquisition SHALL run in the backfill worker. Each run SHALL first bring the account's helper store up to date with a bounded one-shot sync, and then read the store's message mirror through a read-only connection. Before reading any row, Brief SHALL verify that the store's recorded schema version is the one the pinned helper produces. A mismatch SHALL be reported as unavailable, and nothing SHALL be read. Brief SHALL import direct and group chats only. Status broadcasts, Channels, broadcast lists, call events, polls and locations SHALL NOT be imported. A missing helper, failed sync, locked store, missing table or column, or malformed row SHALL be reported as unavailable, and SHALL preserve committed records and progress without authorizing any deletion. Diagnostics MUST NOT contain message text, captions, media bytes or counterpart identifiers.
+
+The backfill worker SHALL use WA-JS only inside the existing Brief Chrome session for direct and group chat reads. Checks SHALL preserve unread indicators, skip unsupported sources, use bounded history and reconcile missed events. Brief SHALL keep partial history distinct from a completed import and protect saved records on unavailable or incomplete reads. Diagnostics SHALL exclude message text, captions, media bytes and counterpart identifiers.
+
+#### Scenario: Unread messages are available
+- **WHEN** an unread chat has local messages
+- **THEN** Brief imports eligible messages without opening the chat, sending a receipt or marking it read
+
+#### Scenario: Incompatible page or wrong account
+- **WHEN** the existing page cannot prove identity or expose the required capability
+- **THEN** Brief defers or reports the issue without launching another browser, using another login or advancing progress
+
+#### Scenario: Media and events
+- **WHEN** a leased page reports changed messages or an eligible file
+- **THEN** Brief reconciles them through ordinary ingestion and download limits and catches up after interruptions
 
 #### Scenario: Schema drift
-- **WHEN** the helper store reports a schema version other than the pinned one
-- **THEN** the check reports WhatsApp unavailable with a schema-drift code, reads no rows, and keeps every stored record and checkpoint
+- **WHEN** a collection is incompatible
+- **THEN** Brief shows an update requirement and preserves stored messages and progress
 
 #### Scenario: Excluded chat kinds
-- **WHEN** the store holds a Channel, a status broadcast and a call event next to a direct chat
-- **THEN** only the direct chat's messages become records, and the others are neither stored nor counted as missing
+- **WHEN** the list includes status broadcasts, channels or broadcast lists
+- **THEN** Brief skips them and excludes calls, polls and locations without inferring deletions
 
 #### Scenario: Offline Mac
-- **WHEN** a scheduled check runs without network access
-- **THEN** the sync step reports the account unreachable for this check, messages already in the store are still imported, and the next check retries without user action
+- **WHEN** the connection is offline
+- **THEN** Brief preserves committed data and resumes after connectivity returns
 
 ### Requirement: WhatsApp committed progress and reconciliation
 WhatsApp acquisition SHALL fix a lower time bound when a walk starts, from the account's chosen window (3, 6, 12 or 24 months, default 12). New rows SHALL be found by a monotonic store-row cursor. Progress SHALL be committed in the database together with the records and projection work it covers. A cursor SHALL belong to one store epoch: a new or re-created store SHALL start a new walk, which updates or confirms existing records by identity. Each check SHALL reconcile every message in the window that the store marks deleted or edited against the stored records. Because in-place changes do not move the row cursor, a resumable reconciliation of the whole window SHALL also revisit every message in the window within a bounded number of scheduled dispatches. It SHALL update changed records, including reaction changes, and produce no revision for unchanged ones. Messages older than the window, messages aging out of it, and a narrowed window MUST NOT delete a stored record. A widened window SHALL start an idempotent new walk.
@@ -1577,3 +1590,341 @@ A run that Connect, Reimport or the start of Brief began SHALL record a failure 
 #### Scenario: Reimport fails and a scheduled check passes
 - **WHEN** a Reimport of Google Contacts fails because the provider did not answer, and the next scheduled check completes
 - **THEN** the Contacts row shows no failure, without a restart of Brief
+
+### Requirement: Verify enabled browser accounts at launch and during inactivity
+Brief SHALL queue a silent identity check for each eligible enabled browser identity when its profile is ready, without delaying the app window. Brief SHALL share verification among services with the same provider and account key. Successful authenticated activity for that identity SHALL refresh its verification time. Brief SHALL check an idle identity again and re-evaluate stale accounts after wake or network restoration. Brief SHALL release its browser lease after a check.
+
+#### Scenario: Launch with several services and accounts
+- **WHEN** the profile has four Google services sharing one identity, a second enabled identity and a disconnected account
+- **THEN** Brief queues one check for each enabled identity and leaves the disconnected account alone
+
+#### Scenario: Temporary failure and subsequent success
+- **WHEN** the provider page is still loading or unreachable and a later read identifies the expected account
+- **THEN** Brief retries with backoff and accepts the successful read without opening a sign-in window
+
+#### Scenario: Recent activity and stale completions
+- **WHEN** an account has recent authenticated activity or is disconnected while a check is in flight
+- **THEN** recent activity postpones its idle check and a late completion cannot restore a disconnected account
+
+#### Scenario: Confirmed sign-out or changed provider page
+- **WHEN** a check confirms the expected account is signed out or the provider adapter has an established changed-page stop
+- **THEN** Brief uses the existing manual sign-in or changed-page recovery flow for that account and preserves imported records
+
+### Requirement: Bound the first connection pass before automatic sync
+
+Brief SHALL show the window without waiting for verification. After mandatory startup safeguards, Brief SHALL give enabled connections the first opportunity to check access. Brief SHALL defer automatic source imports until all first attempts settle or 10 seconds elapse, whichever comes first. Brief SHALL keep outstanding checks eligible after this limit.
+
+#### Scenario: All first attempts finish early
+- **WHEN** all first attempts return within 3 seconds
+- **THEN** Brief releases eligible automatic work immediately and keeps each source's cadence and saved progress
+
+#### Scenario: Chrome is slow or offline
+- **WHEN** Chrome has no usable page after 10 seconds
+- **THEN** Brief releases the startup hold on eligible work without marking any pending connection failed or verified
+- **AND** offline sources respect connectivity and provider limits, and local sources can sync
+
+#### Scenario: No eligible identities
+- **WHEN** the profile has only disabled, disconnected or retained accounts
+- **THEN** Brief starts no checks, releases the hold immediately and makes no claim of successful verification
+
+### Requirement: Verify independent providers concurrently
+
+Brief SHALL allow up to 6 simultaneous independent browser identity checks in total during startup and user-requested checks. Brief SHALL allow only 1 check per identity at a time. Brief SHALL serialize accounts that cannot safely use independent pages. Services with the same provider and account key SHALL share 1 identity check. Local access checks SHALL use no browser slot. Each service SHALL require its own access evidence before Brief reports that service healthy.
+
+#### Scenario: Several services share an identity
+- **WHEN** 5 providers have 7 eligible identities with independent pages and several services share one identity
+- **THEN** 6 identities can check together, each provider gets a turn before a second account and the seventh identity waits for a free slot
+- **AND** a Google identity match alone cannot confirm Drive access
+
+#### Scenario: Shared session state prevents parallel reads
+- **WHEN** 2 accounts require the same provider session selection
+- **THEN** Brief checks them in sequence even when another slot is available
+- **AND** a manual batch joins active checks without exceeding 6 reserved or held slots
+
+#### Scenario: A user action or generation change interrupts a check
+- **WHEN** a write, sign-in, foreground request, disconnect, account replacement or shutdown interrupts verification
+- **THEN** Brief yields or cancels the affected checks, releases their pages and discards stale results
+- **AND** newer authenticated activity wins over a late failure
+
+#### Scenario: Local access is unavailable
+- **WHEN** a local permission is denied or a selected vault cannot be reached
+- **THEN** Brief reports the affected source separately without a permission prompt, browser launch for that source or import
+
+### Requirement: Recheck connections without starting imports
+
+Brief SHALL use the same read-only checks for automatic and manual verification. It SHALL coalesce duplicate requests, honor provider limits and preserve sync schedules, checkpoints, retry history and pending writes. Verification SHALL clear only superseded connection warnings.
+
+#### Scenario: Repeated checks during a provider delay
+- **WHEN** the user requests 2 checks while a provider requires a longer wait
+- **THEN** Brief keeps the earliest allowed time and queues at most 1 check per eligible identity without starting a sync
+
+#### Scenario: Verification needs another attempt
+- **WHEN** an exclusive browser operation prevents verification, a page times out or a different identity appears
+- **THEN** Brief retries a busy check after 15 seconds and other inconclusive checks after about 1 minute, 5 minutes and then every 15 minutes
+- **AND** Brief checks stale or unresolved accounts on wake or network recovery and checks idle identities after 30 minutes without authenticated activity
+
+#### Scenario: A connected service has a transient sync failure
+- **WHEN** an authenticated account has a service with a retryable import error
+- **THEN** the service keeps its own retry schedule from about 30 seconds up to 30 minutes, subject to longer provider waits
+- **AND** a successful identity check leaves this error visible until the service recovers
+
+#### Scenario: Another feature is running
+- **WHEN** the account imports history, transfers files or performs an action on another tab
+- **THEN** that activity alone cannot start a busy retry countdown, invalidate a verified identity or mark a service disconnected
+- **AND** manual and scheduled checks join the same in-flight identity check
+
+### Requirement: Report current import activity independently
+Brief SHALL distinguish service activity, saved coverage, connection state and file progress for all applicable sources. Brief SHALL use current operation evidence for status and keep prior failures available for diagnosis.
+
+#### Scenario: Active retry
+- **WHEN** a worker starts a new attempt after an interrupted import
+- **THEN** the service shows running with committed progress and no previous stopped message
+- **AND** a late event from an older attempt cannot override it
+
+#### Scenario: Waiting, stopped or complete
+- **WHEN** the current pass waits, ends, loses its worker or is canceled
+- **THEN** Brief clears obsolete running state and reports the current reason or completion
+- **AND** provider waits and partial coverage remain distinct from failure
+
+#### Scenario: Settings becomes visible after a wait
+- **WHEN** the user returns to Settings after a displayed retry deadline
+- **THEN** Brief refreshes current activity and calculates the remaining wait from the current deadline
+- **AND** an expired countdown cannot persist or start another request by itself
+
+### Requirement: Isolate individual download failures
+Brief SHALL continue eligible downloads after a file-specific failure and retain a safe reason for the affected item. Brief SHALL limit transient item retries to three after the initial attempt, using the existing retry delays.
+
+#### Scenario: Unavailable item followed by a valid file
+- **WHEN** a single item returns an unsupported or unavailable response on a healthy account
+- **THEN** Brief retains its metadata, records its reason, stops automatic attempts for that item and processes the next eligible file
+- **AND** no incomplete bytes appear as a ready file
+
+#### Scenario: Temporary item failure
+- **WHEN** an item fails transiently
+- **THEN** Brief lets other work proceed before the next eligible retry and preserves the retry limit across restart
+- **AND** after exhaustion a supported explicit Retry permits one new attempt for that item only
+
+#### Scenario: Lost session or account delay
+- **WHEN** a confirmed session loss, adapter-wide failure or provider delay prevents safe transfers
+- **THEN** Brief suspends work in the affected scope until recovery without spending item retries or erasing item evidence
+- **AND** cancellation, size limits, explicit requests and verified copies retain their existing protections
+
+#### Scenario: Older pending work
+- **WHEN** pending jobs already exceed the retry limit without a retained cause
+- **THEN** Brief allows one eligible attempt to classify each affected item and applies the limit on failure
+
+### Requirement: Identify Outlook item download outcomes
+Brief SHALL distinguish valid attached message content, unsupported items, invalid responses and session failures using the verified Outlook read path. Diagnostic output SHALL exclude payloads, identifiers, addresses, filenames, credentials and attachment bytes.
+
+#### Scenario: Valid attached message
+- **WHEN** the verified response contains supported MIME content for the requested item
+- **THEN** Brief publishes the verified copy without comparing MIME length with the stored item size
+- **AND** normal file size validation and cloud link exclusions remain in force
+
+#### Scenario: Missing content or rejected item request
+- **WHEN** Outlook omits required content or rejects a single item request
+- **THEN** Brief retains the safe stage and outcome category and does not infer sign-out from that response alone
+- **AND** it leaves the message unread and publishes no invented content
+
+### Requirement: Current import state and recovery evidence
+
+Brief SHALL keep a safe local record of import failures after recovery. Settings SHALL refresh provider state after an overlapping change and when the user returns to the app.
+
+#### Scenario: Recovery during an active Settings read
+- **WHEN** a check succeeds after an interruption during a status read
+- **THEN** Settings refreshes the result and removes the obsolete error while local diagnostics retain the failure category without message content or account identifiers
+
+#### Scenario: Teams profile control times out
+- **WHEN** an identity read times out while importing the Teams cache
+- **THEN** Brief can repeat only that identity check once per pass and must still verify the same account before committing
+- **AND** an interrupted run with a scheduled check shows the next check time
+
+### Requirement: Browser readiness failures
+
+Brief SHALL classify temporary browser startup and lost request failures separately from invalid provider responses.
+
+#### Scenario: Observed request unavailable
+- **WHEN** a provider page cannot supply the expected request during startup
+- **THEN** Brief reports temporary unavailability and leaves identity and previously imported data intact
+
+#### Scenario: Provider response fails validation
+- **WHEN** a successful read returns an invalid provider structure
+- **THEN** Brief retains the source or item contract error
+
+### Requirement: Attached message recovery
+
+Brief SHALL use an authorized provider read for an alternate supported representation of an attached message when the primary response lacks content. Brief SHALL verify the returned content before publishing a copy.
+
+#### Scenario: Provider returns a message
+- **WHEN** an eligible attached message supplies a valid alternate representation
+- **THEN** Brief publishes a labeled text preview through the existing file owner if Outlook returns a complete message or calendar body without MIME
+- **AND** Knowledge, the reader and attachment facts use the preview name, type and size while the source metadata stays intact
+- **AND** original MIME takes priority when available
+
+#### Scenario: Provider refuses content
+- **WHEN** the provider cannot return usable bytes
+- **THEN** Brief retains the item failure and allows other downloads to proceed without a retry loop
+
+### Requirement: Bounded provider initialization
+
+Brief SHALL allow a slow browser import to obtain its initial readiness evidence within a bounded window. It SHALL preserve stricter caller deadlines, account verification and cancellation.
+
+#### Scenario: Late Teams profile
+- **WHEN** the Teams profile control and membership response arrive within the startup window in either order
+- **THEN** Brief can verify the account on the same page before reading the cache
+- **AND** a second membership or an invalid account prevents use of the previous proof
+
+#### Scenario: Startup remains unavailable
+- **WHEN** the page fails to provide the required startup evidence in time
+- **THEN** the import stops without publishing unverified data or repeating a provider action
+- **AND** a Teams timeout identifies the initialization step without recording account or page content
+
+#### Scenario: Other browser readers
+- **WHEN** a provider import needs an initial navigation and readiness signal
+- **THEN** it uses the shared bounded timing policy while preserving service-specific identity and sign-in decisions
+
+### Requirement: Bounded refresh of read evidence
+
+Brief SHALL refresh read evidence for eligible messages in the last 30 local calendar dates, including today, even when no new message arrives. Each source SHALL use its authorized read path. An interrupted or unavailable read SHALL preserve the last verified state and unfinished progress. A stale observation from another account, store or generation SHALL have no effect. A late result SHALL NOT reactivate expired status. The limit applies only to read-specific work. Content imports and deletion recovery SHALL retain their own scope.
+
+#### Scenario: Quiet Messages conversation
+
+- **WHEN** the read-only helper verifies the current read flag for a retained incoming GUID in the same store
+- **THEN** Brief records that flag even when the conversation has no new activity
+- **AND** a missing field, revoked permission or missing message leaves prior evidence intact
+
+#### Scenario: WhatsApp chat evidence
+
+- **WHEN** an account supplies a verified message boundary for a matching chat
+- **THEN** Brief applies the observation only to covered incoming messages
+- **AND** a positive count alone, a manual unread marker, a gap or an ambiguous identity cannot identify individual unread messages
+- **AND** the check opens no chat and sends no receipt
+
+#### Scenario: Gmail label change outside the arrival window
+
+- **WHEN** an eligible Gmail Inbox message gains or loses UNREAD without new mail
+- **THEN** a bounded reconciliation pass updates its labels from the verified account even after the arrival window has moved
+- **AND** an incomplete search, missing result or failed page authorizes no deletion or assumed read
+
+#### Scenario: A failed check resumes
+
+- **WHEN** a check fails after a committed batch and the account becomes available again
+- **THEN** Brief resumes at the first unfinished batch without discarding verified progress or reporting the unsuccessful check as complete
+
+#### Scenario: The newest email changes outside the arrival overlap
+
+- **WHEN** a user reads one of the newest 10 eligible Inbox emails elsewhere while the scan processes older mail
+- **THEN** the next successful Gmail check verifies its labels and updates Brief for that exact message
+- **AND** a change back to unread follows the same rule
+
+#### Scenario: A busy account has older eligible mail
+
+- **WHEN** each Gmail check finds new arrivals and more than 25 eligible Inbox messages
+- **THEN** each healthy check covers the newest 10 and advances through up to 15 other messages without repeating a target
+- **AND** the scan wraps inside the 30-day window and skips expired history
+- **AND** a removed cursor record or an isolated retry cannot stall the remaining checks
+
+#### Scenario: A WhatsApp acquisition page stalls
+
+- **WHEN** the browser times out during a WhatsApp read
+- **THEN** local diagnostics identify the stage and duration without account, page or message data
+- **AND** Brief requests at most 1 fresh read page for that failed check within the existing session and scheduler limits
+- **AND** Brief verifies the account again and preserves prior evidence if recovery fails
+- **AND** another failure returns to normal backoff without a profile reset, a relink or a write retry
+
+#### Scenario: A WhatsApp read cannot continue safely
+
+- **WHEN** the user must pair again, permission is denied, identity changes, the runtime is invalid or the check is cancelled
+- **THEN** Brief stops that check without a recovery loop or a read-state change
+
+#### Scenario: Unverified WhatsApp identity
+
+- **WHEN** WhatsApp reports a positive count without an exact unread message, or the two chat snapshots disagree
+- **THEN** Brief records no new individual status from that result
+- **AND** the previous verified evidence remains effective only inside the active window
+
+#### Scenario: A previously confirmed unread message becomes read
+
+- **WHEN** a quiet chat has a stable zero and both snapshots cover the exact eligible incoming message
+- **THEN** Brief updates the evidence even when the preview and message body stay the same
+- **AND** the linked device sees no change to its unread count from the check
+
+#### Scenario: Quiet accounts on all 7 Inbox sources
+
+- **WHEN** a user reads an eligible message elsewhere without new content
+- **THEN** the next healthy check for that account SHALL check the newest 10 eligible items or all if fewer
+- **AND** every successful pass advances through the remaining eligible items until coverage repeats
+- **AND** verified changes in either direction update the list, counts and reader after commit unless a Brief choice applies
+- **AND** unavailable evidence leaves prior facts intact and cannot count as a verified result
+
+#### Scenario: iCloud Mail changes only the Seen flag
+
+- **WHEN** the same mailbox and UID return a changed Seen flag
+- **THEN** Brief commits that change without a body fetch, attachment fetch or read receipt
+
+#### Scenario: A quiet Outlook Inbox item changes
+
+- **WHEN** Outlook changes the read flag while the ordinary folder rotation is elsewhere
+- **THEN** Brief checks recent Inbox items and the continuing scan independently of that rotation
+- **AND** the exact item flag changes the status even when its content revision has not changed
+
+#### Scenario: Slack read points move in a quiet workspace
+
+- **WHEN** a channel and a followed thread have different verified read points and no new messages
+- **THEN** Brief refreshes both points and applies each to its own eligible messages
+- **AND** a missing thread result preserves its previous verified point
+
+#### Scenario: Teams can verify a message flag
+
+- **WHEN** Teams provides a changed flag for a received message through a permitted read
+- **THEN** Brief commits the change without opening a conversation or advancing the provider read position
+- **AND** a denied history check or an aggregate count alone cannot change individual status
+
+#### Scenario: Isolated failure and resumption
+
+- **WHEN** one account fails while another account has verified changes
+- **THEN** the healthy account commits independently
+- **AND** the failed account resumes without dropping earlier observations or extending checks outside the window
+
+### Requirement: Scheduled Teams checks reconcile stored chat messages
+
+Each healthy scheduled Teams cache check SHALL reconcile verified positions with eligible stored incoming messages in the last 30 local calendar dates. Brief SHALL cover quiet chats and unchanged revisions without reimporting content. The check SHALL preserve the existing account, membership, selection, history and read-safety controls.
+
+#### Scenario: No new content arrives
+- **WHEN** the current position covers an eligible stored message absent from the latest cache batch
+- **THEN** Brief updates that message on the next successful check without changing its content or revision
+- **AND** it also covers eligible messages newly committed during the pass
+
+#### Scenario: A history page arrives after the cache check
+- **WHEN** history supplies another eligible message without a read flag
+- **THEN** existing observations remain intact
+- **AND** the next healthy cache check includes the new record even if history is complete
+
+#### Scenario: Access or confirmation fails
+- **WHEN** access is denied, identity or selection changes, a check is interrupted or a result is stale
+- **THEN** Brief rejects affected results and preserves the last verified observations within the active window
+- **AND** a later healthy check can reconcile the missed messages
+
+#### Scenario: A read check runs without history access
+- **WHEN** the signed-in cache supplies verified evidence and the history gate is closed
+- **THEN** Brief can reconcile that evidence without opening a conversation, clearing the cache or requesting history
+- **AND** the check sends no read marker and does not change the history gate or cursor
+
+### Requirement: A dispatched send imports its conversation at once
+When a send from Brief has a dispatched part, Brief SHALL request an import of that one conversation at the highest scheduling priority, for the account that sent it. The import SHALL read only recent messages of that conversation through the source's existing read-only acquisition path. It SHALL NOT walk older history, SHALL NOT import a conversation that the account's import selection excludes, and SHALL NOT mark anything read. The import SHALL share the account's run ownership, so it waits for or joins a running import of that account rather than running beside it. A source without a per-conversation read SHALL run its ordinary incremental check instead. Repeated sends to one conversation SHALL coalesce into one pending import.
+
+#### Scenario: WhatsApp send
+- **WHEN** WhatsApp acknowledges a sent message to an imported chat
+- **THEN** Brief imports recent messages of that chat at once and no other chat
+
+#### Scenario: Account import already running
+- **WHEN** a send is dispatched while that account's import is running
+- **THEN** the conversation import starts after the running import, or the running import covers it, and the two never run at the same time
+
+#### Scenario: Conversation outside the import selection
+- **WHEN** the user sends to a Slack conversation that the account does not import
+- **THEN** Brief publishes the sent message as today and requests no import of that conversation
+
+#### Scenario: Three quick sends
+- **WHEN** the user sends three messages to one chat within a second
+- **THEN** Brief runs at most one pending import for that chat

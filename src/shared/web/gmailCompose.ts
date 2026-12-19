@@ -5,8 +5,6 @@
 
 /** Autosave after this long without an edit. */
 export const COMPOSE_SAVE_DEBOUNCE_MS = 2_000;
-/** Send waits this long, showing Undo, before `drafts send`. */
-export const UNDO_SEND_MS = 5_000;
 /** A save answered 429 is retried after these delays; a send never is. */
 export const SAVE_RETRY_DELAYS_MS = [2_000, 4_000, 8_000] as const;
 /** R45: a session main ended by close can be resumed for this long; the reader's composer store keeps its entry as long (R53). */
@@ -87,7 +85,6 @@ export type ComposeState =
   /** `attachments`: the draft's set, after a save that made, changed or read it again (R29). */
   | { state: 'saved'; at: number; attachments?: ComposeAttachment[] }
   | { state: 'save-failed'; code: ComposeErrorCode }
-  | { state: 'undo'; sendsAt: number }
   | { state: 'sending' }
   | { state: 'sent' }
   | { state: 'not-sent'; code: ComposeErrorCode }

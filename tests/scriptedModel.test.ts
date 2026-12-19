@@ -1,6 +1,7 @@
 /**
- * complete-uat-ws06-ask-sessions D7: the test-only scripted model behind the llama-server wire format. It must stream
- * like llama-server, record what Brief sent, count aborted requests and never listen beyond loopback.
+ * complete-uat-ws06-ask-sessions D7: the test-only scripted model behind Ollama's wire format (simplify-ai-provider-
+ * settings task 8.1). It must stream like Ollama's OpenAI-compatible endpoint, answer Ollama's catalog API, record what
+ * Brief sent, count aborted requests and never listen beyond loopback.
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import { ScriptedModel, hold, status, text, toolCall } from '../e2e/helpers/scriptedModel';
@@ -50,7 +51,7 @@ describe('ScriptedModel', () => {
     expect(model.requests[0]?.messages[0]?.content).toBe('What is the plan?');
   });
 
-  it('answers a tool call in the llama-server SSE shape', async () => {
+  it('answers a tool call in the OpenAI-compatible SSE shape', async () => {
     model = new ScriptedModel();
     model.script(() => toolCall('search', { query: 'plan' }));
     await model.start();
@@ -107,11 +108,23 @@ describe('ScriptedModel', () => {
     held.release(text('too late'));
   });
 
-  it('answers the health check', async () => {
-    model = new ScriptedModel();
+  it("answers Ollama's own API as the stub does, apart from the chat requests", async () => {
+    model = new ScriptedModel({
+      ollama: {
+        models: [{ name: 'only:latest', capabilities: ['completion', 'tools'], modifiedAt: '2026-12-01T00:00:00Z' }],
+      },
+    });
     await model.start();
-    const res = await fetch(`${model.url}/health`);
-    expect(await res.json()).toEqual({ status: 'ok' });
+    expect(await (await fetch(`${model.url}/api/version`)).json()).toEqual({ version: '0.13.0' });
+    const tags = (await (await fetch(`${model.url}/api/tags`)).json()) as { models: Array<{ name: string }> };
+    expect(tags.models.map((m) => m.name)).toEqual(['only:latest']);
+    const show = await fetch(`${model.url}/api/show`, {
+      method: 'POST',
+      body: JSON.stringify({ model: 'only:latest' }),
+    });
+    expect(await show.json()).toMatchObject({ capabilities: ['completion', 'tools'] });
+    expect(model.ollamaRequests.map((r) => r.path)).toEqual(['/api/version', '/api/tags', '/api/show']);
+    expect(model.requests).toEqual([]);
   });
 
   it('refuses to listen on a non-loopback host', () => {

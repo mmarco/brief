@@ -1,8 +1,19 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as childProcess from 'node:child_process';
+
+// No process may start from Settings' Ollama actions: every spawn path is a spy that never runs.
+vi.mock('node:child_process', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('node:child_process')>()),
+  spawn: vi.fn(),
+  execFile: vi.fn(),
+  exec: vi.fn(),
+}));
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { REQUESTS } from '../../shared/web/ipc/contract';
+import * as provider from '../fileIndex/provider';
+import { visionVersion } from '../../shared/web/providerSettings';
 import { createSettingsIpc } from './settings';
 import type { AskModelList } from '../../shared/web/askBackends';
 import type { DecisionProviderId } from '../../shared/web/decisionProviders';
@@ -17,10 +28,9 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-function handlers() {
+function handlers(extra: Partial<Parameters<typeof createSettingsIpc>[0]> = {}) {
   return createSettingsIpc({
     prefsPath: () => join(dir, 'preferences.json'),
-    localAskModel: {} as never,
     llmapiModels: vi.fn(),
     openRouterModels: vi.fn(),
     openRouterStructuredModels: vi.fn(),
@@ -28,8 +38,21 @@ function handlers() {
     openAiModels: { askModels: vi.fn(), reset: vi.fn() },
     askKeys: {} as never,
     openExternal: vi.fn(),
+    ...extra,
   });
 }
+
+it('validates and commits sparse automatic download choices through settings', () => {
+  const schema = REQUESTS.setPreferences.args;
+  expect(schema.safeParse([{ automaticDownloads: { slack: 50, gmail: 'manual' } }]).success).toBe(true);
+  expect(schema.safeParse([{ automaticDownloads: { slack: 12 } }]).success).toBe(false);
+  const h = handlers();
+  expect(h.setPreferences({} as never, { automaticDownloads: { slack: 50 } }).automaticDownloads).toEqual({
+    slack: 50,
+  });
+  expect(h.getPreferences().automaticDownloads).toEqual({ slack: 50 });
+  expect(h.setPreferences({} as never, { automaticDownloads: {} }).automaticDownloads).toEqual({});
+});
 
 it('declares the recent emoji add as a strict effect of one standard or custom emoji', () => {
   const schema = REQUESTS.addRecentEmoji.args;
@@ -65,7 +88,6 @@ it('exposes validated Slack context choices and restarts matching only after a m
       db: () => db,
       onPrioritySettingsChanged,
       onPriorityContextNarrowed,
-      localAskModel: {} as never,
       llmapiModels: vi.fn(),
       openRouterModels: vi.fn(),
       openRouterStructuredModels: vi.fn(),
@@ -79,7 +101,11 @@ it('exposes validated Slack context choices and restarts matching only after a m
     ).toBe(true);
     expect(REQUESTS.setPriorityContextSettings.args.safeParse([{ historyEnabled: 'yes' }]).success).toBe(false);
     expect(REQUESTS.setPriorityContextSettings.args.safeParse([{ modeRevision: 4 }]).success).toBe(false);
-    expect(h.getPriorityContextSettings()).toEqual({
+    expect(
+      REQUESTS.setPriorityContextSettings.args.safeParse([{ teamsHistoryEnabled: true, teamsIncludeSentReplies: true }])
+        .success,
+    ).toBe(true);
+    expect(h.getPriorityContextSettings()).toMatchObject({
       historyEnabled: false,
       includeSentReplies: false,
       modeRevision: 0,
@@ -119,7 +145,6 @@ it('suppresses an in-window answer that used a sent reply before the narrower se
       prefsPath: () => join(dir, 'preferences.json'),
       db: () => db,
       onPriorityContextNarrowed: (current) => suppressDisallowedPriorityHistory(current, now),
-      localAskModel: {} as never,
       llmapiModels: vi.fn(),
       openRouterModels: vi.fn(),
       openRouterStructuredModels: vi.fn(),
@@ -135,8 +160,8 @@ it('suppresses an in-window answer that used a sent reply before the narrower se
   }
 });
 
-// unify-ai-provider D5: priority matching re-checks after any provider's key changes, and after a change of the
-// provider, the decision models or the switch; nothing else.
+// simplify-ai-provider-settings D1 (task 2.4): priority matching re-checks after the vendor's own key changes, and
+// after a change of the vendor, its Matching model, the Shortlist model, consent or the switch; nothing else.
 function prioritySettingsHandlers() {
   const onSummaryRouteChanged = vi.fn();
   const status = { anthropic: 'missing', llmapi: 'saved', openrouter: 'missing', openai: 'missing' } as const;
@@ -147,7 +172,6 @@ function prioritySettingsHandlers() {
   const h = createSettingsIpc({
     onSummaryRouteChanged,
     prefsPath: () => join(dir, 'preferences.json'),
-    localAskModel: { start: vi.fn(async () => {}), stop: vi.fn(async () => {}) } as never,
     llmapiModels: vi.fn(),
     openRouterModels: vi.fn(),
     openRouterStructuredModels: vi.fn(),
@@ -185,21 +209,23 @@ it('keeps valid row summaries when only Assistant reasoning effort changes', () 
   expect(onSummaryRouteChanged).not.toHaveBeenCalled();
 });
 
-it('invalidates row summaries for an Assistant route or key change without restarting matching', () => {
+it('invalidates row summaries for an Assistant route or key change; an Ask model change keeps matching', () => {
   const { h, setLlm, onSummaryRouteChanged, onPrioritySettingsChanged } = prioritySettingsHandlers();
   setLlm({ ask: { backend: 'openai' } });
   expect(onSummaryRouteChanged).toHaveBeenCalledOnce();
+  onPrioritySettingsChanged.mockClear();
+  setLlm({ ask: { models: { openai: 'gpt-6-sol' } } });
+  expect(onSummaryRouteChanged).toHaveBeenCalledTimes(2);
   expect(onPrioritySettingsChanged).not.toHaveBeenCalled();
   h.saveAskKey({} as never, { backend: 'openai', key: 'first' });
   h.saveAskKey({} as never, { backend: 'openai', key: 'replacement' });
   h.removeAskKey({} as never, { backend: 'openai' });
-  expect(onSummaryRouteChanged).toHaveBeenCalledTimes(4);
+  expect(onSummaryRouteChanged).toHaveBeenCalledTimes(5);
   h.saveAskKey({} as never, { backend: 'llmapi', key: 'unrelated' });
-  expect(onSummaryRouteChanged).toHaveBeenCalledTimes(4);
-  expect(onPrioritySettingsChanged).not.toHaveBeenCalled();
+  expect(onSummaryRouteChanged).toHaveBeenCalledTimes(5);
 });
 
-it('tells priority matching when a selected matching provider key is saved, replaced or removed', () => {
+it('tells priority matching when the selected vendor key is saved, replaced or removed', () => {
   const { h, onAskSettingsChanged, onPrioritySettingsChanged } = prioritySettingsHandlers();
   h.saveAskKey({} as never, { backend: 'llmapi', key: 'first' });
   h.saveAskKey({} as never, { backend: 'llmapi', key: 'second' });
@@ -233,21 +259,53 @@ it('restarts matching only for its own routes, consent or switch', () => {
   setLlm({ ask: { backend: 'openrouter' } });
   setLlm({ decisionModels: { openrouter: 'google/gemini-decision-1' } });
   expect(onPrioritySettingsChanged).not.toHaveBeenCalled();
-  setLlm({ priorityMatchingConsent: true });
+  setLlm({ priorityMatchingConsent: false });
   expect(onPrioritySettingsChanged).toHaveBeenCalledTimes(1);
-  setLlm({ priorityReranker: { provider: 'openrouter', model: 'mongodb/rerank-2.5' } });
-  expect(onPrioritySettingsChanged).toHaveBeenCalledTimes(2);
-  setLlm({ priorityClassifier: { provider: 'anthropic', kind: 'chat', model: 'claude-sonnet-5' } });
-  expect(onPrioritySettingsChanged).toHaveBeenCalledTimes(3);
+  // A Matching model of a vendor that is not selected changes no route.
+  setLlm({ matchingModels: { openai: 'gpt-6-sol' } });
+  expect(onPrioritySettingsChanged).toHaveBeenCalledTimes(1);
 });
 
-it('does not restart priority matching when Ask changes its provider', () => {
+it('vendor change restarts matching once', () => {
   const { setLlm, onPrioritySettingsChanged } = prioritySettingsHandlers();
+  expect(setLlm({ ask: { backend: 'anthropic' } }).ask.backend).toBe('anthropic');
+  expect(onPrioritySettingsChanged).toHaveBeenCalledTimes(1);
   setLlm({ ask: { backend: 'anthropic' } });
-  expect(onPrioritySettingsChanged).not.toHaveBeenCalled();
-  expect(setLlm({ ask: { backend: 'openrouter' } }).ask.backend).toBe('openrouter');
-  expect(onPrioritySettingsChanged).not.toHaveBeenCalled();
+  expect(onPrioritySettingsChanged).toHaveBeenCalledTimes(1);
+  setLlm({ ask: { backend: 'ollama' } });
+  expect(onPrioritySettingsChanged).toHaveBeenCalledTimes(2);
+});
+
+it('matching model change restarts once', () => {
+  const { setLlm, onPrioritySettingsChanged } = prioritySettingsHandlers();
   setLlm({ ask: { backend: 'openai' } });
+  onPrioritySettingsChanged.mockClear();
+  setLlm({ matchingModels: { openai: 'gpt-6-sol' } });
+  expect(onPrioritySettingsChanged).toHaveBeenCalledTimes(1);
+  setLlm({ matchingModels: { openai: 'gpt-6-sol' } });
+  expect(onPrioritySettingsChanged).toHaveBeenCalledTimes(1);
+  // Back to the default is a change too.
+  setLlm({ matchingModels: { openai: null } });
+  expect(onPrioritySettingsChanged).toHaveBeenCalledTimes(2);
+});
+
+it('shortlist change restarts once', () => {
+  const { setLlm, onPrioritySettingsChanged } = prioritySettingsHandlers();
+  setLlm({ shortlistModel: 'mongodb/rerank-3' });
+  expect(onPrioritySettingsChanged).toHaveBeenCalledTimes(1);
+  setLlm({ shortlistModel: 'mongodb/rerank-3' });
+  expect(onPrioritySettingsChanged).toHaveBeenCalledTimes(1);
+  // On a vendor without a shortlist, the Shortlist model changes no route.
+  setLlm({ ask: { backend: 'llmapi' } });
+  onPrioritySettingsChanged.mockClear();
+  setLlm({ shortlistModel: 'amazon/rerank-v1' });
+  expect(onPrioritySettingsChanged).not.toHaveBeenCalled();
+});
+
+it('does not restart priority matching when Ask changes its model or instructions', () => {
+  const { setLlm, onPrioritySettingsChanged } = prioritySettingsHandlers();
+  setLlm({ ask: { models: { openrouter: 'some/ask-model' } } });
+  setLlm({ ask: { systemPrompt: 'Answer briefly.' } });
   expect(onPrioritySettingsChanged).not.toHaveBeenCalled();
 });
 
@@ -281,7 +339,6 @@ it('answers the decision model list of the asked provider, and the OpenAI Ask li
   const askModels = vi.fn(async () => ({ status: 'unavailable' as const }));
   const h = createSettingsIpc({
     prefsPath: () => join(dir, 'preferences.json'),
-    localAskModel: {} as never,
     llmapiModels: vi.fn(),
     openRouterModels: vi.fn(),
     openRouterStructuredModels: vi.fn(),
@@ -304,7 +361,6 @@ it('serves the structured OpenRouter catalog separately from Ask models', async 
   };
   const h = createSettingsIpc({
     prefsPath: () => join(dir, 'preferences.json'),
-    localAskModel: {} as never,
     llmapiModels: vi.fn(),
     openRouterModels: vi.fn(async () => ({ status: 'unavailable' as const })),
     openRouterStructuredModels: vi.fn(async () => structured),
@@ -323,4 +379,181 @@ it('forgets the OpenAI model list on every key save or removal', () => {
   h.removeAskKey({} as never, { backend: 'openai' });
   h.saveAskKey({} as never, { backend: 'llmapi', key: 'k' });
   expect(openAiModelsReset).toHaveBeenCalledTimes(3);
+});
+
+// Value: protects=ask-backends "Ollama status" actions (D4): Brief opens the installed app or the download page and
+// never starts, installs or pulls anything itself; fails_when=Open Ollama spawns a process, opens a path that is not
+// there, or Get Ollama opens another URL; seam=createSettingsIpc ollama handlers
+describe('Ollama settings IPC', () => {
+  const catalog = {
+    state: 'running' as const,
+    version: '0.13.0',
+    installed: 1,
+    ask: [],
+    matching: [],
+  };
+  function ollamaHandlers(o: { existing?: string[]; platform?: NodeJS.Platform } = {}) {
+    const openPath = vi.fn(async () => '');
+    const openExternal = vi.fn(async () => undefined);
+    const readCatalog = vi.fn(async () => catalog);
+    const h = createSettingsIpc({
+      prefsPath: () => join(dir, 'preferences.json'),
+      llmapiModels: vi.fn(),
+      openRouterModels: vi.fn(),
+      openRouterStructuredModels: vi.fn(),
+      decisionModels: vi.fn(),
+      openAiModels: { askModels: vi.fn(), reset: vi.fn() },
+      askKeys: {} as never,
+      openExternal,
+      ollama: {
+        catalog: readCatalog,
+        exists: (path) => (o.existing ?? []).includes(path),
+        homeDir: () => '/Users/test',
+        platform: o.platform ?? 'darwin',
+        openPath,
+      },
+    });
+    return { h, openPath, openExternal, readCatalog };
+  }
+
+  it('declares the four channels: two reads and two effects', () => {
+    expect(REQUESTS.getOllamaCatalog.execution).toBe('specialized-read');
+    expect(REQUESTS.getOllamaCatalog.args.safeParse([true]).success).toBe(true);
+    expect(REQUESTS.getOllamaCatalog.args.safeParse(['yes']).success).toBe(false);
+    expect(REQUESTS.ollamaAppInstalled.execution).toBe('main-state-read');
+    expect(REQUESTS.openOllama.execution).toBe('effect');
+    expect(REQUESTS.getOllama.execution).toBe('effect');
+  });
+
+  it('reads the catalog, again on Check again', async () => {
+    const { h, readCatalog } = ollamaHandlers();
+    await expect(h.getOllamaCatalog({} as never, false)).resolves.toEqual(catalog);
+    await h.getOllamaCatalog({} as never, true);
+    expect(readCatalog.mock.calls).toEqual([[false], [true]]);
+  });
+
+  it('openOllama opens the installed app and spawns nothing', async () => {
+    const userApp = join('/Users/test', 'Applications', 'Ollama.app');
+    const system = ollamaHandlers({ existing: ['/Applications/Ollama.app', userApp] });
+    await system.h.openOllama();
+    expect(system.openPath.mock.calls).toEqual([['/Applications/Ollama.app']]);
+    const user = ollamaHandlers({ existing: [userApp] });
+    await user.h.openOllama();
+    expect(user.openPath.mock.calls).toEqual([[userApp]]);
+    expect(childProcess.spawn).not.toHaveBeenCalled();
+    expect(childProcess.execFile).not.toHaveBeenCalled();
+    expect(childProcess.exec).not.toHaveBeenCalled();
+  });
+
+  it('ollamaAppInstalled false when neither path exists', async () => {
+    const none = ollamaHandlers();
+    expect(none.h.ollamaAppInstalled()).toBe(false);
+    await none.h.openOllama();
+    expect(none.openPath).not.toHaveBeenCalled();
+    expect(ollamaHandlers({ existing: ['/Applications/Ollama.app'] }).h.ollamaAppInstalled()).toBe(true);
+    // On Windows only Check again and Get Ollama show.
+    expect(ollamaHandlers({ existing: ['/Applications/Ollama.app'], platform: 'win32' }).h.ollamaAppInstalled()).toBe(
+      false,
+    );
+  });
+
+  it('getOllama opens the download page', async () => {
+    const { h, openExternal, openPath } = ollamaHandlers();
+    await h.getOllama();
+    expect(openExternal.mock.calls).toEqual([['https://ollama.com/download']]);
+    expect(openPath).not.toHaveBeenCalled();
+  });
+});
+it('rejects activation and cross-provider patches and serializes saves', async () => {
+  const h = handlers(),
+    event = {} as never;
+  const current = h.getLlmSettings();
+  const base = {
+    active: current.ask.backend,
+    vendor: current.ask.backend,
+    expected: { llm: JSON.stringify(current) },
+    llm: { priorityMatching: !current.priorityMatching },
+  };
+  const schema = REQUESTS.saveProviderSettings.args;
+  for (const llm of [{ ask: { backend: 'openai' } }, { ask: { models: { openai: 'model' } } }, { unexpected: true }])
+    expect(schema.safeParse([{ ...base, llm }]).success).toBe(false);
+  expect(schema.safeParse([{ ...base, vendor: 'anthropic' }]).success).toBe(false);
+  const [saved, duplicate] = await Promise.all([
+    h.saveProviderSettings(event, base),
+    h.saveProviderSettings(event, base),
+  ]);
+  expect(saved.saved).toEqual(['llm']);
+  expect(duplicate.error).toBe('busy');
+  expect((await h.saveProviderSettings(event, base)).error).toBe('stale');
+  expect(h.getLlmSettings().ask.backend).toBe(current.ask.backend);
+});
+it('validates a proposed key and route together and retries only unconfirmed writes', async () => {
+  const route = vi.spyOn(provider, 'checkRoute').mockRejectedValueOnce(Error('bad route')).mockResolvedValue(undefined);
+  const commitVision = vi.fn().mockImplementationOnce(() => {
+    throw Error('offline');
+  });
+  const save = vi.fn();
+  const h = handlers({
+    askKeys: { save, keyStatus: () => ({ openrouter: 'missing' }), resolveRouterEnv: () => ({}) } as never,
+    fileIndex: { handlers: { fileIndexStatus: () => ({ policy: null }) } as never, commitVision },
+  });
+  const change = {
+    active: 'openrouter',
+    vendor: 'openrouter',
+    expected: { key: 'missing:0', vision: visionVersion(null) },
+    credential: { action: 'set', key: 'test-credential' },
+    vision: { enabled: true, model: 'fixture/model' },
+  } as const;
+  try {
+    const event = {} as never;
+    expect(await h.saveProviderSettings(event, change)).toEqual({ saved: [], error: 'vision' });
+    expect(save).not.toHaveBeenCalled();
+    expect(commitVision).not.toHaveBeenCalled();
+    expect(Object.values(route.mock.calls[0]![0].env)).toContain('test-credential');
+    expect(await h.saveProviderSettings(event, change)).toEqual({ saved: ['key'], error: 'vision' });
+    expect(await h.saveProviderSettings(event, change)).toEqual({ saved: [], error: 'stale' });
+    expect(
+      await h.saveProviderSettings(event, {
+        active: change.active,
+        vendor: change.vendor,
+        expected: { vision: change.expected.vision },
+        vision: change.vision,
+      }),
+    ).toEqual({ saved: ['vision'] });
+    expect(save).toHaveBeenCalledTimes(1);
+  } finally {
+    route.mockRestore();
+  }
+});
+it('applies a restriction before saving a new key and preserves unrelated context', async () => {
+  const db = open(':memory:');
+  try {
+    const order: string[] = [];
+    const h = handlers({
+      db: () => db,
+      askKeys: { keyStatus: () => ({ openrouter: 'missing' }), save: () => order.push('key') } as never,
+      fileIndex: {
+        handlers: { fileIndexStatus: () => ({ policy: null }) } as never,
+        commitVision: () => {
+          order.push('disable');
+        },
+      },
+    });
+    const result = await h.saveProviderSettings({} as never, {
+      vendor: 'openrouter',
+      active: 'openrouter',
+      expected: {
+        key: 'missing:0',
+        vision: visionVersion(null),
+        history: JSON.stringify(h.getPriorityContextSettings()),
+      },
+      credential: { action: 'set', key: 'fixture' },
+      history: { teamsHistoryEnabled: true },
+      vision: { enabled: false, model: '' },
+    });
+    expect(result.history).toMatchObject({ teamsHistoryEnabled: true, historyEnabled: false });
+    expect(order).toEqual(['disable', 'key']);
+  } finally {
+    db.close();
+  }
 });

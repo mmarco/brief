@@ -10,6 +10,7 @@ import { upsertSlackCatalog } from '../slack/slackConversations';
 import { slackRepository } from '../slack/slack';
 import { normalizeContent } from '../../shared/node/contentNormalization';
 import { putSourceRecord } from '../source/sourceRecords';
+import { commitTeamsPage, teamsTestMessage } from '../testing/teams';
 let db: Db;
 beforeEach(() => {
   db = open(':memory:');
@@ -207,6 +208,31 @@ it('assembles native iMessage descendants and stops cycles/missing roots; WhatsA
     }),
   ).toThrow('chat-discussion-unsupported');
 });
+it('reader returns albumKey', () => {
+  const member = seedRecord(db, 'whatsapp', 'member', {
+    edit: (p) => {
+      if (p.source === 'whatsapp') {
+        p.album = { key: '3A00000000000000AAAA' };
+        p.hdOf = { key: '3A00000000000000BBB1' };
+      }
+    },
+  });
+  seedRecord(db, 'whatsapp', 'single');
+  const conversation = {
+    source: 'whatsapp' as const,
+    accountId: member.account_id,
+    nativeConversationId: '14155552671@s.whatsapp.net',
+  };
+  const details = readChatHistory(db, { conversation }).messages.map((m) =>
+    m.detail?.source === 'whatsapp' ? [m.nativeId, m.detail.albumKey, m.detail.hdOfKey] : null,
+  );
+  expect(details).toEqual(
+    expect.arrayContaining([
+      ['member', '3A00000000000000AAAA', '3A00000000000000BBB1'],
+      ['single', null, null],
+    ]),
+  );
+});
 it('keeps quote identity, edits, reactions, service, attachments and deletion evidence source-specific, and abbreviates huge bodies', () => {
   const w = seedRecord(db, 'whatsapp', 'parent');
   seedRecord(db, 'whatsapp', 'reply', {
@@ -226,6 +252,8 @@ it('keeps quote identity, edits, reactions, service, attachments and deletion ev
   let history = readChatHistory(db, { conversation });
   const reply = history.messages.find((m) => m.nativeId === 'reply')!.detail;
   expect(reply?.source === 'whatsapp' && reply.quoted?.preview).toBeTruthy();
+  // The quoted sender's recorded number, for the no-Contact card (messaging-polish D1).
+  expect(reply?.source === 'whatsapp' && reply.quoted?.senderAddress).toBe('+14155552671');
   expect(reply?.bodyFormat).toBe('text');
   expect(reply?.source === 'whatsapp' && [reply.forwarded, reply.editedAt]).toEqual([true, 123]);
   seedRecord(db, 'whatsapp', 'parent', {
@@ -525,4 +553,46 @@ it('keeps large alphabetical reads lightweight and hydrates only the bounded ret
   spy.mockRestore();
   expect(elapsed).toBeLessThan(1500);
   console.log(`Chat alphabetical catalog: 2200 descriptors, 50 hydrations, ${elapsed.toFixed(1)} ms`);
+});
+
+// unify-teams-shared-surfaces task 4.1: Teams is a chat source of the shared reads.
+it('lists Teams and Slack conversations in one order, ranks recent across both, and maps Teams kinds', () => {
+  const h = slackHarness(
+    [catalogEntry('C1', 'channel', { name: 'beta' }), catalogEntry('C2', 'channel', { name: 'delta' })],
+    db,
+  );
+  h.send([
+    slackMessage({ conversation: 'C1', ts: '1700000000.000001', from: party('U1') }),
+    slackMessage({ conversation: 'C2', ts: '1700000003.000001', from: party('U1') }),
+  ]);
+  const teams = commitTeamsPage(db, 'tenant:alex@example.org', {
+    conversations: [
+      { id: 'chat-a', kind: 'direct', name: 'Alpha' },
+      { id: 'meet', kind: 'meeting', name: 'Charlie sync' },
+      { id: 'secret', kind: 'channel', teamId: 't', name: 'Echo', private: true },
+      { id: 'gone', kind: 'channel', teamId: 't', name: 'Foxtrot' },
+    ],
+    messages: [
+      teamsTestMessage('chat-a', 'a1', 1700000002000),
+      teamsTestMessage('meet', 'm1', 1700000001000),
+      teamsTestMessage('secret', 's1', 1700000004000),
+      teamsTestMessage('gone', 'g1', 1700000005000),
+    ],
+  });
+  commitTeamsPage(db, 'tenant:alex@example.org', { conversations: [], messages: [], accessLost: ['gone'] });
+  const scope = { sources: ['slack' as const, 'teams' as const], accountIds: [] };
+  const first = listChatConversations(db, { scope, limit: 3 });
+  expect(first.total).toBe(5);
+  expect(first.items.map((c) => c.label)).toEqual(['Alpha', 'beta', 'Charlie sync']);
+  const second = listChatConversations(db, { scope, limit: 3, cursor: first.nextCursor! });
+  expect(second.items.map((c) => c.label)).toEqual(['delta', 'Echo']);
+  expect(second.nextCursor).toBeNull();
+  const meeting = first.items[2]!;
+  expect(meeting).toMatchObject({ source: 'teams', accountId: teams, kind: 'group', meeting: true });
+  expect(first.items[0]).toMatchObject({ kind: 'direct' });
+  expect(first.items[0]).not.toHaveProperty('meeting');
+  expect(second.items[1]).toMatchObject({ kind: 'private' });
+  const recent = listChatConversations(db, { scope, order: 'recent' });
+  expect(recent.items.map((c) => c.label)).toEqual(['Echo', 'delta', 'Alpha', 'Charlie sync', 'beta']);
+  expect(recent.items.some((c) => c.nativeConversationId === 'gone')).toBe(false);
 });

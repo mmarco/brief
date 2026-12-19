@@ -1832,6 +1832,29 @@ it('caps private batch pages at fifty and rejects a cursor from another account 
   expect(() => listWhatsappBatches(db, { accountId: 'other', cursor: first.nextCursor! })).toThrow();
 });
 
+it('lists the batches of one chat, newest first, each with its authorization time', () => {
+  const add = db.prepare(`INSERT INTO whatsapp_send_batches
+    (id,account_id,draft_id,draft_revision,action,account_jid,account_generation,store_binding,target_jid,snapshot_json,created_at)
+    VALUES(?,?,?,1,'send',?,?,?,?,'{}',?)`);
+  add.run('mine-1', accountId, 'draft-a', own, generation, storeBinding, peer, 10);
+  add.run('theirs', accountId, 'draft-b', own, generation, storeBinding, 'other@s.whatsapp.net', 20);
+  add.run('mine-2', accountId, 'draft-c', own, generation, storeBinding, peer, 30);
+  const page = listWhatsappBatches(db, { accountId, targetJid: peer, limit: 50 });
+  expect(page.rows.map((row) => [row.id, row.createdAt])).toEqual([
+    ['mine-2', 30],
+    ['mine-1', 10],
+  ]);
+  expect(() => listWhatsappBatches(db, { accountId, targetJid: '' })).toThrow('invalid-whatsapp-target');
+});
+
+it('each listed part carries the text it sends, and the accepted result stays valid', () => {
+  const accepted = acceptWhatsappSend(db, snapshot(), 2);
+  expect(accepted.operations.map((part) => [part.kind, part.text])).toEqual([['text', 'Hello']]);
+  expect(validateWhatsappSendResult({ state: 'accepted', batch: accepted }).state).toBe('accepted');
+  const listed = listWhatsappBatches(db, { accountId, targetJid: peer, limit: 50 }).rows[0]!;
+  expect(listed.operations.map((part) => part.text)).toEqual(['Hello']);
+});
+
 const draftRow = (id = 'draft') =>
   db.prepare('SELECT revision,body FROM chat_drafts WHERE id=?').get(id) as
     { revision: number; body: string } | undefined;

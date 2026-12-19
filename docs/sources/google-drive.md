@@ -84,7 +84,7 @@ Drive reads through the account's signed-in Drive page (add-browser-session-sour
 Make-source-imports-resilient 7.2 to 7.5 (`source-connector.ts`, `src/main/googleDriveSourceDriver.ts`):
 
 - A file with an empty name is imported as "Untitled file".
-- A file entry or a change of another form, and a change with no file id, is set aside as 1 file. The other entries of the page are stored. Many entries of another form in 1 run still stop the account as a changed page.
+- A file entry or a change of another form, and a change with no file id, is set aside as 1 file. The other entries of the page are stored. Many entries of another form in 1 run pause this source as a changed page.
 - A removed file whose read Google does not answer after the retries is set aside, and the change page commits. 5 in a row end the run as `google-drive-unavailable`.
 - A shared drive whose lists Google refuses (a 403 that is not a quota, or a 404) or does not answer is set aside as 1 shared drive. My Drive and the other shared drives are still read at every run, and the check completes. A refusal of My Drive or of the whole Drive stays `google-drive-permission-denied`, which blocks the Drive schedule until the user acts.
 - Retry: each run first reads the due files again by id. These retries run only in the My Drive corpus. A file that Google no longer gives or refuses goes into the access-lost path above. A set-aside shared drive is not read before its wait ends; then its walk is its retry. A shared drive that the drive list no longer gives leaves the list.

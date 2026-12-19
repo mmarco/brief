@@ -150,6 +150,17 @@ export function createGmailBrowserClient(page: Page, o: GmailBrowserClientOption
   const open = app.open;
   const rawMessage = app.raw;
 
+  async function threadDetails(id: string, syncId: string, kind: 'thread' | 'message') {
+    const response = await app.threads([syncId]);
+    try {
+      return parseSyncThreadDetails(response, () => id);
+    } catch (error) {
+      if (error instanceof BrowserNeedsUpdateError && error.where === 'gmail.detail')
+        throw new SourceItemError('gmail-message-unreadable', kind, id);
+      throw error;
+    }
+  }
+
   /**
    * The facts of a message that this client did not list. A search for the raw message's Message-ID gives the same
    * facts as a list. Without a Message-ID, the detail call of the thread that the message started gives them without
@@ -166,7 +177,7 @@ export function createGmailBrowserClient(page: Page, o: GmailBrowserClientOption
     } else {
       const syncThreadId = syncThreadIdOfHex(id);
       if (syncThreadId !== null)
-        for (const thread of parseSyncThreadDetails(await app.threads([syncThreadId]), () => id))
+        for (const thread of await threadDetails(id, syncThreadId, 'message'))
           for (const m of thread.messages) remember(m);
     }
     const found = meta.get(id);
@@ -254,14 +265,7 @@ export function createGmailBrowserClient(page: Page, o: GmailBrowserClientOption
     async listSourceThread(threadId): Promise<{ ids: string[] }> {
       const syncThreadId = GMAIL_ID_RE.test(threadId) ? syncThreadIdOfHex(threadId) : null;
       if (syncThreadId === null) throw new SourceItemError('gmail-message-unreadable', 'thread', threadId);
-      let threads: ReturnType<typeof parseSyncThreadDetails>;
-      try {
-        threads = parseSyncThreadDetails(await app.threads([syncThreadId]), () => threadId);
-      } catch (error) {
-        if (error instanceof BrowserNeedsUpdateError && error.where === 'gmail.detail')
-          throw new SourceItemError('gmail-message-unreadable', 'thread', threadId);
-        throw error;
-      }
+      const threads = await threadDetails(threadId, syncThreadId, 'thread');
       const ids: string[] = [];
       for (const thread of threads)
         for (const m of thread.messages) {
@@ -270,8 +274,9 @@ export function createGmailBrowserClient(page: Page, o: GmailBrowserClientOption
         }
       return { ids };
     },
-    async getSourceMessage(id): Promise<GmailSourceMessage> {
+    async getSourceMessage(id, refreshLabels = false): Promise<GmailSourceMessage> {
       requireSource(GMAIL_ID_RE.test(id), 'invalid-gmail-id');
+      if (refreshLabels) meta.delete(id);
       const raw = await rawMessage(id);
       const facts = await messageMeta(id, raw);
       try {
@@ -325,7 +330,7 @@ export function createGmailBrowserClient(page: Page, o: GmailBrowserClientOption
         'invalid-gmail-attachment',
       );
       signal?.throwIfAborted();
-      const raw = await rawMessage(messageId);
+      const raw = await rawMessage(messageId, 'attachment');
       let bytes: Buffer | null;
       try {
         bytes = rawPartBytes(raw, attachmentId);

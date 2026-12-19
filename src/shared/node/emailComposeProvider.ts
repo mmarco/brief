@@ -97,6 +97,8 @@ export interface ProviderOperation extends ComposeAccountFence {
   readonly localRevision: ComposeRevision;
 }
 export interface ProviderSaveInput extends ProviderOperation {
+  /** Present only while an explicit local Send stages a separate provider draft. */
+  readonly stageForAttempt?: string;
   readonly binding: ProviderDraftBinding | null;
   readonly expectedRevision: ProviderRevision | null;
   readonly message: RenderedEmail;
@@ -125,6 +127,8 @@ export interface ProviderAttemptRef extends ProviderOperation {
 export interface ProviderDispatchInput extends ProviderAttemptRef {
   /** Durably consumed by main before invoking the one dispatch. */
   readonly authorizationId: string;
+  /** Main staged a separate provider draft for this local attempt. */
+  readonly locallyStaged?: true;
   readonly message: RenderedEmail;
 }
 export interface ProviderEvidence {

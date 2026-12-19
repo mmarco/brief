@@ -7,6 +7,8 @@ import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { createTestProfile } from './helpers/profileOwnership';
 import { launchServices } from './helpers/launchServices';
+import { launchStockElectron } from './helpers/stockElectronLaunch';
+import { connectGmailDefaultSix } from './helpers/fixtureMailSources';
 
 const shortcut = process.platform === 'darwin' ? 'Meta+Enter' : 'Control+Enter';
 
@@ -14,11 +16,11 @@ test('a picked Contact scopes Search and reaches the first Assistant question on
   const owned = createTestProfile();
   let app: Awaited<ReturnType<typeof launchServices>> | undefined;
   try {
-    app = await launchServices(owned.profileDir, { BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1' });
+    app = await launchServices(owned.profileDir, { BRIEF_OLLAMA_ORIGIN: 'http://127.0.0.1:1' });
     const page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief);
     const { contactId } = await page.evaluate(async () => {
-      await window.brief.setLlmSettings({ ask: { backend: 'llamacpp' } });
+      await window.brief.setLlmSettings({ ask: { backend: 'ollama' } });
       return window.brief.createContact({ name: 'Dan Sopel', identities: [] });
     });
     await page.evaluate(() => {
@@ -73,16 +75,21 @@ test('a picked Contact scopes Search and reaches the first Assistant question on
     expect(questions()).toHaveLength(1);
     const savedMention = page.locator(`.assistant-transcript [data-contact-profile-trigger="${contactId}"]`);
     await savedMention.hover();
-    const profile = page
-      .getByRole('dialog', { name: 'Contact profile' })
-      .getByRole('link', { name: 'Dan Sopel', exact: true });
-    const name = profile.getByText('Dan Sopel', { exact: true });
-    await expect(name).toHaveCSS('text-decoration-line', 'none');
-    await profile.locator('.avatar').hover();
-    await expect(name).toHaveCSS('text-decoration-line', 'underline');
+    const preview = page.getByRole('dialog', { name: 'Contact profile' });
+    const profile = preview.getByRole('link', { name: 'View profile for Dan Sopel', exact: true });
+    const name = preview.locator('strong');
+    await expect(profile).toBeVisible();
+    await preview.locator('.avatar').click();
+    await expect(profile).toBeVisible();
     await name.hover();
-    await expect(name).toHaveCSS('text-decoration-line', 'underline');
-    await profile.locator('.avatar').click();
+    await expect(name).toHaveCSS('text-decoration-line', 'none');
+    await expect(profile).toHaveCSS('text-decoration-line', 'none');
+    const restingWidth = (await preview.boundingBox())!.width;
+    await profile.hover();
+    await expect(profile).toHaveCSS('text-decoration-line', 'underline');
+    await expect(profile).toHaveCSS('font-weight', '700');
+    expect((await preview.boundingBox())!.width).toBe(restingWidth);
+    await profile.click();
     await expect(page.getByTestId('people-detail-page')).toHaveAttribute('data-contact-id', contactId);
   } finally {
     await app?.close();
@@ -94,7 +101,7 @@ test('the picked Contact chip stays where @ was typed and fits the top bar', asy
   const owned = createTestProfile();
   let app: Awaited<ReturnType<typeof launchServices>> | undefined;
   try {
-    app = await launchServices(owned.profileDir, { BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1' });
+    app = await launchServices(owned.profileDir, { BRIEF_OLLAMA_ORIGIN: 'http://127.0.0.1:1' });
     const page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief);
     await page.evaluate(async () => {
@@ -182,16 +189,17 @@ test('the picked Contact chip stays where @ was typed and fits the top bar', asy
 test('Search refines results in the top bar and submits to the dock only on the shortcut', async () => {
   test.setTimeout(120_000);
   const owned = createTestProfile();
-  let app: Awaited<ReturnType<typeof launchServices>> | undefined;
+  let app: Awaited<ReturnType<typeof launchStockElectron>> | undefined;
   try {
-    app = await launchServices(owned.profileDir, {
+    app = await launchStockElectron(owned.profileDir, {
       BRIEF_GMAIL_FIXTURE: '1',
-      BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
+      BRIEF_OLLAMA_ORIGIN: 'http://127.0.0.1:1',
     });
     const page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief);
-    expect((await page.evaluate(() => window.brief.connectConnector('gmail'))).status).toBe('connected');
-    await page.evaluate(() => window.brief.setLlmSettings({ ask: { backend: 'llamacpp' } }));
+    // Gmail signs in through the browser-session fixture with the removed gog fixture's default six.
+    await connectGmailDefaultSix(app, page, owned.profileDir);
+    await page.evaluate(() => window.brief.setLlmSettings({ ask: { backend: 'ollama' } }));
     await expect
       .poll(() => page.evaluate(() => window.brief.search('Q3 launch sync').then((value) => value.sourceHits.length)), {
         timeout: 45_000,

@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "sourceProfile": "/Users/example/Library/Application Support/Brief-Dev",
+  "sampleFraction": 0.1,
+  "dateWindow": { "from": "2026-01-01" },
+  "fixtureSourceKinds": ["gmail", "outlook-mail", "teams", "slack", "whatsapp", "google-calendar"],
+  "liveSendSourceKinds": ["gmail", "outlook-mail", "teams", "slack", "whatsapp"],
+  "allowlist": [
+    { "role": "email", "sourceKind": "gmail", "value": "recipient@example.com" },
+    { "role": "outlook-email", "sourceKind": "outlook-mail", "value": "recipient@example.org" },
+    { "role": "teams-self", "sourceKind": "teams", "value": "self" },
+    { "role": "slack-member", "sourceKind": "slack", "value": "member@example.com" },
+    { "role": "slack-self", "sourceKind": "slack", "value": "self" },
+    { "role": "whatsapp-phone", "sourceKind": "whatsapp", "value": "+1 202 555 0142" }
+  ],
+  "sendLimit": 5
+}

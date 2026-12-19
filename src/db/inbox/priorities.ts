@@ -247,16 +247,22 @@ export function setPriorityMatchingOn(db: Db, on: boolean): void {
 export function priorityContextSettings(db: Db): import('../../shared/web/types/priorities').PriorityContextSettings {
   const row = stmt(
     db,
-    'SELECT history_enabled,include_sent_replies,mode_revision FROM inbox_priority_state WHERE id=1',
+    'SELECT history_enabled,include_sent_replies,mode_revision,teams_history_enabled,teams_include_sent_replies,teams_mode_revision FROM inbox_priority_state WHERE id=1',
   ).get() as {
     history_enabled: number;
     include_sent_replies: number;
     mode_revision: number;
+    teams_history_enabled: number;
+    teams_include_sent_replies: number;
+    teams_mode_revision: number;
   };
   return {
     historyEnabled: row.history_enabled === 1,
     includeSentReplies: row.include_sent_replies === 1,
     modeRevision: row.mode_revision,
+    teamsHistoryEnabled: row.teams_history_enabled === 1,
+    teamsIncludeSentReplies: row.teams_include_sent_replies === 1,
+    teamsModeRevision: row.teams_mode_revision,
   };
 }
 
@@ -274,12 +280,29 @@ export function setPriorityContextSettings(
       const beforeSent = before.historyEnabled && before.includeSentReplies;
       const afterSent = historyEnabled && includeSentReplies;
       const effectiveChange = before.historyEnabled !== historyEnabled || beforeSent !== afterSent;
+      const teamsHistoryEnabled = patch.teamsHistoryEnabled ?? before.teamsHistoryEnabled ?? false;
+      const teamsIncludeSentReplies = patch.teamsIncludeSentReplies ?? before.teamsIncludeSentReplies ?? false;
+      const beforeTeamsSent = !!before.teamsHistoryEnabled && !!before.teamsIncludeSentReplies;
+      const afterTeamsSent = teamsHistoryEnabled && teamsIncludeSentReplies;
+      const effectiveTeamsChange =
+        before.teamsHistoryEnabled !== teamsHistoryEnabled || beforeTeamsSent !== afterTeamsSent;
       if (before.historyEnabled !== historyEnabled || before.includeSentReplies !== includeSentReplies) {
         stmt(
           db,
           `UPDATE inbox_priority_state SET history_enabled=?,include_sent_replies=?,mode_revision=mode_revision+? WHERE id=1`,
         ).run(historyEnabled ? 1 : 0, includeSentReplies ? 1 : 0, effectiveChange ? 1 : 0);
         if ((before.historyEnabled && !historyEnabled) || (beforeSent && !afterSent)) onPermissionsNarrowed?.();
+      }
+      if (
+        before.teamsHistoryEnabled !== teamsHistoryEnabled ||
+        before.teamsIncludeSentReplies !== teamsIncludeSentReplies
+      ) {
+        stmt(
+          db,
+          `UPDATE inbox_priority_state SET teams_history_enabled=?,teams_include_sent_replies=?,teams_mode_revision=teams_mode_revision+? WHERE id=1`,
+        ).run(Number(teamsHistoryEnabled), Number(teamsIncludeSentReplies), Number(effectiveTeamsChange));
+        if ((before.teamsHistoryEnabled && !teamsHistoryEnabled) || (beforeTeamsSent && !afterTeamsSent))
+          onPermissionsNarrowed?.();
       }
       return priorityContextSettings(db);
     })

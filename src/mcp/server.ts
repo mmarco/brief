@@ -21,7 +21,7 @@ import { RAG_K_MAX, RAG_QUERY_MAX_CODEPOINTS, MEDIA_KINDS, RAG_ROLES } from '../
 import { LIST_RECORDS_MAX } from '../db/recordListing';
 import { briefContext, CONTEXT_DESCRIPTION } from './tools/context';
 import { search, SEARCH_DESCRIPTION } from './tools/search';
-import { getRecords, GET_RECORD_DESCRIPTION, GET_RECORD_MAX_IDS } from './tools/getRecord';
+import { getRecords, GET_RECORD_DESCRIPTION, GET_RECORD_MAX_IDS, GET_FILE_MAX_PAGES } from './tools/getRecord';
 import { listRecordsTool, LIST_RECORDS_DESCRIPTION } from './tools/listRecords';
 import { findPeopleTool, getContactTool, FIND_PEOPLE_DESCRIPTION, GET_CONTACT_DESCRIPTION } from './tools/people';
 import { calendarRange, CALENDAR_RANGE_DESCRIPTION } from './tools/calendarRange';
@@ -30,6 +30,7 @@ import { countRecordsTool, COUNT_RECORDS_DESCRIPTION } from './tools/counts';
 import { LIST_THREADS_MAX, THREAD_SOURCES } from '../db/threadListing';
 import { COUNT_GROUP_BY, COUNT_GROUPS_MAX } from '../db/recordCounts';
 import type { SegmentOwners, SentRecord, ToolDeps, ToolOutcome } from './tools/types';
+import type { SentFile } from './tools/files';
 import { withoutNulls } from './tools/scope';
 
 export const BRIEF_SERVER_NAME = 'brief';
@@ -47,6 +48,7 @@ export const BRIEF_TOOL_NAMES = [
 export type BriefToolName = (typeof BRIEF_TOOL_NAMES)[number];
 /** Where a result lists the records whose text it carries. */
 export const SENT_META_KEY = 'brief/sent';
+export const FILES_META_KEY = 'brief/files';
 /** Where a result lists its record-derived values and the records each came from (never model-visible text). */
 export const OWNERS_META_KEY = 'brief/owners';
 
@@ -83,13 +85,19 @@ const unread = z
   .boolean()
   .nullish()
   .describe(
-    "true: only Standard Inbox items Brief shows as unread; unread does not establish urgency or a reply obligation and does not verify Prioritized attention (implies inbox; the user's own read or unread choice in Brief wins over the provider). Nothing is marked read. Without from or to, unread defaults to the last 30 days; tell the user the default was used; when the user names a period, pass from/to for it, which replaces the default. Leave it out otherwise.",
+    "true: only Standard Inbox items Brief shows as unread; unread does not establish urgency or a reply obligation and does not verify Prioritized attention (implies inbox; the user's own read or unread choice in Brief wins over the provider). Nothing is marked read. unread covers only the last 30 days. Tell the user about this limit. Use from/to to narrow the period. Leave it out otherwise.",
   );
 const mentionsMe = z
   .boolean()
   .nullish()
   .describe(
     'true: only records that mention the user directly, as the source reports it: Slack @mentions of the user (in muted channels too; @here, @channel and @everyone do not count). Other sources report no mentions and match nothing. Leave it out otherwise.',
+  );
+const files = z
+  .boolean()
+  .nullish()
+  .describe(
+    'true: report indexed file and page coverage separately from record counts. Unknown, skipped or partial pages limit absence claims. Leave it out otherwise.',
   );
 const bound = (edge: string) =>
   z
@@ -105,7 +113,11 @@ export function toCallToolResult(outcome: ToolOutcome): CallToolResult {
   return {
     content: [{ type: 'text', text: JSON.stringify(outcome.data) }],
     structuredContent: outcome.data,
-    _meta: { [SENT_META_KEY]: outcome.sent, [OWNERS_META_KEY]: outcome.owners ?? [] },
+    _meta: {
+      [SENT_META_KEY]: outcome.sent,
+      [FILES_META_KEY]: outcome.files ?? [],
+      [OWNERS_META_KEY]: outcome.owners ?? [],
+    },
   };
 }
 
@@ -119,6 +131,11 @@ export function segmentOwners(result: { _meta?: Record<string, unknown> | undefi
 export function sentRecords(result: { _meta?: Record<string, unknown> | undefined }): SentRecord[] {
   const sent = result._meta?.[SENT_META_KEY];
   return Array.isArray(sent) ? (sent as SentRecord[]) : [];
+}
+
+export function sentFiles(result: { _meta?: Record<string, unknown> | undefined }): SentFile[] {
+  const files = result._meta?.[FILES_META_KEY];
+  return Array.isArray(files) ? (files as SentFile[]) : [];
 }
 
 export function createBriefMcpServer(
@@ -227,6 +244,7 @@ export function createBriefMcpServer(
           .array(z.string().min(1).max(1024))
           .min(1)
           .max(GET_RECORD_MAX_IDS)
+          .optional()
           .describe(
             `Every record id to read, 1–${GET_RECORD_MAX_IDS}, from search, list_records or a resolved Obsidian link. A record whose source has deleted it since still comes back, labelled Deleted at source; one deleted from Brief comes back under notFound.`,
           ),
@@ -235,6 +253,17 @@ export function createBriefMcpServer(
           .nullish()
           .describe(
             "true: first fetch the current text of each Google Drive id from Google (read-only) and store it as that file's evidence; the text is sent to this backend. Only when the user asks to read a Drive file or asks what it says. Other sources are unaffected. Leave it out otherwise.",
+          ),
+        file: z
+          .object({
+            id: z.string().min(1).max(1024),
+            revision: z.string().min(1).max(1024),
+            page: z.number().int().min(1).optional(),
+            limit: z.number().int().min(1).max(GET_FILE_MAX_PAGES).optional(),
+          })
+          .optional()
+          .describe(
+            'Read one exact file revision from search. page starts at 1; limit reads at most five adjacent pages. Use nextPage to continue. Leave ids and read_files out.',
           ),
       },
     },
@@ -247,6 +276,7 @@ export function createBriefMcpServer(
       description: LIST_RECORDS_DESCRIPTION,
       annotations: READ_ONLY,
       inputSchema: {
+        files,
         sources,
         from: bound('Earliest record time, inclusive'),
         to: bound('Latest record time, exclusive'),
@@ -362,6 +392,7 @@ export function createBriefMcpServer(
       description: COUNT_RECORDS_DESCRIPTION,
       annotations: READ_ONLY,
       inputSchema: {
+        files,
         groupBy: z
           .enum(COUNT_GROUP_BY)
           .describe(

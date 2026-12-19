@@ -252,7 +252,7 @@ test('capture six source timeline states at three widths and native 200% zoom', 
         BRIEF_IMESSAGE_FIXTURE: '1',
         IMSG_STUB_NOW: anchor,
         IMSG_STUB_SCENARIO: 'source-timeline-reference',
-        BRIEF_LLM_LLAMACPP_URL: model.url,
+        BRIEF_OLLAMA_ORIGIN: model.url,
         ANTHROPIC_API_KEY: '',
         LLMAPI_API_KEY: '',
       },
@@ -420,7 +420,7 @@ test('capture six source timeline states at three widths and native 200% zoom', 
         ? toolCall('get_record', { ids: [evidence.original, evidence.reply] })
         : text(answer);
     });
-    await page.evaluate(() => window.brief.setLlmSettings({ ask: { backend: 'llamacpp' } }));
+    await page.evaluate(() => window.brief.setLlmSettings({ ask: { backend: 'ollama' } }));
     await route(page, `/contact/${encodeURIComponent(annaId)}`);
     await expect(page.getByTestId('people-detail-page')).toBeVisible();
     const event = page.getByTestId('contact-upcoming-events');

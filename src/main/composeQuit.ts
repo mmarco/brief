@@ -10,7 +10,7 @@
  *   • 'unsaved': a save failed; the quit is cancelled and the guard shows the leave prompt. Keep editing stays.
  *   • 'leave': Leave anyway on that prompt; Brief quits again, and this time does not ask.
  *
- * A composer with a pending Send (Undo, sending or accepted) is not closed: it stays open with its quitting note while
+ * A composer with a pending Send (sending or accepted) is not closed: it stays open with its quitting note while
  * compose.stop() drains that Send (REV-32, D4).
  *
  * No window to ask, or no answer within COMPOSE_QUIT_WAIT_MS, and the quit goes on as if there were no composer:

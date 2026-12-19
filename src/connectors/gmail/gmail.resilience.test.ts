@@ -320,7 +320,7 @@ describe('Gmail message faults (make-source-imports-resilient 4.2)', () => {
     }
   });
 
-  it('stops the account when most list entries of a run have another form, and sets none aside', async () => {
+  it('stops the source when most list entries of a run have another form, and sets none aside', async () => {
     const changed = Object.fromEntries(
       mailbox(clock.now())
         .slice(0, 4)
@@ -328,7 +328,7 @@ describe('Gmail message faults (make-source-imports-resilient 4.2)', () => {
     );
     const s = await gmailSetup(clock, { faults: changed, pageSize: 10 });
     try {
-      expect(await s.run()).toEqual({ state: 'failed', errorCode: 'needs-update' });
+      expect(await s.run()).toEqual({ state: 'failed', errorCode: 'source-needs-update' });
       expect(codes(s)).toEqual([]);
       expect(stored(s)).toBe(0);
     } finally {

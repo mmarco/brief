@@ -108,6 +108,12 @@ function sourceDisconnectCopy(
         title: mode === 'delete' ? `Delete imported ${label} data${who}?` : `Disconnect ${label}${who}?`,
         removes: `Deleting removes this account's imported messages and attachment copies from Brief.`,
       };
+    case 'teams':
+      // Teams of a Microsoft account is its own source account; Outlook Mail of that account stays.
+      return {
+        title: mode === 'delete' ? `Delete imported ${label} data${who}?` : `Disconnect ${label}${who}?`,
+        removes: `Deleting removes this account's imported Teams messages from Brief. Its Outlook Mail stays.`,
+      };
     case 'imessage':
       return {
         title: mode === 'delete' ? `Delete imported ${label} data?` : `Disconnect ${label}?`,

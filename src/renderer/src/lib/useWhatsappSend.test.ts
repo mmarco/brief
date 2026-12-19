@@ -144,4 +144,18 @@ describe('useWhatsappSend', () => {
     expect(current.batches.map((row) => row.id)).toEqual(['new-held']);
     expect(current.error).toBe('');
   });
+
+  // Value: protects=a WhatsApp action that the live test send guard refused names the guard and its reason;
+  // fails_when=the raw IPC message shows; why_new=add-personal-test-profiles 7.4; seam=useWhatsappSend perform catch
+  it('names a live test guard refusal of a delivery action', async () => {
+    action.mockRejectedValueOnce(
+      new Error("Error invoking remote method 'whatsappSendAction': Error: live-test-send-limit"),
+    );
+    await act(async () => {
+      await current.send(3).catch(() => undefined);
+    });
+    expect(current.error).toBe(
+      'The live test guard refused this send: this run reached its send limit. Your text stays in Brief.',
+    );
+  });
 });

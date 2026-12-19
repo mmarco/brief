@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SourceSyncSnapshot } from '../../../../shared/web/sourceSyncStatus';
+import { setBriefForTests } from '../../lib/brief';
 import { CheckStatus, checkSettingsHref, checkSummary } from './CheckStatus';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -83,6 +84,9 @@ describe('checkSummary', () => {
 describe('CheckStatus', () => {
   let host: HTMLDivElement, root: Root;
   beforeEach(() => {
+    setBriefForTests({
+      getWhatsappHistory: async () => ({ wa: { chats: 2, exhausted: 0, reached: 1, pending: 0, unanswered: 1 } }),
+    });
     host = document.createElement('div');
     document.body.append(host);
     root = createRoot(host);
@@ -90,6 +94,7 @@ describe('CheckStatus', () => {
   afterEach(() => {
     act(() => root.unmount());
     host.remove();
+    setBriefForTests(null);
     vi.useRealTimers();
   });
   const refresh = vi.fn();
@@ -143,6 +148,13 @@ describe('CheckStatus', () => {
     expect(trigger().getAttribute('aria-label')).toContain('Checked just now');
   });
 
+  it('keeps WhatsApp history gaps separate from the connection state', async () => {
+    show([snap('wa', { source: 'whatsapp' })]);
+    await act(async () => trigger().click());
+    const row = card()?.querySelector('[data-testid="freshness-wa"]');
+    expect(row?.textContent).toContain('History incomplete');
+    expect(row?.getAttribute('data-kind')).toBe('on');
+  });
   it('opens Sources with per-account details, one warning and recovery', async () => {
     show([
       snap('me@gmail.com', { projectionPending: 3 }),

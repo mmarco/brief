@@ -206,7 +206,7 @@ async function cachedArchive(artifact, name, cacheRoot, downloadFile, downloadGi
     removeOwned(stage, path.dirname(stage));
   }
 }
-function extract(archive, destination, expectedHash) {
+function extract(archive, destination, expectedHash, executable) {
   // The Windows tar CLI uses narrow argv. Keep every argument ASCII and let
   // CreateProcessW set the actual Unicode working directory.
   const local = path.join(path.dirname(destination), 'archive');
@@ -225,7 +225,9 @@ function extract(archive, destination, expectedHash) {
       .filter(Boolean);
   validateArchiveNames(list('-tf'));
   if (list('-tvf').some((line) => !/^[d-]/.test(line))) throw Error('helper-archive-special-entry');
-  execFileSync(tar, ['-xf', '../archive'], { cwd: destination, windowsHide: true });
+  // The Ollama archive also includes a system installer. Keep only the pinned server.
+  const members = executable ? ['--', relativeName(executable)] : [];
+  execFileSync(tar, ['-xf', '../archive', ...members], { cwd: destination, windowsHide: true });
 }
 async function renameWithRetry(from, to) {
   const deadline = Date.now() + 5000;
@@ -269,7 +271,7 @@ async function installWindowsPayload({
     fs.mkdirSync(stage);
     const payload = path.join(stage, 'payload');
     fs.mkdirSync(payload);
-    extract(archive, payload, artifact.sha256);
+    extract(archive, payload, artifact.sha256, artifact.executableOnly ? artifact.executable : undefined);
     const files = validatePayload(payload, artifact);
     fs.writeFileSync(
       path.join(payload, '.installed.json'),
@@ -344,4 +346,4 @@ function mediaArtifact(lock) {
 function installWindowsMedia(options) {
   return installWindowsPayload({ ...options, name: 'reader-media', artifact: mediaArtifact(options.lock) });
 }
-module.exports = { validateArchiveNames, installWindowsMedia, mediaArtifact, installed };
+module.exports = { validateArchiveNames, installWindowsMedia, installWindowsPayload, mediaArtifact, installed };

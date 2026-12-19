@@ -24,6 +24,7 @@ import { BootInterrupted, compactAtBoot, readCompactionMemory } from './storage/
 import { reportBootFailure } from './bootFailure.js';
 import { assertDevProfileName } from './devProfileName.js';
 import { removeLegacyDerivedFiles } from './legacyFiles.js';
+import { openProfileDb } from './freshProfile.js';
 import { nativeAppleBoot } from './platform/capabilities';
 import { evaluateBootFda } from './fda.js';
 import { imessageChatDbPath } from './sources/imessage/module.js';
@@ -31,6 +32,11 @@ import { createMainWindowLifecycle, createUpdatingWindow, ipcSenderCheck } from 
 import { installMediaProtocol } from './media/sourceMediaProtocol.js';
 import { describeSyncError } from './sourceSyncErrors.js';
 import { quitSteps, runQuitSequence } from './quitSequence.js';
+import { installLiveTestGuard } from './liveTestGuard.js';
+
+// The live test send guard reads its allowlist once, before any send owner exists (add-personal-test-profiles D12).
+// A build without development switches gets a guard that reads nothing and allows every send.
+installLiveTestGuard({ userData: app.getPath('userData'), env: process.env });
 
 const isDev = isDevBuild();
 const senderCheck = ipcSenderCheck(isDev);
@@ -64,7 +70,9 @@ async function bootstrap(): Promise<void> {
   const userDataDir = app.getPath('userData');
   if (!existsSync(userDataDir)) mkdirSync(userDataDir, { recursive: true });
 
-  runtime.setDb(openDb(dbPath()));
+  // Fresh-profile defaults (simplify-ai-provider-settings D7): freshness is read before the open creates brief.db, and
+  // the defaults are written after the migrations, before priority matching starts below.
+  runtime.setDb(openProfileDb({ prefsFile: prefsPath(), dbFile: dbPath() }, (path) => openDb(path)));
   runtime.profile.pauseInterruptedChatReadJobs();
   // Storage maintenance (src/main/storage/storageMaintenance.ts): a profile an older
   // build created is compacted once, in the backfill worker, behind the
@@ -137,8 +145,6 @@ async function bootstrap(): Promise<void> {
   // Priority matching (add-inbox-priorities D2, D3): mirrors whether it is on into the profile, then starts. It sends
   // nothing unless an LLM API key is saved in Settings and its switch is on. The start never rejects.
   void runtime.priorities.start();
-  // Brief's own llama-server, when Bonsai is selected and its verified model is here (D5); a user-run one wins.
-  runtime.localAsk.boot();
 
   nativeAppleBoot(process.platform, () => runtime.setBootBanner(evaluateBootFda(prefsPath(), imessageChatDbPath())));
 
@@ -150,6 +156,7 @@ async function bootstrap(): Promise<void> {
   // a stream that nothing is writing; the message keeps its partial text and
   // offers Regenerate.
   runtime.profile.sweepChatsAtBoot();
+  runtime.browserVerification.start();
 
   // Backfill does NOT run here. See startBackfillAfterWindow() — bootstrap
   // must only do work the first paint depends on.
@@ -188,6 +195,10 @@ async function startBackfillAfterWindow(): Promise<void> {
   await runtime
     .browserUpgrade()
     .catch((error: unknown) => console.warn('[boot] browser session upgrade failed:', describeSyncError(error)));
+  const firstPassStart = performance.now();
+  const firstPass = runtime.browserVerification.browserReady().then(() => {
+    if (isDev) console.log('[connections] startup hold ms', Math.round(performance.now() - firstPassStart));
+  });
   // The earlier local Apple data goes after Settings showed the upgrade notice (D9 step 5); boot never waits for it.
   void runtime
     .appleLocalRemoval()
@@ -208,6 +219,8 @@ async function startBackfillAfterWindow(): Promise<void> {
         ),
     )
     .catch((error: unknown) => console.warn('[upgrade] retained versions paused:', describeSyncError(error)));
+  await firstPass;
+  if (runtime.lifecycle.quitStarted()) return;
   void runtime.media.pipeline.init().catch(() => console.warn('[media] preview cache unavailable'));
   await runtime.profile.recoverFileRelocations();
   for (const kind of SOURCE_KINDS)
@@ -227,6 +240,9 @@ async function startBackfillAfterWindow(): Promise<void> {
       .resume?.(runtime.lifecycle.bootSources())
       .catch((error: unknown) => console.error(`[boot] ${kind} resume failed:`, describeSyncError(error))),
   );
+  void runtime.sources.teamsSource
+    .resume()
+    .catch((error: unknown) => console.error('[boot] Teams resume failed:', describeSyncError(error)));
   runtime.scheduler.start();
   // An account that shows "Brief needs an update" is checked again after the start and on a slow timer (D7).
   runtime.browserUpdateCheck.start();
@@ -326,6 +342,7 @@ void app.whenReady().then(async () => {
     runtime.scheduler.abortScheduled();
   });
   powerMonitor.on('resume', () => {
+    runtime.browserVerification.wake();
     runtime.scheduler.start();
     runtime.storage.start();
   });
@@ -377,6 +394,7 @@ app.on('before-quit', (event) => {
 function beginQuit(): void {
   if (runtime.lifecycle.quitStarted()) return;
   runtime.lifecycle.startQuit();
+  runtime.browserVerification.stop();
   const mediaStopped = runtime.media.content.stop();
   runtime.media.drivePreview.stop();
   // Cancellation is best effort; nothing it throws may keep Brief from quitting.
@@ -387,13 +405,11 @@ function beginQuit(): void {
   let retrievalStopped: Promise<void> = Promise.resolve();
   // The search model's runtime, only when Brief spawned it; the user's own Ollama is never signalled (D4).
   let embeddingRuntimeStopped: Promise<void> = Promise.resolve();
-  // Brief's own llama-server only; a server the user runs is never signalled (D5).
-  let localAskStopped: Promise<void> = Promise.resolve();
   let readerStopped: Promise<void> = Promise.resolve();
   let groupSuggestionsStopped: Promise<void> = Promise.resolve();
   let prioritiesStopped: Promise<void> = Promise.resolve();
   try {
-    // A pending mail Send drains first (REV-32): its Undo countdown finishes, it dispatches once and its result is
+    // A pending mail Send drains first (REV-32): it dispatches once and its result is
     // awaited up to QUIT_SEND_SETTLE_MS; then saves in flight finish. The quit's compose step waits for it, under its
     // own bound (runtime.compose.quitBoundMs), before settle and before the database closes.
     composeStopped = runtime.compose.stop().catch(() => undefined);
@@ -408,11 +424,11 @@ function beginQuit(): void {
     prioritiesStopped = runtime.priorities.stop().catch(() => undefined);
     retrievalStopped = runtime.retrieval.stop();
     embeddingRuntimeStopped = runtime.embeddings.stop().catch(() => undefined);
-    localAskStopped = runtime.localAsk.stop().catch(() => undefined);
     readerStopped = runtime.reader.stop();
     // Every source run, whatever its source: aborting cancels its worker
     // requests (which kills and reaps imsg); committed pages stay.
     runtime.sources.runs.abortAll();
+    runtime.sources.teamsSource.stop();
     settle = Promise.all([
       ...runtime.sources.scheduledSettlements.values(),
       runtime.sources.runs.settleAll(),
@@ -432,7 +448,6 @@ function beginQuit(): void {
         () => runtime.backfill.forked()?.dispose(),
         () => retrievalStopped,
         () => embeddingRuntimeStopped,
-        () => localAskStopped,
         () => groupSuggestionsStopped,
         () => prioritiesStopped,
         () => readerStopped,

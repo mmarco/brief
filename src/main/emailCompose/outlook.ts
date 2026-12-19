@@ -27,15 +27,23 @@ export interface OutlookComposeProviderDeps {
 }
 
 const hash = (value: unknown): string => createHash('sha256').update(JSON.stringify(value)).digest('hex');
-const providerFingerprint = (message: GraphMessage, files: readonly GraphAttachment[]): string =>
+const providerFingerprint = (message: GraphMessage, files: readonly GraphAttachment[], staged = false): string =>
   hash({
     id: message.id,
-    from: message.from?.emailAddress?.address ?? null,
+    from: message.from?.emailAddress?.address ?? message.sender?.emailAddress?.address ?? null,
     to: message.toRecipients.map((r) => r.emailAddress?.address ?? null),
     cc: message.ccRecipients.map((r) => r.emailAddress?.address ?? null),
     bcc: message.bccRecipients.map((r) => r.emailAddress?.address ?? null),
     subject: message.subject,
     body: message.body,
+    ...(staged
+      ? {
+          conversationId: message.conversationId,
+          replyHeaders: (message.internetMessageHeaders ?? []).filter((header) =>
+            ['in-reply-to', 'references'].includes(header.name.toLowerCase()),
+          ),
+        }
+      : {}),
     attachments: files
       .map((f) => [f.id, f.name, f.size, f.contentType])
       .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
@@ -72,6 +80,7 @@ export function createOutlookComposeProvider(deps: OutlookComposeProviderDeps): 
   const now = deps.now ?? Date.now;
   const snapshot = async (
     binding: Extract<ProviderDraftBinding, { provider: 'outlook-mail' }>,
+    staged = false,
   ): Promise<ProviderDraftSnapshot | null> => {
     const message = await deps.writer.message(binding.messageId);
     if (!message || !message.isDraft) return null;
@@ -84,7 +93,7 @@ export function createOutlookComposeProvider(deps: OutlookComposeProviderDeps): 
       revision: {
         provider: 'outlook-mail',
         token: message.changeKey,
-        semanticFingerprint: providerFingerprint(message, files),
+        semanticFingerprint: providerFingerprint(message, files, staged),
       },
       message: await deps.materialize(message, files),
     };
@@ -169,8 +178,9 @@ export function createOutlookComposeProvider(deps: OutlookComposeProviderDeps): 
             applied = true;
           }
         }
-        const after = await snapshot(target);
+        const after = await snapshot(target, !!input.stageForAttempt);
         if (!after) return { kind: 'unknown', operationId: input.operationId, candidate: target };
+        if (input.stageForAttempt) await deps.recordObserved(input.operationId, after);
         if (!matchesRendered(after.message, input.message))
           return { kind: 'conflict', current: after, candidate: target };
         return { kind: 'saved', snapshot: after };
@@ -222,20 +232,31 @@ export function createOutlookComposeProvider(deps: OutlookComposeProviderDeps): 
         return { kind: 'not-sent', code: 'outlook-mail-binding-invalid' };
       let mutationStarted = false;
       try {
-        const before = await snapshot(input.binding);
         if (
-          !before ||
-          !sameRevision(input.expectedRevision, before) ||
+          input.expectedRevision.provider !== 'outlook-mail' ||
           input.messageFingerprint !== input.message.semanticFingerprint
         )
-          return { kind: 'conflict', current: before };
+          return { kind: 'conflict', current: null };
+        if (!input.locallyStaged) {
+          const before = await snapshot(input.binding);
+          if (!before || !sameRevision(input.expectedRevision, before)) return { kind: 'conflict', current: before };
+          if (signal.aborted) return { kind: 'not-sent', code: 'outlook-mail-cancelled' };
+          await deps.recordObserved(input.operationId, before);
+        }
         if (signal.aborted) return { kind: 'not-sent', code: 'outlook-mail-cancelled' };
-        await deps.recordObserved(input.operationId, before);
         mutationStarted = true;
         const sent = await deps.writer.send(input.binding.messageId, {
           to: input.message.to,
           cc: input.message.cc,
           bcc: input.message.bcc,
+          ...(input.locallyStaged
+            ? {
+                // Exchange can rotate ChangeKey on a saved draft without changing the authorized content.
+                // The browser writer compares this fingerprint under the same lease as Send and uses its fresh key.
+                stillMatchesDraft: (message, files) =>
+                  providerFingerprint(message, files, true) === input.expectedRevision.semanticFingerprint,
+              }
+            : {}),
         });
         // The browser path confirms the send from Sent Items (add-browser-session-sources D6).
         return sent === 'accepted'

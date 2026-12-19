@@ -11,7 +11,7 @@ export default meta;
 type Story = StoryObj;
 
 function SelectableExample(): JSX.Element {
-  const [tab, setTab] = useState<PeopleTab>('review');
+  const [tab, setTab] = useState<PeopleTab>('all');
   const [newContact, setNewContact] = useState(false);
   return (
     <>
@@ -25,7 +25,7 @@ function SelectableExample(): JSX.Element {
       <p role="status" style={{ padding: 16 }}>
         {newContact
           ? 'New contact selected'
-          : `Showing ${tab === 'attention' ? 'Priority rules' : tab === 'all' ? 'All contacts' : 'Review'}`}
+          : `Showing ${tab === 'attention' ? 'Attention rules' : tab === 'all' ? 'All contacts' : 'Review'}`}
       </p>
     </>
   );

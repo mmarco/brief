@@ -55,8 +55,12 @@ beforeEach(() => {
   plant('connector-state/slack-accounts/ghi.bin');
   plant('slack/stores/s1/store.db');
   plant('whatsapp/stores/w1/session.db');
-  // A link inside the data folder to a file outside it: the upgrade removes the link, never the file.
-  symlinkSync(join(outside, 'keep.txt'), join(userData, 'whatsapp', 'stores', 'w1', 'link.txt'));
+  // The upgrade removes the link inside the data folder. The linked directory stays intact.
+  symlinkSync(
+    outside,
+    join(userData, 'whatsapp', 'stores', 'w1', 'linked'),
+    process.platform === 'win32' ? 'junction' : 'dir',
+  );
 });
 afterEach(() => {
   db.close();

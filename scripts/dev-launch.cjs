@@ -81,12 +81,13 @@ const FORWARD = [
   // reclaim-profile-storage: a lowered compaction threshold for the e2e spec (dev builds only).
   'BRIEF_STORAGE_COMPACT_MIN_BYTES',
   'BRIEF_CHATDB_PATH',
-  'BRIEF_LLM_LLAMACPP_URL',
   'BRIEF_DEV_APP_DIR',
   // complete-uat-ws08 D8: the Gmail fixture's forced compose outcomes (src/main/devFixtures.ts).
   'BRIEF_GMAIL_FIXTURE_COMPOSE',
   // add-inbox-priorities D13: the priority matcher's scripted answers in place of llmapi.ai (src/main/devFixtures.ts).
   'BRIEF_PRIORITY_MATCH_FIXTURE',
+  // simplify-ai-provider-settings 8.1: the loopback Ollama stub in place of the user's Ollama (src/main/localOllama.ts).
+  'BRIEF_OLLAMA_ORIGIN',
 ];
 
 const envArgs = [];

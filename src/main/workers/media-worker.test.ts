@@ -204,7 +204,11 @@ it('writes the first frame of an animated image as a PNG, and refuses a link, a 
     await expect(readFile(output + '.part')).rejects.toThrow();
 
     const link = join(dir, 'link.gif');
-    await symlink(gif, link);
+    if (process.platform === 'win32') {
+      const linkedDirectory = join(dir, 'linked-directory');
+      await mkdir(linkedDirectory);
+      await symlink(linkedDirectory, link, 'junction');
+    } else await symlink(gif, link, 'file');
     await expect(performMediaWork({ type: 'still', input: link, output: join(dir, 'a.png') })).rejects.toThrow();
     const html = join(dir, 'page.gif');
     await writeFile(html, '<html>not an image</html>');

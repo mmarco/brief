@@ -11,7 +11,9 @@ test('shared shell keeps existing routes accessible with local assets and compac
   let app: Awaited<ReturnType<typeof launchServices>> | undefined;
   try {
     app = await launchServices(profile, {
-      BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
+      BRIEF_OLLAMA_ORIGIN: 'http://127.0.0.1:1',
+      // The fresh profile's Ask vendor is OpenRouter. With no key, Ask is blocked (REV-24), on every machine.
+      OPENROUTER_API_KEY: '',
     });
     const page = await app.firstWindow();
     await page.waitForFunction(() => Boolean(window.brief));
@@ -202,13 +204,17 @@ test('shared shell keeps existing routes accessible with local assets and compac
     // Offline decorations must not depend on a CDN, even on a fresh launch.
     await page.evaluate(() => document.fonts.ready);
     expect(externalRequests).toEqual([]);
-    // An empty question sends nothing: Send stays enabled and moves focus to the question (#282).
+    // A fresh profile's Ask vendor is OpenRouter with no key (v1.109.0.0, REV-24): the box says to save the key,
+    // Send stays disabled and nothing is sent. Typing still works. assistant-workspace.spec.ts covers Send on
+    // an empty question with a ready vendor (#282).
     const question = page.getByTestId('ask-question');
-    await expect(page.getByTestId('ask-send')).toBeEnabled();
-    await question.blur();
-    await page.getByTestId('ask-send').click();
-    await expect(question).toBeFocused();
-    await expect(question).toHaveValue('');
+    await expect(page.getByTestId('ask-caption')).toHaveAttribute('data-blocked', 'true');
+    await expect(page.getByTestId('ask-caption')).toContainText('Ask needs an OpenRouter key.');
+    await expect(page.getByTestId('ask-send')).toBeDisabled();
+    await question.fill('What is the plan?');
+    await expect(page.getByTestId('ask-send')).toBeDisabled();
+    await question.press('Enter');
+    await expect(question).toHaveValue('What is the plan?');
     await expect(page.getByTestId('ask-composer-stop')).toHaveCount(0);
     expect(externalRequests).toEqual([]);
   } finally {
@@ -223,7 +229,7 @@ test('native 200 percent zoom keeps navigation and the composer reachable', asyn
     args: ['.', `--user-data-dir=${profile}`],
     env: {
       ...process.env,
-      BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
+      BRIEF_OLLAMA_ORIGIN: 'http://127.0.0.1:1',
     },
   });
   try {

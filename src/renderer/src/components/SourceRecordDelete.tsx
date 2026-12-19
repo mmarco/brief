@@ -10,8 +10,16 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { brief } from '../lib/brief.js';
 import { useSourceDataChanged } from '../lib/useSourceDataChanged.js';
 import type { RecordDeletePreview, RecordPurgeJob, RecordPurgeProgress } from '../../../shared/web/sourceLifecycle.js';
-import { Button } from './ui/button.js';
-import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from './ui/dialog.js';
+import { Icon } from './ui/Icon';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from './ui/dropdown-menu';
+import { Button, IconButton } from './ui/button.js';
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from './ui/dialog.js';
 import { SOURCE_STYLES, UNKNOWN_SOURCE_STYLE } from './contentSourceStyles.js';
 import '../styles/source-record-delete.css';
 
@@ -49,20 +57,38 @@ type Phase =
 const PREVIEW_FAILED = 'Brief could not check what it holds for this record. Try again.';
 const DELETE_FAILED = 'Brief could not delete this record. Nothing was removed. Try again.';
 
-export function SourceRecordDelete({
-  recordId,
-  onAccepted,
-  title,
-}: {
-  recordId: string;
-  onAccepted: (job: RecordPurgeJob) => void;
-  /** The record's title as the host already shows it, to name it in the confirmation. */
-  title?: string | null | undefined;
-}): JSX.Element {
+type DeleteProps = { recordId: string; title?: string | null | undefined; onAccepted?: (job: RecordPurgeJob) => void };
+export function SourceRecordDelete(props: DeleteProps): JSX.Element {
+  return <RecordMore key={props.recordId} {...props} />;
+}
+function RecordMore(props: DeleteProps) {
+  const deletion = useRecordDelete(props);
+  return (
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <IconButton variant="ghost" label="Show more" data-testid="record-more" ref={deletion.triggerRef}>
+            <Icon name="more_horiz" size={16} />
+          </IconButton>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" onCloseAutoFocus={deletion.onMenuClose}>
+          {deletion.item}
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {deletion.dialog}
+    </>
+  );
+}
+export function useRecordDelete(
+  { recordId, onAccepted, title }: DeleteProps,
+  externalTrigger?: React.RefObject<HTMLButtonElement | null>,
+) {
   const [phase, setPhase] = useState<Phase>({ kind: 'closed' });
   const [busy, setBusy] = useState(false);
   const ticket = useRef(0);
-  const triggerRef = useRef<HTMLButtonElement>(null);
+  const localTrigger = useRef<HTMLButtonElement>(null);
+  const triggerRef = externalTrigger ?? localTrigger;
+  const opening = useRef(false);
   useEffect(
     () => () => {
       ticket.current++;
@@ -91,7 +117,7 @@ export function SourceRecordDelete({
       if (mine !== ticket.current) return;
       ticket.current++;
       setPhase({ kind: 'closed' });
-      onAccepted(job);
+      onAccepted?.(job);
     } catch (error) {
       if (mine !== ticket.current) return;
       // The record changed after the preview (a new version, a copy landing, a source deletion): show the new scope.
@@ -101,33 +127,84 @@ export function SourceRecordDelete({
       setBusy(false);
     }
   };
-  const open = phase.kind !== 'closed';
+  const close = () => {
+    ticket.current++;
+    setPhase({ kind: 'closed' });
+  };
+  const dialog = (
+    <RecordDeleteDialog
+      phase={phase}
+      busy={busy}
+      title={title}
+      triggerRef={triggerRef}
+      confirm={confirm}
+      load={load}
+      close={close}
+    />
+  );
+  const item = (
+    <>
+      <DropdownMenuSeparator />
+      <DropdownMenuItem
+        style={{ color: 'var(--brief-brand-text)' }}
+        data-testid="source-record-delete"
+        onSelect={() => {
+          opening.current = true;
+          void load(false);
+        }}
+      >
+        <Icon name="delete" size={16} />
+        Delete from Brief
+      </DropdownMenuItem>
+    </>
+  );
+  const onMenuClose = (event: Event) => {
+    if (opening.current) {
+      opening.current = false;
+      event.preventDefault();
+    }
+  };
+  return { dialog, item, triggerRef: localTrigger, onMenuClose };
+}
+
+function RecordDeleteDialog({
+  phase,
+  busy,
+  title,
+  triggerRef,
+  confirm,
+  load,
+  close,
+}: {
+  phase: Phase;
+  busy: boolean;
+  title: DeleteProps['title'];
+  triggerRef: React.RefObject<HTMLButtonElement | null>;
+  confirm: (preview: RecordDeletePreview) => Promise<void>;
+  load: (refreshed: boolean) => Promise<void>;
+  close: () => void;
+}) {
   const copy = phase.kind === 'ready' ? deleteConfirmationCopy(phase.preview) : null;
   const named = title?.trim();
   return (
     <Dialog
-      open={open}
+      open={phase.kind !== 'closed'}
       onOpenChange={(next) => {
         if (busy) return;
         if (next) void load(false);
         else {
-          ticket.current++;
-          setPhase({ kind: 'closed' });
+          close();
         }
       }}
     >
-      <DialogTrigger asChild>
-        <Button ref={triggerRef} variant="secondary" size="compact" data-testid="source-record-delete">
-          Delete from Brief
-        </Button>
-      </DialogTrigger>
       <DialogContent
         className="source-record-delete"
         role="alertdialog"
         data-testid="source-record-delete-dialog"
         onCloseAutoFocus={(event) => {
           // Cancel returns to the surviving trigger; after acceptance the host moves focus to its stable target.
-          if (!triggerRef.current?.isConnected) event.preventDefault();
+          event.preventDefault();
+          triggerRef.current?.focus({ preventScroll: true });
         }}
       >
         <DialogTitle className="source-record-delete__title">

@@ -1,3 +1,6 @@
+import { hasReadStatus } from '../../../shared/web/inboxDateRange';
+import { contactVisit } from '../components/NavigationLink';
+import { clearEarlierTeamsInboxLink, useEarlierTeamsInboxLink } from '../lib/earlierTeamsInboxLink';
 import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { purgeRemovedInboxAccounts } from '../lib/useInboxWindow';
 import { warmPages } from '../lib/warmPages';
@@ -30,7 +33,7 @@ import {
   type InboxConversationRow,
   type InboxConversationTarget,
   type InboxOutboxPage,
-  type InboxOutboxRow,
+  type OutboxEntry,
   type InboxPriorityGroup,
   type InboxStarredPage,
   type InboxStarredRow,
@@ -345,9 +348,12 @@ function InboxViewPage({ pageView, composing = false }: { pageView: InboxView; c
   // A draft's key is prefixed, so a draft whose id is `new` never passes for New message.
   const composeKey =
     composeResume !== null ? `resume:${composeResume}` : composeDraft === null ? 'new' : `draft:${composeDraft}`;
+  // An Inbox link saved before unify-teams-shared-surfaces names a Teams conversation by its Microsoft key and native
+  // ids. It resolves once to the shared record and group parameters; until then the reader shows nothing.
+  const earlierTeamsLink = useEarlierTeamsInboxLink(params, setParams, !composing && !recordParam && !selectedDraft);
   const openedParam = composing
     ? `compose:${composeKey}`
-    : (recordParam ?? (selectedDraft ? `draft:${selectedDraft}` : null));
+    : (recordParam ?? (selectedDraft ? `draft:${selectedDraft}` : earlierTeamsLink ? 'teams-link' : null));
   // The one Inbox source choice (consolidate-inbox-filters D2): an address naming one wins, else the saved one.
   const { choice, loaded: choiceLoaded } = useInboxUrlChoiceState();
   const mode = inboxMode(pageView, params);
@@ -637,7 +643,7 @@ function InboxViewPage({ pageView, composing = false }: { pageView: InboxView; c
     },
   });
   // Drafts or Sent, under the choice. A draft saved or removed moves Drafts; a Chat Favorite never moves either.
-  const outbox = useInboxListPages<InboxOutboxRow, InboxOutboxPage>({
+  const outbox = useInboxListPages<OutboxEntry, InboxOutboxPage>({
     key: `${pageView}|${inboxChoiceKey(choice)}`,
     enabled: outboxView && readyToRead,
     historyKey: listVisit,
@@ -1233,24 +1239,32 @@ function InboxViewPage({ pageView, composing = false }: { pageView: InboxView; c
    * A row's Mark as read / Mark as unread (harmonize-inbox-view-controls D7): Brief's choice for the whole conversation
    * or its target, drawn at once; it opens nothing. Under Unread a row marked read stays on the page, as a chosen one does.
    */
-  const rowReadAction = (id: string, bucket: AttentionBucket | undefined, unreadNow: boolean) => ({
-    onToggle: (): void => {
-      const group = (starredView ? starred.rows : bucket ? sectionPages(bucket).groups : standard.groups).find(
-        (row) => row.key === id,
-      );
-      if (!group) return;
-      const chosen = chosenOf(group, bucket);
-      // A double click is one action: no input while the row's read runs (final review).
-      if (reads.groupBusy(chosen.key)) return;
-      if (!unreadNow) {
-        reads.markGroupUnread(chosen);
-        return;
-      }
-      // A Starred row reads what Starred lists, archived starred mail included.
-      reads.markGroupRead(chosen, starredView ? 'starred' : undefined);
-      if (!starredView) (mode === 'prioritized' ? sectionPages(bucket ?? 'attention') : standard).hold(id);
-    },
-  });
+  const rowReadAction = (id: string, bucket: AttentionBucket | undefined, unreadNow: boolean) => {
+    const group = (starredView ? starred.rows : bucket ? sectionPages(bucket).groups : standard.groups).find(
+      (row) => row.key === id,
+    );
+    if (!group) return undefined;
+    const time =
+      group.targetTimestamp === undefined && group.targetId === group.representative.id
+        ? group.representative.timestamp
+        : group.targetTimestamp;
+    if (!unreadNow && !hasReadStatus(time)) return undefined;
+    return {
+      onToggle: (): void => {
+        if (!unreadNow && !hasReadStatus(time)) return;
+        const chosen = chosenOf(group, bucket);
+        // A double click is one action: no input while the row's read runs (final review).
+        if (reads.groupBusy(chosen.key)) return;
+        if (!unreadNow) {
+          reads.markGroupUnread(chosen);
+          return;
+        }
+        // A Starred row reads what Starred lists, archived starred mail included.
+        reads.markGroupRead(chosen, starredView ? 'starred' : undefined);
+        if (!starredView) (mode === 'prioritized' ? sectionPages(bucket ?? 'attention') : standard).hold(id);
+      },
+    };
+  };
   const selectRecord = (id: string, bucket?: AttentionBucket, recordId?: string): void => {
     // A Starred row opens its latest starred held message (its target), read under the Starred view; one of its listed
     // starred messages opens the reader at that exact record (`recordId`).
@@ -1292,7 +1306,7 @@ function InboxViewPage({ pageView, composing = false }: { pageView: InboxView; c
   };
   // A Drafts or Sent row opens without a read choice: a local draft in its composer, a held message in the reader
   // under its view (a mail draft read-only, a sent message in its conversation or thread).
-  const openOutbox = (row: InboxOutboxRow): void => {
+  const openOutbox = (row: OutboxEntry): void => {
     const next = choiceParams(choice, pageView, mode);
     if (row.kind === 'email-draft' && row.draftId) {
       next.set('resume', row.draftId);
@@ -1312,6 +1326,7 @@ function InboxViewPage({ pageView, composing = false }: { pageView: InboxView; c
   };
   const closeReader = (): void => {
     const next = new URLSearchParams(params);
+    clearEarlierTeamsInboxLink(next);
     next.delete('draft');
     next.delete('record');
     next.delete('group');
@@ -1800,13 +1815,14 @@ function InboxViewPage({ pageView, composing = false }: { pageView: InboxView; c
       ) : null,
     };
   };
-  const openRowContact = (id: string) => navigateDrilldown(`/contact/${encodeURIComponent(id)}`);
+  const openRowContact = (id: string, row: InspectionItem) =>
+    navigateDrilldown(`/contact/${encodeURIComponent(id)}`, { state: contactVisit(row) });
   const rowContactAction = (row: InspectionItem) => {
     const ids = row.attention?.sender?.contactIds;
     const who = row.who;
     const shown = who?.kind === 'group' ? who.senderContact?.id : who?.to ? undefined : who?.contact?.id;
     const id = ids?.length ? (ids.length === 1 ? ids[0] : undefined) : shown;
-    return id ? () => openRowContact(id) : undefined;
+    return id ? () => openRowContact(id, row) : undefined;
   };
   /**
    * A row of a Prioritized section, with its sender card and quick actions. As in every Inbox list, the `li` is the
@@ -2302,7 +2318,7 @@ function InboxViewPage({ pageView, composing = false }: { pageView: InboxView; c
                 />
               ) : null}
               <div className="brief-inbox__coverage-wrap">
-                {all && coverageReady && scopeAccounts.length === 0 ? (
+                {all && coverageReady && scopeAccounts.length === 0 && !(outboxView && outbox.rows.length) ? (
                   <p className="brief-inbox__guidance" role="status">
                     No mail or messages source is connected. Connect one in <Link to="/settings">Settings</Link>.
                   </p>
@@ -2816,6 +2832,7 @@ function InboxViewPage({ pageView, composing = false }: { pageView: InboxView; c
           </Tabs>
         </section>
         <ConversationReaderFrame
+          previewKey={readerOpening}
           heading={
             readerTitle?.recordId === selectedRecord && readerTitle.opening === readerOpening ? readerTitle : undefined
           }
@@ -2932,6 +2949,19 @@ function InboxViewPage({ pageView, composing = false }: { pageView: InboxView; c
                 </>
               ) : null}
             </>
+          ) : earlierTeamsLink ? (
+            earlierTeamsLink.state === 'failed' ? (
+              <div role="alert" className="brief-inbox__guidance" data-testid="inbox-teams-link">
+                <p>Couldn’t open the Microsoft Teams conversation.</p>
+                <Button onClick={earlierTeamsLink.retry}>Retry</Button>
+              </div>
+            ) : (
+              <p role="status" className="brief-inbox__guidance" data-testid="inbox-teams-link">
+                {earlierTeamsLink.state === 'unavailable'
+                  ? 'This Microsoft Teams conversation is no longer in Brief.'
+                  : 'Opening the Microsoft Teams conversation…'}
+              </p>
+            )
           ) : selectedDraft ? (
             <>
               {/* A local chat draft: its source bar names where it is saved, then its editable composer. */}

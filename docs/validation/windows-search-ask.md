@@ -20,4 +20,6 @@ Read-only bounded probes of default llama-server and Ollama loopback endpoints
 both returned ECONNREFUSED. No runtime/model was installed or started.
 Actual user-run Windows ARM64 Bonsai generation and Nomic embeddings, cloud
 backends and real tool-driven Ask acceptance therefore remain unperformed.
+NOTE: simplify-ai-provider-settings removed Bonsai. The local Ask check now
+uses the user's own Ollama at `127.0.0.1:11434`.
 Task 29 stays incomplete. Fresh Mac and full app gates remain in task 37.

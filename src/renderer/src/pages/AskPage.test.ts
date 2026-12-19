@@ -11,7 +11,7 @@ import { applyDelta, citationMapsByAnswer, composerCaption, copyText, upsertTool
 import type { ChatMessage, ChatToolCall, ContextItem } from '../../../shared/web/types.js';
 import { DEFAULT_LLM_SETTINGS } from '../../../shared/web/types.js';
 import { ASK_KEY_MISSING_TEXT } from '../../../shared/web/askBackends.js';
-import { LOCAL_ASK_BLOCKED_TEXT, type LocalAskModelStatus } from '../../../shared/web/localAskModels.js';
+import { OLLAMA_ASK_BLOCKED_TEXT, type OllamaCatalog } from '../../../shared/web/ollama.js';
 
 const NOW = Date.UTC(2026, 8, 15, 12, 0);
 
@@ -235,7 +235,7 @@ it('upserts a tool call by id, keeping start order', () => {
 
 // Value: protects=the question box names the model that will answer and explains where its records go, or blocks with the missing key's guidance (REV-24, refine-contact-ask-presentation D4); fails_when=a backend shows the wrong provider, the default Claude model reads as a fixed "Claude", a saved model is dropped, a local backend claims a cloud destination, or a missing key still offers Send; why_new=AskPage.render.test covers only LLM API; seam=none
 describe('composerCaption', () => {
-  const settings = (backend: 'anthropic' | 'llmapi' | 'openai' | 'llamacpp', model: string | null = null) => ({
+  const settings = (backend: 'anthropic' | 'llmapi' | 'openai' | 'ollama', model: string | null = null) => ({
     ...DEFAULT_LLM_SETTINGS,
     ask: {
       backend,
@@ -244,7 +244,7 @@ describe('composerCaption', () => {
         llmapi: backend === 'llmapi' ? model : null,
         openrouter: null,
         openai: backend === 'openai' ? model : null,
-        llamacpp: backend === 'llamacpp' ? model : null,
+        ollama: backend === 'ollama' ? model : null,
       },
       efforts: { llmapi: null },
       systemPrompt: '',
@@ -294,39 +294,49 @@ describe('composerCaption', () => {
       blocked: true,
     });
   });
-  it('Bonsai is never blocked for a key, and its tooltip never names a cloud destination', () => {
-    const caption = composerCaption(settings('llamacpp'), none);
-    expect(caption).toMatchObject({ blocked: false, model: 'Ternary-Bonsai-2-27B' });
-    const detail = caption && !caption.blocked ? caption.detail : '';
-    expect(detail).toContain('stay on this Mac');
-    expect(detail).toContain('Change the model in Settings.');
-    expect(detail).not.toMatch(/Anthropic|llmapi|sent to/);
+  const catalog = (state: OllamaCatalog['state'], ask: readonly string[] = []): OllamaCatalog => ({
+    state,
+    version: state === 'not-running' ? null : '0.13.0',
+    installed: ask.length,
+    ask: ask.map((name, i) => ({
+      name,
+      digest: `d${i}`,
+      modifiedAt: `2026-12-0${i + 1}T00:00:00Z`,
+      tools: true,
+      completion: true,
+    })),
+    matching: [],
   });
-  // Value: protects=ask-backends readiness "Bonsai not downloaded" and "Server crashes" (self-contained-mac-install
-  // 5.3): Brief's own model that cannot answer blocks Send with guidance; a user-run server, or an unknown state, never
-  // does; fails_when=a not-downloaded or stopped model still offers Send, or Windows' unmanaged server gets blocked;
-  // seam=composerCaption's local status argument
-  it("Bonsai is blocked while Brief's own model cannot answer, and only then", () => {
-    const local = (state: LocalAskModelStatus['state'], managed = true): LocalAskModelStatus => ({
-      state,
-      managed,
-      progress: null,
-      foundPath: null,
-      error: null,
+  // Value: protects=D10 and the Ollama tooltip: a running Ollama is never blocked for a key, names the saved model or
+  // the newest tool model, and never names a cloud destination; fails_when=Ollama is blocked for a cloud key, the
+  // tooltip names a cloud vendor, or a vendor name replaces the model; seam=composerCaption's catalog argument
+  it('ollama ready names the model and its tooltip says records stay on this Mac', () => {
+    const caption = composerCaption(settings('ollama'), none, catalog('running', ['gemma3:4b', 'qwen3:14b']));
+    expect(caption).toEqual({
+      blocked: false,
+      model: 'qwen3:14b',
+      detail: 'Records the model reads stay on this Mac. Change the model in Settings.',
     });
-    for (const state of ['not-downloaded', 'downloading', 'verifying', 'verify-failed', 'not-running'] as const) {
-      expect(composerCaption(settings('llamacpp'), both, local(state)), state).toEqual({
-        text: LOCAL_ASK_BLOCKED_TEXT[state],
+    expect(composerCaption(settings('ollama', 'gemma3:4b'), none, catalog('running', ['qwen3:14b']))).toMatchObject({
+      model: 'gemma3:4b',
+    });
+  });
+  // Value: protects=ask-backends "Ollama not running", "Ollama too old" and "No usable model" before Send (D10);
+  // fails_when=a state that cannot answer offers Send, or an unknown catalog blocks (main stays the authority);
+  // seam=composerCaption's catalog argument
+  it('ollama is blocked while it cannot answer, and only then', () => {
+    for (const state of ['not-running', 'too-old', 'no-model'] as const)
+      expect(composerCaption(settings('ollama', 'qwen3:14b'), both, catalog(state)), state).toEqual({
+        text: OLLAMA_ASK_BLOCKED_TEXT[state],
         blocked: true,
       });
-    }
-    for (const state of ['ready', 'loading', 'starting'] as const)
-      expect(composerCaption(settings('llamacpp'), both, local(state))?.blocked, state).toBe(false);
-    expect(composerCaption(settings('llamacpp'), both, local('external', false))).toMatchObject({
-      detail: expect.stringContaining('stay on this Mac'),
+    // Unknown catalog: a saved model shows, no saved model shows nothing, and neither blocks.
+    expect(composerCaption(settings('ollama', 'qwen3:14b'), both, null)).toMatchObject({
+      blocked: false,
+      model: 'qwen3:14b',
     });
-    expect(composerCaption(settings('llamacpp'), both, local('not-running', false))?.blocked).toBe(false);
-    expect(composerCaption(settings('anthropic'), both, local('not-downloaded'))?.blocked).toBe(false);
+    expect(composerCaption(settings('ollama'), both, null)).toBeNull();
+    expect(composerCaption(settings('anthropic'), both, catalog('not-running'))?.blocked).toBe(false);
   });
   it('unknown readiness is not blocked: main stays the authority; unknown settings show nothing', () => {
     expect(composerCaption(settings('anthropic'), null)?.blocked).toBe(false);

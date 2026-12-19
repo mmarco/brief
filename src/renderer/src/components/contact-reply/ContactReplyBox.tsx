@@ -1,3 +1,5 @@
+import { useNavigationVisitState, useOptionalNavigationHistory } from '../../lib/navigationHistoryContext';
+import { useLocation } from 'react-router-dom';
 /**
  * A Contact's reply box (add-contact-ask-and-reply D148, contact-reply spec). It writes through the chosen channel's
  * existing composer and adds no writer of its own:
@@ -91,6 +93,12 @@ export function ContactReplyBox({
     /** Text carried to the channel just chosen, applied once by its composer. */
     [carried, setCarried] = useState<{ key: string; text: string } | null>(null),
     switching = useRef(false);
+  const location = useLocation();
+  const visitId = useOptionalNavigationHistory()?.visitId ?? location.key;
+  const [visitChannel, rememberVisitChannel] = useNavigationVisitState<string>('contact-reply:' + contact.id);
+  const origin = (location.state as { replyOrigin?: { source?: unknown; accountId?: unknown } } | null)?.replyOrigin;
+  const originSource = origin?.source,
+    originAccount = origin?.accountId;
   const firstName = contactFirstName(contact);
   useEffect(() => {
     let live = true;
@@ -114,7 +122,11 @@ export function ContactReplyBox({
             : channel.source !== 'slack' || channel.conversation !== null,
         );
         setLoaded({ channels: usable, accounts });
-        const first = usable[0];
+        const matches = usable.filter(
+          (channel) => !channel.step && channel.source === originSource && channel.accountId === originAccount,
+        );
+        const restored = usable.find((channel) => replyChannelKey(channel) === visitChannel);
+        const first = restored ?? (matches.length === 1 ? matches[0] : usable[0]);
         if (first) setSelected(replyChannelKey(first));
       },
       () => {
@@ -124,7 +136,8 @@ export function ContactReplyBox({
     return () => {
       live = false;
     };
-  }, [contact.id]);
+    // Re-read only on entry. A state update or picker change within this visit must not remount a draft.
+  }, [contact.id, visitId]);
   const needsSteps = !!loaded?.channels.some((channel) => channel.source === 'slack' || channel.source === 'whatsapp');
   useEffect(() => {
     if (!needsSteps) return;
@@ -221,6 +234,7 @@ export function ContactReplyBox({
       }
       setSwitchError('');
       setCarried(text ? { key, text } : null);
+      rememberVisitChannel(key);
       setSelected(key);
       remember(channel, channel.draftRef);
     } finally {

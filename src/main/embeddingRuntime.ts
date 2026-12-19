@@ -5,7 +5,7 @@
  *                 yes ─▶ { owner: 'external' }   Brief never starts, stops or signals it
  *                 no  ─▶ spawn the bundled `ollama serve` on a free loopback port
  *                        (OLLAMA_HOST=127.0.0.1:<port>, OLLAMA_MODELS=<userData>/models/ollama,
- *                        PATH and HOME only: none of Brief's keys or BRIEF_* settings),
+ *                        system paths and a private Windows home, without provider keys or BRIEF_* settings),
  *                        wait for /api/version up to the deadline ─▶ { owner: 'brief' }
  *
  * A port taken between choosing and binding gets one retry on a new port. Anything else that stops the start
@@ -18,7 +18,7 @@
  * The recipe's manifest and layer digests are identical under either runtime, so verification, the stored model
  * identity and existing vectors do not depend on which one answers.
  */
-import { spawn as nodeSpawn } from 'node:child_process';
+import { spawnOwned } from '../shared/node/ownedProcess';
 import { DEFAULT_EMBEDDING_MODEL, EMBEDDING_MODELS } from '../shared/web/embeddingModels';
 import { versionAtLeast } from './localEmbedding';
 import { OLLAMA_ORIGIN } from './localOllama';
@@ -50,7 +50,7 @@ export interface EmbeddingRuntimeDeps {
   pollMs?: number;
   /** false: never use the standard address, only Brief's own runtime (a dev-only binary override). */
   probeExternal?: boolean;
-  /** Where PATH and HOME come from; process.env by default. Nothing else of it reaches the child. */
+  /** Supply only the system paths the helper needs. Keep provider keys out of its environment. */
   baseEnv?: NodeJS.ProcessEnv;
   /** Runs before Brief spawns its own runtime: ends what an earlier, crashed run left (ownedChildRecord). */
   beforeSpawn?: () => Promise<unknown>;
@@ -68,7 +68,7 @@ const STOP_GRACE_MS = 3000;
 const STDERR_TAIL = 4096;
 
 export const spawnProcess: SpawnFn = (command, args, options) =>
-  nodeSpawn(command, [...args], { env: options.env, stdio: options.stdio, detached: false });
+  spawnOwned(command, args, { env: options.env, stdio: options.stdio, detached: false });
 
 type LaunchOutcome =
   { kind: 'ready'; child: RuntimeChild } | { kind: 'port-taken' } | { kind: 'failed'; reason: string };
@@ -108,7 +108,17 @@ export function createEmbeddingRuntime(deps: EmbeddingRuntimeDeps): EmbeddingRun
     const base = deps.baseEnv ?? process.env;
     return {
       PATH: base.PATH ?? '/usr/bin:/bin:/usr/sbin:/sbin',
-      ...(base.HOME ? { HOME: base.HOME } : {}),
+      ...(base.SystemRoot
+        ? {
+            SystemRoot: base.SystemRoot,
+            USERPROFILE: deps.modelsDir,
+            HOME: deps.modelsDir,
+            LOCALAPPDATA: deps.modelsDir,
+            ...(base.TEMP ? { TEMP: base.TEMP, TMP: base.TEMP } : {}),
+          }
+        : base.HOME
+          ? { HOME: base.HOME }
+          : {}),
       OLLAMA_HOST: `127.0.0.1:${port}`,
       OLLAMA_MODELS: deps.modelsDir,
     };

@@ -54,7 +54,7 @@ describe('WhatsappDetailView', () => {
       { role: 'sender', self: false, name: 'Ana', address: '+14155552671', contact: null },
       { role: 'to', self: true, name: null, address: '+14155552699', contact: null },
     ],
-    quoted: { messageId: 'q', sender: 'Ben', senderContact: null, preview: 'Dinner?' },
+    quoted: { messageId: 'q', sender: 'Ben', senderAddress: null, senderContact: null, preview: 'Dinner?' },
     forwarded: false,
     editedAt: null,
     deleted: null,

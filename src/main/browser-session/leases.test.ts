@@ -37,6 +37,74 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 const never = () => new AbortController().signal;
 
 describe('BrowserPageLeases with fakes', () => {
+  it('keeps Microsoft verification, sync, files and Teams independent across idle time', async () => {
+    const { leases, clock, runtime } = fakeLeases();
+    const account = { provider: 'microsoft', accountKey: 'tenant:ada@example.org' } as const;
+    const asked: string[] = [];
+    const tabs = (['teams.history', 'outlook-mail.sync', 'outlook-mail.files', 'verify'] as const).map((feature) => ({
+      ...account,
+      feature,
+      generation: '1',
+    }));
+    await leases.reconcile(tabs);
+    expect(runtime.mode()).toBe('hidden');
+    expect(leases.tabCounts()).toEqual({ enabled: 4, open: 3 });
+    const grants = await Promise.all(
+      tabs.map(({ feature }) =>
+        leases.acquire(account, never(), {
+          feature,
+          onYield: () => asked.push(feature),
+          ...(feature === 'verify' ? { purpose: 'check', background: true } : {}),
+        }),
+      ),
+    );
+    expect(new Set(grants.map((g) => g.targetId)).size).toBe(4);
+    let released = false;
+    const done = leases.whenReleased(account).then(() => {
+      released = true;
+    });
+    grants.slice(1).forEach((g) => g.release());
+    await settle();
+    expect(released).toBe(false);
+    grants[0]!.release();
+    await done;
+    clock.advance(IDLE_MS * 2);
+    await settle();
+    expect(asked).toEqual([]);
+    const again = await leases.acquire(account, never(), { feature: 'teams.history' });
+    expect(again.targetId).toBe(grants[0]!.targetId);
+    again.release();
+    await leases.reconcile([]);
+    clock.advance(IDLE_MS);
+    await settle();
+    expect(runtime.mode()).toBe('stopped');
+  });
+
+  it('keeps a check running alongside new work and yields to visible sign-in', async () => {
+    const { leases } = fakeLeases();
+    const asked: string[] = [];
+    const check = await leases.acquire(gmail, never(), {
+      purpose: 'check',
+      background: true,
+      onYield: () => asked.push('check'),
+    });
+    const other = await leases.acquire(gmail, never(), { feature: 'gmail.sync' });
+    expect(asked).toEqual([]);
+    const hold = leases.holdAll();
+    expect(asked).toEqual(['check']);
+    other.release();
+    check.release();
+    (await hold).release();
+  });
+
+  it('declines a background check during a visible sign-in', async () => {
+    const { leases, runtime } = fakeLeases();
+    await runtime.startVisible([]);
+    await expect(
+      leases.acquire(gmail, never(), { purpose: 'check', background: true, onYield: () => undefined }),
+    ).rejects.toThrow('background-lease-busy');
+    runtime.quit();
+  });
   it('blocks the leases of a provider and every hold until its task ends', async () => {
     // Spec: scenario "Brief stops during Disconnect": the replayed removal runs before work of that provider.
     const { leases } = fakeLeases();
@@ -421,4 +489,248 @@ describe.skipIf(process.platform === 'win32')('BrowserPageLeases on the test Chr
       rmSync(userData, { recursive: true, force: true });
     }
   }, 60_000);
+});
+
+it('reserves six independent check leases without sibling eviction and refuses a seventh', async () => {
+  const { leases } = fakeLeases();
+  let yields = 0;
+  const check = (i: number) =>
+    leases.acquire({ ...slack, accountKey: String(i) }, never(), {
+      purpose: 'check',
+      background: true,
+      onYield: () => yields++,
+    });
+  const group = await Promise.all([0, 1, 2, 3, 4, 5].map(check));
+  await expect(check(6)).rejects.toThrow('background-lease-busy');
+  expect(yields).toBe(0);
+  group.forEach((x) => x.release());
+  expect(leases.busy()).toBe(false);
+});
+
+it('opens a separate verification page only for the lifetime of a check', async () => {
+  const { leases } = fakeLeases();
+  const ready = leases.reconcile([{ ...gmail, feature: 'verify', generation: '1' }]);
+  const check = await leases.acquire(gmail, never(), { purpose: 'check', background: true, onYield: () => undefined });
+  await ready;
+  const page = await leases.pageOf(check);
+  check.release();
+  await settle();
+  expect(page.isClosed()).toBe(true);
+  expect(leases.tabCounts().open).toBe(0);
+  const next = await leases.acquire(gmail, never(), { purpose: 'check' });
+  const manualPage = await leases.pageOf(next);
+  expect(next.targetId).not.toBe(check.targetId);
+  next.release();
+  await settle();
+  expect(manualPage.isClosed()).toBe(true);
+});
+
+it('retires obsolete targets and replaces a closed page without disturbing a sibling', async () => {
+  const { leases, clock } = fakeLeases();
+  const sync = { ...gmail, feature: 'gmail.sync' as const, generation: '1' };
+  const files = { ...gmail, feature: 'gmail.files' as const, generation: '1' };
+  await leases.reconcile([sync, files]);
+  const a = await leases.acquire(gmail, never(), sync);
+  const b = await leases.acquire(gmail, never(), files);
+  const page = await leases.pageOf(a);
+  const other = await leases.pageOf(b);
+  a.release();
+  b.release();
+  await page.close();
+  clock.advance(1000);
+  await settle();
+  const c = await leases.acquire(gmail, never(), sync);
+  expect(c.targetId).not.toBe(a.targetId);
+  const next = leases.acquire(gmail, never(), sync);
+  await leases.reconcile([{ ...sync, generation: '2' }, files]);
+  c.release();
+  await expect(next).rejects.toThrow();
+  expect(other.isClosed()).toBe(false);
+  await leases.reconcile([sync]);
+  expect(other.isClosed()).toBe(true);
+});
+
+it('shares request turns across features and honors throttling after release', async () => {
+  const { leases, clock } = fakeLeases();
+  const first = await leases.acquire(gmail, never(), { feature: 'gmail.files' });
+  const second = await leases.acquire(gmail, never(), { feature: 'gmail.sync' });
+  await first.turns!.begin('request');
+  await expect(first.turns!.begin('request')).rejects.toThrow('request-already-active');
+  let started = false;
+  const next = second.turns!.begin('request').then(() => {
+    started = true;
+  });
+  await settle();
+  expect(started).toBe(false);
+  first.turns!.end('request', 5000);
+  first.release();
+  await settle();
+  clock.advance(4999);
+  await settle();
+  expect(started).toBe(false);
+  clock.advance(1);
+  await next;
+  second.release();
+});
+it('holds only Teams actions while the history tab resets the origin', async () => {
+  const { leases } = fakeLeases();
+  const ms = { provider: 'microsoft', accountKey: 'tenant:ada' } as const;
+  const history = await leases.acquire(ms, never(), { feature: 'teams.history' });
+  const action = await leases.acquire(ms, never(), { feature: 'teams.send' });
+  let reset = false;
+  const ready = history.turns!.begin('maintenance').then(() => {
+    reset = true;
+  });
+  await settle();
+  expect(reset).toBe(false);
+  action.release();
+  await ready;
+  let editing = false;
+  const pending = leases.acquire(ms, never(), { feature: 'teams.edit' }).then((x) => {
+    editing = true;
+    return x;
+  });
+  const mail = await leases.acquire(ms, never(), { feature: 'outlook-mail.sync' });
+  expect(editing).toBe(false);
+  history.turns!.end('maintenance');
+  (await pending).release();
+  history.release();
+  mail.release();
+});
+
+it('keeps the WhatsApp outbound handoff on the history feature without interrupting verification', async () => {
+  const { leases } = fakeLeases();
+  const asked: string[] = [];
+  const held = await leases.acquire(whatsapp, never(), {
+    feature: 'whatsapp.history',
+    onYield: () => asked.push('history'),
+  });
+  const check = await leases.acquire(whatsapp, never(), {
+    purpose: 'check',
+    background: true,
+    onYield: () => asked.push('verify'),
+  });
+  const withdraw = leases.urgeYield(whatsapp);
+  expect(asked).toEqual(['history']);
+  withdraw();
+  held.release();
+  check.release();
+});
+it('aborts a waiting request turn without waiting for its sibling to finish', async () => {
+  const { leases } = fakeLeases();
+  const first = await leases.acquire(gmail, never(), { feature: 'gmail.files' });
+  await first.turns!.begin('request');
+  const controller = new AbortController();
+  const next = await leases.acquire(gmail, controller.signal, { feature: 'gmail.sync' });
+  let state = 'waiting';
+  const done = next.turns!.begin('request').then(
+    () => (state = 'granted'),
+    () => (state = 'cancelled'),
+  );
+  controller.abort();
+  await settle();
+  const before = state;
+  first.release();
+  await done;
+  next.release();
+  expect(before).toBe('cancelled');
+});
+
+it('keeps six Microsoft targets and gives waiting actions the same page only after release', async () => {
+  const { leases } = fakeLeases();
+  const ms = { provider: 'microsoft', accountKey: 'tenant:case' } as const;
+  const read = await Promise.all(
+    (['outlook-mail.sync', 'outlook-mail.files', 'teams.history', 'verify'] as const).map((feature) =>
+      leases.acquire(ms, never(), { feature, ...(feature === 'verify' ? { purpose: 'check' as const } : {}) }),
+    ),
+  );
+  const draft = await leases.acquire(ms, never(), { feature: 'outlook-mail.draft' });
+  const send = await leases.acquire(ms, never(), { feature: 'teams.send' });
+  expect(new Set([...read, draft, send].map((g) => g.targetId)).size).toBe(6);
+  const started: string[] = [];
+  const next = (feature: 'outlook-mail.send' | 'teams.edit') =>
+    leases.acquire(ms, never(), { feature }).then((grant) => {
+      started.push(feature);
+      return grant;
+    });
+  const email = next('outlook-mail.send');
+  const edit = next('teams.edit');
+  await settle();
+  expect(started).toEqual([]);
+  draft.release();
+  const sent = await email;
+  expect(sent.targetId).toBe(draft.targetId);
+  expect(started).toEqual(['outlook-mail.send']);
+  sent.release();
+  send.release();
+  const edited = await edit;
+  expect(edited.targetId).toBe(send.targetId);
+  edited.release();
+  for (const [feature, target] of [
+    ['outlook-mail.star', draft],
+    ['teams.delete', send],
+  ] as const) {
+    const grant = await leases.acquire(ms, never(), { feature });
+    expect(grant.targetId).toBe(target.targetId);
+    grant.release();
+  }
+  read.forEach((g) => g.release());
+});
+
+it.each([
+  [gmail, 'gmail.star', 'gmail.draft', 'gmail.files'],
+  [{ provider: 'apple', accountKey: 'one' }, 'apple-mail.send', 'apple-mail.draft', 'apple-mail.sync'],
+  [slack, 'slack.reaction', 'slack.send', 'slack.history'],
+  [slack, 'slack.catalog', 'slack.suggest', 'slack.history'],
+  [slack, 'slack.emoji-files', 'slack.files', 'slack.emoji'],
+  [whatsapp, 'whatsapp.send', 'whatsapp.reaction', 'whatsapp.history'],
+] as const)('shares %s %s with %s only within one account', async (account, first, next, other) => {
+  const { leases } = fakeLeases();
+  const held = await leases.acquire(account, never(), { feature: first });
+  const sibling = await leases.acquire(account, never(), { feature: other });
+  const secondAccount = await leases.acquire({ ...account, accountKey: 'another' }, never(), { feature: next });
+  expect(new Set([held, sibling, secondAccount].map((g) => g.targetId)).size).toBe(3);
+  held.release();
+  const reused = await leases.acquire(account, never(), { feature: next });
+  expect(reused.targetId).toBe(held.targetId);
+  reused.release();
+  sibling.release();
+  secondAccount.release();
+});
+
+it.each([
+  [gmail, 'gmail.files'],
+  [slack, 'slack.files'],
+  [whatsapp, 'whatsapp.files'],
+  [{ provider: 'microsoft', accountKey: 'm' }, 'outlook-mail.files'],
+  [{ provider: 'apple', accountKey: 'a' }, 'apple-mail.files'],
+] as const)('rotates only the file target after ten grants for %j', async (account, feature) => {
+  const { leases } = fakeLeases();
+  await leases.reconcile([{ ...account, feature, generation: '1' }]);
+  const sibling = await leases.acquire(gmail, never(), { feature: 'gmail.sync' });
+  const first = await leases.acquire(account, never(), { feature });
+  const page = await leases.pageOf(first);
+  first.release();
+  first.release();
+  for (let i = 2; i <= 10; i++) {
+    const lease = await leases.acquire(account, never(), { feature });
+    expect(lease.targetId).toBe(first.targetId);
+    expect(page.isClosed()).toBe(false);
+    lease.release();
+  }
+  const cancel = new AbortController();
+  const next = await leases.acquire(account, cancel.signal, { feature });
+  expect(page.isClosed()).toBe(true);
+  expect(next.targetId).not.toBe(first.targetId);
+  const second = await leases.pageOf(next);
+  cancel.abort();
+  expect(second.isClosed()).toBe(false);
+  next.release();
+  await settle();
+  expect(second.isClosed()).toBe(true);
+  sibling.release();
+  const again = await leases.acquire(gmail, never(), { feature: 'gmail.sync' });
+  expect(again.targetId).toBe(sibling.targetId);
+  again.release();
+  await leases.shutdown();
 });

@@ -88,7 +88,8 @@ test('misleading media bytes show actual document presentation before file Send'
     const misleading = join(realpathSync(dir), 'portrait.jpg');
     writeFileSync(misleading, 'These bytes are not an image.\n');
     await attachFiles(app, page, [misleading]);
-    const preview = page.getByRole('region', { name: 'WhatsApp send preview' });
+    // The chip shows the preview result: a file WhatsApp takes as a document says so (messaging-polish D8).
+    const chip = page.locator('.chat-draft-file').filter({ hasText: 'portrait.jpg' });
     const probeDb = new Database(join(dir, 'brief.db'), { readonly: true });
     const probeDraft = probeDb
       .prepare('SELECT id,revision FROM chat_drafts ORDER BY updated_at DESC LIMIT 1')
@@ -106,7 +107,7 @@ test('misleading media bytes show actual document presentation before file Send'
       }
     }, probeDraft);
     expect(withoutPreview).toContain('whatsapp-send-preview-stale');
-    await expect(preview.getByText('portrait.jpg · Document fallback')).toBeVisible({ timeout: 30_000 });
+    await expect(chip).toContainText('Sends as document', { timeout: 30_000 });
     expect(await whatsappFixture(app).sends()).toEqual([]);
     await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeEnabled();
     await page.getByRole('button', { name: 'Send', exact: true }).click();

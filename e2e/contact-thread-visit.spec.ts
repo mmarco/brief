@@ -22,7 +22,7 @@ test('a Contact Slack Thread restores through Back and Forward without losing th
     // The fixture Slack web client (add-browser-session-sources task 17.5) with the group DM of the removed Slack helper
     // `source-timelines` scenario, and Acme's DM with Ana. Stock Electron on every platform.
     const launched = await launchSlackFixture(profile, [], {
-      BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
+      BRIEF_OLLAMA_ORIGIN: 'http://127.0.0.1:1',
       ANTHROPIC_API_KEY: '',
       LLMAPI_API_KEY: '',
     });

@@ -1,3 +1,6 @@
+import { readTeamsView } from '../teams/teamsReads';
+import { teamsCitation } from '../teams/teamsAsk';
+import { readChatHistory } from '../chat/chatConversations';
 import type { Db } from '../index';
 import type { AskContentTarget } from '../../shared/web/askThreadReader';
 import type { SourceRecord } from '../source/sourceRecords';
@@ -89,6 +92,50 @@ export function resolveAskThreadTarget(db: Db, selection: AskThreadSelection): A
     // Deleted from Brief (a local purge or an accepted account Delete): no live thread and no saved-copy fallback.
     if (item.lifecycle === 'deleted-from-brief') return { kind: 'unavailable', reason: 'record-purged' };
     const source = item.entry.source;
+    if (source === 'teams') {
+      const row = teamsCitation(db, item.contentId);
+      if (
+        !row ||
+        (selection.recordId && selection.recordId !== item.contentId) ||
+        Math.max(1, row.revision) !== item.entry.sentRevision
+      )
+        return { kind: 'unavailable', reason: 'record-unavailable' };
+      const { account, conversation, message, parent, revision } = row;
+      const { messages } = readTeamsView(db, {
+        account,
+        conversation,
+        direct: true,
+        around: message,
+        ...(parent ? { root: parent } : {}),
+      });
+      if (!messages.some((m) => m.id === message && m.revision === revision))
+        return { kind: 'unavailable', reason: 'record-unavailable' };
+      const conversationRef = {
+        source: 'teams' as const,
+        accountId: row.accountId,
+        nativeConversationId: conversation,
+      };
+      const history = readChatHistory(db, {
+        conversation: conversationRef,
+        aroundId: row.recordId,
+        ...(parent ? { parentId: parent } : {}),
+      }).messages;
+      return {
+        kind: 'teams',
+        target: {
+          account,
+          conversation,
+          message,
+          parent,
+          revision,
+          name: row.name,
+          messages,
+          conversationRef,
+          history,
+          recordId: row.recordId,
+        },
+      };
+    }
     const reference = item.reference ?? item.entry.reference;
     if (!reference || sourceAccountKey(db, reference.accountId) === undefined)
       return { kind: 'unavailable', reason: 'source-unavailable' };

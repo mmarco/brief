@@ -4,22 +4,23 @@ import { brandViews } from '../../lib/settingsBrands';
 const meta = { title: 'Components/Settings/SettingsList', component: SettingsList } satisfies Meta<typeof SettingsList>;
 export default meta;
 export const Example: StoryObj<typeof meta> = { args: { current: 'general', brands: brandViews([]) } };
-export const RepairSignIns: StoryObj<typeof meta> = {
+export const AccountsNeedingSignIn: StoryObj<typeof meta> = {
   args: {
-    current: 'general',
-    brands: brandViews([]),
-    repair: {
-      candidates: [
-        {
-          account: { provider: 'google', accountKey: 'ada@example.com' },
-          label: 'ada@example.com',
-          state: 'sign-in-needed',
-        },
-        { account: { provider: 'slack', accountKey: 'slack:T0001:U0001' }, label: 'Northwind', state: 'sign-in-again' },
-      ],
-      progress: null,
-      onStart: () => undefined,
-    },
+    current: 'google',
+    brands: brandViews([
+      {
+        id: 'gmail',
+        status: 'connected',
+        accounts: [{ id: 'ada', key: 'ada@example.com', label: 'ada@example.com', count: 8, state: 'sign-in-needed' }],
+      },
+      {
+        id: 'slack',
+        status: 'connected',
+        accounts: [
+          { id: 'workspace', key: 'slack:T0001:U0001', label: 'Northwind', count: 42, state: 'sign-in-again' },
+        ],
+      },
+    ]),
   },
 };
 
@@ -39,8 +40,36 @@ export const MultipleAccounts: StoryObj<typeof meta> = {
 };
 
 export const CollapsedAccounts: StoryObj<typeof meta> = {
+  name: 'Multiple accounts in one row',
   args: { current: 'microsoft', brands: multiple },
-  play: async ({ canvasElement }) => {
-    canvasElement.querySelector<HTMLButtonElement>('[data-testid="settings-list-accounts-microsoft-toggle"]')?.click();
+};
+
+export const KeptAccount: StoryObj<typeof meta> = {
+  args: {
+    current: 'google',
+    brands: brandViews([
+      {
+        id: 'gmail',
+        status: 'connected',
+        accounts: [
+          { id: 'active', key: 'ada@example.com', label: 'ada@example.com', count: 18, state: 'connected' },
+          {
+            id: 'kept',
+            key: 'grace@example.com',
+            label: 'grace@example.com',
+            count: 4,
+            state: 'disconnected-retained',
+          },
+        ],
+      },
+    ]),
   },
+};
+
+export const StatusUnavailable: StoryObj<typeof meta> = {
+  args: { current: 'general', brands: multiple, availability: 'unavailable' },
+};
+
+export const WindowsBrands: StoryObj<typeof meta> = {
+  args: { current: 'general', brands: brandViews([], 'win32') },
 };

@@ -17,6 +17,30 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 export const Full: Story = {};
 export const Dropdown: Story = { args: { mode: 'dropdown' } };
+export const FilePages: Story = {
+  args: {
+    query: 'route',
+    results: {
+      contacts: [],
+      contentStatus: 'ok',
+      files: [
+        {
+          id: 'fictional-file',
+          revision: 'fictional-revision',
+          page: 2,
+          pageCount: 6,
+          title: 'Rail brochure.pdf',
+          source: 'added',
+          recordId: null,
+          accountId: null,
+          snippet: 'Route map and station labels',
+          matchedBy: 'both',
+          pages: [2, 5],
+        },
+      ],
+    },
+  },
+};
 export const Empty: Story = { args: { results: { contacts: [], contentStatus: 'ok' }, query: 'No match' } };
 export const Unavailable: Story = { args: { results: { contacts: [], contentStatus: 'unavailable' } } };
 export const IndexingStatus: StoryObj = { render: () => <SearchStatus failed={false} contentStatus="indexing" /> };

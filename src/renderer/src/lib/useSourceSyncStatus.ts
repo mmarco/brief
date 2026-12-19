@@ -23,19 +23,51 @@ export function useSourceSyncStatus(intervalMs: number = SOURCE_SYNC_POLL_MS): S
   useEffect(() => {
     let live = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let reading = false;
+    let again = false;
     const update = async (): Promise<void> => {
+      if (reading) {
+        again = true;
+        return;
+      }
+      reading = true;
+      clearTimeout(timer);
       try {
         const rows = await brief().listSourceSyncStatus();
         if (live) setState({ rows, stale: false, loaded: true });
       } catch {
         if (live) setState((old) => (old.stale ? old : { rows: old.rows, stale: true, loaded: true }));
       } finally {
-        if (live) timer = setTimeout(() => void update(), intervalMs);
+        reading = false;
+        if (live) timer = setTimeout(() => void update(), again ? 100 : intervalMs);
+        again = false;
       }
     };
+    const unsubscribe = brief().onConnectorStatusChanged?.(() => {
+      if (reading) {
+        again = true;
+        return;
+      }
+      clearTimeout(timer);
+      timer = setTimeout(() => void update(), 100);
+    });
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (reading) {
+        again = true;
+        return;
+      }
+      clearTimeout(timer);
+      timer = setTimeout(() => void update(), 100);
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', onVisible);
     void update();
     return () => {
       live = false;
+      unsubscribe?.();
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', onVisible);
       clearTimeout(timer);
     };
   }, [intervalMs]);

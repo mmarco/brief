@@ -25,7 +25,11 @@ export type ReactionReason =
   /** Another request for this message (WhatsApp) or this message and emoji (Slack) is unresolved. */
   | 'request-pending'
   /** Dismiss names a request that is pending: only a failed or not-confirmed request can be dismissed. */
-  | 'not-dismissable';
+  | 'not-dismissable'
+  /** The live test send guard (add-personal-test-profiles D12): a member of the conversation is not allowlisted. */
+  | 'live-test-recipient-refused'
+  /** The live test send guard: the allowlist is missing or invalid. */
+  | 'live-test-allowlist-invalid';
 /** What a reaction item carries while a request for it is unresolved or failed. */
 export interface ReactionRequestMark {
   requestId: string;
@@ -83,4 +87,6 @@ export const REACTION_REASON_TEXT: Readonly<Record<ReactionReason, string>> = {
   'not-confirmed': 'Brief could not confirm the reaction.',
   'request-pending': 'Another reaction on this message is in progress.',
   'not-dismissable': 'This reaction is still in progress.',
+  'live-test-recipient-refused': 'The live test guard refused this reaction: a member is not in the allowlist.',
+  'live-test-allowlist-invalid': 'The live test guard refused this reaction: the allowlist is missing or invalid.',
 };

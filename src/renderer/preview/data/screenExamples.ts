@@ -263,7 +263,22 @@ export const screenHandlers: PreviewHandlers = {
           : request.view === 'files'
             ? [fileRow]
             : [];
-    return { rows, nextCursor: null, generation: 'story', total: rows.length };
+    const groups = rows.map((row) => ({
+      key: row.title,
+      label: row.key.kind === 'attachment' ? 'Friday handoff' : 'Without a message',
+      source: row.source,
+      accountId: row.accountId,
+      accountLabel: row.accountLabel,
+      count: 1,
+    }));
+    const visible = request.groupKey ? rows.filter((row) => row.title === request.groupKey) : rows;
+    return {
+      ...(request.layout === 'conversations' && !request.groupKey ? { groups, rows: [] } : { rows: visible }),
+      selected: rows.find((row) => JSON.stringify(row.key) === JSON.stringify(request.selectedKey)) ?? null,
+      nextCursor: null,
+      generation: 'story',
+      total: visible.length,
+    };
   },
   inspectKnowledgeFile: (key) =>
     key.kind === 'attachment'

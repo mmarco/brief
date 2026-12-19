@@ -11,7 +11,12 @@ import type { Db } from '../db';
 import { getSourceConnection } from '../db/source/sourceAccounts';
 import { sourceCheckpoint } from '../db/source/sourceSync';
 import { setAsideKeys, setAsidePorts } from '../db/source/sourceSetAside';
-import { imessageRepository, imessageChatTips, imessageChatReactionTips } from '../db/imessage/imessage';
+import {
+  imessageReadTop,
+  imessageRepository,
+  imessageChatTips,
+  imessageChatReactionTips,
+} from '../db/imessage/imessage';
 import { finishImessageWalk, type ImessageSourceAccount } from '../db/imessage/imessageAccounts';
 import {
   ImessageSourceConnector,
@@ -138,6 +143,7 @@ async function importImessageSource(
             checkpoint: sourceCheckpoint(db, account.id, stream),
             sequence: getSourceConnection(db, account.id).last_sequence,
           }),
+          readTop: (before) => imessageReadTop(db, account.id, before, now()),
           tips: (guids) => imessageChatTips(db, account.id, guids),
           reactionTips: () => imessageChatReactionTips(db, account.id),
           // The set-aside messages and chats (make-source-imports-resilient 15.3): the due ones are read again first.

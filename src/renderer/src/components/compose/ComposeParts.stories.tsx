@@ -49,7 +49,9 @@ export const RecipientLoading: Story = {
 export const RichBody: Story = {
   render: () => {
     function Example(): JSX.Element {
-      const [markdown, setMarkdown] = useState('Hi Maya,\n\n**Atlas review** is ready for Thursday.');
+      const [markdown, setMarkdown] = useState(
+        'Hi Maya,\n\n**Atlas review** is ready for Thursday. Read the [agenda](https://example.com/agenda).',
+      );
       return (
         <div style={{ maxWidth: 680 }}>
           <EmailBodyEditor markdown={markdown} onChange={setMarkdown} readOnly={false} />

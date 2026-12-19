@@ -4,11 +4,16 @@ import { writeWithoutHolding } from '../../db/writeRetry';
 import {
   createEmailDraft,
   discardPrivateEmailDraft,
+  findEmailDraftByOrigin,
+  findEmailDraftByGmailOriginDraftId,
   findEmailPreparation,
   readEmailDraft,
+  rekeyEmailDraftGmailOrigin,
   requireEmailAccount,
   saveEmailDraft,
   saveEmailDraftAfterKeepFence,
+  setEmailDraftOriginSnapshot,
+  untouchedNewEmailDraft,
 } from '../../db/email-compose/drafts';
 import { readEmailRevision, recordProviderRevision } from '../../db/email-compose/revisions';
 import {
@@ -37,6 +42,7 @@ import {
   type ComposeAccountFence,
   type EmailComposeProvider,
   type ProviderDraftSnapshot,
+  type ProviderDraftBinding,
   type RenderedEmail,
 } from '../../shared/node/emailComposeProvider';
 import { ComposeSaveQueue } from './save';
@@ -60,23 +66,37 @@ export interface ComposeAccountContext extends ComposeAccountFence {
 export interface ResolvedComposeTarget {
   account: ComposeAccountContext;
   kind: PrivateEmailDraft['kind'];
+  /** Used when reopening a legacy provider-backed preparation through its original target. */
+  savePolicy?: PrivateEmailDraft['savePolicy'];
   fields: ComposeFields;
   parentRecordId?: string;
   existingId?: string;
   snapshot?: ProviderDraftSnapshot;
   lossyFeatures?: string[];
+  replyParentRecordId?: string;
 }
 export interface EmailComposeDeps {
   db(): Db;
   account(accountId: string): Promise<ComposeAccountContext>;
   resolveTarget(target: Exclude<ComposeTarget, { kind: 'resume' }>): Promise<ResolvedComposeTarget>;
+  /** Reads the currently held provider draft identity only when a source record ID missed its local copy. */
+  resolveDraftOriginBinding?(
+    recordId: string,
+    account: ComposeAccountContext,
+    signal: AbortSignal,
+  ): Promise<ProviderDraftBinding>;
   /** The reply box's recipients before a draft: held data only, no compose grant, body read or provider. */
   previewReply?(target: ComposeReplyTarget): Promise<{ account: ComposeAccountContext; preview: ComposeReplyPreview }>;
   initializeDraft?(
     draft: PrivateEmailDraft,
     target: ResolvedComposeTarget,
     signal: AbortSignal,
-  ): Promise<{ fields?: ComposeFields; snapshot?: ProviderDraftSnapshot; lossyFeatures?: string[] } | void>;
+  ): Promise<{
+    fields?: ComposeFields;
+    snapshot?: ProviderDraftSnapshot;
+    lossyFeatures?: string[];
+    replyParentRecordId?: string;
+  } | void>;
   provider(account: ComposeAccountContext, draft?: PrivateEmailDraft): EmailComposeProvider;
   render(draft: PrivateEmailDraft): Promise<RenderedEmail>;
   importDraft(snapshot: ProviderDraftSnapshot): Promise<{ fields: ComposeFields; lossyFeatures: string[] }>;
@@ -86,7 +106,6 @@ export interface EmailComposeDeps {
   cleanupDraft?(draft: PrivateEmailDraft): Promise<void>;
   /** Called inside the same transaction as a revision-bound provider import. */
   adoptProviderSnapshot?(draft: PrivateEmailDraft, snapshot: ProviderDraftSnapshot): void;
-  cancelSend?(draftId: string): Promise<void>;
   emit(event: ComposeStatus): void;
   now(): number;
   holdReads?(accountId: string, untilMs: number): void;
@@ -115,7 +134,7 @@ type HeldSession = {
   usedAt: number;
 };
 const frozen = (state: ComposeState) =>
-  ['conflict', 'draft-gone', 'unknown', 'unsupported', 'undo', 'sending', 'accepted', 'sent'].includes(state.state);
+  ['conflict', 'draft-gone', 'unknown', 'unsupported', 'sending', 'accepted', 'sent'].includes(state.state);
 const copyFields = (fields: ComposeFields): ComposeFields => ({
   to: fields.to,
   cc: fields.cc,
@@ -155,14 +174,14 @@ export function sameProviderVersion(
   });
   return JSON.stringify(comparable(a)) === JSON.stringify(comparable(b));
 }
-function samePreparedMessage(
+export function samePreparedMessage(
   provider: ComposeAccountFence['provider'],
-  prepared: RenderedEmail,
-  actual: ProviderDraftSnapshot['message'],
+  prepared: RenderedEmail | PrivateProviderSnapshot['message'],
+  actual: ProviderDraftSnapshot['message'] | PrivateProviderSnapshot['message'],
 ): boolean {
   // gog's draft readback does not establish a file media type. The verified
   // private bytes, names, sizes and hashes still have to match in full.
-  const comparable = (message: RenderedEmail) => ({
+  const comparable = (message: RenderedEmail | PrivateProviderSnapshot['message']) => ({
     from: message.from.toLowerCase(),
     to: message.to.map((address) => address.toLowerCase()),
     cc: message.cc.map((address) => address.toLowerCase()),
@@ -238,9 +257,42 @@ export class EmailComposeService {
       account = resolved.account;
       draft = resolved.existingId
         ? readEmailDraft(this.deps.db(), resolved.existingId)
-        : resolved.parentRecordId
-          ? findEmailPreparation(this.deps.db(), account.accountId, resolved.kind, resolved.parentRecordId)
-          : null;
+        : target.kind === 'draft'
+          ? findEmailDraftByOrigin(this.deps.db(), account.accountId, account.generation, target.recordId)
+          : resolved.parentRecordId
+            ? findEmailPreparation(this.deps.db(), account.accountId, resolved.kind, resolved.parentRecordId)
+            : null;
+      if (!draft && target.kind === 'draft' && this.deps.resolveDraftOriginBinding) {
+        const binding = await this.deps.resolveDraftOriginBinding(target.recordId, account, opening.controller.signal);
+        assertBinding(account, binding);
+        if (binding.provider === 'gmail') {
+          const existing = findEmailDraftByGmailOriginDraftId(
+            this.deps.db(),
+            account.accountId,
+            account.generation,
+            binding.draftId,
+          );
+          if (existing) {
+            const read = await this.deps.provider(account, existing).readDraft(binding, opening.controller.signal);
+            if (read.kind !== 'found') throw new Error(read.kind === 'gone' ? 'email-compose-draft-gone' : read.code);
+            assertBinding(account, read.snapshot.binding);
+            if (
+              read.snapshot.binding.provider !== 'gmail' ||
+              read.snapshot.binding.draftId !== binding.draftId ||
+              read.snapshot.binding.messageId !== binding.messageId
+            )
+              throw new Error('email-compose-origin-changed');
+            draft = await this.write(() =>
+              rekeyEmailDraftGmailOrigin(
+                this.deps.db(),
+                existing.id,
+                target.recordId,
+                read.snapshot.binding as Extract<ProviderDraftBinding, { provider: 'gmail' }>,
+              ),
+            );
+          }
+        }
+      }
     }
     opening.accountId = account.accountId;
     const ensureOpening = () => {
@@ -249,6 +301,29 @@ export class EmailComposeService {
       requireEmailAccount(this.deps.db(), account);
     };
     ensureOpening();
+    // A new message with nothing to fill opens the account's untouched new message again, so a visit to New message
+    // does not leave a draft row behind. One that another composer holds stays with that composer.
+    if (
+      !draft &&
+      resolved?.kind === 'new' &&
+      !resolved.parentRecordId &&
+      Object.values(resolved.fields).every((value) => !String(value ?? '').trim())
+    ) {
+      const untouched = untouchedNewEmailDraft(this.deps.db(), account.accountId, account.generation);
+      if (untouched && !this.sessions.has(untouched.id)) draft = untouched;
+    }
+    if (
+      target.kind === 'draft' &&
+      draft?.savePolicy === 'local' &&
+      !draft.originSnapshot &&
+      !heldEmailAttemptForDraft(this.deps.db(), draft.id) &&
+      !heldEmailOperation(this.deps.db(), draft.id)
+    ) {
+      const incomplete = draft;
+      await this.write(() => discardPrivateEmailDraft(this.deps.db(), incomplete.id, this.deps.now()));
+      await this.deps.cleanupDraft?.(incomplete).catch(() => {});
+      draft = null;
+    }
     if (
       draft &&
       (draft.accountId !== account.accountId ||
@@ -257,7 +332,13 @@ export class EmailComposeService {
     )
       throw new Error('email-compose-account-changed');
     const live = draft && this.sessions.get(draft.id);
-    if (live && !live.closed) {
+    if (draft && live && !live.closed) {
+      live.draft = {
+        ...live.draft,
+        originRecordId: draft.originRecordId,
+        originBinding: draft.originBinding,
+        parentRecordId: draft.parentRecordId,
+      };
       this.touch(live);
       this.publish(live);
       return this.view(live, true);
@@ -283,6 +364,8 @@ export class EmailComposeService {
         createEmailDraft(this.deps.db(), {
           ...account,
           kind: input.kind,
+          savePolicy: input.savePolicy ?? (input.kind === 'new' || input.kind === 'draft' ? 'local' : 'provider'),
+          ...(input.kind === 'draft' && input.parentRecordId ? { originRecordId: input.parentRecordId } : {}),
           fields: input.fields,
           ...(input.parentRecordId ? { parentRecordId: input.parentRecordId } : {}),
           now: this.deps.now(),
@@ -313,7 +396,11 @@ export class EmailComposeService {
             setEmailImportIssues(this.deps.db(), draft!.id, draft!.revision, input.lossyFeatures!),
           );
         ensureOpening();
-        if (input.snapshot)
+        if (input.snapshot && draft.savePolicy === 'local')
+          await this.write(() =>
+            setEmailDraftOriginSnapshot(this.deps.db(), draft!.id, input.snapshot!, input.replyParentRecordId ?? null),
+          );
+        if (input.snapshot && draft.savePolicy === 'provider')
           await this.write(() =>
             recordProviderRevision(this.deps.db(), {
               draftId: draft!.id,
@@ -343,7 +430,9 @@ export class EmailComposeService {
     ensureOpening();
     const operation = heldEmailOperation(this.deps.db(), draft.id);
     const acknowledged =
-      readEmailRevision(this.deps.db(), draft.id, draft.providerRevisionId)?.snapshot ?? operation?.result ?? null;
+      draft.savePolicy === 'provider'
+        ? (readEmailRevision(this.deps.db(), draft.id, draft.providerRevisionId)?.snapshot ?? operation?.result ?? null)
+        : null;
     const importIssues = readEmailImportIssues(this.deps.db(), draft.id);
     const attempt = latestEmailAttemptForDraft(this.deps.db(), draft.id);
     const sendState: ComposeState | null =
@@ -371,7 +460,7 @@ export class EmailComposeService {
         ? { state: 'unknown', operation: operation.kind }
         : importIssues.length
           ? { state: 'unsupported', reasons: importIssues }
-          : draft.providerSavedRevision === draft.revision
+          : draft.providerSavedRevision === draft.revision && draft.savePolicy === 'provider'
             ? { state: 'saved' }
             : { state: 'local' });
     const session: HeldSession = {
@@ -387,7 +476,7 @@ export class EmailComposeService {
       controller: new AbortController(),
       closed: false,
       importBlocked: importIssues.length > 0,
-      importSnapshot: importIssues.length > 0 ? acknowledged : null,
+      importSnapshot: importIssues.length > 0 ? (draft.originSnapshot ?? acknowledged) : null,
       importChoice: null,
       preparingFiles: false,
       fileFlight: null,
@@ -426,14 +515,6 @@ export class EmailComposeService {
       (session.state.state === 'unknown' && session.state.operation === 'send')
     )
       throw new Error('email-compose-send-held');
-    if (session.state.state === 'undo') {
-      if (!this.deps.cancelSend) throw new Error('email-compose-send-held');
-      await this.deps.cancelSend(id);
-      this.authorize(session);
-      if (session.draft.revision !== expectedRevision) throw new Error('email-compose-stale-draft');
-      session.state = { state: 'local' };
-      if (!session.preparingFiles) session.queue.resume();
-    }
     if (!Number.isSafeInteger(expectedRevision + 1)) throw new Error('email-compose-invalid-revision');
     session.draft = {
       ...session.draft,
@@ -453,7 +534,8 @@ export class EmailComposeService {
         this.publish(session);
       });
     }, 300);
-    if (!frozen(session.state) && !session.preparingFiles) session.queue.schedule(this.version(session));
+    if (session.draft.savePolicy === 'provider' && !frozen(session.state) && !session.preparingFiles)
+      session.queue.schedule(this.version(session));
     this.touch(session);
     this.publish(session);
     return this.view(session, true);
@@ -509,7 +591,7 @@ export class EmailComposeService {
       finishFlight();
       if (!session.closed && !this.stopping && !frozen(session.state)) {
         session.queue.resume();
-        if (session.draft.providerSavedRevision !== session.draft.revision)
+        if (session.draft.savePolicy === 'provider' && session.draft.providerSavedRevision !== session.draft.revision)
           session.queue.schedule(this.version(session));
       }
     }
@@ -521,7 +603,7 @@ export class EmailComposeService {
     if (session.draft.kind !== 'new') throw new Error('email-compose-from-fixed');
     if (session.draft.revision !== expectedRevision) throw new Error('email-compose-stale-draft');
     if (
-      ['undo', 'sending', 'accepted', 'sent'].includes(session.state.state) ||
+      ['sending', 'accepted', 'sent'].includes(session.state.state) ||
       (session.state.state === 'unknown' && session.state.operation === 'send')
     )
       throw new Error('email-compose-send-held');
@@ -552,7 +634,7 @@ export class EmailComposeService {
     await this.end(session);
     return this.open({ kind: 'resume', composeId: next.id });
   }
-  async prepareSend(id: string, expectedRevision: number): Promise<void> {
+  async prepareSend(id: string, expectedRevision: number): Promise<RenderedEmail | void> {
     const session = this.need(id);
     this.authorize(session);
     if (session.preparingFiles) throw new Error('email-compose-preparation-held');
@@ -564,13 +646,23 @@ export class EmailComposeService {
     // (add-browser-session-sources, scenario "Send while sign-in is needed").
     if (session.state.state === 'save-failed' && session.state.code === 'reconnect-needed')
       throw new Error('reconnect-needed');
-    // No provider read here: the Undo countdown starts at once, also while another write holds the account's page.
+    // Only dispatch needs to wait for the account's page.
     // The dispatch reads the provider draft and compares it with the bound revision before it sends (owner decision
     // of 2026-12-08, add-browser-session-sources).
-    if (session.draft.revision !== expectedRevision || session.state.state !== 'saved' || session.importBlocked)
+    if (
+      session.draft.revision !== expectedRevision ||
+      session.importBlocked ||
+      (session.draft.savePolicy === 'provider' && session.state.state !== 'saved')
+    )
       throw new Error('email-compose-not-provider-saved');
     this.authorize(session);
     if (session.draft.revision !== expectedRevision) throw new Error('email-compose-stale-draft');
+    if (session.draft.savePolicy === 'local') {
+      const message = await this.deps.render(session.draft);
+      this.authorize(session);
+      if (session.draft.revision !== expectedRevision) throw new Error('email-compose-stale-draft');
+      return message;
+    }
   }
   setSendState(id: string, expectedRevision: number, state: ComposeState): void {
     const session = this.sessions.get(id);
@@ -656,6 +748,10 @@ export class EmailComposeService {
     const session = this.need(id);
     this.authorize(session);
     await this.flushLocal(session);
+    if (session.draft.savePolicy === 'local') {
+      if (session.localSavedRevision !== session.draft.revision) throw new Error('email-compose-local-save-failed');
+      return this.view(session, true);
+    }
     if (
       !session.preparingFiles &&
       !frozen(session.state) &&
@@ -714,6 +810,7 @@ export class EmailComposeService {
     }
   }
   private async saveProvider(session: HeldSession, version: SaveVersion): Promise<boolean> {
+    if (session.draft.savePolicy === 'local') return true;
     if (this.stopping || session.closed || frozen(session.state)) return false;
     this.authorize(session);
     await this.flushLocal(session);
@@ -971,10 +1068,24 @@ export class EmailComposeService {
       session.importChoice = null;
     }
   }
-  private async convertImport(session: HeldSession): Promise<ComposeSession> {
+  private async convertImport(session: HeldSession, allowUnthreaded = false): Promise<ComposeSession> {
     const id = session.draft.id;
     await this.flushLocal(session);
     this.authorize(session);
+    if (session.draft.savePolicy === 'local') {
+      if (
+        !allowUnthreaded &&
+        session.state.state === 'unsupported' &&
+        session.state.reasons.includes('reply-threading')
+      )
+        throw new Error('email-compose-reply-thread-unavailable');
+      await this.write(() => setEmailImportIssues(this.deps.db(), id, session.draft.revision, []));
+      session.importSnapshot = null;
+      session.importBlocked = false;
+      session.state = { state: 'local' };
+      this.publish(session);
+      return this.view(session, true);
+    }
     const inspected = session.importSnapshot;
     if (!inspected) throw new Error('email-compose-import-unbound');
     const result = await this.deps
@@ -1028,6 +1139,12 @@ export class EmailComposeService {
    * new message the composer says will not be threaded; no other message is ever chosen as its parent.
    */
   private async separateImport(session: HeldSession): Promise<ComposeSession> {
+    if (session.draft.savePolicy === 'local') {
+      const copy = await this.convertImport(session, true);
+      return session.draft.originSnapshot?.message.inReplyTo?.trim() && !session.draft.replyParentRecordId
+        ? { ...copy, unthreadedCopy: true }
+        : copy;
+    }
     await this.flushLocal(session);
     this.authorize(session);
     const { kind, parentRecordId } = session.draft;
@@ -1087,17 +1204,18 @@ export class EmailComposeService {
     await session.queue.pause();
     assertNoSend();
     if (session.preparingFiles) throw new Error('email-compose-preparation-held');
-    const provider = this.deps.provider(session.account, session.draft);
-    if (!(await this.verifyCurrent(session, provider)))
+    const provider =
+      session.draft.savePolicy === 'provider' ? this.deps.provider(session.account, session.draft) : null;
+    if (provider && !(await this.verifyCurrent(session, provider)))
       return { kind: this.status(session).state === 'conflict' ? 'conflict' : 'unavailable' };
     assertNoSend();
-    if (session.acknowledged) {
+    if (session.acknowledged && session.draft.savePolicy === 'provider') {
       const operation = await this.write(() =>
         beginEmailOperation(this.deps.db(), id, session.localSavedRevision, 'discard', this.deps.now()),
       );
       session.operationId = operation.id;
       try {
-        const result = await provider.discardDraft(
+        const result = await provider!.discardDraft(
           {
             ...session.account,
             logicalDraftId: id,
@@ -1136,7 +1254,8 @@ export class EmailComposeService {
         return { kind: 'unknown' };
       }
     }
-    if (!session.acknowledged) await this.write(() => discardPrivateEmailDraft(this.deps.db(), id, this.deps.now()));
+    if (!session.acknowledged || session.draft.savePolicy === 'local')
+      await this.write(() => discardPrivateEmailDraft(this.deps.db(), id, this.deps.now()));
     await this.end(session);
     return { kind: 'discarded' };
   }
@@ -1252,6 +1371,7 @@ export class EmailComposeService {
     return {
       composeId: session.draft.id,
       kind: session.draft.kind,
+      savePolicy: session.draft.savePolicy,
       accountId: session.account.accountId,
       provider: session.account.provider,
       from: session.account.address,
@@ -1264,8 +1384,15 @@ export class EmailComposeService {
       attachments: this.deps.attachments?.(session.draft.id) ?? [],
       status: this.status(session),
       reused,
-      ...(session.draft.kind === 'draft' && session.draft.parentRecordId
-        ? { draftRecordId: session.draft.parentRecordId }
+      ...(session.draft.savePolicy === 'local' &&
+      !session.importBlocked &&
+      session.draft.kind === 'draft' &&
+      !session.draft.replyParentRecordId &&
+      session.draft.originSnapshot?.message.inReplyTo?.trim()
+        ? { unthreadedCopy: true as const }
+        : {}),
+      ...(session.draft.kind === 'draft' && (session.draft.originRecordId ?? session.draft.parentRecordId)
+        ? { draftRecordId: session.draft.originRecordId ?? session.draft.parentRecordId! }
         : {}),
     };
   }
@@ -1293,6 +1420,7 @@ export class EmailComposeService {
     for (const session of this.sessions.values())
       if (
         !session.closed &&
+        session.draft.savePolicy === 'provider' &&
         session.account.provider === 'gmail' &&
         !writesNoMore(session.state) &&
         now - session.usedAt < 600_000

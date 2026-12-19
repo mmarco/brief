@@ -25,10 +25,10 @@ it('an unknown Gmail send requests one acquisition check', () => {
   expect(requestCheck).toHaveBeenCalledWith('gmail-draft');
   emit(status({ state: 'unknown', operation: 'save' }));
   emit(status({ state: 'saved' }));
-  emit(status({ state: 'undo', attemptId: 'a', sendsAt: 1 }));
+  emit(status({ state: 'sending' }));
   expect(requestCheck).toHaveBeenCalledTimes(1);
   emit(status({ state: 'accepted' }));
   emit(status({ state: 'sent' }));
   expect(requestCheck).toHaveBeenCalledTimes(3);
-  expect(sent.map((event) => event.state)).toEqual(['unknown', 'unknown', 'saved', 'undo', 'accepted', 'sent']);
+  expect(sent.map((event) => event.state)).toEqual(['unknown', 'unknown', 'saved', 'sending', 'accepted', 'sent']);
 });

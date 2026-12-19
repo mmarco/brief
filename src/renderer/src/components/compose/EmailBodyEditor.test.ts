@@ -40,6 +40,33 @@ it('renders a labeled formatted editor without reporting initial normalization a
   expect(onChange).not.toHaveBeenCalled();
 });
 
+it('opens the shared link dialog and leaves mail untouched on cancel', async () => {
+  const onChange = vi.fn();
+  await act(async () =>
+    root.render(
+      React.createElement(EmailBodyEditor, {
+        markdown: 'Read the guide.',
+        onChange,
+        readOnly: false,
+        error: null,
+      }),
+    ),
+  );
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>('[aria-label="Link"],[aria-label="Create link"]')!.click(),
+  );
+  const dialog = document.querySelector('[role=dialog]');
+  expect(dialog?.textContent).toContain('Add link');
+  expect(document.activeElement).toBe(dialog?.querySelector('input[type=url]'));
+  await act(async () =>
+    Array.from(dialog!.querySelectorAll('button'))
+      .find((button) => button.textContent === 'Cancel')!
+      .click(),
+  );
+  expect(document.querySelector('[role=dialog]')).toBeNull();
+  expect(onChange).not.toHaveBeenCalled();
+});
+
 it('retains unsupported source for correction without executing it', async () => {
   const onChange = vi.fn();
   const unsupported = '<img src="https://example.com/pixel.png" />';

@@ -2,7 +2,7 @@
  * complete-uat-ws10-navigation-recovery N03-c to N03-g (task 2.4): real IME composition through CDP
  * (`Input.imeSetComposition`, then `Input.insertText` to commit), with Enter, ⌘↵ and ⌘←/⌘→ pressed while the
  * composition is open. Nothing is sent, handed to Ask, picked or traversed, and the committed text is exactly what
- * was composed. Every send path is a fixture: Ask's backend is Bonsai at the scripted loopback model (requests are
+ * was composed. Every send path is a fixture: Ask's vendor is Ollama at the scripted loopback model (requests are
  * counted there), Gmail writes go only to the fixture Gmail web app, and Slack posts only to the fixture Slack web
  * client. Gmail and Slack go through the browser session (add-browser-session-sources tasks 17.1 and 17.5): the user
  * signs in to each in the visible window.
@@ -125,14 +125,14 @@ test('IME composition never sends, hands off, picks or traverses, and commits ex
         LLMAPI_API_KEY: '',
         BRIEF_GMAIL_FIXTURE: '1',
         BRIEF_SLACK_FIXTURE: '1',
-        BRIEF_LLM_LLAMACPP_URL: model.url,
+        BRIEF_OLLAMA_ORIGIN: model.url,
       },
     });
     const page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief);
     await page.setViewportSize({ width: 1440, height: 900 });
     // Ask (and the Search ⌘↵ handoff) answers only from the scripted loopback model.
-    await page.evaluate(() => window.brief.setLlmSettings({ ask: { backend: 'llamacpp' } }));
+    await page.evaluate(() => window.brief.setLlmSettings({ ask: { backend: 'ollama' } }));
     const askSends = async (): Promise<number> => model.requests.length;
     const chats = (): number => rows<{ n: number }>(profile, 'SELECT COUNT(*) n FROM chats')[0]!.n;
     const cdp = await page.context().newCDPSession(page);
@@ -303,7 +303,7 @@ test('IME composition never sends, hands off, picks or traverses, and commits ex
       { key: 'Enter', meta: false },
     ]);
     await input.commit(page, '有難う');
-    await expect(message).toHaveValue('Hello 有難う');
+    await expect(message).toHaveText('Hello 有難う');
     // The mention picker: it is open on "@", and Enter during a composition picks nobody.
     await message.pressSequentially(' @');
     const picker = page.getByRole('listbox', { name: 'Slack people' });
@@ -314,9 +314,9 @@ test('IME composition never sends, hands off, picks or traverses, and commits ex
     await input.press('Enter');
     await expectComposingKeys([{ key: 'Enter', meta: false }]);
     await input.commit(page, 'アナ');
-    await expect(message).toHaveValue('Hello 有難う @アナ');
+    await expect(message).toHaveText('Hello 有難う @アナ');
     await page.waitForTimeout(1_000);
-    await expect(message).toHaveValue('Hello 有難う @アナ');
+    await expect(message).toHaveText('Hello 有難う @アナ');
     expect(await slackFixture(app).posts(SLACK_ACME.team)).toEqual([]);
     expect(rows<{ n: number }>(profile, 'SELECT COUNT(*) n FROM slack_send_attempts')[0]!.n).toBe(0);
     expect(await askSends()).toBe(sentOnce);

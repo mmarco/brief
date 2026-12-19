@@ -15,6 +15,18 @@ const slack = { provider: 'slack', source: 'slack', mode: 'connect', accountKey:
 // (clarify-source-connection-settings D1); fails_when=phases pile up, a result is lost, or 2 providers mix;
 // why_new=task 2.4; seam=none
 describe('createSignInProgress', () => {
+  it('rejects a late cancel without stopping the next visible attempt', () => {
+    const { progress } = setup();
+    const first = progress.begin();
+    first.finish();
+    const next = progress.begin();
+    expect(progress.cancel(first.id)).toBe(false);
+    expect(next.signal.aborted).toBe(false);
+    expect(progress.cancel(next.id)).toBe(true);
+    expect(next.signal.aborted).toBe(true);
+    expect(progress.cancel(next.id)).toBe(false);
+  });
+
   it('replaces each phase with the next, and notifies at each phase', () => {
     const { progress, sent } = setup();
     const report = progress.reporter(google);

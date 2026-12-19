@@ -13,6 +13,7 @@ import { WhatsappDetailView, whatsappTransfersInFlight } from './WhatsappDetail'
 import { ObsidianDetailView } from './ObsidianDetail';
 import { GoogleDriveDetailView } from './GoogleDriveDetail';
 import { SlackDetailView, slackTransfersInFlight } from './SlackDetail';
+import { TeamsDetailView } from './TeamsDetail';
 import type { OnAttachment } from './DetailParts';
 
 export type { AttachmentAction, OnAttachment } from './DetailParts';
@@ -97,6 +98,8 @@ export function SourceDetailView({
           onReactionsChanged={onReactionsChanged}
         />
       );
+    case 'teams':
+      return <TeamsDetailView detail={detail} />;
     default: {
       const unhandled: never = detail;
       return unhandled;
@@ -124,6 +127,7 @@ export function transfersInFlight(detail: InspectionDetail): boolean {
     case 'apple-notes':
     case 'obsidian': // Embedded media is read from the vault, never copied (D104).
     case 'apple-calendar':
+    case 'teams':
       return false; // None stores a file.
     default: {
       const unhandled: never = detail;

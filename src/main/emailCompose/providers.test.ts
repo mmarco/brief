@@ -4,13 +4,15 @@ import type { PrivateEmailDraft } from '../../db/email-compose/types';
 import type { HeldEmailTarget } from '../../db/email-compose/targets';
 import type { RenderedEmail } from '../../shared/node/emailComposeProvider';
 import type { GmailDraft, GmailDraftWriter } from '../../connectors/gmail/draft-writer';
-import type { OutlookDraftWriter } from '../../connectors/outlook-mail/types';
+import type { GraphMessage, OutlookDraftWriter } from '../../connectors/outlook-mail/types';
 import { createEmailComposeProviders, proveProviderThread } from './providers';
 import type { EmailMarkupService } from './markup';
 import type { ComposeFileOwner } from './files';
 import { importEmailHtml } from '../../shared/node/markdown';
-import { renderEmailMarkdown } from '../../shared/node/emailMarkup';
+import { emailHtmlShape, renderEmailMarkdown } from '../../shared/node/emailMarkup';
 import * as revisions from '../../db/email-compose/revisions';
+import { samePreparedMessage } from './service';
+import { icloudBinding } from './icloudMail';
 
 const draft = (provider: PrivateEmailDraft['provider']): PrivateEmailDraft => ({
   id: 'logical',
@@ -19,6 +21,11 @@ const draft = (provider: PrivateEmailDraft['provider']): PrivateEmailDraft => ({
   provider,
   kind: 'draft',
   parentRecordId: null,
+  savePolicy: 'provider',
+  originRecordId: null,
+  originBinding: null,
+  originSnapshot: null,
+  replyParentRecordId: null,
   revision: 2,
   fields: { to: '', cc: '', bcc: '', subject: '', markdown: '' },
   state: 'active',
@@ -31,8 +38,23 @@ const deps = (
   outlookHtml = '<p>Actual Outlook</p>',
   gmail: Partial<GmailDraft> = {},
   authorize: (owner: ComposeFileOwner) => void = () => {},
+  outlook: Partial<GraphMessage> = {},
+  icloudRaw?: Buffer,
 ) => {
   const recordObserved = vi.fn(async () => {});
+  const outlookMessage = {
+    id: 'o-message',
+    isDraft: true,
+    changeKey: 'new-key',
+    sentDateTime: null,
+    from: { emailAddress: { address: 'me@example.test' } },
+    toRecipients: [],
+    ccRecipients: [],
+    bccRecipients: [],
+    subject: 'Actual Outlook',
+    body: { contentType: 'html', content: outlookHtml },
+    ...outlook,
+  };
   const ports = createEmailComposeProviders({
     db: () => ({}) as Db,
     files: () => ({ stageComposeFiles: async () => [], resolveComposeFiles: async () => [] }),
@@ -41,7 +63,8 @@ const deps = (
     markup: {
       import: async (html: string) => importEmailHtml(html),
       render: async (_id: string, _revision: number, markdown: string) => renderEmailMarkdown(markdown),
-    } as Pick<EmailMarkupService, 'import' | 'render'>,
+      shape: async (html: string) => emailHtmlShape(html),
+    } as Pick<EmailMarkupService, 'import' | 'render' | 'shape'>,
     gmailWriterFor: async () =>
       ({
         getDraft: async () =>
@@ -69,29 +92,192 @@ const deps = (
     },
     outlookWriterFor: async () =>
       ({
-        message: async () => ({
-          id: 'o-message',
-          isDraft: true,
-          changeKey: 'new-key',
-          sentDateTime: null,
-          from: { emailAddress: { address: 'me@example.test' } },
-          toRecipients: [],
-          ccRecipients: [],
-          bccRecipients: [],
-          subject: 'Actual Outlook',
-          body: { contentType: 'html', content: outlookHtml },
-        }),
+        verifyAccount: async () => ({ mail: 'me@example.test', userPrincipalName: 'me@example.test' }),
+        message: async () => outlookMessage,
+        create: async () => outlookMessage,
         attachments: async () => [],
       }) as unknown as OutlookDraftWriter,
     outlookDownload: async () => {
       throw new Error('unexpected download');
     },
     recordObserved,
+    icloud: {
+      accountAddress: () => 'me@example.test',
+      fidelityVerified: true,
+      writerFor: () => ({
+        raw: async () => icloudRaw ?? null,
+        from: vi.fn(),
+        uploadFile: vi.fn(),
+        saveDraft: vi.fn(),
+        discard: vi.fn(),
+        send: vi.fn(),
+        sentUid: vi.fn(),
+      }),
+    },
   });
   return { ports, recordObserved };
 };
 
 describe('concrete email compose provider factory', () => {
+  it.each([
+    ['plain', 'Hello', (body: string) => body, true],
+    ['bare iCloud document wrapper', 'Hello', (body: string) => `<html><body>${body}</body></html>`, true],
+    [
+      'formatted',
+      'A **note**\n\n[Link](https://example.com/)',
+      (body: string) => `<html><body>${body}</body></html>`,
+      true,
+    ],
+    ['format', '**Hello**', (body: string) => `<html><body>${body.replaceAll('strong', 'em')}</body></html>`, false],
+    ['text', 'Hello', (body: string) => `<html><body>${body}</body></html>`, false],
+    ['attributes', 'Hello', (body: string) => `<html><body dir="rtl">${body}</body></html>`, false],
+    ['outer text', 'Hello', (body: string) => `<html><body>${body}</body></html>extra`, false],
+    ['nested', 'Hello', (body: string) => `<html><body><html><body>${body}</body></html></body></html>`, false],
+    ['space', 'Hello', (body: string) => `<html><body> ${body}</body></html>`, false],
+    [
+      'link',
+      '[Link](https://example.com/)',
+      (body: string) => `<html><body>${body.replace('example.com', 'example.org')}</body></html>`,
+      false,
+    ],
+  ] as const)('checks the iCloud draft body: %s', async (label, markdown, wrap, matches) => {
+    const rendered = renderEmailMarkdown(markdown);
+    if (rendered.kind !== 'ok') throw Error('fixture render failed');
+    const account = { provider: 'apple-mail' as const, accountId: 'account', generation: 3 };
+    const from = 'me@example.test';
+    const prepared = {
+      ...rendered,
+      from,
+      to: ['you@example.test'],
+      cc: [],
+      bcc: [],
+      subject: 'Note',
+      files: [],
+      thread: null,
+    };
+    const html = wrap(rendered.html);
+    const text = label === 'text' ? 'Changed' : rendered.text;
+    const raw = Buffer.from(
+      [
+        'From: ' + from,
+        'To: you@example.test',
+        'Subject: Note',
+        'MIME-Version: 1.0',
+        'Content-Type: multipart/alternative; boundary="test"',
+        '',
+        '--test',
+        'Content-Type: text/plain; charset=utf-8',
+        '',
+        text,
+        '--test',
+        'Content-Type: text/html; charset=utf-8',
+        '',
+        html,
+        '--test--',
+        '',
+      ].join('\r\n'),
+    );
+    const { ports } = deps(undefined, {}, undefined, {}, raw);
+    const signal = new AbortController().signal;
+    const provider = await ports.providerFor(
+      account,
+      { ...draft('apple-mail'), kind: 'new', savePolicy: 'local' },
+      signal,
+    );
+    const read = await provider.readDraft(icloudBinding(account, from, 10), signal);
+    if (read.kind !== 'found') throw Error(read.kind);
+    const actual = read.snapshot.message;
+    expect(actual.html).toBe(html);
+    expect(actual.text).toBe(text);
+    expect(actual.semanticFingerprint === prepared.semanticFingerprint).toBe(matches);
+    expect(samePreparedMessage('apple-mail', prepared, actual)).toBe(matches);
+  });
+
+  it('keeps iCloud envelope, thread and file checks independent of the body fingerprint', () => {
+    const file = { id: 'file', path: '/fixture', name: 'guide.txt', size: 4, mimeType: 'text/plain', sha256: 'abc' };
+    const approved: RenderedEmail = {
+      from: 'me@example.test',
+      to: ['you@example.test'],
+      cc: [],
+      bcc: [],
+      subject: 'Note',
+      html: '<p>Note</p>',
+      text: 'Note',
+      semanticFingerprint: 'same',
+      files: [file],
+      thread: null,
+    };
+    const changes: Partial<RenderedEmail>[] = [
+      { from: 'other@example.test' },
+      { subject: 'Changed' },
+      { to: ['other@example.test'] },
+      { cc: ['other@example.test'] },
+      { bcc: ['other@example.test'] },
+      {
+        thread: { kind: 'reply', parentRecordId: 'parent', nativeParentId: 'native', inReplyTo: 'id', references: [] },
+      },
+      ...[{ name: 'other.txt' }, { mimeType: 'text/html' }, { size: 5 }, { sha256: 'def' }].map((change) => ({
+        files: [{ ...file, ...change }],
+      })),
+    ];
+    expect(samePreparedMessage('apple-mail', approved, approved)).toBe(true);
+    for (const change of changes)
+      expect(samePreparedMessage('apple-mail', approved, { ...approved, ...change })).toBe(false);
+  });
+
+  it.each([
+    { explicitSender: null, changedBody: false, expected: 'saved' },
+    { explicitSender: 'other@example.test', changedBody: false, expected: 'conflict' },
+    { explicitSender: null, changedBody: true, expected: 'conflict' },
+  ])(
+    'verifies the Exchange wrapper and effective sender ($explicitSender, changed body: $changedBody)',
+    async ({ explicitSender, changedBody, expected }) => {
+      const privateDraft = { ...draft('outlook-mail'), savePolicy: 'local' as const, kind: 'new' as const };
+      privateDraft.fields.markdown = 'A **formatted** message';
+      const rendered = renderEmailMarkdown(privateDraft.fields.markdown);
+      if (rendered.kind !== 'ok') throw Error('fixture render failed');
+      const message = {
+        ...rendered,
+        from: 'me@example.test',
+        to: ['you@example.test'],
+        cc: [],
+        bcc: [],
+        subject: 'Actual Outlook',
+        files: [],
+        thread: null,
+      };
+      const body = changedBody
+        ? rendered.html.replace('<strong>', '<em>').replace('</strong>', '</em>')
+        : rendered.html;
+      expect(body === rendered.html).toBe(!changedBody);
+      const html = `<html><head>\r\n<meta http-equiv="Content-Type" content="text/html; charset=utf-8"></head><body>${body}</body></html>`;
+      const { ports } = deps(html, {}, undefined, {
+        from: null,
+        sender: explicitSender ? { emailAddress: { address: explicitSender } } : null,
+        toRecipients: [{ emailAddress: { address: 'you@example.test' } }],
+      });
+      const account = { provider: 'outlook-mail' as const, accountId: 'account', generation: 3 };
+      const signal = new AbortController().signal;
+      const provider = await ports.providerFor(account, privateDraft, signal);
+      const saved = await provider.saveDraft(
+        {
+          ...account,
+          logicalDraftId: privateDraft.id,
+          operationId: 'stage',
+          localRevision: 2,
+          binding: null,
+          expectedRevision: null,
+          message,
+        },
+        signal,
+      );
+      expect(saved.kind).toBe(expected);
+      if (saved.kind === 'saved') {
+        expect(samePreparedMessage('outlook-mail', message, saved.snapshot.message)).toBe(true);
+      }
+    },
+  );
+
   it('verifies the committed table body before saving newer placeholder edits', async () => {
     const rendered = renderEmailMarkdown('> [Image omitted: Logo]\n>\n> | A | B |\n> | --- | --- |\n> | One | Two |');
     if (rendered.kind !== 'ok') throw Error('fixture render failed');
@@ -409,6 +595,54 @@ describe('concrete email compose provider factory', () => {
         expect(result.snapshot.message.text).toContain('External change');
         expect(result.snapshot.message.semanticFingerprint).not.toBe(rendered.semanticFingerprint);
       } else {
+        expect(result.snapshot.message.text).toBe(rendered.text);
+        expect(result.snapshot.message.semanticFingerprint).toBe(rendered.semanticFingerprint);
+      }
+    }
+  });
+
+  // Value: protects=a Gmail send of a message that Gmail's compose form rewrote; fails_when=the read-back keeps Gmail's
+  // wrapper and CSS form, so the exact comparison refuses every send (`email-compose-stage-conflict`);
+  // why_new=the provider rejected valid sends; seam=providerFor().readDraft
+  it("reads Gmail's rewritten form of Brief's own body as that body, and a changed one as changed", async () => {
+    const privateDraft = draft('gmail');
+    // A table is in the body: its Markdown import loses cells, so the proof cannot be a Markdown round trip.
+    privateDraft.fields.markdown =
+      'Brief UI test, please ignore.\n\n> A quotation.\n\n| Name | Qty |\n| --- | --- |\n| Apples | red & green |\n\nLast paragraph.';
+    const rendered = renderEmailMarkdown(privateDraft.fields.markdown);
+    if (rendered.kind !== 'ok') throw Error('fixture render failed');
+    expect(rendered.html).toContain('<p style="margin:0 0 12px">');
+    // The form that Gmail returned on the real profile: a wrapper, the browser's CSS values, and a final CRLF.
+    // Gmail also puts `rgb()` for a colour and drops the line break before `</table>`.
+    const rewritten = (html: string): string =>
+      `<div dir="ltr"><div>${html
+        .replaceAll('margin:0 0 12px', 'margin:0px 0px 12px')
+        .replaceAll('#cccccc', 'rgb(204, 204, 204)')
+        .replaceAll('&#x26;', '&amp;')
+        .replace('</tbody>\n</table>', '</tbody></table>')
+        .replaceAll('\n', '\r\n')}</div></div>\r\n`;
+    expect(rewritten(rendered.html)).toContain('</tbody></table>');
+    expect(rendered.html).toContain('&#x26;');
+    expect(rewritten(rendered.html)).toContain('rgb(204, 204, 204)');
+    const binding = {
+      provider: 'gmail' as const,
+      accountId: 'account',
+      generation: 3,
+      draftId: 'g-draft',
+      messageId: 'x',
+    };
+    for (const changed of [false, true]) {
+      const html = rewritten(rendered.html + (changed ? '<p>External change</p>' : ''));
+      const { ports } = deps(undefined, { bodyHtml: html, bodyText: 'Brief UI test, please ignore.' });
+      const provider = await ports.providerFor(privateDraft, privateDraft, new AbortController().signal);
+      const result = await provider.readDraft(binding, new AbortController().signal);
+      if (result.kind !== 'found') throw Error(result.kind);
+      if (changed) {
+        expect(result.snapshot.message.html).toBe(html);
+        expect(result.snapshot.message.text).toContain('External change');
+        expect(result.snapshot.message.semanticFingerprint).not.toBe(rendered.semanticFingerprint);
+      } else {
+        expect(result.snapshot.message.html).toBe(rendered.html);
         expect(result.snapshot.message.text).toBe(rendered.text);
         expect(result.snapshot.message.semanticFingerprint).toBe(rendered.semanticFingerprint);
       }

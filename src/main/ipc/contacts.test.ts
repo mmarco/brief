@@ -138,6 +138,48 @@ async function twoCardsTogether(): Promise<{ together: string; kid: SourceRecord
   return { together, kid };
 }
 
+it('refuses stale groups, merges only selected people in one pass and remembers Keep separate', async () => {
+  await stepContactProjection(db, 'US');
+  const cards = ['Maya Chen', 'Maya Lin Chen', 'Chen Maya', 'Máya Chen'].map((name, i) =>
+    insert(card('match' + i, name, [{ kind: 'email', value: `maya${i}@example.test` }])),
+  );
+  for (let i = 0; i < 30 && contactProjectionStatus(db).pending > 0; i++) await stepContactProjection(db, 'US');
+  const ids = () => cards.map((c) => contactOf('card', c.id));
+  const invoke = invokeWith(() => db);
+  const read = () =>
+    invoke<Promise<import('../../shared/web/peopleReview').ContactNameMatch>>('peopleReviewItem', {
+      kind: 'name-match',
+      id: ids()[0]!,
+    });
+  const group = await read();
+  expect(group.candidates).toHaveLength(4);
+  const decision = { contactId: group.contactId, revision: group.revision, action: 'merge', selected: ids().slice(1) };
+  await expect(invoke('decideContactNameMatch', { ...decision, revision: 'stale' })).resolves.toEqual({
+    ok: false,
+    reason: 'changed',
+  });
+  await expect(
+    invoke('decideContactNameMatch', { ...decision, selected: [...decision.selected, 'foreign'] }),
+  ).resolves.toEqual({ ok: false, reason: 'changed' });
+  expect(passes).toHaveLength(0);
+  await expect(invoke('decideContactNameMatch', decision)).resolves.toEqual({ ok: true, pending: true });
+  expect(passes).toHaveLength(1);
+  await runPasses();
+  expect(new Set(ids().slice(1)).size).toBe(1);
+  expect(ids()[0]).not.toBe(ids()[1]);
+  const next = await read();
+  await expect(
+    invoke('decideContactNameMatch', {
+      contactId: next.contactId,
+      revision: next.revision,
+      action: 'dismiss',
+      selected: [],
+    }),
+  ).resolves.toEqual({ ok: true });
+  await expect(read()).resolves.toBeNull();
+  expect(new Set(ids()).size).toBe(2);
+});
+
 // Value: protects=a decision does not hold the window (contact-consolidation delta): main commits the decision row and answers pending, the worker's pass regroups, and only its completion announces Contacts; fails_when=the handler clusters on main again, announces before the pass, or answers before the row is committed; why_new=decisions became asynchronous (refactoring-roadmap-2026-10 D8); seam=IPC registry with the worker's pass injected
 it('a split answers pending once committed; the regrouping and its announce follow the worker pass', async () => {
   const { together, kid } = await twoCardsTogether();

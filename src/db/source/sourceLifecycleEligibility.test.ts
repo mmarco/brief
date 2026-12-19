@@ -84,7 +84,7 @@ describe('Search returns retained source-deleted records, labelled, while active
     const kept = h.deliver('b', 'sibling');
     // Both unread Inbox messages; the one deleted later is the newer.
     const unread = (key: string, timestamp: number): SourcePayload =>
-      ({ ...h.payload(key), labels: ['INBOX', 'UNREAD'], timestamp }) as SourcePayload;
+      ({ ...h.payload(key), labels: ['INBOX', 'UNREAD'], timestamp: NOW - 300 + timestamp }) as SourcePayload;
     h.send([
       { type: 'upsert', payload: unread('a', 200) },
       { type: 'upsert', payload: unread('b', 100) },
@@ -93,12 +93,12 @@ describe('Search returns retained source-deleted records, labelled, while active
     const contactId = mailContact(h);
     expect(inboxCounts(h)).toEqual({ all: 2, unread: 2 });
     expect(h.activeIds()).toEqual([gone.recordId, kept.recordId].sort());
-    expect(currentSourceContactStats(h.db, NOW, [contactId], 'UTC').get(contactId)?.lastInteractionAt).toBe(200);
+    expect(currentSourceContactStats(h.db, NOW, [contactId], 'UTC').get(contactId)?.lastInteractionAt).toBe(NOW - 100);
     h.proveDeletion('a');
     await h.drainProjection();
     expect(inboxCounts(h)).toEqual({ all: 1, unread: 1 });
     expect(h.activeIds()).toEqual([kept.recordId]);
-    expect(currentSourceContactStats(h.db, NOW, [contactId], 'UTC').get(contactId)?.lastInteractionAt).toBe(100);
+    expect(currentSourceContactStats(h.db, NOW, [contactId], 'UTC').get(contactId)?.lastInteractionAt).toBe(NOW - 200);
     expect(await h.search('needle')).toEqual([
       expect.objectContaining({ id: gone.recordId, sourceStatus: deletedAtSource }),
     ]);

@@ -86,3 +86,54 @@ export const BrowserSignInWhatsapp: Story = {
 export const BrowserSignInApple: Story = {
   parameters: { briefRoute: '/setup', briefHandlers: walkHandlers('apple') },
 };
+
+export const MicrosoftWorkAccount: Story = {
+  parameters: {
+    briefRoute: '/setup',
+    briefHandlers: {
+      getSetup: () => null,
+      listConnectorStatus: (): ConnectorState[] => [
+        {
+          id: 'outlook-mail',
+          status: 'connected',
+          accounts: [
+            {
+              id: 'work',
+              key: 'north',
+              label: 'alex@example.org',
+              count: 14,
+              state: 'connected',
+              microsoft: { accountType: 'work', tenantDomain: 'example.org' },
+            },
+          ],
+        },
+      ],
+      getTeamsSourceStates: () => [
+        {
+          accountKey: 'north',
+          state: 'off',
+          enabled: false,
+          generation: 0,
+          lastSuccessAt: null,
+          errorCode: null,
+          conversationCount: 2,
+          messageCount: 0,
+          selectedCount: 0,
+          completeCount: 0,
+          historyReady: false,
+        },
+      ],
+      getTeamsImportSettings: () => ({ selected: [], windowDays: 180 }),
+      readTeamsView: () => ({
+        accounts: [{ key: 'north', address: 'alex@example.org' }],
+        conversations: [
+          { id: 'design', name: 'Design', kind: 'channel' },
+          { id: 'chat', name: 'Mina Torres', kind: 'direct' },
+        ],
+        messages: [],
+        more: false,
+        older: false,
+      }),
+    },
+  },
+};

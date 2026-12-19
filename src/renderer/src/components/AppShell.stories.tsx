@@ -13,7 +13,7 @@ export const InboxFrame: Story = {
     children: (
       <main style={{ padding: 24 }}>
         <h1>Inbox</h1>
-        <p>The shell surrounds each routed screen. Open the screen stories for populated views.</p>
+        <p>Use the navigation button to expand or collapse the sidebar.</p>
       </main>
     ),
   },

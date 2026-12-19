@@ -1,11 +1,12 @@
 /** Private visual acceptance over an owned real snapshot. No provider/model requests. */
 import { test, expect } from '@playwright/test';
-import { cpSync, existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir, homedir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import Database from 'better-sqlite3';
 import { launchServices } from './helpers/launchServices';
+import { cleanUpSpec, removeTempDir } from './helpers/specCleanup';
 
 test('real saved citations remain readable and actionable in both appearances', async () => {
   const snapshot = process.env.BRIEF_MANUSCRIPT_PROFILE;
@@ -22,6 +23,7 @@ test('real saved citations remain readable and actionable in both appearances', 
     /CDHash=([0-9a-f]+)/.exec(spawnSync('codesign', ['-dvvv', bundle], { encoding: 'utf8' }).stderr)?.[1];
   const beforeHash = signature();
   let app: Awaited<ReturnType<typeof launchServices>> | undefined;
+  let failed = false;
   try {
     expect(beforeHash).toBeTruthy();
     // Only a closed, checkpointed owned snapshot; migrations run on the disposable copy.
@@ -141,8 +143,14 @@ test('real saved citations remain readable and actionable in both appearances', 
       { mode: 0o600 },
     );
     expect(signature()).toBe(beforeHash);
+  } catch (error) {
+    failed = true;
+    throw error;
   } finally {
-    await app?.close();
-    rmSync(run, { recursive: true, force: true });
+    await cleanUpSpec(
+      failed,
+      () => app?.close(),
+      () => removeTempDir(run),
+    );
   }
 });

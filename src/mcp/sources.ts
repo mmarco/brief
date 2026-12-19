@@ -105,6 +105,13 @@ export function sourceEntryFromRead(read: RetrievalRead, attachmentFacts?: Attac
       case 'apple-contacts':
       case 'google-contacts':
         return [...m.fields, ...roleLines];
+      case 'teams':
+        return [
+          `Microsoft Teams ${{ direct: 'chat', group: 'group chat', meeting: 'meeting chat', channel: 'channel' }[m.chatKind]}: ${m.chatName}`,
+          `Direction: ${m.direction}`,
+          ...(m.threadRole === 'reply' ? ['Reply in a thread: yes'] : []),
+          ...(m.mentionsSelf ? ['Mentions the user: yes'] : []),
+        ];
     }
   })();
   const threadId = 'threadKey' in m ? m.threadKey : 'chatKey' in m ? m.chatKey : 'seriesKey' in m ? m.seriesKey : null;

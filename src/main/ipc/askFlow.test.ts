@@ -922,3 +922,48 @@ it('records provider openai, tier 1 and the model for an OpenAI answer (unify-ai
   });
   expect(backends).toEqual(['openai']);
 });
+
+// Value: protects=ask-backends "No saved model" (D4): a question on Ollama reads the catalog again, then answers on the
+// newest installed model, recorded as provider `local`; fails_when=the route uses a stale default or another vendor;
+// seam=createAskIpc refreshOllama + ollamaAskDefault
+it('a question on Ollama reads the catalog again and answers on the newest installed model', async () => {
+  let newest: string | null = null;
+  let refreshes = 0;
+  const models: string[] = [];
+  const provider = scriptedProvider([[text('From this Mac.'), done]], 'ollama');
+  const ask = createAskIpc({
+    db: () => db,
+    windows: () => [window as never],
+    llmSettings: () => ({ ...DEFAULT_LLM_SETTINGS, ask: { ...DEFAULT_LLM_SETTINGS.ask, backend: 'ollama' as const } }),
+    tools: async () => tools,
+    backend: (id) => {
+      const backend = createLoopBackend(id, { provider, runner: { sleep: async () => {} } });
+      return {
+        ...backend,
+        run: (turn, host, signal) => {
+          models.push(turn.modelId);
+          return backend.run(turn, host, signal);
+        },
+      };
+    },
+    env: () => ({}),
+    ollamaAskDefault: () => newest,
+    refreshOllama: async () => {
+      refreshes++;
+      newest = 'qwen3:14b';
+    },
+    announceChatsChanged: () => {},
+  });
+  const { assistantMessageId } = await ask.handlers.askSend({ sender: { id: 1 } } as never, {
+    chatId: null,
+    parentMessageId: null,
+    question: 'Hi?',
+  });
+  expect(await settled(assistantMessageId)).toMatchObject({
+    status: 'complete',
+    provider: 'local',
+    modelId: 'qwen3:14b',
+  });
+  expect(refreshes).toBe(1);
+  expect(models).toEqual(['qwen3:14b']);
+});

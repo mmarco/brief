@@ -3,7 +3,7 @@
 See also: [the source contract](../designs/new-model-source-contract.md), [attachment filenames](../designs/attachment-filenames.md), [reader media](../designs/reader-media.md).
 
 Per-source detail: [Gmail](gmail.md), [Google sign-in, Calendar and Contacts](google.md),
-[Google Drive](google-drive.md), [Microsoft sign-in](microsoft.md), [Outlook Mail](outlook-mail.md),
+[Google Drive](google-drive.md), [Microsoft sign-in](microsoft.md), [Outlook Mail](outlook-mail.md), [Teams](teams.md),
 [Apple Mail](apple-mail.md), [Apple Notes](apple-notes.md), [Apple Contacts](apple-contacts.md),
 [Apple Calendar](apple-calendar.md), [iMessage](imessage.md), [WhatsApp](whatsapp.md),
 [Obsidian](obsidian.md), [Slack](slack.md).

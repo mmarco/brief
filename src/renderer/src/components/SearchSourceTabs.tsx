@@ -22,20 +22,28 @@ import { useSourceDataChanged } from '../lib/useSourceDataChanged.js';
 import { createSingleFlight, type SingleFlight } from '../lib/singleFlight.js';
 
 /** The tabs whose sources Brief holds, All first; null until the summaries are read. */
-export function visibleGroups(summaries: readonly InspectionSummary[]): SearchGroupId[] {
+export function visibleGroups(summaries: readonly InspectionSummary[], hasTeams = false): SearchGroupId[] {
   const present = new Set(summaries.filter((s) => s.enabled || s.count > 0).map((s) => s.source as string));
-  return SEARCH_GROUPS.filter((group) => !group.sources || group.sources.some((source) => present.has(source))).map(
-    (group) => group.id,
-  );
+  return SEARCH_GROUPS.filter(
+    (group) =>
+      !group.sources || (hasTeams && group.id === 'messages') || group.sources.some((source) => present.has(source)),
+  ).map((group) => group.id);
 }
 
 export function useSearchSourceGroups(): SearchGroupId[] | null {
   const [groups, setGroups] = useState<SearchGroupId[] | null>(null);
   // One summaries read in flight and at most one waiting: a sync burst sends one change per account.
   const flightRef = useRef<SingleFlight | null>(null);
-  flightRef.current ??= createSingleFlight<InspectionSummary[]>(
-    (lane) => brief(lane === 'background' ? 'background' : 'foreground').inspectionSummaries(),
-    (_key, summaries) => setGroups(visibleGroups(summaries)),
+  flightRef.current ??= createSingleFlight<SearchGroupId[]>(
+    async (lane) => {
+      const reader = brief(lane === 'background' ? 'background' : 'foreground');
+      const summaries = await reader.inspectionSummaries();
+      const base = visibleGroups(summaries);
+      if (base.includes('messages') || !reader.readTeamsView) return base;
+      const teams = await reader.readTeamsView({ catalog: 'presence' }).catch(() => null);
+      return teams?.hasMessages ? visibleGroups(summaries, true) : base;
+    },
+    (_key, next) => setGroups(next),
     // Without summaries every tab shows: a hidden source is worse than an empty tab.
     () => setGroups(SEARCH_GROUPS.map((group) => group.id)),
   );

@@ -957,3 +957,53 @@ The scope SHALL survive reload and Back/Forward, including return from a record 
 - **WHEN** a user follows a device Contacts account into Content
 - **THEN** eligible cards are scoped to that identity and a tab change cannot reveal a different account's cards
 - **AND** opening Browse imported content separately still opens the normal Content entry without an account scope
+
+### Requirement: Record deletion in the record menu
+
+Eligible record details across all sources, including non-message records, SHALL offer Delete from Brief once, after a divider at the end of More. Brief SHALL preserve the existing scope preview and confirmation.
+
+#### Scenario: Cancel deletion
+- **WHEN** the user selects Delete from Brief from a message in a thread and cancels
+- **THEN** Brief keeps all records and returns focus to More
+
+#### Scenario: Ineligible record
+- **WHEN** deletion is unavailable for this record
+- **THEN** the menu grants no new deletion action
+
+### Requirement: One vertical scroll owner for Inbox email
+
+For every mail source, the Inbox reader SHALL show each HTML, plain-text or fallback email at its full content height. Only the outer detail pane SHALL scroll vertically within the reader.
+
+#### Scenario: Original email changes height
+- **WHEN** images load or the pane width changes
+- **THEN** the user can reach the last line and following messages without an inner vertical scrollbar
+- **AND** scrolling over the body leaves the Inbox list in place
+
+#### Scenario: Original view unavailable
+- **WHEN** the original view fails
+- **THEN** the existing safe fallback remains readable in the same scroll area
+
+### Requirement: Source import diagnostics
+
+Each source SHALL expose known import issues by account in Content. Each identifiable failed or partial record SHALL have an Import details disclosure wherever Brief shows the affected record. The account list and disclosure SHALL distinguish the saved part, missing part, known reason or unknown status, last attempt when recorded, and a useful source-specific check.
+
+#### Scenario: No evidence of failure
+- **WHEN** a record is empty by design, intentionally excluded or pending
+- **THEN** Brief distinguishes that state from a failure
+- **AND** unknown totals remain unknown
+
+#### Scenario: Partial message
+- **WHEN** the message exists but its body or attachment failed
+- **THEN** the detail states what was saved and which part failed
+- **AND** the account view shows the same issue without counting it as a lost conversation
+
+#### Scenario: No individual record
+- **WHEN** a source reports a gap without individual identities
+- **THEN** Brief reports only the supported account, conversation or thread facts
+- **AND** Brief creates no synthetic message, author, timestamp or cause
+
+#### Scenario: Copy technical details
+- **WHEN** the user selects Copy details
+- **THEN** Brief copies only safe status fields and an optional local reference
+- **AND** the copy excludes content, identities, provider identifiers, secrets, paths and raw errors
+- **AND** inspecting or copying details starts no retry, write or outbound request

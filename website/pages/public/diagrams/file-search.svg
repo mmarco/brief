@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="352" viewBox="0 0 640 352" role="img" aria-labelledby="title desc">
+<title id="title">How a file becomes searchable</title>
+<desc id="desc">A local image or PDF page supplies text and a visual embedding. The selected provider can add OCR and a description. Search and Ask link the evidence to the file and physical page.</desc>
+<rect width="640" height="352" rx="16" fill="#f3f6f7"/>
+<g fill="none" stroke="#55717b" stroke-width="2">
+<path d="M320 73V97H164V120M320 97H476V120M164 211V238H476V211M320 238V260"/>
+</g>
+<g fill="#163a43"><rect x="95" y="16" width="450" height="58" rx="10"/><rect x="70" y="260" width="500" height="74" rx="10"/></g>
+<rect x="20" y="120" width="288" height="92" rx="10" fill="#cdece5"/>
+<rect x="332" y="120" width="288" height="92" rx="10" fill="#f6e3bc"/>
+<g font-family="system-ui,sans-serif" text-anchor="middle" font-size="18" fill="white">
+<text x="320" y="51" font-weight="600">One local image or PDF page</text>
+<text x="320" y="290" font-weight="600">Search and Ask</text>
+<text x="320" y="315">Open the original file and matching page</text>
+<g fill="#163a43">
+<text x="164" y="149" font-weight="600">On this device</text>
+<text x="164" y="175">PDF text and offline OCR</text>
+<text x="164" y="198">Local Nomic embeddings</text>
+<text x="476" y="149" font-weight="600">Selected provider</text>
+<text x="476" y="175">Your provider reads the image</text>
+<text x="476" y="198">and returns text and a caption</text>
+</g></g></svg>

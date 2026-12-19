@@ -116,7 +116,7 @@ describe('createMainBrowserSession', () => {
         }),
         spawn: (command, args) => {
           spawned.push({ command, args });
-          return spawn('/usr/bin/false', [], { stdio: 'ignore' });
+          return spawn(process.execPath, ['-e', 'process.exit(1)'], { stdio: 'ignore' });
         },
       });
       const session = await lazy.get();

@@ -28,6 +28,7 @@ export interface BrowserSessionIpcDeps {
   checkAccount(source: string, accountId: string): Promise<BrowserCheckOutcome>;
   /** The current sign-in progress of every provider (clarify-source-connection-settings D1). */
   signInProgress(): readonly BrowserSignInProgress[];
+  cancelSignIn(attemptId: number): boolean;
 }
 
 export function createBrowserSessionIpc(deps: BrowserSessionIpcDeps) {
@@ -35,10 +36,11 @@ export function createBrowserSessionIpc(deps: BrowserSessionIpcDeps) {
     browserUpgradeNotice: () => deps.upgradeNotice(),
     browserUpgradeNoticeShown: () => deps.upgradeNoticeShown(),
     browserRepairCandidates: () => deps.repair.candidates(),
-    browserRepairStart: () => deps.repair.start(),
+    browserRepairStart: (_event, requestId) => deps.repair.start(requestId),
     checkBrowserAccount: (_event, source, accountId) => deps.checkAccount(source, accountId),
     browserSignedInChoices: () => deps.signedInChoices(),
     dismissBrowserSignedInChoice: (_event, provider) => deps.dismissSignedInChoice(provider),
     browserSignInProgress: () => deps.signInProgress(),
+    browserSignInCancel: (_event, attemptId) => deps.cancelSignIn(attemptId),
   } satisfies DomainHandlers;
 }

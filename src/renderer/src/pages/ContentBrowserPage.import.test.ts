@@ -15,6 +15,112 @@ afterEach(() => {
   container?.remove();
 });
 
+it('shows a bounded account issue list and its selected safe detail', async () => {
+  const readAccountContent = vi.fn(async ({ issueCursor }: { issueCursor?: string }) => ({
+    state: 'available' as const,
+    accounts: [{ key: 'key:fixture', label: 'Fixture' }],
+    members: [{ source: 'gmail' as const, accountId: 'a' }],
+    sources: ['gmail' as const],
+    cards: [],
+    summaries: [
+      {
+        source: 'gmail' as const,
+        accountId: 'a',
+        label: 'Fixture',
+        count: 2,
+        enabled: true,
+        phase: 'complete',
+        lastSuccess: null,
+        errorCode: null,
+      },
+    ],
+    total: 2,
+    page: { rows: [], nextCursor: null },
+    issues: {
+      rows: [
+        {
+          recordId: issueCursor ? 'second' : 'first',
+          source: 'gmail' as const,
+          bodyStatus: 'failed' as const,
+          mediaUnavailableCount: 0,
+          lastAttempt: null,
+          title: 'Fixture subject',
+          preview: null,
+          timestamp: 1_700_000_000_000,
+        },
+      ],
+      total: 2,
+      nextCursor: issueCursor ? null : 'next',
+    },
+  }));
+  setBriefForTests({ readAccountContent });
+  container = document.createElement('div');
+  document.body.append(container);
+  root = createRoot(container);
+  await act(async () =>
+    root!.render(
+      React.createElement(
+        MemoryRouter,
+        { initialEntries: ['/content?scopeBrand=google&scopeAccount=key%3Afixture'] },
+        React.createElement(ContentBrowserPage),
+      ),
+    ),
+  );
+  await act(async () =>
+    container
+      .querySelector<HTMLButtonElement>('[aria-label="Account content views"] [role="tab"][aria-selected="false"]')
+      ?.click(),
+  );
+  expect(container.querySelector('[aria-label="Import issues"]')?.textContent).toContain('Body incomplete');
+  expect(container.querySelector('[aria-label="Import issues"]')?.textContent).toContain('Cause unknown');
+  await act(async () =>
+    container.querySelector<HTMLButtonElement>('.content-scope__issue-list button:last-child')?.click(),
+  );
+  expect(readAccountContent).toHaveBeenCalledWith(expect.objectContaining({ issueCursor: 'next' }));
+  expect(container.querySelector('[aria-label="Import issues"]')?.textContent).toContain('Body incomplete');
+});
+
+it('shows an account issue without inventing a missing record or retrying', async () => {
+  const summary: InspectionSummary = {
+    source: 'gmail',
+    accountId: 'account-1',
+    label: 'Fixture account',
+    count: 4,
+    enabled: false,
+    phase: 'interrupted',
+    lastSuccess: null,
+    lowerBound: null,
+    pendingBodies: 0,
+    pendingAttachments: 0,
+    failedAttachments: 0,
+  };
+  const listInspectedContent = vi.fn(async () => ({ rows: [], nextCursor: null }));
+  const connectConnector = vi.fn(async () => ({ id: 'gmail', status: 'connected' }));
+  setBriefForTests({
+    inspectionSummaries: async () => [summary],
+    listSourceSyncStatus: async () => [],
+    listInspectedContent,
+    connectConnector,
+  });
+  container = document.createElement('div');
+  document.body.append(container);
+  root = createRoot(container);
+  await act(async () =>
+    root!.render(
+      React.createElement(
+        MemoryRouter,
+        { initialEntries: ['/content?source=gmail'] },
+        React.createElement(ContentBrowserPage),
+      ),
+    ),
+  );
+  const issue = container.querySelector('[data-testid="import-issues"]');
+  expect(issue?.textContent).toContain('Count unknown');
+  expect(issue?.textContent).toContain('Check this message in Gmail');
+  expect(issue?.textContent).not.toContain('missing message');
+  expect(connectConnector).not.toHaveBeenCalled();
+});
+
 it.each([false, true])(
   'selects populated accounts by default while preserving an explicit empty account (explicit=%s)',
   async (explicit) => {

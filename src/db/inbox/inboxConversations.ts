@@ -105,7 +105,7 @@ const priorityGrouped = (db: Db, scope: InboxConversationScope): boolean =>
 export function inboxConversationGeneration(db: Db, scope: InboxConversationScope, now = Date.now()): string {
   // Each chat account's fixed unread start; no time term (complete-uat-ws02 D5): chat unread state changes only
   // with a commit. Attention still has its own time (a finite mute's end).
-  const boundaries = chatUnreadBoundaries(db, accountsFor(db, scope));
+  const boundaries = chatUnreadBoundaries(db, accountsFor(db, scope), now);
   // Under Favorites, the Favorites membership: a cursor from before a Favorite is added, removed or hidden is refused.
   const favorites = scope.favorites ? favoriteContactIds(db) : null;
   return digest(
@@ -192,7 +192,7 @@ export function inboxQualification(
     listed,
     dateBounds: scope.dateBounds,
     params: {
-      ...readStateParams(''),
+      ...readStateParams('', now),
       ...filter.params,
       ...inboxDateParams(scope.dateBounds),
       ...Object.fromEntries(narrowing.map(([name, set]) => [name, JSON.stringify([...(set ?? [])])])),
@@ -391,6 +391,7 @@ function namedHeaders(
   ascending: boolean,
   dateBounds: InboxConversationScope['dateBounds'],
   ranked = false,
+  now = Date.now(),
 ): Array<GroupHeader & { partRank?: number }> {
   if (!named.length) return [];
   const source = account.source,
@@ -412,7 +413,7 @@ function namedHeaders(
       )
       .all({
         groups: JSON.stringify(named),
-        account: account.id,
+        ...readStateParams(account.id, now),
         source,
         limit,
         ...inboxDateParams(dateBounds),
@@ -503,6 +504,7 @@ interface GroupFacts {
   targetId: string | null;
   /** UNREAD_SQL of the target: 1 or 0, null without a target. */
   targetUnread: number | null;
+  targetTimestamp: number | null;
 }
 /**
  * Step 3: the kept groups' newest qualifying message, whether it is unread (by the counts' own UNREAD_SQL) and, for
@@ -530,7 +532,7 @@ function groupFacts(
   // A group's target may be read while an older message is unread (read on choosing marks only an unread target).
   const rows = db
     .prepare(
-      `SELECT f.*,(SELECT ${UNREAD_SQL[source]} FROM ${table} m WHERE m.record_id=f.targetId) targetUnread FROM (${natives}
+      `SELECT f.*,(SELECT m.timestamp FROM ${table} m WHERE m.record_id=f.targetId) targetTimestamp,(SELECT ${UNREAD_SQL[source]} FROM ${table} m WHERE m.record_id=f.targetId) targetUnread FROM (${natives}
   UNION ALL SELECT 'record',j.value,count(*),coalesce(sum(${UNREAD_SQL[source]}),0),max(m.record_id)
   FROM json_each(@records) j CROSS JOIN ${table} m ON m.record_id=j.value WHERE ${q.where} GROUP BY j.value) f`,
     )
@@ -585,6 +587,7 @@ export interface InboxRowParts {
   representativeId: string;
   targetId: string;
   targetUnread: boolean;
+  targetTimestamp?: number | null;
   messageCount: number;
   unreadCount: number;
   priorityGroup: InboxPriorityGroup | null;
@@ -627,6 +630,7 @@ export function inboxConversationRows(
       representative,
       targetId: p.targetId,
       targetUnread: p.targetUnread,
+      targetTimestamp: p.targetId === p.representativeId ? representative.timestamp : (p.targetTimestamp ?? null),
       messageCount: p.messageCount,
       unreadCount: p.unreadCount,
       stars: [],
@@ -803,6 +807,7 @@ export function listInboxConversations(
             ascending,
             scope.dateBounds,
             true,
+            now,
           ))
             part.push(sort === 'unread' ? { ...h, phase: partRank === 0 ? 'unread' : 'read' } : h);
         }
@@ -881,6 +886,7 @@ export function listInboxConversations(
           representativeId: h.representativeId,
           targetId: fact.targetId,
           targetUnread: fact.targetUnread === 1,
+          targetTimestamp: 'targetTimestamp' in fact ? fact.targetTimestamp : null,
           messageCount: counts.messageCount,
           unreadCount: counts.unreadCount,
           priorityGroup: groupOf && h.group !== undefined ? groupOf(h.group) : null,

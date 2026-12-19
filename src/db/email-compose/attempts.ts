@@ -1,9 +1,20 @@
 import { randomUUID } from 'node:crypto';
 import type { Db } from '../index';
-import type { ProviderOutcome } from '../../shared/node/emailComposeProvider';
+import type { ProviderOutcome, RenderedEmail, ProviderDraftBinding } from '../../shared/node/emailComposeProvider';
 import { readEmailDraft, requireEmailAccount } from './drafts';
 import { readEmailRevision } from './revisions';
-import type { EmailAttempt, EmailAttemptState, PrivateProviderSnapshot } from './types';
+import { privateSnapshot, type EmailAttempt, type EmailAttemptState, type PrivateProviderSnapshot } from './types';
+
+export const LOCAL_UNBOUND_REVISION = 'brief-local-unbound';
+export const isUnboundLocalAttempt = (attempt: EmailAttempt): boolean =>
+  attempt.snapshot.revision.token === LOCAL_UNBOUND_REVISION;
+function localBinding(draft: ReturnType<typeof readEmailDraft>): ProviderDraftBinding {
+  if (!draft) throw new Error('email-compose-draft-gone');
+  const owner = { provider: draft.provider, accountId: draft.accountId, generation: draft.generation };
+  if (draft.provider === 'gmail') return { ...owner, provider: 'gmail', draftId: '', messageId: '' };
+  if (draft.provider === 'outlook-mail') return { ...owner, provider: 'outlook-mail', messageId: '' };
+  return { ...owner, provider: 'apple-mail', storeEpoch: '', nativeAccountId: '', mailboxId: '', messageId: '' };
+}
 
 type AttemptRow = {
   id: string;
@@ -49,7 +60,13 @@ export function heldEmailAttemptForDraft(db: Db, draftId: string): EmailAttempt 
     .get(draftId) as { id: string } | undefined;
   return row ? getEmailAttempt(db, row.id) : null;
 }
-export function authorizeEmailAttempt(db: Db, draftId: string, expectedRevision: number, now: number): EmailAttempt {
+export function authorizeEmailAttempt(
+  db: Db,
+  draftId: string,
+  expectedRevision: number,
+  now: number,
+  localMessage?: RenderedEmail,
+): EmailAttempt {
   return db.transaction(() => {
     const draft = readEmailDraft(db, draftId);
     if (!draft || draft.state !== 'active' || draft.revision !== expectedRevision)
@@ -57,12 +74,25 @@ export function authorizeEmailAttempt(db: Db, draftId: string, expectedRevision:
     requireEmailAccount(db, draft);
     const revision = readEmailRevision(db, draftId, draft.providerRevisionId);
     if (
-      !revision ||
-      revision.stage !== 'committed' ||
-      draft.providerSavedRevision !== expectedRevision ||
-      revision.localRevision !== expectedRevision
+      draft.savePolicy === 'local'
+        ? !localMessage
+        : !revision ||
+          revision.stage !== 'committed' ||
+          draft.providerSavedRevision !== expectedRevision ||
+          revision.localRevision !== expectedRevision
     )
       throw new Error('email-compose-not-provider-saved');
+    const snapshot = localMessage
+      ? privateSnapshot({
+          binding: localBinding(draft),
+          revision: {
+            provider: draft.provider,
+            token: LOCAL_UNBOUND_REVISION,
+            semanticFingerprint: localMessage.semanticFingerprint,
+          },
+          message: localMessage,
+        })
+      : revision!.snapshot;
     if (
       db
         .prepare("SELECT 1 FROM email_compose_operations WHERE draft_id=? AND kind='discard' AND state<>'settled'")
@@ -75,8 +105,8 @@ export function authorizeEmailAttempt(db: Db, draftId: string, expectedRevision:
     db.prepare(
       `INSERT INTO email_compose_attempts(id,account_id,draft_id,local_revision,snapshot_json,authorization_id,state,created_at,updated_at)
       VALUES(?,?,?,?,?,?,'prepared',?,?)`,
-    ).run(id, draft.accountId, draftId, expectedRevision, JSON.stringify(revision.snapshot), authorizationId, now, now);
-    for (const file of revision.snapshot.message.files) {
+    ).run(id, draft.accountId, draftId, expectedRevision, JSON.stringify(snapshot), authorizationId, now, now);
+    for (const file of snapshot.message.files) {
       const owned = db
         .prepare(
           "SELECT 1 FROM email_compose_files WHERE id=? AND account_id=? AND draft_id=? AND state='ready' AND sha256=? AND size=?",
@@ -95,19 +125,13 @@ export function authorizeEmailAttempt(db: Db, draftId: string, expectedRevision:
 export function consumeEmailAuthorization(db: Db, id: string, authorizationId: string, now: number): boolean {
   return db.transaction(() => {
     const attempt = getEmailAttempt(db, id);
-    if (
-      !attempt ||
-      attempt.state !== 'prepared' ||
-      attempt.authorizationId !== authorizationId ||
-      now < attempt.createdAt + 5_000
-    )
-      return false;
+    if (!attempt || attempt.state !== 'prepared' || attempt.authorizationId !== authorizationId) return false;
     const draft = readEmailDraft(db, attempt.draftId);
     if (
       !draft ||
       draft.state !== 'active' ||
       draft.revision !== attempt.localRevision ||
-      draft.providerSavedRevision !== attempt.localRevision
+      (draft.savePolicy === 'provider' && draft.providerSavedRevision !== attempt.localRevision)
     )
       return false;
     try {
@@ -115,8 +139,12 @@ export function consumeEmailAuthorization(db: Db, id: string, authorizationId: s
     } catch {
       return false;
     }
-    const revision = readEmailRevision(db, draft.id, draft.providerRevisionId);
-    if (!revision || JSON.stringify(revision.snapshot) !== JSON.stringify(attempt.snapshot)) return false;
+    if (draft.savePolicy === 'local') {
+      if (!isUnboundLocalAttempt(attempt) || draft.generation !== attempt.snapshot.binding.generation) return false;
+    } else {
+      const revision = readEmailRevision(db, draft.id, draft.providerRevisionId);
+      if (!revision || JSON.stringify(revision.snapshot) !== JSON.stringify(attempt.snapshot)) return false;
+    }
     return (
       db
         .prepare(
@@ -124,6 +152,37 @@ export function consumeEmailAuthorization(db: Db, id: string, authorizationId: s
         )
         .run(now, now, id).changes === 1
     );
+  })();
+}
+export function bindLocalEmailAttempt(
+  db: Db,
+  id: string,
+  snapshot: PrivateProviderSnapshot,
+  now: number,
+): EmailAttempt {
+  return db.transaction(() => {
+    const attempt = getEmailAttempt(db, id);
+    if (!attempt || attempt.state !== 'dispatching' || !isUnboundLocalAttempt(attempt))
+      throw new Error('email-compose-attempt-held');
+    const draft = readEmailDraft(db, attempt.draftId);
+    if (!draft || draft.savePolicy !== 'local' || draft.revision !== attempt.localRevision)
+      throw new Error('email-compose-stale-draft');
+    requireEmailAccount(db, draft);
+    if (
+      snapshot.binding.provider !== draft.provider ||
+      snapshot.binding.accountId !== draft.accountId ||
+      snapshot.binding.generation !== draft.generation
+    )
+      throw new Error('email-compose-account-changed');
+    // The provider's readback proves the binding and revision. Keep the authorized message's private file IDs:
+    // provider observations may use new unselected IDs, while only these exact files carry attempt leases.
+    const bound = { ...snapshot, message: attempt.snapshot.message };
+    db.prepare("UPDATE email_compose_attempts SET snapshot_json=?,updated_at=? WHERE id=? AND state='dispatching'").run(
+      JSON.stringify(bound),
+      now,
+      id,
+    );
+    return getEmailAttempt(db, id)!;
   })();
 }
 export function cancelEmailAuthorization(db: Db, id: string, now: number): boolean {
@@ -157,7 +216,25 @@ export function recordEmailSendRefusal(
     requireEmailAccount(db, draft);
     if (heldEmailAttemptForDraft(db, draftId)) return null;
     const revision = readEmailRevision(db, draftId, draft.providerRevisionId);
-    if (!revision) return null;
+    if (!revision && draft.savePolicy !== 'local') return null;
+    const snapshot =
+      revision?.snapshot ??
+      privateSnapshot({
+        binding: localBinding(draft),
+        revision: { provider: draft.provider, token: LOCAL_UNBOUND_REVISION, semanticFingerprint: '' },
+        message: {
+          from: '',
+          to: [],
+          cc: [],
+          bcc: [],
+          subject: draft.fields.subject,
+          html: '',
+          text: '',
+          semanticFingerprint: '',
+          files: [],
+          thread: null,
+        },
+      });
     const id = randomUUID();
     db.prepare(
       `INSERT INTO email_compose_attempts(id,account_id,draft_id,local_revision,snapshot_json,authorization_id,state,outcome_json,created_at,updated_at)
@@ -167,7 +244,7 @@ export function recordEmailSendRefusal(
       draft.accountId,
       draftId,
       expectedRevision,
-      JSON.stringify(revision.snapshot),
+      JSON.stringify(snapshot),
       randomUUID(),
       JSON.stringify({ kind: 'not-sent', code } satisfies ProviderOutcome),
       now,

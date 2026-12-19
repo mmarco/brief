@@ -118,5 +118,11 @@
     "selector": "[data-contact-profile-trigger][role='button']:focus-visible",
     "pattern": "tooltip-trigger",
     "reason": "The Contact hover trigger is a span with button semantics. This rule shows its keyboard focus outline."
+  },
+  {
+    "path": "src/renderer/src/components/settings/connect-block.css",
+    "selector": ".brief-theme .settings-connect-group[data-compact] .settings-connect__head > button",
+    "pattern": "settings-mock",
+    "reason": "The compact connect head holds only the shared connect Button; it is 30px high as the account status action, per the approved Settings source frames of 2026-12-10 (compact-settings-source-accounts). Select a named class when this head gains another button."
   }
 ]

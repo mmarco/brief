@@ -192,7 +192,7 @@ function feedRows(db: Db, request: InboxFeedRequest, now: number): InspectionPag
           : { unread };
       filters.set(account.source, filter);
     }
-    const params = { ...readStateParams(account.id), ...filter.params };
+    const params = { ...readStateParams(account.id, now), ...filter.params };
     const ids = (unread ? unreadIds : inboxIds)(db, account.source, params, filter, cursor, n);
     for (const row of ids) listed.push({ ...row, accountId: account.id, source: account.source });
   }

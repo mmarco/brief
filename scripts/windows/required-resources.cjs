@@ -4,7 +4,7 @@ const { selectArtifact } = require('./helper-artifact.cjs');
 const { installed, mediaArtifact } = require('./helper-install.cjs');
 function requiredResources(root) {
   const failures = [];
-  for (const name of ['reader-media']) {
+  for (const name of ['reader-media', 'ollama']) {
     try {
       const lock = JSON.parse(fs.readFileSync(path.join(root, name + '.lock.json'), 'utf8'));
       const artifact =

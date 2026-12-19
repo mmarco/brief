@@ -4,11 +4,18 @@ import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { setBriefForTests } from '../../lib/brief.js';
-const feed = vi.hoisted(() => ({ props: null as any }));
+type FeedProps = {
+  threads: unknown[];
+  onOpen: (thread: { accountId: string; parentId: string }, recordId: string) => void;
+};
+const feed = vi.hoisted(() => ({ props: null as FeedProps | null }));
+const chat = vi.hoisted(() => ({ navigation: { sources: [] as string[] } }));
 vi.mock('../chat/ChatThreadFeed', () => ({
-  ChatThreadFeed: (props: any) => ((feed.props = props), null),
+  ChatThreadFeed: (props: FeedProps) => ((feed.props = props), null),
 }));
-vi.mock('../../lib/chatState', () => ({ useChatState: () => ({ revision: 0, summaries: [] }) }));
+vi.mock('../../lib/chatState', () => ({
+  useChatState: () => ({ revision: 0, summaries: [], navigation: chat.navigation }),
+}));
 const { InboxThreadsView, chatScopeOfChoice } = await import('./InboxThreadsView');
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let host: HTMLDivElement, root: Root;
@@ -30,29 +37,34 @@ beforeEach(() => {
   }));
   setBriefForTests({ chatThreads, onSourceDataChanged: () => () => {}, onInboxLocalChanged: () => () => {} });
   feed.props = null;
+  chat.navigation.sources = [];
 });
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
 });
-const render = (choice: any) =>
+const render = (choice: React.ComponentProps<typeof InboxThreadsView>['choice']) =>
   act(async () =>
     root.render(
       React.createElement(MemoryRouter, null, React.createElement(InboxThreadsView, { choice, onChoose, onOpen })),
     ),
   );
-// Value: protects=Threads reads only the Slack and Messages accounts within the Inbox choice (ruling K19);
-// fails_when=a mail or WhatsApp choice maps to a feed scope, or an account choice widens to its source;
-// why_new=consolidate-inbox-filters 6.7; seam=the choice-to-Chat-scope mapping
-it('maps the choice to the Chat scope of Slack and Messages only', () => {
-  expect(chatScopeOfChoice({ kind: 'all' })).toEqual({ sources: ['slack', 'imessage'], accountIds: [] });
+// Value: protects=Threads reads only the Slack, Messages and Teams accounts within the Inbox choice (ruling K19;
+// unify-teams-shared-surfaces 5.4); fails_when=a mail or WhatsApp choice maps to a feed scope, Teams is left out, or an
+// account choice widens to its source; why_new=consolidate-inbox-filters 6.7; seam=the choice-to-Chat-scope mapping
+it('maps the choice to the Chat scope of Slack, Messages and Teams only', () => {
+  expect(chatScopeOfChoice({ kind: 'all' })).toEqual({ sources: ['slack', 'imessage', 'teams'], accountIds: [] });
   expect(chatScopeOfChoice({ kind: 'group', group: 'messaging' })).toEqual({
-    sources: ['slack', 'imessage'],
+    sources: ['slack', 'imessage', 'teams'],
     accountIds: [],
   });
   expect(chatScopeOfChoice({ kind: 'source', source: 'slack', accountId: 'S' })).toEqual({
     sources: ['slack'],
     accountIds: ['S'],
+  });
+  expect(chatScopeOfChoice({ kind: 'source', source: 'teams', accountId: 'T' })).toEqual({
+    sources: ['teams'],
+    accountIds: ['T'],
   });
   expect(chatScopeOfChoice({ kind: 'group', group: 'email' })).toBeNull();
   expect(chatScopeOfChoice({ kind: 'source', source: 'whatsapp', accountId: null })).toBeNull();
@@ -85,8 +97,29 @@ it('WhatsApp alone explains quotes and reads nothing', async () => {
 it('Messaging only reads the feed and opening a thread selects its root in the Inbox reader', async () => {
   await render({ kind: 'group', group: 'messaging' });
   await flush();
-  expect(chatThreads).toHaveBeenCalledWith({ scope: { sources: ['slack', 'imessage'], accountIds: [] } });
-  expect(feed.props.threads).toEqual([{ accountId: 'S', parentId: 'p1' }]);
-  feed.props.onOpen({ accountId: 'S', parentId: 'p1' }, 'slack:root-record');
+  expect(chatThreads).toHaveBeenCalledWith({ scope: { sources: ['slack', 'imessage', 'teams'], accountIds: [] } });
+  expect(feed.props!.threads).toEqual([{ accountId: 'S', parentId: 'p1' }]);
+  feed.props!.onOpen({ accountId: 'S', parentId: 'p1' }, 'slack:root-record');
   expect(onOpen).toHaveBeenCalledWith({ accountId: 'S', parentId: 'p1' }, 'slack:root-record');
+});
+
+// Value: protects=a Teams discussion is a card of the one shared feed, whatever the Chat selector holds
+// (unify-teams-shared-surfaces 5.6); fails_when=a second Teams thread list reads the earlier Teams IPC or follows the
+// Chat selection; why_new=5.6 removes TeamsFollowedThreads; seam=the Threads view's feed
+it('lists a Teams discussion in the shared feed and reads no separate Teams list', async () => {
+  chat.navigation.sources = ['slack'];
+  setBriefForTests({
+    chatThreads: vi.fn(async () => ({
+      items: [{ accountId: 'T', parentId: 'post', source: 'teams' }],
+      nextCursor: null,
+      total: 1,
+      mentionCoverage: [],
+    })),
+    onSourceDataChanged: () => () => {},
+    onInboxLocalChanged: () => () => {},
+  });
+  await render({ kind: 'source', source: 'teams', accountId: null });
+  await flush();
+  expect(feed.props!.threads).toEqual([{ accountId: 'T', parentId: 'post', source: 'teams' }]);
+  expect(host.querySelector('[data-testid="inbox-teams-threads"]')).toBeNull();
 });

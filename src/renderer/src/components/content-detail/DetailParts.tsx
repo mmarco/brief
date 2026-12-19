@@ -17,7 +17,7 @@ import { CONTENT_SOURCE_LABELS } from '../content/sourceLabels';
 import { formatRecordDate } from '../../lib/listDate.js';
 import { useReaderPresentation } from './readerPresentation';
 import { Icon } from '../ui/Icon.js';
-import { ContactProfileHover } from '../ContactProfileHover.js';
+import { ContactProfileHover, type UnresolvedIdentity } from '../ContactProfileHover.js';
 
 /** `fetch`: the user chose Download or Recover media on this attachment. */
 export type AttachmentAction = 'retry' | 'cancel' | 'reveal' | 'fetch' | 'save-copy';
@@ -85,6 +85,8 @@ export interface PartyValue {
   hint?: string | null | undefined;
   /** Facts after the person: a response, a role, a room. */
   note?: string | null | undefined;
+  /** The recorded identity to preview when no Contact holds it (messaging-polish D1). */
+  unresolved?: UnresolvedIdentity | undefined;
 }
 export type PartyRow = [term: string, value: string | PartyValue];
 
@@ -103,11 +105,16 @@ export function PartyName({
   contact,
   shared,
   hint,
+  unresolved,
+  preserveText = false,
 }: {
   text: string;
   contact?: PartyContact | null | undefined;
   shared?: SharedIdentity | null | undefined;
   hint?: string | null | undefined;
+  /** The recorded identity to preview when no Contact holds it. */
+  unresolved?: UnresolvedIdentity | undefined;
+  preserveText?: boolean | undefined;
 }): JSX.Element {
   if (shared?.holders.length)
     return (
@@ -118,9 +125,18 @@ export function PartyName({
         {text}
       </ContactProfileHover>
     );
-  if (!contact) return hint ? <span title={hint}>{text}</span> : <>{text}</>;
+  if (!contact) {
+    const plain = hint ? <span title={hint}>{text}</span> : <>{text}</>;
+    return unresolved ? (
+      <ContactProfileHover contacts={[]} unresolved={unresolved}>
+        {plain}
+      </ContactProfileHover>
+    ) : (
+      plain
+    );
+  }
   const verifiedName = contactName(contact);
-  const name = verifiedName ?? text;
+  const name = preserveText ? text : (verifiedName ?? text);
   // An unnamed or unverified Contact still opens, but its recorded text never outweighs a named person.
   return (
     <ContactProfileHover
@@ -144,7 +160,7 @@ export function Party({ value }: { value: string | PartyValue }): JSX.Element {
   const v = partyValue(value);
   return (
     <>
-      <PartyName text={v.text} contact={v.contact} shared={v.shared} hint={v.hint} />
+      <PartyName text={v.text} contact={v.contact} shared={v.shared} hint={v.hint} unresolved={v.unresolved} />
       {v.note ? ` · ${v.note}` : null}
     </>
   );

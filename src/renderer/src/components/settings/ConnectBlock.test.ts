@@ -100,7 +100,7 @@ describe('ConnectBlock phases', () => {
   it('marks step 1 current and offers Cancel while Chrome opens', () => {
     const onCancel = vi.fn();
     render({ provider: 'microsoft', progress: progress('microsoft', 'opening'), onCancel });
-    expect(stateLine()?.textContent).toBe('Opening Chrome. Imports pause until the window closes.');
+    expect(stateLine()?.textContent).toBe('Launching browser… Imports pause until the window closes.');
     expect(stateLine()?.querySelector('[data-status]')?.getAttribute('data-status')).toBe('busy');
     expect(steps().map(([, state]) => state)).toEqual(['now', 'next', 'next', 'next']);
     expect(actions().map((b) => b.textContent)).toEqual(['Cancel']);
@@ -231,6 +231,13 @@ describe('ConnectBlock results', () => {
 
   // Value: protects=the limit line is true for a held account in any state (review F7); fails_when=the line says "Not
   // connected" while the account is held; why_new=CSCS review F7; seam=none
+  it('keeps the occupied account available from the compact limit summary', () => {
+    render({ provider: 'apple', compact: true, limitReached: { label: 'rowan@icloud.example' } });
+    const details = host.querySelector('details');
+    expect(details?.querySelector('summary')?.textContent).toBe('Connection limit reached');
+    expect(details?.textContent).toContain('rowan@icloud.example');
+  });
+
   it('states the limit before a sign-in and offers no Connect', () => {
     render({ provider: 'whatsapp', limitReached: { label: '+1 555 0100' } });
     expect(stateLine()?.textContent).toBe('Brief can link only 1 WhatsApp number. +1 555 0100 is in use.');

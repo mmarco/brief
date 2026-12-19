@@ -6,7 +6,9 @@ const native = z
   .max(512)
   .regex(/^[^\u0000-\u001f\u007f]+$/);
 const source = z.enum(CHAT_SOURCES),
-  scope = z.object({ sources: z.array(source).max(3), accountIds: z.array(native).max(100) }).strict();
+  scope = z
+    .object({ sources: z.array(source).max(CHAT_SOURCES.length), accountIds: z.array(native).max(100) })
+    .strict();
 const conversation = z
   .object({ source, accountId: native, nativeConversationId: native })
   .strict()

@@ -432,7 +432,7 @@ test('relaunch from a saved Ask chat sends nothing', async () => {
   try {
     const page = await lab.launch();
     await lab.connect();
-    await lab.selectBackend('llamacpp');
+    await lab.selectBackend('ollama');
     lab.model.script(() => text('Saved answer.'));
     await page.evaluate(() => {
       location.hash = '/ask';

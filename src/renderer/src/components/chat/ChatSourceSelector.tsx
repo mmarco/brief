@@ -11,8 +11,14 @@ import {
 } from '../ui/dropdown-menu';
 import { Icon } from '../ui/Icon';
 import { ChatSourceLogo } from './ChatSourceLogo';
-export const CHAT_SOURCE_LABELS = { slack: 'Slack', whatsapp: 'WhatsApp', imessage: 'iMessage' };
-export const chatSettingsHref = (source: ChatSource): string => `/settings/${source === 'imessage' ? 'apple' : source}`;
+export const CHAT_SOURCE_LABELS = {
+  slack: 'Slack',
+  teams: 'MS Teams',
+  whatsapp: 'WhatsApp',
+  imessage: 'iMessage',
+} as const satisfies Record<ChatSource, string>;
+export const chatSettingsHref = (source: ChatSource): string =>
+  `/settings/${source === 'imessage' ? 'apple' : source === 'teams' ? 'microsoft' : source}`;
 export function ChatSourceSelector(): JSX.Element {
   const { navigation, summaries, choose } = useChatState();
   const toggle = (source: ChatSource) => {
@@ -29,38 +35,27 @@ export function ChatSourceSelector(): JSX.Element {
   };
   const shown = CHAT_SOURCES.filter((s) => navigation.sources.includes(s));
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <button type="button" className="chat-source-picker" aria-label="Manage sources" title="Manage sources">
-          <span className="chat-source-stack">
-            {shown.map((s) => (
-              <ChatSourceLogo source={s} key={s} />
-            ))}
-          </span>
-          {/* The source marks are the trigger. With no source selected there is no mark, so a chevron keeps the
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <button type="button" className="chat-source-picker" aria-label="Manage sources" title="Manage sources">
+            <span className="chat-source-stack">
+              {shown.map((s) => (
+                <ChatSourceLogo source={s} key={s} />
+              ))}
+            </span>
+            {/* The source marks are the trigger. With no source selected there is no mark, so a chevron keeps the
               control visible. */}
-          {shown.length === 0 && <Icon name="expand_more" size={16} />}
-        </button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent className="chat-source-menu" sideOffset={8} align="end">
-        <Menu.Label className="chat-source-menu__heading">Show sources</Menu.Label>
-        {(['slack', 'teams', 'whatsapp', 'imessage'] as const).map((source) =>
-          source === 'teams' ? (
-            <Menu.CheckboxItem
-              key={source}
-              disabled
-              checked={false}
-              className="chat-source-menu__choice"
-              title="MS Teams is not available yet"
-            >
-              <ChatSourceLogo source="teams" />
-              <span>MS Teams</span>
-              <span className="chat-source-menu__check">Soon</span>
-            </Menu.CheckboxItem>
-          ) : (
+            {shown.length === 0 && <Icon name="expand_more" size={16} />}
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent className="chat-source-menu" sideOffset={8} align="end">
+          <Menu.Label className="chat-source-menu__heading">Show sources</Menu.Label>
+          {CHAT_SOURCES.map((source) => (
             <Menu.CheckboxItem
               key={source}
               className="chat-source-menu__choice"
+              aria-label={CHAT_SOURCE_LABELS[source]}
               checked={navigation.sources.includes(source)}
               onCheckedChange={() => toggle(source)}
               onSelect={(e) => e.preventDefault()}
@@ -71,33 +66,33 @@ export function ChatSourceSelector(): JSX.Element {
                 <Icon name="check" size={16} />
               </Menu.ItemIndicator>
             </Menu.CheckboxItem>
-          ),
-        )}
-        <DropdownMenuSeparator />
-        <DropdownMenuItem
-          onSelect={(e) => {
-            e.preventDefault();
-            void choose({ ...navigation, sources: [...CHAT_SOURCES], hiddenAccountIds: [] });
-          }}
-        >
-          Show all
-        </DropdownMenuItem>
-        <DropdownMenuItem
-          onSelect={(e) => {
-            e.preventDefault();
-            void choose({ ...navigation, sources: [], hiddenAccountIds: [] });
-          }}
-        >
-          Show none
-        </DropdownMenuItem>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem asChild>
-          <Link to="/chat/sources">Accounts and imports</Link>
-        </DropdownMenuItem>
-        {!summaries.some((s) => s.accountId) && (
-          <Menu.Label className="chat-source-menu__heading">Connect a source in Settings</Menu.Label>
-        )}
-      </DropdownMenuContent>
-    </DropdownMenu>
+          ))}
+          <DropdownMenuSeparator />
+          <DropdownMenuItem
+            onSelect={(e) => {
+              e.preventDefault();
+              void choose({ ...navigation, sources: [...CHAT_SOURCES], hiddenAccountIds: [] });
+            }}
+          >
+            Show all
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            onSelect={(e) => {
+              e.preventDefault();
+              void choose({ ...navigation, sources: [], hiddenAccountIds: [] });
+            }}
+          >
+            Show none
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem asChild>
+            <Link to="/chat/sources">Accounts and imports</Link>
+          </DropdownMenuItem>
+          {!summaries.some((s) => s.accountId) && (
+            <Menu.Label className="chat-source-menu__heading">Connect a source in Settings</Menu.Label>
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </>
   );
 }

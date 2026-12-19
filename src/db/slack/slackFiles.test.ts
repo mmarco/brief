@@ -6,6 +6,8 @@ import { afterEach, beforeEach, expect, it } from 'vitest';
 import { catalogEntry, party, slackHarness, slackMessage, type SlackHarness } from '../testing/slack';
 import { getSourceConnection } from '../source/sourceAccounts';
 import { changeSlackFile, pendingSlackFile, slackFileEngine } from './slackFiles';
+import { deferOlderSlackFiles } from './slackFiles';
+import { setAutomaticDownloadPolicy } from '../../shared/web/messageAttachmentSize';
 
 const HOUR = 3_600_000;
 let t: SlackHarness;
@@ -36,6 +38,20 @@ beforeEach(() => {
   );
 });
 afterEach(() => t.db.close());
+
+it('does not enqueue earlier on-demand files when the limit rises', () => {
+  const id = idOf('F0OLDER');
+  t.db.prepare("UPDATE slack_attachment_downloads SET state='on-demand' WHERE attachment_id=?").run(id);
+  try {
+    setAutomaticDownloadPolicy({ slack: 100 });
+    expect(deferOlderSlackFiles(t.db, t.account, Date.now())).toBe(0);
+    expect(t.db.prepare('SELECT state FROM slack_attachment_downloads WHERE attachment_id=?').get(id)).toEqual({
+      state: 'on-demand',
+    });
+  } finally {
+    setAutomaticDownloadPolicy({});
+  }
+});
 
 const idOf = (key: string): string =>
   (t.db.prepare('SELECT id FROM slack_attachments WHERE attachment_key=?').get(key) as { id: string }).id;

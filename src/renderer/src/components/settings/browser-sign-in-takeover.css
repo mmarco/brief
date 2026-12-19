@@ -1,0 +1,62 @@
+.brief-sign-in-shell {
+  display: contents;
+}
+
+.brief-ui-dialog.brief-sign-in-takeover {
+  inset: 0;
+  z-index: 1100;
+  display: grid;
+  align-items: safe center;
+  justify-items: center;
+  width: 100%;
+  max-height: none;
+  padding: 24px;
+  border: 0;
+  background: var(--brief-paper, var(--brief-surface));
+  box-shadow: none;
+  transform: none;
+}
+
+.brief-sign-in-takeover__body {
+  width: min(100%, 400px);
+}
+
+.brief-sign-in-takeover__title {
+  margin: 12px 0 0;
+  font: var(--brief-type-display);
+  outline: none;
+}
+
+.brief-sign-in-takeover__description {
+  margin: 12px 0 0;
+  color: var(--brief-muted);
+  font: var(--brief-type-body);
+}
+
+.brief-sign-in-takeover__actions {
+  margin-top: 24px;
+  padding-top: 16px;
+  border-top: 1px solid var(--brief-outline);
+}
+
+.brief-sign-in-takeover__spinner {
+  display: inline-block;
+  width: 20px;
+  height: 20px;
+  border: 2px solid var(--brief-outline);
+  border-top-color: var(--brief-ink);
+  border-radius: 50%;
+  animation: brief-sign-in-spin 800ms linear infinite;
+}
+
+@keyframes brief-sign-in-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .brief-sign-in-takeover__spinner {
+    animation: none;
+  }
+}

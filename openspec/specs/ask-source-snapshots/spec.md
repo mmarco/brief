@@ -182,3 +182,22 @@ Citation cards SHALL remain within the available Ask column and viewport, adapt 
 
 - **WHEN** the preview is used in either appearance with reduced motion enabled
 - **THEN** source text, coverage, status and actions remain readable using local assets without requiring animation
+
+### Requirement: Citations identify the exact file evidence sent
+A file citation SHALL reference only the occurrence, revision and page evidence delivered to the model on the current branch. Saved evidence SHALL preserve the sanitized excerpt and its origin under the owning version. It MUST NOT contain file bytes or private paths.
+
+#### Scenario: Answer from two pages
+- **WHEN** Ask finds a cover and reads an itinerary page
+- **THEN** the answer can cite the two received pages independently and each citation opens the correct page
+
+#### Scenario: Unsupported citation
+- **WHEN** the model cites a page it did not receive
+- **THEN** Brief rejects the citation even if the model received another page of that PDF
+
+#### Scenario: Replaced or inaccessible file
+- **WHEN** a saved citation targets a different revision from the live file
+- **THEN** Brief never substitutes current content and shows only the saved excerpt when retention permits
+
+#### Scenario: Removed local copy
+- **WHEN** the user confirms removal of an Added to Brief file
+- **THEN** Brief purges the managed evidence and blocks later display and replay, including late responses

@@ -73,14 +73,15 @@ test('a Gmail import shows its steps, a second account imports beside it, and th
     await openSettings(page, 'google');
     const status = page.getByTestId(`account-gmail-${ME}-status`);
     const entry = page.getByTestId(`account-gmail-${ME}-import`);
-    // The app row says "Importing", and its detail line holds the count so far (clarify-source-connection-settings D5).
     const detail = page.getByTestId(`account-gmail-${ME}-detail`);
 
     // While it reads: the status line, Reading as the current step, no listing step, no ruler.
-    await expect(status).toHaveText('Importing', { timeout: 60_000 });
-    // The source reports that it is importing before the first progress snapshot arrives.
+    const progress = page.getByTestId(`account-gmail-${ME}-compact-progress`);
+    await expect(progress.locator('summary')).toContainText('Reading messages', { timeout: 60_000 });
+    await expect(entry).toBeHidden();
+    await progress.locator('summary').click();
     await expect(entry).toBeVisible({ timeout: 60_000 });
-    await expect(detail).toContainText(/^[\d,]+ messages so far/);
+    await expect(status).toHaveText(/Counting…|[\d,]+ messages/);
     await expect(entry.locator('li[data-state="now"]')).toHaveText('Reading messages');
     await expect(entry.locator('li')).toHaveText(['Signed in', 'Reading messages', 'Preparing search']);
     await expect(entry.locator('.settings-reach')).toHaveCount(0);
@@ -89,18 +90,30 @@ test('a Gmail import shows its steps, a second account imports beside it, and th
       timeout: 60_000,
     });
 
+    // Return to Settings while the fixture import is active. The status reader must refresh the current pass.
+    await page.getByRole('link', { name: /^Inbox/ }).click();
+    await openSettings(page, 'google');
+    await expect(page.getByTestId(`account-gmail-${ME}-compact-progress`).locator('summary')).toContainText(
+      'Reading messages',
+      { timeout: 30_000 },
+    );
+    await expect(page.getByTestId(`account-gmail-${ME}-status`)).toHaveText(/Counting…|[\d,]+ messages/);
+
     // A second Google account imports beside the first: it finishes while the first still reads.
     await connectGoogleFixture(launched, page, dir, WORK);
     await expect.poll(async () => (await counts(page))[WORK], { timeout: 60_000 }).toBe(2);
+    for (const address of [ME, WORK]) {
+      await expect(page.getByRole('heading', { name: address, exact: true })).toBeVisible();
+    }
     expect((await counts(page))[ME]).toBeLessThan(SLOW_WALK_TOTAL);
-    await expect(status).toHaveText('Importing');
+    await expect(progress.locator('summary')).toContainText('Reading messages');
 
     // Caught up: the entry closes and the line folds to the oldest date held inside the window.
     await expect.poll(async () => (await counts(page))[ME], { timeout: 180_000 }).toBe(SLOW_WALK_TOTAL);
     await expect(entry).toHaveCount(0, { timeout: 60_000 });
     await expect(status).toHaveText('104 messages', { timeout: 30_000 });
     await expect(detail).toContainText(/^Back to [A-Z][a-z]{2} \d{1,2}, \d{4} · checked/);
-    await expect(page.getByTestId(`google-account-${ME}-status`)).toContainText(/^Connected\./);
+    await expect(page.getByTestId(`google-account-${ME}-status`)).toHaveText('Connected');
   } finally {
     await app?.close();
     rmSync(dir, { recursive: true, force: true });

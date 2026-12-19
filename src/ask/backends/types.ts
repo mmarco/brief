@@ -4,7 +4,7 @@
  * the provider.
  *
  *   kind 'loop'   Brief runs the tool loop (src/ask/runner.ts) over a model
- *                 step: Anthropic and llama.cpp (Bonsai).
+ *                 step: every vendor, the user's Ollama included.
  *   kind 'agent'  a CLI runs its own loop against Brief's MCP server over a
  *                 turn-scoped endpoint (Codex, later); its tool events come
  *                 from the server's audit hook, not the CLI.
@@ -12,6 +12,7 @@
 import type { ToolChatDelta, ToolDefinition, ToolTranscriptItem } from '../../llm/providers/types';
 import type { BriefToolClient } from '../../mcp/inProcess';
 import type { SegmentOwners, SentRecord } from '../../mcp/tools/types';
+import type { SentFile } from '../../mcp/tools/files';
 
 export { ASK_BACKEND_IDS, isAskBackendId, resolveAskBackendId, type AskBackendId } from '../../shared/web/askBackends';
 import type { AskBackendId } from '../../shared/web/askBackends';
@@ -21,7 +22,15 @@ export type AskNotice = 'tool-limit';
 export type AskEvent =
   | { type: 'text'; text: string }
   | { type: 'tool-call'; id: string; name: string; args: Record<string, unknown> }
-  | { type: 'tool-result'; id: string; ok: boolean; text: string; sent: SentRecord[]; owners?: SegmentOwners[] }
+  | {
+      type: 'tool-result';
+      id: string;
+      ok: boolean;
+      text: string;
+      sent: SentRecord[];
+      files?: SentFile[];
+      owners?: SegmentOwners[];
+    }
   | { type: 'usage'; inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number }
   | { type: 'notice'; code: AskNotice }
   | { type: 'done'; finish: 'stop' | 'length' | 'cancelled' };

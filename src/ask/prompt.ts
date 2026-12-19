@@ -23,10 +23,10 @@ export const NO_ANSWER_PLACEHOLDER = '(no answer)';
 /**
  * gstack-shortcut(dec-2ee08101): nothing here measures the prompt. No token
  * estimate, no num_ctx, no dropping (D46, kept by user decision 2026-09-22 for
- * tool results too). On Tier 0 llama-server refuses a prompt past the context
- * it was started with (`-c`), and a cloud provider rejects an oversize request
+ * tool results too). On Tier 0 the local model is limited by the context
+ * Ollama loads it with, and a cloud provider rejects an oversize request
  * only after Send. Upgrade when a provider returns a prompt-too-long error.
- * Fix: read each provider's limit (llama-server `/props` n_ctx) and stop
+ * Fix: read each provider's limit (for Ollama, `/api/show`) and stop
  * before sending with "This chat is too long for <model>".
  */
 /** One head-branch turn of a chat, with what it attached and the tool calls it made. */

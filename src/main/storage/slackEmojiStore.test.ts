@@ -94,10 +94,13 @@ describe('publishSlackEmoji', () => {
   });
 
   it('refuses a symbolic link and never reads its target', async () => {
-    const secret = join(dir, 'secret.png');
+    const outside = join(dir, 'outside');
+    mkdirSync(outside);
+    const secret = join(outside, 'secret.png');
     writeFileSync(secret, await solid(7).png().toBuffer());
     const link = join(staging, 'link');
-    symlinkSync(secret, link);
+    if (process.platform === 'win32') symlinkSync(outside, link, 'junction');
+    else symlinkSync(secret, link);
     await expect(publishSlackEmoji(root, ACCOUNT, link)).resolves.toEqual({ failure: 'unsafe-file' });
     expect(existsSync(link)).toBe(false);
     expect(existsSync(secret)).toBe(true);

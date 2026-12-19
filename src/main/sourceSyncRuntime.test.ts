@@ -10,6 +10,7 @@ import {
 import { recordExplicitSyncResult, sourceSyncPort as hostSourceSyncPort, syncRunFailure } from './sourceSyncRuntime';
 import { SourceSyncScheduler, retryDelayMs } from './sourceSyncScheduler';
 import { runStalledError } from './workers/backfill-client';
+import { BrowserNeedsUpdateError } from '../shared/node/browser-session/errors';
 import { listSourceSyncSnapshots } from '../db/source/sourceSyncStatus';
 import { activateGoogleDrive } from '../db/google/googleDriveAccounts';
 import { GoogleDriveError, type GoogleDriveSourceClient } from '../connectors/google-drive/source-client';
@@ -698,6 +699,76 @@ it('maps a thrown scheduled run to yielded, blocked (by reason) or failed, keepi
     state: 'failed',
     errorCode: 'source-check-failed',
   });
+});
+
+it('stores a changed source read only on its own schedule and keeps sibling due', () => {
+  const db = open(':memory:');
+  try {
+    const mail = ensureSourceAccount(db, 'gmail', 'one@example.test');
+    const calendar = ensureSourceAccount(db, 'google-calendar', 'one@example.test');
+    const a = setSourceEnabled(db, mail.id, true);
+    setSourceEnabled(db, calendar.id, true);
+    const port = sourceSyncPort(db, {
+      executionKey: (source, id) => `${source}:${id}`,
+      run: async () => ({ state: 'completed' }),
+    });
+    const key = port.due().find((row) => row.accountId === mail.id)!;
+    port.attempt(key, 100);
+    port.settle(key, syncRunFailure(new BrowserNeedsUpdateError('gmail.thread')), 30_100, 100);
+    expect(listSourceSyncHealth(db).find((row) => row.account_id === mail.id)).toMatchObject({
+      generation: a.generation,
+      error_code: 'source-needs-update',
+      recovery_operation: 'gmail.thread',
+      next_eligible_at: 30_100,
+    });
+    expect(port.due().find((row) => row.accountId === calendar.id)?.blockedReason).toBeNull();
+    port.settle(key, { state: 'completed' }, 60_200, 200);
+    expect(listSourceSyncHealth(db).find((row) => row.account_id === mail.id)?.error_code).toBe('source-needs-update');
+    port.settle(
+      key,
+      {
+        state: 'yielded',
+        accountOutcomes: [
+          {
+            accountId: mail.id,
+            generation: a.generation,
+            state: 'yielded',
+            recoveryOperation: 'gmail.thread',
+            recoveryFailedAt: 100,
+            verifiedAt: 250,
+          },
+        ],
+      },
+      250,
+      250,
+    );
+    expect(listSourceSyncHealth(db).find((row) => row.account_id === mail.id)).toMatchObject({
+      error_code: null,
+      last_success_at: 200,
+    });
+    port.settle(key, syncRunFailure(new BrowserNeedsUpdateError('gmail.thread')), 30_260, 260);
+    port.settle(
+      key,
+      {
+        state: 'completed',
+        accountOutcomes: [
+          {
+            accountId: mail.id,
+            generation: a.generation,
+            state: 'completed',
+            recoveryOperation: 'gmail.thread',
+            recoveryFailedAt: 260,
+            verifiedAt: 300,
+          },
+        ],
+      },
+      60_300,
+      300,
+    );
+    expect(listSourceSyncHealth(db).find((row) => row.account_id === mail.id)?.error_code).toBeNull();
+  } finally {
+    db.close();
+  }
 });
 
 // Value: protects=a refusal of 1 shared drive no longer blocks the whole Drive schedule as permission-required, while a

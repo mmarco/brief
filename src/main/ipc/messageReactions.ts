@@ -35,6 +35,8 @@ import {
 import { readErrorCode } from '../workers/reader-protocol';
 import type { DomainHandlers } from './registry';
 import type { ReactionWriterRegistry } from '../reactions/reactionWriters';
+import { liveTestActionRefusal } from '../liveTestGuard';
+import { messageAudience } from '../liveTestRecipients';
 
 export interface MessageReactionsIpcDeps {
   db: () => Db | null | undefined;
@@ -140,7 +142,7 @@ export function createMessageReactionsIpc(deps: MessageReactionsIpcDeps) {
     const target = reactionTarget(db, args.recordId);
     if (!target) return refuse('target-unavailable');
     const source = target.source;
-    if (!isChatSource(source) || !CHAT_CAPABILITIES[source].reactions || source === 'imessage')
+    if (!isChatSource(source) || !CHAT_CAPABILITIES[source].reactions || source === 'imessage' || source === 'teams')
       return refuse('reactions-unsupported');
     const refusal = targetRefusal(db, target.recordId);
     if (refusal) return refuse(refusal);
@@ -153,6 +155,10 @@ export function createMessageReactionsIpc(deps: MessageReactionsIpcDeps) {
     if (!writer) return refuse('helper-unavailable');
     const available = writer.canReact(db, target.recordId);
     if (!available.ok) return refuse(available.reason);
+    // The live test send guard (add-personal-test-profiles D12): the conversation's members see a reaction, so only a
+    // direct conversation with an allowlisted party passes; a group is refused. It never counts against the send limit.
+    const guarded = liveTestActionRefusal(messageAudience(db, source, target.recordId, target.accountId));
+    if (guarded) return refuse(guarded);
     const binding = [source, target.accountId, target.generation, target.recordId, emoji, args.action];
     const result = await writeWithoutHolding(db, () => {
       // The checks above ran before the write lock: the account or the message can change while it waits.

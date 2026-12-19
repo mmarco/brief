@@ -1,4 +1,5 @@
 /** Gmail's authoritative storage. Every mutation participates in the caller's transaction. */
+import { mailReadPage } from '../inbox/mailReadPage';
 import { stmt } from '../statements';
 import { randomUUID } from 'node:crypto';
 import type { Db } from '../index';
@@ -55,6 +56,14 @@ export interface AttachmentRow {
   inline_data: string | null;
   fingerprint: string;
 }
+export function gmailInboxReadPage(db: Db, account: string, after: string, limit: number, now = Date.now(), lower = 0) {
+  return mailReadPage('gmail', db, account, after, limit, now, lower).map(({ id, nativeKey, cursor }) => ({
+    id,
+    nativeKey,
+    cursor,
+  }));
+}
+
 export function gmailAttachments(db: Db, recordId: string): AttachmentRow[] {
   return stmt(db, 'SELECT * FROM gmail_attachments WHERE record_id=? ORDER BY part_key').all(
     recordId,

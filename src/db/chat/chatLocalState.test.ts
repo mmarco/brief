@@ -69,7 +69,7 @@ it('keeps app-wide Contact/Search choices independent of messaging account delet
 it('defaults a missing navigation row to Brief and retains explicitly saved Chat scope', () => {
   expect(getChatNavigation(db)).toEqual({
     mode: 'brief',
-    sources: ['slack', 'whatsapp', 'imessage'],
+    sources: ['slack', 'teams', 'whatsapp', 'imessage'],
     accountIds: [],
     hiddenAccountIds: [],
   });
@@ -163,7 +163,7 @@ it('discards the hidden choice of an account whose data is deleted, so a reconne
 });
 it('refuses a malformed choice', () => {
   expect(() => setChatNavigation(db, { ...chat([]), mode: 'other' as never })).toThrow('invalid-chat-mode');
-  expect(() => setChatNavigation(db, chat(['teams' as never]))).toThrow('invalid-chat-scope');
+  expect(() => setChatNavigation(db, chat(['outlook-mail' as never]))).toThrow('invalid-chat-scope');
   expect(() => setChatNavigation(db, chat(['slack'], ['']))).toThrow('invalid-chat-scope');
   expect(() =>
     setChatNavigation(
@@ -235,4 +235,21 @@ it('refuses a conversation star opt-out for an account pending deletion or an un
   db.prepare("UPDATE source_connections SET phase='deleting' WHERE account_id=?").run(h.account);
   expect(() => setConversationStarOptOut(db, ref, true, 1)).toThrow('chat-account-removing');
   expect(db.prepare('SELECT count(*) FROM conversation_star_opt_outs').pluck().get()).toBe(0);
+});
+
+// unify-teams-shared-surfaces task 4.2: MS Teams is one of the selected sources, with no separate visibility setting.
+it('saves Teams as a selected source and reads an earlier saved Teams entry as selected', () => {
+  const saved = { mode: 'chat' as const, sources: ['slack' as const, 'teams' as const], hiddenAccountIds: [] };
+  expect(setChatNavigation(db, saved)).toEqual({ ...saved, accountIds: [] });
+  expect(JSON.parse(db.prepare('SELECT sources_json FROM chat_navigation_state').pluck().get() as string)).toEqual([
+    'slack',
+    'teams',
+  ]);
+  // A profile from before this change saved the earlier Teams visibility as a 'teams' entry beside the sources.
+  db.prepare(`UPDATE chat_navigation_state SET sources_json='["whatsapp","teams"]'`).run();
+  const read = getChatNavigation(db);
+  expect(read).toEqual({ mode: 'chat', sources: ['whatsapp', 'teams'], accountIds: [], hiddenAccountIds: [] });
+  expect(read).not.toHaveProperty('teamsVisible');
+  db.prepare(`UPDATE chat_navigation_state SET sources_json='["whatsapp"]'`).run();
+  expect(getChatNavigation(db).sources).toEqual(['whatsapp']);
 });

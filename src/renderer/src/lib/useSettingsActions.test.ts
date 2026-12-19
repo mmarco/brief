@@ -309,4 +309,43 @@ describe('Settings action requests', () => {
     await act(async () => actions.onRetentionConfirm('delete'));
     expect(actions.error).toBe('Brief has not finished a disconnection of this account. Select Retry on it first.');
   });
+
+  it('coalesces returns to Settings during a connector read into one fresh read', async () => {
+    let release!: () => void;
+    listConnectorStatus.mockImplementationOnce(
+      () =>
+        new Promise<never[]>((resolve) => {
+          release = () => resolve([]);
+        }),
+    );
+    const calls = listConnectorStatus.mock.calls.length;
+    await act(async () => {
+      const read = actions.refresh();
+      window.dispatchEvent(new Event('focus'));
+      window.dispatchEvent(new Event('focus'));
+      release();
+      await read;
+    });
+    expect(listConnectorStatus.mock.calls.length).toBe(calls + 2);
+  });
+
+  // Value: protects=Settings recovers by itself after a status read that failed (a slow retrieval worker);
+  // fails_when=one failed listConnectorStatus leaves Settings on "Status unavailable" until the user selects Retry;
+  // why_new=dev build on a busy profile stayed unavailable (2026-12-15); seam=brief()
+  it('reads the connector status again by itself after a failed read', async () => {
+    vi.useFakeTimers();
+    try {
+      listConnectorStatus.mockRejectedValueOnce(new Error('source-status-timeout'));
+      await act(async () => actions.refresh());
+      expect(actions.statusAvailability).toBe('unavailable');
+      const calls = listConnectorStatus.mock.calls.length;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5000);
+      });
+      expect(listConnectorStatus.mock.calls.length).toBe(calls + 1);
+      expect(actions.statusAvailability).toBe('current');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

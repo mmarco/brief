@@ -17,17 +17,23 @@ import type { SummaryRoute } from './priorityRowSummaryCoordinator';
 import { addPriority, priorityState, setPriorityMatchingOn } from '../../db/inbox/priorities';
 import { createLlmapiLimiter } from '../../llm/llmapiLimiter';
 import { createProviderGate } from '../../llm/matchingGate';
-import type { AskBackendId, AskModelList } from '../../shared/web/askBackends';
+import type { AskBackendId, AskModelList, KeyedAskBackendId } from '../../shared/web/askBackends';
 import { decisionModelOf, type DecisionProviderId } from '../../shared/web/decisionProviders';
 import type { PriorityMatchingStatus } from '../../shared/web/types/priorities';
-import { DEFAULT_LLM_SETTINGS } from '../../shared/web/types/settings';
+import { DEFAULT_LLM_SETTINGS, DEFAULT_SHORTLIST_MODEL, type LlmSettings } from '../../shared/web/types/settings';
 import type { AskKeyStatus } from '../askKeys';
 import type { SchedulerClock } from '../contacts/groupSuggestionScheduler';
 import { installDevFixtures } from '../devFixturePort';
 import { createDevFixtures } from '../devFixtures';
 import { inProcessReader } from '../ipc/testing/reader';
 import type { ReaderPort } from '../workers/reader-protocol';
-import { createPriorityRuntime, type PriorityRuntime } from './priorityRuntime';
+import {
+  createPriorityRuntime,
+  matchingCapacity,
+  rankedRoutesOf,
+  type PriorityRuntime,
+  type RankedRoutes,
+} from './priorityRuntime';
 
 /** main's write path, as it is, except that a test can make the next writes fail as a busy database does. */
 const writeFailures = vi.hoisted(() => ({ left: 0, calls: 0 }));
@@ -91,6 +97,12 @@ interface Harness {
   keyStatus: AskKeyStatus;
   preference: boolean;
   ranked: boolean;
+  /** The vendor's derived stages and consent, when `ranked`. */
+  routes: RankedRoutes;
+  /** The Settings-saved key of each cloud vendor, as `rankedKey` reads it; missing when absent. */
+  rankedKeys: Partial<Record<KeyedAskBackendId, string>>;
+  /** Every vendor whose key `rankedKey` was asked for. */
+  rankedKeyAsks: string[];
   apiKey: string | undefined;
   /** The OpenRouter and OpenAI keys; missing when absent. */
   otherKeys: Partial<Record<'openrouter' | 'openai', { status: AskKeyStatus; key: string | undefined }>>;
@@ -133,6 +145,13 @@ beforeEach(() => {
     keyStatus: 'saved' as AskKeyStatus,
     preference: true,
     ranked: false,
+    routes: {
+      shortlist: { provider: 'openrouter', model: DEFAULT_SHORTLIST_MODEL },
+      classifier: { provider: 'openrouter', kind: 'chat', model: 'test-chat' },
+      consent: true,
+    } as RankedRoutes,
+    rankedKeys: { openrouter: 'test-key' } as Harness['rankedKeys'],
+    rankedKeyAsks: [] as string[],
     apiKey: 'saved-key' as string | undefined,
     otherKeys: {} as Harness['otherKeys'],
     decisionModels: {} as Harness['decisionModels'],
@@ -161,12 +180,11 @@ function compose(summaryRoute?: () => SummaryRoute): PriorityRuntime {
     ...(summaryRoute && { summaryRoute }),
     ...(h.ranked
       ? {
-          rankedRoutes: () => ({
-            reranker: DEFAULT_LLM_SETTINGS.priorityReranker,
-            classifier: { provider: 'openrouter' as const, kind: 'chat' as const, model: 'test-chat' },
-            consent: true,
-          }),
-          rankedKey: () => 'test-key',
+          rankedRoutes: () => h.routes,
+          rankedKey: (provider: KeyedAskBackendId) => {
+            h.rankedKeyAsks.push(provider);
+            return h.rankedKeys[provider];
+          },
           rankedGate: () => createProviderGate({ now: () => h.clock.now() }),
         }
       : {}),
@@ -254,6 +272,7 @@ describe('createPriorityRuntime', () => {
   });
   it('reuses ranked decisions and rankings from the profile after a runtime restart', async () => {
     h.ranked = true;
+    h.provider = 'openrouter';
     await h.runtime.stop();
     h.runtime = compose();
     addPriority(h.db, 1, PRIORITY, NOW - DAY);
@@ -887,5 +906,161 @@ describe('BRIEF_PRIORITY_MATCH_FIXTURE (task 4.6, D13)', () => {
     const path = join(dir, '..', basename(outside), 'answers.json');
     installDevFixtures(createDevFixtures({ [VARIABLE]: path }));
     expect(composeError()?.message).toBe(OUTSIDE_PROFILE);
+  });
+});
+
+// simplify-ai-provider-settings D1, D3 (task 2.1): matching follows the one saved vendor. A cloud vendor needs its own
+// Settings-saved key and consent; Ollama needs neither, only a Matching model.
+describe('matching routes follow the selected vendor', () => {
+  const vendor = (backend: AskBackendId, patch: Partial<LlmSettings> = {}): LlmSettings => ({
+    ...DEFAULT_LLM_SETTINGS,
+    ...patch,
+    ask: { ...DEFAULT_LLM_SETTINGS.ask, backend },
+  });
+  async function startOn(settings: LlmSettings, ollamaDefault: string | null = null): Promise<void> {
+    await h.runtime.stop();
+    h.ranked = true;
+    h.provider = settings.ask.backend;
+    h.routes = rankedRoutesOf(settings, () => ollamaDefault);
+    h.runtime = compose();
+    await h.runtime.start();
+    await h.runtime.matcher.idle();
+  }
+
+  it('cloud vendor needs its one saved key', async () => {
+    // A version 23 user: Claude was the Ask vendor without a key, while matching ran on OpenRouter (Review Focus 1).
+    h.rankedKeys = { openrouter: 'openrouter-key' };
+    addPriority(h.db, 1, PRIORITY, NOW - DAY);
+    message();
+    await startOn(vendor('anthropic'));
+    expect(h.runtime.status()).toEqual({ state: 'no-key' });
+    expect(priorityState(h.db).matchingOn).toBe(false);
+    expect(h.rankedKeyAsks).toContain('anthropic');
+    expect(h.rankedKeyAsks).not.toContain('openrouter');
+    expect(h.fetch).not.toHaveBeenCalled();
+  });
+
+  it('a cloud vendor without consent is off, and its key is not read', async () => {
+    h.rankedKeys = { openai: 'openai-key' };
+    await startOn(vendor('openai', { priorityMatchingConsent: false }));
+    expect(h.runtime.status()).toEqual({ state: 'off' });
+    expect(priorityState(h.db).matchingOn).toBe(false);
+  });
+
+  it('ollama needs no key and no consent', async () => {
+    h.rankedKeys = {};
+    await startOn(
+      vendor('ollama', {
+        priorityMatchingConsent: false,
+        matchingModels: { ...DEFAULT_LLM_SETTINGS.matchingModels, ollama: 'qwen3:14b' },
+      }),
+    );
+    expect(h.routes.classifier).toEqual({ provider: 'ollama', kind: 'chat', model: 'qwen3:14b' });
+    expect(h.routes.shortlist).toBeNull();
+    expect(priorityState(h.db).matchingOn).toBe(true);
+    expect(h.runtime.status()).toEqual({ state: 'idle' });
+    expect(h.rankedKeyAsks).toEqual([]);
+  });
+
+  it('ollama with no saved model uses the newest installed one', async () => {
+    h.rankedKeys = {};
+    await startOn(vendor('ollama'), 'gemma3:4b');
+    expect(h.routes.classifier).toEqual({ provider: 'ollama', kind: 'chat', model: 'gemma3:4b' });
+    expect(priorityState(h.db).matchingOn).toBe(true);
+  });
+
+  it('ollama without a model', async () => {
+    h.rankedKeys = {};
+    await startOn(vendor('ollama'), null);
+    expect(h.runtime.status()).toEqual({ state: 'unavailable', provider: 'ollama' });
+    expect(priorityState(h.db).matchingOn).toBe(false);
+    expect(h.fetch).not.toHaveBeenCalled();
+  });
+
+  it('the switch off stops matching on every vendor', async () => {
+    h.preference = false;
+    await startOn(vendor('ollama'), 'gemma3:4b');
+    expect(h.runtime.status()).toEqual({ state: 'off' });
+  });
+});
+
+// Task 2.4, Review Focus 4: a vendor switch while a matching request is open on the old vendor.
+describe('a vendor switch during a matching run', () => {
+  it('late answer from old vendor is ignored', async () => {
+    await h.runtime.stop();
+    // OpenRouter with a structured chat Matching model: one request decides the conversation, so a late answer
+    // would be committed as it is unless the switch ends the run.
+    const openRouter: LlmSettings = {
+      ...DEFAULT_LLM_SETTINGS,
+      matchingModels: { ...DEFAULT_LLM_SETTINGS.matchingModels, openrouter: { id: 'test-chat', kind: 'chat' } },
+    };
+    h.ranked = true;
+    h.provider = 'openrouter';
+    h.routes = rankedRoutesOf(openRouter, () => null);
+    h.rankedKeys = { openrouter: 'openrouter-key', llmapi: 'llmapi-key' };
+    h.runtime = compose();
+    addPriority(h.db, 1, PRIORITY, NOW - DAY);
+    const id = message('switch');
+    const urls: string[] = [];
+    let release: () => void = () => {};
+    let held: Promise<void> | undefined;
+    h.fetch.mockImplementation(async (url: string, init?: RequestInit) => {
+      urls.push(url);
+      if (url.endsWith('/rerank')) return Response.json({ results: [{ index: 0, relevance_score: 0.9 }] });
+      if (url.startsWith('https://openrouter.ai/')) {
+        held = new Promise<void>((resolve) => (release = resolve));
+        await held;
+        const request = JSON.parse(String(init?.body)) as { messages: { content: string }[] };
+        const payload = JSON.parse(request.messages[1]!.content) as { targets: { id: string }[] };
+        return Response.json({
+          choices: [
+            {
+              finish_reason: 'stop',
+              message: {
+                content: JSON.stringify({
+                  coveredTargetIds: payload.targets.map((target) => target.id),
+                  pairs: [{ targetId: payload.targets[0]!.id, priorityId: '1', score: 0.9 }],
+                }),
+              },
+            },
+          ],
+        });
+      }
+      return answer(init, 0.2);
+    });
+    await h.runtime.start();
+    await vi.waitFor(() => expect(held).toBeDefined());
+    const before = urls.length;
+
+    // The user selects LLM API; the old classifier answers 0.9 after the switch.
+    h.provider = 'llmapi';
+    h.routes = rankedRoutesOf({ ...openRouter, ask: { ...openRouter.ask, backend: 'llmapi' } }, () => null);
+    const changed = h.runtime.settingsChanged();
+    release();
+    await changed;
+    await h.clock.advance(60_000);
+    await h.runtime.matcher.idle();
+
+    const after = urls.slice(before);
+    expect(after.length).toBeGreaterThan(0);
+    expect(after.some((url) => url.startsWith('https://openrouter.ai/'))).toBe(false);
+    expect(answerRows()).toEqual([{ record_id: id, probability: 0.2 }]);
+  });
+});
+
+// Value: protects=simplify-ai-provider-settings D3 "Ask comes first on Ollama"; fails_when=matching on the user's Ollama
+// keeps more than one request open, so an Ask that starts during matching waits behind queued matching requests inside
+// Ollama (the provider gate stops only new starts); seam=matchingCapacity, the capacity the ranked session dispatches with
+describe('matching capacity per vendor', () => {
+  it('ollama keeps at most one matching request open, so an ask has at most one ahead of it', () => {
+    expect(matchingCapacity('ollama', 16)).toBe(1);
+    expect(matchingCapacity('ollama', 4)).toBe(1);
+  });
+
+  it('a cloud vendor keeps the capacity of the open windows', () => {
+    for (const vendor of ['openrouter', 'anthropic', 'openai', 'llmapi'] as const) {
+      expect(matchingCapacity(vendor, 16)).toBe(16);
+      expect(matchingCapacity(vendor, 4)).toBe(4);
+    }
   });
 });

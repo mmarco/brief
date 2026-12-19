@@ -344,6 +344,30 @@ export const SOURCE_DESCRIPTORS = {
     cadenceMs: 60_000,
     permission: null,
   },
+  // unify-teams-shared-surfaces D2. Teams is a chat source of the shared Chat and Inbox owners, listed after Slack.
+  teams: {
+    displayName: 'Microsoft Teams',
+    contentLabel: 'Microsoft Teams',
+    rowLabel: 'Microsoft Teams',
+    connectorLabel: 'Microsoft Teams',
+    logoId: 'chat-teams.webp',
+    brand: 'microsoft',
+    brandApp: 'Microsoft Teams',
+    brandPosition: 1,
+    searchGroup: 'messages',
+    searchPosition: 3,
+    inspectionPosition: 11,
+    inboxPosition: 6,
+    settingsPosition: 13,
+    chat: true,
+    card: false,
+    lane: 'microsoft',
+    reach: 'none',
+    window: true,
+    recordNoun: 'messages',
+    cadenceMs: 300_000,
+    permission: null,
+  },
 } as const satisfies Record<SourceKind, SourceDescriptor>;
 
 export const SOURCE_DESCRIPTOR_KINDS: SourceKind[] = Object.keys(SOURCE_DESCRIPTORS).filter(

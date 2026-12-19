@@ -1,3 +1,4 @@
+import { ContactProfileHover } from '../components/ContactProfileHover';
 import { brief } from '../lib/brief.js';
 /** Consolidated People list. Queries remain alphabetical and cursor based. */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
@@ -290,48 +291,50 @@ function AllContactsView({
     const attention = person.attention ? attentionCellText(person.attention, person.displayName) : null;
     return (
       <div key={person.id} role="listitem" data-row-id={person.id} className="contact-list__item brief-people__row">
-        <Link
-          to={'/contact/' + encodeURIComponent(person.id)}
-          state={{ peopleReturn: { listKey: visit, filter } }}
-          onClick={() => {
-            focusId.current = person.id;
-            const position = { ...pages.position, filter, group, status, query, focusId: person.id };
-            savePage(visit, position);
-            visits.set(visit, 'people:list', position);
-          }}
-          className="contact-list__link brief-people__row-link"
-          data-contact-id={person.id}
-        >
-          <Avatar name={person.displayName} uri={person.avatarUri} nameKnown={person.nameKnown} size="md" />
-          <span className="contact-list__identity">
-            <strong className="contact-list__name">
-              {person.displayName}
-              {person.favorite ? (
-                <>
-                  {' '}
-                  <Icon name="star" size={16} className="brief-people__star" aria-label="Favorite" />
-                </>
+        <ContactProfileHover interactiveChild contacts={[person]} className="contact-profile-inline">
+          <Link
+            to={'/contact/' + encodeURIComponent(person.id)}
+            state={{ peopleReturn: { listKey: visit, filter } }}
+            onClick={() => {
+              focusId.current = person.id;
+              const position = { ...pages.position, filter, group, status, query, focusId: person.id };
+              savePage(visit, position);
+              visits.set(visit, 'people:list', position);
+            }}
+            className="contact-list__link brief-people__row-link"
+            data-contact-id={person.id}
+          >
+            <Avatar name={person.displayName} uri={person.avatarUri} nameKnown={person.nameKnown} size="md" />
+            <span className="contact-list__identity">
+              <strong className="contact-list__name">
+                {person.displayName}
+                {person.favorite ? (
+                  <>
+                    {' '}
+                    <Icon name="star" size={16} className="brief-people__star" aria-label="Favorite" />
+                  </>
+                ) : null}
+              </strong>
+              <span className="contact-list__metadata">
+                {personFacts(person)}
+                {pending.has(person.id) ? ' · Change saved, regrouping' : ''}
+              </span>
+              {person.favoriteOrigins?.length ? (
+                <span className="brief-cm-meta" data-testid="favorite-origins">
+                  {person.favoriteOrigins.map(favoriteOriginLabel).join(' · ')}
+                </span>
               ) : null}
-            </strong>
-            <span className="contact-list__metadata">
-              {personFacts(person)}
-              {pending.has(person.id) ? ' · Change saved, regrouping' : ''}
+              {person.status === 'unknown' && person.nameSuggestions?.[0] ? (
+                <span className="brief-cm-meta">
+                  Name suggested: {person.nameSuggestions[0].name} ·{' '}
+                  {CONTENT_SOURCE_LABELS[
+                    person.nameSuggestions[0].evidence[0]?.source as keyof typeof CONTENT_SOURCE_LABELS
+                  ] ?? 'Source'}
+                </span>
+              ) : null}
             </span>
-            {person.favoriteOrigins?.length ? (
-              <span className="brief-cm-meta" data-testid="favorite-origins">
-                {person.favoriteOrigins.map(favoriteOriginLabel).join(' · ')}
-              </span>
-            ) : null}
-            {person.status === 'unknown' && person.nameSuggestions?.[0] ? (
-              <span className="brief-cm-meta">
-                Name suggested: {person.nameSuggestions[0].name} ·{' '}
-                {CONTENT_SOURCE_LABELS[
-                  person.nameSuggestions[0].evidence[0]?.source as keyof typeof CONTENT_SOURCE_LABELS
-                ] ?? 'Source'}
-              </span>
-            ) : null}
-          </span>
-        </Link>
+          </Link>
+        </ContactProfileHover>
         <span className="brief-people__cell-attention" data-testid="people-attention-cell">
           {person.attention && attention ? (
             <AttentionSourceTooltip contactId={person.id} displayName={person.displayName} mode="current">
@@ -516,13 +519,8 @@ function AllContactsView({
  */
 export function ContactListPage(): JSX.Element {
   const [params, setParams] = useNavigationSearchParams();
-  const location = useLocation();
   const review = usePeopleReviewCount();
-  // The count this visit opened with decides a tab that the address does not name, so the tab never jumps when the
-  // count arrives later.
-  const opened = useRef<{ key: string; count: number | null } | null>(null);
-  if (opened.current?.key !== location.key) opened.current = { key: location.key, count: review?.total ?? null };
-  const place = resolvePeopleLocation(params, opened.current.count);
+  const place = resolvePeopleLocation(params);
   const groups = useContactGroups();
   const pending = usePendingContactDecisions();
   const navigate = useNavigationNavigate('drilldown');

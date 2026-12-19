@@ -54,17 +54,12 @@ export function ChatSourcesPage(): JSX.Element {
                 ? 'Choose conversations, sign in or manage workspaces'
                 : source === 'whatsapp'
                   ? 'Link a number or manage imports'
-                  : 'Review Messages access and imports'}
+                  : source === 'teams'
+                    ? 'Choose chats and channels or manage imports'
+                    : 'Review Messages access and imports'}
             </Link>
           </section>
         ))}
-        <div className="chat-source-section">
-          <h2>
-            <ChatSourceLogo source="teams" size={24} />
-            MS Teams
-          </h2>
-          <p>Not available yet.</p>
-        </div>
         <p className="muted">Chat filters change what you see here. Main Search and Brief Ask remain across the app.</p>
       </div>
     </main>

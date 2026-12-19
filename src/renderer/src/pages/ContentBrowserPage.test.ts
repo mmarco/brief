@@ -663,6 +663,7 @@ it('shows Outlook Mail coverage: messages, held folders, window, last check and 
   // Importing happens on the Microsoft page in Settings; nothing here starts a sign-in.
   expect([...container.querySelectorAll('.content-browser__coverage button')].map((b) => b.textContent)).toEqual([
     'Refresh',
+    'Copy details',
   ]);
 });
 // Value: protects=a disconnected Outlook account's coverage links to the Microsoft page, where its accounts are managed,

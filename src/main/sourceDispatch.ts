@@ -26,6 +26,7 @@ import { createIcloudMailBrowserClient } from '../connectors/apple-mail/browser/
 import { appleImportAllowed } from './browser-session/appleUpgrade.js';
 import { WHATSAPP_MEDIA_LIMIT_BYTES } from '../db/whatsapp/whatsapp.js';
 import { createPacer, PACING } from '../shared/node/browser-session/pacing.js';
+import { runWithSourceReadTrace, traceReadClient } from '../shared/node/sourceReadTrace.js';
 import { systemClock } from '../shared/node/browser-session/clock.js';
 import { runYieldingBrowserWork, withWorkerAccountPage } from './workers/browserLeaseClient.js';
 import type { Db } from '../db/index.js';
@@ -205,6 +206,17 @@ export async function runSourceSpec(
   spec: BackfillSpec,
   env: SourceDispatchEnv,
 ): Promise<SourceSpecResult> {
+  const reads = new Set<string>();
+  const outcome = await runWithSourceReadTrace(reads, () => runSourceSpecCore(db, dbPath, spec, env));
+  return reads.size ? { ...outcome, result: { ...outcome.result, readOperations: [...reads] } } : outcome;
+}
+
+async function runSourceSpecCore(
+  db: Db,
+  dbPath: string,
+  spec: BackfillSpec,
+  env: SourceDispatchEnv,
+): Promise<SourceSpecResult> {
   if (!('browser' in spec) || !spec.browser) return runSpec(db, dbPath, spec, env, {});
   // A browser run holds its account's page for the whole run. A sign-in or another source of the account that waits
   // asks it to yield (D1, D3): the run ends at its next committed page, keeps what it committed, and runs again later.
@@ -253,10 +265,10 @@ export async function runSourceSpec(
 
 /** The code and label of a browser run that stopped for a lost session or a changed web app, else null. */
 function browserStopLabel(error: unknown): string | null {
-  const e = error as { name?: unknown; where?: unknown } | null;
+  const e = error as { name?: unknown; where?: unknown; code?: unknown } | null;
   if (e?.name === 'BrowserSignInNeededError') return 'sign-in-needed';
   if (e?.name !== 'BrowserNeedsUpdateError') return null;
-  return `needs-update ${typeof e.where === 'string' ? e.where : 'unknown'}`;
+  return `${e.code === 'source-needs-update' ? 'source-needs-update' : 'needs-update'} ${typeof e.where === 'string' ? e.where : 'unknown'}`;
 }
 
 async function runSpec(
@@ -281,16 +293,19 @@ async function runSpec(
       requireSource(appleImportAllowed(db, 'apple-notes'), 'apple-removal-pending');
       return done(
         await withWorkerAccountPage(
-          browser,
+          { ...browser, feature: 'apple-notes.sync' },
           (page) =>
             runAppleNotesSource(db, {
               ...spec.sourceModel,
-              client: createIcloudNotesBrowserClient(page, {
-                origins: browser.origins,
-                pacer: createPacer({ ...PACING.apple, clock: systemClock }),
-                signal,
-                account: browser.account.accountKey,
-              }),
+              client: traceReadClient(
+                spec.kind,
+                createIcloudNotesBrowserClient(page, {
+                  origins: browser.origins,
+                  pacer: createPacer({ ...PACING.apple, clock: systemClock }),
+                  signal,
+                  account: browser.account.accountKey,
+                }),
+              ),
               signal,
               ...common,
             }),
@@ -305,16 +320,19 @@ async function runSpec(
       requireSource(appleImportAllowed(db, 'apple-contacts'), 'apple-removal-pending');
       return done(
         await withWorkerAccountPage(
-          browser,
+          { ...browser, feature: 'apple-contacts.sync' },
           (page) =>
             runAppleContactsSource(db, {
               ...spec.sourceModel,
-              client: createIcloudContactsBrowserClient(page, {
-                origins: browser.origins,
-                pacer: createPacer({ ...PACING.apple, clock: systemClock }),
-                signal,
-                account: browser.account.accountKey,
-              }),
+              client: traceReadClient(
+                spec.kind,
+                createIcloudContactsBrowserClient(page, {
+                  origins: browser.origins,
+                  pacer: createPacer({ ...PACING.apple, clock: systemClock }),
+                  signal,
+                  account: browser.account.accountKey,
+                }),
+              ),
               phoneRegion: env.phoneRegion,
               signal,
               ...common,
@@ -330,16 +348,19 @@ async function runSpec(
       requireSource(appleImportAllowed(db, 'apple-mail'), 'apple-removal-pending');
       return done(
         await withWorkerAccountPage(
-          browser,
+          { ...browser, feature: spec.sourceModel.step === 'files' ? 'apple-mail.files' : 'apple-mail.sync' },
           (page) =>
             runAppleMailSource(db, {
               ...spec.sourceModel,
-              client: createIcloudMailBrowserClient(page, {
-                origins: browser.origins,
-                pacer: createPacer({ ...PACING.apple, clock: systemClock }),
-                signal,
-                account: browser.account.accountKey,
-              }),
+              client: traceReadClient(
+                spec.kind,
+                createIcloudMailBrowserClient(page, {
+                  origins: browser.origins,
+                  pacer: createPacer({ ...PACING.apple, clock: systemClock }),
+                  signal,
+                  account: browser.account.accountKey,
+                }),
+              ),
               days: spec.backfillDays ?? 365,
               workDomains: spec.workDomains,
               filesRoot: filesRoot('apple-mail'),
@@ -367,17 +388,20 @@ async function runSpec(
       const browser = spec.browser;
       return done(
         await withWorkerAccountPage(
-          browser,
+          { ...browser, feature: spec.step === 'files' ? 'gmail.files' : 'gmail.sync' },
           (page) =>
             runGmailSource(
               db,
-              createGmailBrowserClient(page, {
-                origins: browser.origins,
-                pacer: createPacer({ ...PACING.google, clock: systemClock }),
-                signal,
-                account: account.key,
-                beforeRequest: gmailReadGate(account.id),
-              }),
+              traceReadClient(
+                spec.kind,
+                createGmailBrowserClient(page, {
+                  origins: browser.origins,
+                  pacer: createPacer({ ...PACING.google, clock: systemClock }),
+                  signal,
+                  account: account.key,
+                  beforeRequest: gmailReadGate(account.id),
+                }),
+              ),
               account,
               options,
             ),
@@ -391,16 +415,19 @@ async function runSpec(
       const browser = spec.browser;
       return done(
         await withWorkerAccountPage(
-          browser,
+          { ...browser, feature: 'google-calendar.sync' },
           (page) =>
             runGoogleCalendarSource(
               db,
-              createGoogleCalendarBrowserClient(page, {
-                origins: browser.origins,
-                pacer: createPacer({ ...PACING.google, clock: systemClock }),
-                signal,
-                account: spec.sourceAccount.key,
-              }),
+              traceReadClient(
+                spec.kind,
+                createGoogleCalendarBrowserClient(page, {
+                  origins: browser.origins,
+                  pacer: createPacer({ ...PACING.google, clock: systemClock }),
+                  signal,
+                  account: spec.sourceAccount.key,
+                }),
+              ),
               spec.sourceAccount,
               { workDomains: spec.workDomains, signal, log, ...common },
             ),
@@ -414,16 +441,19 @@ async function runSpec(
       const browser = spec.browser;
       return done(
         await withWorkerAccountPage(
-          browser,
+          { ...browser, feature: 'google-contacts.sync' },
           (page) =>
             runGoogleContactsSource(
               db,
-              createGoogleContactsBrowserClient(page, {
-                origins: browser.origins,
-                pacer: createPacer({ ...PACING.google, clock: systemClock }),
-                signal,
-                account: spec.sourceAccount.key,
-              }),
+              traceReadClient(
+                spec.kind,
+                createGoogleContactsBrowserClient(page, {
+                  origins: browser.origins,
+                  pacer: createPacer({ ...PACING.google, clock: systemClock }),
+                  signal,
+                  account: spec.sourceAccount.key,
+                }),
+              ),
               spec.sourceAccount,
               {
                 signal,
@@ -442,16 +472,19 @@ async function runSpec(
       const browser = spec.browser;
       return done(
         await withWorkerAccountPage(
-          browser,
+          { ...browser, feature: 'google-drive.sync' },
           (page) =>
             runGoogleDriveSource(
               db,
-              createGoogleDriveBrowserClient(page, {
-                origins: browser.origins,
-                pacer: createPacer({ ...PACING.google, clock: systemClock }),
-                signal,
-                account: spec.sourceAccount.key,
-              }),
+              traceReadClient(
+                spec.kind,
+                createGoogleDriveBrowserClient(page, {
+                  origins: browser.origins,
+                  pacer: createPacer({ ...PACING.google, clock: systemClock }),
+                  signal,
+                  account: spec.sourceAccount.key,
+                }),
+              ),
               spec.sourceAccount,
               { signal, ...common },
             ),
@@ -466,15 +499,18 @@ async function runSpec(
       requireSource(appleImportAllowed(db, 'apple-calendar'), 'apple-removal-pending');
       return done(
         await withWorkerAccountPage(
-          browser,
+          { ...browser, feature: 'apple-calendar.sync' },
           (page) =>
             runAppleCalendarSource(db, spec.sourceAccount, {
-              client: createIcloudCalendarBrowserClient(page, {
-                origins: browser.origins,
-                pacer: createPacer({ ...PACING.apple, clock: systemClock }),
-                signal,
-                account: browser.account.accountKey,
-              }),
+              client: traceReadClient(
+                spec.kind,
+                createIcloudCalendarBrowserClient(page, {
+                  origins: browser.origins,
+                  pacer: createPacer({ ...PACING.apple, clock: systemClock }),
+                  signal,
+                  account: browser.account.accountKey,
+                }),
+              ),
               workDomains: spec.workDomains ?? [],
               selfEmail: spec.selfEmail ?? null,
               signal,
@@ -504,19 +540,22 @@ async function runSpec(
       const browser = spec.browser;
       return done(
         await withWorkerAccountPage(
-          browser,
+          { ...browser, feature: `whatsapp.${spec.step}` },
           (page) =>
             runWhatsappSpec(db, spec, {
               ...options,
               ...(lease.yieldAsked ? { yieldAsked: lease.yieldAsked } : {}),
-              source: createWhatsappBrowserClient(page, {
-                origins: browser.origins,
-                pacer: createPacer({ ...PACING.whatsapp, clock: systemClock }),
-                signal,
-                ownJid: spec.ownJid,
-                maxMediaBytes: WHATSAPP_MEDIA_LIMIT_BYTES,
-                held: heldWhatsappPage(spec.sourceAccount.id, spec.sourceAccount.generation),
-              }),
+              source: traceReadClient(
+                spec.kind,
+                createWhatsappBrowserClient(page, {
+                  origins: browser.origins,
+                  pacer: createPacer({ ...PACING.whatsapp, clock: systemClock }),
+                  signal,
+                  ownJid: spec.ownJid,
+                  maxMediaBytes: WHATSAPP_MEDIA_LIMIT_BYTES,
+                  held: heldWhatsappPage(spec.sourceAccount.id, spec.sourceAccount.generation),
+                }),
+              ),
             }),
           signal,
           lease,
@@ -538,18 +577,29 @@ async function runSpec(
       if (!account) throw new Error('unknown-slack-account');
       return done(
         await withWorkerAccountPage(
-          browser,
+          {
+            ...browser,
+            feature:
+              spec.step === 'files' || spec.step === 'free-files'
+                ? 'slack.files'
+                : spec.step === 'check'
+                  ? 'slack.history'
+                  : `slack.${spec.step}`,
+          },
           (page) =>
             runSlackSpec(db, spec, {
               ...options,
-              workspaceSource: createSlackBrowserWorkspaceSource(page, {
-                origins: browser.origins,
-                pacer: createPacer({ ...PACING.slack, clock: systemClock }),
-                signal,
-                team: account.team_id,
-                user: account.user_id,
-                held: heldSlackWorkspace(spec.sourceAccount.id, spec.sourceAccount.generation),
-              }),
+              workspaceSource: traceReadClient(
+                spec.kind,
+                createSlackBrowserWorkspaceSource(page, {
+                  origins: browser.origins,
+                  pacer: createPacer({ ...PACING.slack, clock: systemClock }),
+                  signal,
+                  team: account.team_id,
+                  user: account.user_id,
+                  held: heldSlackWorkspace(spec.sourceAccount.id, spec.sourceAccount.generation),
+                }),
+              ),
             }),
           signal,
           lease,
@@ -588,16 +638,19 @@ async function runSpec(
       const browser = spec.browser;
       return done(
         await withWorkerAccountPage(
-          browser,
+          { ...browser, feature: spec.step === 'files' ? 'outlook-mail.files' : 'outlook-mail.sync' },
           (page) =>
             runOutlookMailSource(
               db,
-              createOutlookBrowserClient(page, {
-                origins: browser.origins,
-                pacer: createPacer({ ...PACING.microsoft, clock: systemClock }),
-                signal,
-                account: spec.address,
-              }),
+              traceReadClient(
+                spec.kind,
+                createOutlookBrowserClient(page, {
+                  origins: browser.origins,
+                  pacer: createPacer({ ...PACING.microsoft, clock: systemClock }),
+                  signal,
+                  account: spec.address,
+                }),
+              ),
               spec.sourceAccount,
               options,
             ),

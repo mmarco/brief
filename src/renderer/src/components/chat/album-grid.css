@@ -1,0 +1,101 @@
+/* One WhatsApp album as one grid (messaging-polish D3): up to 4 tiles, 2 per row, the caption once under it. */
+.brief-theme .album-grid {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brief-space-1);
+  max-width: 100%;
+}
+.brief-theme .album-grid__tiles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px;
+  width: min(336px, 100%);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.brief-theme .album-grid__tile {
+  position: relative;
+  aspect-ratio: 1;
+  min-width: 0;
+}
+/* 3 tiles: the first one takes the whole first row. */
+.brief-theme .album-grid__tiles[data-count='3'] > .album-grid__tile:first-child {
+  grid-column: 1 / -1;
+  aspect-ratio: 2;
+}
+.brief-theme .album-grid__open {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: var(--brief-paper);
+  color: var(--brief-ink-soft);
+  cursor: pointer;
+}
+.brief-theme .album-grid__open:focus-visible {
+  outline: 2px solid var(--brief-focus);
+  outline-offset: -2px;
+}
+.brief-theme .album-grid__open img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.brief-theme .album-grid__more {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--brief-ink) 55%, transparent);
+  color: var(--brief-paper);
+  font: var(--brief-type-title);
+  font-weight: 600;
+}
+/* A tile's own actions: shown on that tile's pointer or focus, not on the whole message. */
+.brief-theme .chat-message .album-grid__tile .chat-message-actions {
+  top: 4px;
+  right: 4px;
+  opacity: 0;
+  pointer-events: none;
+}
+.brief-theme .chat-message .album-grid__tile:is(:hover, :focus-within) .chat-message-actions,
+.brief-theme .chat-message .album-grid__tile .chat-message-actions:is([data-menu-open], [data-pending]) {
+  opacity: 1;
+  pointer-events: auto;
+}
+.brief-theme .album-grid__reactions {
+  position: absolute;
+  bottom: 4px;
+  left: 4px;
+  max-width: calc(100% - 8px);
+}
+.brief-theme .album-grid__caption {
+  width: min(336px, 100%);
+}
+.brief-theme .album-grid__viewer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--brief-space-1);
+}
+.brief-theme .album-grid__viewer-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--brief-space-1);
+}
+.brief-theme .album-grid__position {
+  min-width: 4em;
+  text-align: center;
+  color: var(--brief-ink-soft);
+}
+/* The open member's actions stay in the flow under the viewer. */
+.brief-theme .chat-message .album-grid__viewer-actions .chat-message-actions {
+  position: static;
+  width: fit-content;
+  opacity: 1;
+  pointer-events: auto;
+}
+.brief-theme .album-grid__viewer-actions:empty {
+  display: none;
+}

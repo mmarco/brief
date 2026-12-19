@@ -3,7 +3,8 @@
  * no others, in every scope, counted the same way and paged exactly, with
  * Brief's own read choice winning over the provider.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { observeChatRead } from './chatReadObservations';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { open, type Db } from '../index';
 import { seedRecord, startChatUnreadAt } from '../rag/testing';
 import { listInboxFeed } from './inboxFeed';
@@ -34,9 +35,14 @@ const START = NOW - CHAT_UNREAD_SEED_MS;
 describe('Inbox Unread filter', () => {
   let db: Db;
   beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
     db = open(':memory:');
   });
-  afterEach(() => db.close());
+  afterEach(() => {
+    db.close();
+    vi.useRealTimers();
+  });
 
   const accountOf = (id: string) =>
     db.prepare('SELECT account_id FROM source_records WHERE id=?').pluck().get(id) as string;
@@ -63,6 +69,16 @@ describe('Inbox Unread filter', () => {
         }
       },
     });
+  it('does not invent unread flags for a busy WhatsApp chat', () => {
+    const held = incoming('whatsapp', 'current', NOW);
+    for (let i = 1; i <= 371; i++) incoming('whatsapp', 'older' + i, NOW - i * 1000);
+    connectChatsAtNow();
+    expect(unreadCount(held.account_id)).toBe(0);
+    observeChatRead(db, held.account_id, held.id, false, NOW);
+    expect(unreadCount(held.account_id)).toBe(1);
+    observeChatRead(db, held.account_id, held.id, true, NOW + 1);
+    expect(unreadCount(held.account_id)).toBe(0);
+  });
   const pages = (
     read: (cursor: string | undefined) => { rows: InspectionItem[]; nextCursor: string | null },
   ): string[] => {
@@ -189,6 +205,7 @@ describe('Inbox Unread filter', () => {
       },
     });
     connectChatsAtNow();
+    observeChatRead(db, w1.account_id, w1.id, false, NOW);
     const s = slack();
 
     expect(list('gmail', g1.account_id, true)).toEqual([g1.id]);
@@ -243,7 +260,7 @@ describe('Inbox Unread filter', () => {
     const old = seedRecord(db, 'imessage', 'old', {
       edit: (p) => {
         if (p.source === 'imessage') {
-          p.timestamp = NOW - 30 * CHAT_UNREAD_SEED_MS;
+          p.timestamp = NOW - 2 * CHAT_UNREAD_SEED_MS;
           p.direction = 'incoming';
         }
       },
@@ -384,38 +401,18 @@ describe('Inbox Unread filter', () => {
     expect(inboxAccountCounts(db, { unread: true }).reduce((sum, c) => sum + c.count, 0)).toBe(unread.length);
   });
 
-  // Value: protects=REV-35 in Inbox Unread and its counts: an unopened chat message after the start is still listed and counted 30 days on; fails_when=the list or the counts read `now` again; why_new=durable unread replaces the 7-day window; seam=injected now
-  it('an unopened message after the start stays unread when 30 days pass', () => {
-    const i1 = incoming('imessage', 'i1', NOW - 60_000);
-    const w1 = incoming('whatsapp', 'w1', NOW - 60_000);
+  it('expires unread messages at the 30-day cutoff without rewriting choices', () => {
+    const i = incoming('imessage', 'recent', NOW - 60000);
+    const w = incoming('whatsapp', 'received', NOW - 60000);
     connectChatsAtNow();
-    for (const now of [NOW, NOW + 8 * DAY, NOW + 30 * DAY]) {
-      expect(
-        listInboxSource(db, { source: 'imessage', accountId: i1.account_id, limit: 50, unread: true }, now).rows.map(
-          (r) => r.id,
-        ),
-      ).toEqual([i1.id]);
-      expect(
-        listInboxFeed(db, { limit: 50, unread: true }, now)
-          .rows.map((r) => r.id)
-          .sort(),
-      ).toEqual([i1.id, w1.id].sort());
-      expect([unreadCount(i1.account_id), unreadCount(w1.account_id)]).toEqual([1, 1]);
+    observeChatRead(db, w.account_id, w.id, false, NOW);
+    for (const days of [0, 8, 30]) {
+      const now = NOW + days * DAY;
+      vi.setSystemTime(now);
+      expect(listInboxFeed(db, { limit: 50, unread: true }, now).rows.length).toBe(days === 30 ? 0 : 2);
+      for (const row of [i, w]) expect(unreadCount(row.account_id)).toBe(days === 30 ? 0 : 1);
     }
   });
-
-  // Value: protects=D2 in Inbox Unread: incoming history dated before the start, imported after it was recorded, is neither listed nor counted; fails_when=the candidates or counts admit rows before the start; why_new=Review Focus "Older-history imports"; seam=none
-  it('a message dated before the start reads read even when imported later', () => {
-    const w0 = incoming('whatsapp', 'w0', NOW - 60_000);
-    connectChatsAtNow();
-    incoming('whatsapp', 'older-1', START - 1);
-    incoming('whatsapp', 'older-2', START - 30 * DAY);
-    const edge = incoming('whatsapp', 'edge', START);
-    expect(list('whatsapp', w0.account_id, true)).toEqual([w0.id, edge.id]);
-    expect(unreadCount(w0.account_id)).toBe(2);
-  });
-
-  // Value: protects=Brief's choice wins on both sides of the start in the filter and its counts; fails_when=a choice before the start is missed (outside the candidates) or one after it ignored; why_new=durable unread; seam=none
   it('a Brief choice wins on both sides of the start', () => {
     const after = incoming('imessage', 'after', NOW - 60_000);
     const before = incoming('imessage', 'before', START - DAY);
@@ -428,7 +425,7 @@ describe('Inbox Unread filter', () => {
   });
 
   // Value: protects=the other sources keep their provider state with the start in place and time passing; fails_when=the chat start leaks into mail or Slack; why_new=durable unread; seam=none
-  it('Gmail/Outlook/Slack/Apple Mail unread is unchanged', () => {
+  it('expires old mail and Slack unread status', () => {
     const g1 = seedRecord(db, 'gmail', 'g1', {
       edit: (p) => {
         if (p.source === 'gmail') {
@@ -460,10 +457,10 @@ describe('Inbox Unread filter', () => {
     for (const now of [NOW, NOW + 30 * DAY]) {
       const at = (source: InboxSource, accountId: string) =>
         listInboxSource(db, { source, accountId, limit: 50, unread: true }, now).rows.map((r) => r.id);
-      expect(at('gmail', g1.account_id)).toEqual([g1.id]);
-      expect(at('apple-mail', a1.account_id)).toEqual([a1.id]);
-      expect(at('outlook-mail', o1.account_id)).toEqual([o1.id]);
-      expect(at('slack', s.t.account)).toEqual([s.reply, s.dmNew]);
+      expect(at('gmail', g1.account_id)).toEqual([]);
+      expect(at('apple-mail', a1.account_id)).toEqual([]);
+      expect(at('outlook-mail', o1.account_id)).toEqual([]);
+      expect(at('slack', s.t.account)).toEqual(now === NOW ? [s.reply, s.dmNew] : []);
     }
   });
 

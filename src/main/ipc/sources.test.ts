@@ -11,6 +11,8 @@ import { createSourcesIpc, type SourceOperations } from './sources';
 function ops(setAside: SourceOperations['setAside']): SourceOperations {
   return {
     statuses: async () => [],
+    checkConnections: () => undefined,
+    retryRead: () => false,
     syncStatus: async () => [],
     whatsappHistory: async () => ({}),
     setAside,
@@ -72,4 +74,9 @@ describe('sourceSetAside', () => {
     expect(REQUESTS.sourceSetAside.args.safeParse(['']).success).toBe(false);
     expect(BACKGROUND_READ_REQUEST_NAMES).toContain('sourceSetAside');
   });
+});
+
+it('accepts only an optional account ID for connection checks', () => {
+  expect(REQUESTS.checkConnections.args.safeParse([{}]).success).toBe(true);
+  expect(REQUESTS.checkConnections.args.safeParse([{ accountKey: 'secret' }]).success).toBe(false);
 });

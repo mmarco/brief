@@ -193,3 +193,22 @@ In an Obsidian note body, live or saved, a viewer SHALL show a callout (a quote 
 #### Scenario: Same characters in another source
 - **WHEN** an iMessage body contains `==soon==`
 - **THEN** the reader shows `==soon==` as typed
+
+### Requirement: Inspect HTTP links in source bodies
+
+Brief SHALL let the reader inspect an absolute HTTP web link without credentials in any source body. Brief SHALL keep the original destination and SHALL only request the HTTPS version after explicit confirmation.
+
+#### Scenario: Review a link in a message
+
+- **WHEN** the reader selects a labeled HTTP link or a bare HTTP address
+- **THEN** Brief shows the original address without navigation
+- **AND** only **Open HTTPS version** requests the secure address through the existing URL boundary
+
+### Requirement: Review web addresses across readers
+
+Ask, source readers and original email SHALL show web links and require explicit confirmation before requesting the HTTPS equivalent of an HTTP address.
+
+#### Scenario: Follow an HTTP link
+
+- **WHEN** the reader selects an HTTP link
+- **THEN** Brief shows the original address and offers to open its HTTPS version without automatic navigation

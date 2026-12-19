@@ -1,4 +1,4 @@
-import { forwardRef, type MouseEvent } from 'react';
+import { createContext, useContext, forwardRef, type MouseEvent } from 'react';
 import { createPath, Link, NavLink, useResolvedPath, type LinkProps, type NavLinkProps } from 'react-router-dom';
 import { useOptionalNavigationHistory } from '../lib/navigationHistoryContext';
 import type { NavigationIntent } from '../lib/navigationHistory';
@@ -72,8 +72,19 @@ export const NavigationNavLink = forwardRef<HTMLAnchorElement, NavigationNavLink
   );
 });
 
+type Origin = { source: string; accountLabel?: string | null | undefined; accountId?: string | null | undefined };
+export const ContactOrigin = createContext<Origin | null>(null);
+export function contactVisit(origin: Origin | null) {
+  return origin?.accountId ? { replyOrigin: { source: origin.source, accountId: origin.accountId } } : {};
+}
+
 export const DrilldownLink = forwardRef<HTMLAnchorElement, LinkProps>(function DrilldownLink(props, ref) {
-  return <NavigationLink {...props} intent="drilldown" ref={ref} />;
+  const origin = useContext(ContactOrigin);
+  const state =
+    origin && typeof props.to === 'string' && props.to.startsWith('/contact/')
+      ? { ...contactVisit(origin), ...(props.state as Record<string, unknown> | undefined) }
+      : props.state;
+  return <NavigationLink {...props} state={state} intent="drilldown" ref={ref} />;
 });
 export const RootLink = forwardRef<HTMLAnchorElement, LinkProps>(function RootLink(props, ref) {
   return <NavigationLink {...props} intent="root" ref={ref} />;

@@ -9,10 +9,65 @@ import { ensureSourceAccount, setSourceEnabled, beginSourceOperation } from '../
 import { readSourceRecords } from '../source/sourceRecords';
 import { SourceIngestion } from '../../index/sourceIngestion';
 import type { SourceEnvelope, SourcePayloads } from '../../source/contract';
-import { gmailAttachments } from './gmail';
+import { seedRecord } from '../rag/testing';
+import { gmailInboxReadPage, gmailAttachments } from './gmail';
 import { beginStarDispatch, finishStarDispatch, setMessageStar } from '../stars/messageStars';
 
 describe('Gmail source fidelity', () => {
+  it('checks ten newest items again while a stable continuation advances across a deleted cursor', () => {
+    const db = open(':memory:');
+    try {
+      const now = Date.now();
+      const add = (i: number) =>
+        seedRecord(db, 'gmail', 'held' + String(i).padStart(3, '0'), {
+          edit: (p) => {
+            if (p.source === 'gmail') {
+              p.timestamp = now - Math.floor(i / 2) * 1000;
+              p.labels = ['INBOX'];
+            }
+          },
+        });
+      const rows = Array.from({ length: 50 }, (_, i) => add(i));
+      const id = rows[0]!.account_id;
+      add(8000000);
+      const first = gmailInboxReadPage(db, id, '', 25, now);
+      expect(first).toHaveLength(25);
+      const cursor = first.at(-1)!;
+      db.prepare('DELETE FROM gmail_messages WHERE record_id=?').run(cursor.id);
+      const second = gmailInboxReadPage(db, id, cursor.cursor, 25, now);
+      expect(second.slice(0, 10)).toEqual(first.slice(0, 10));
+      expect(new Set([...first, ...second].map((x) => x.id)).size).toBe(40);
+      const end = gmailInboxReadPage(db, id, second.at(-1)!.cursor, 25, now);
+      expect(end).toHaveLength(20);
+      expect(end.at(-1)?.cursor).toBe('');
+    } finally {
+      db.close();
+    }
+  });
+  it('rotates retained Inbox labels newest first without losing tied timestamps', () => {
+    const db = open(':memory:');
+    try {
+      const make = (key: string, at: number) =>
+        seedRecord(db, 'gmail', key, {
+          edit: (p) => {
+            if (p.source === 'gmail') {
+              p.timestamp = at;
+              p.labels = ['INBOX'];
+            }
+          },
+        });
+      const first = make('one', 10),
+        other = make('two', 10),
+        newest = make('three', 20);
+      const page = gmailInboxReadPage(db, first.account_id, '', 2, 20);
+      expect(page[0]?.id).toBe(newest.id);
+      const rest = gmailInboxReadPage(db, first.account_id, page[1]!.id, 2, 20);
+      expect(new Set([...page, ...rest].map((x) => x.id))).toEqual(new Set([first.id, other.id, newest.id]));
+      expect(rest).toHaveLength(1);
+    } finally {
+      db.close();
+    }
+  });
   it('round-trips headers and roles, preserves download state on relabel, and journals deletion', () => {
     const db = open(':memory:');
     try {

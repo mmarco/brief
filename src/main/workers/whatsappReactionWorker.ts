@@ -97,7 +97,7 @@ export async function runWhatsappReactionWorker(
   const browser = context.browser;
   if (!browser) throw new Error('whatsapp-react-browser-unavailable');
   return withWorkerAccountPage(
-    browser,
+    { ...browser, feature: 'whatsapp.reaction' },
     (page) => {
       const port =
         o.browserPort?.(page) ??

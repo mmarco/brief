@@ -19,6 +19,7 @@ export interface EmailComposeRuntimeDeps {
   now(): number;
   account: EmailComposeDeps['account'];
   resolveTarget: EmailComposeDeps['resolveTarget'];
+  resolveDraftOriginBinding?: EmailComposeDeps['resolveDraftOriginBinding'];
   previewReply?: EmailComposeDeps['previewReply'];
   initializeDraft?: EmailComposeDeps['initializeDraft'];
   adoptProviderSnapshot?: EmailComposeDeps['adoptProviderSnapshot'];
@@ -28,7 +29,7 @@ export interface EmailComposeRuntimeDeps {
     signal: AbortSignal,
   ): Promise<EmailComposeProvider>;
   capabilities(account: ComposeAccountFence): ComposeCapabilities;
-  markup: Pick<EmailMarkupService, 'render' | 'import' | 'dispose'>;
+  markup: Pick<EmailMarkupService, 'render' | 'import' | 'shape' | 'dispose'>;
   accounts: EmailComposeIpcDeps['accounts'];
   pickFiles(): Promise<string[]>;
   emit(event: ComposeStatus): void;
@@ -80,12 +81,12 @@ export function createEmailComposeRuntime(deps: EmailComposeRuntimeDeps) {
       checkOutcome: (input, signal) => call(signal, (port) => port.checkOutcome(input, signal)),
     };
   };
-  let emailSender: EmailSendCoordinator;
   const service = new EmailComposeService({
     db: deps.db,
     now: deps.now,
     account: deps.account,
     resolveTarget: deps.resolveTarget,
+    ...(deps.resolveDraftOriginBinding ? { resolveDraftOriginBinding: deps.resolveDraftOriginBinding } : {}),
     ...(deps.previewReply ? { previewReply: deps.previewReply } : {}),
     ...(deps.initializeDraft ? { initializeDraft: deps.initializeDraft } : {}),
     provider,
@@ -94,9 +95,6 @@ export function createEmailComposeRuntime(deps: EmailComposeRuntimeDeps) {
     attachments,
     emit: deps.emit,
     cleanupDraft: (draft) => files.releaseComposeFiles(owner(draft)),
-    cancelSend: async (id) => {
-      if (!(await emailSender.undo(id))) throw new Error('email-compose-send-held');
-    },
     cloneFiles: async (from, to) => {
       const held = await files.resolveComposeFiles(
         owner(from),
@@ -142,7 +140,7 @@ export function createEmailComposeRuntime(deps: EmailComposeRuntimeDeps) {
       };
     },
   });
-  emailSender = new EmailSendCoordinator({
+  const emailSender = new EmailSendCoordinator({
     db: deps.db,
     now: deps.now,
     provider: (account, attempt) => provider(account, attempt ? needDraft(attempt.draftId) : undefined),
@@ -166,8 +164,8 @@ export function createEmailComposeRuntime(deps: EmailComposeRuntimeDeps) {
     onReplyConfirmed: (parentRecordId, sentAt, accountId) => deps.onReplyConfirmed?.(parentRecordId, sentAt, accountId),
     requestAcquisition: (attempt) => deps.requestAcquisition?.(attempt.draftId),
   });
-  /** Explicit Sends between the click and their Undo countdown; stop() awaits them after the drain. */
-  const sendsInFlight = new Set<Promise<void>>();
+  /** Explicit Sends between the click and authorization; stop() awaits them after the drain. */
+  const sendsInFlight = new Set<Promise<unknown>>();
   const session = (id: string) => {
     const held = service.session(id);
     if (!held) throw new Error('email-compose-draft-gone');
@@ -182,20 +180,14 @@ export function createEmailComposeRuntime(deps: EmailComposeRuntimeDeps) {
       // Pending from its arrival: a quit drain that begins during the provider flush admits it and it
       // dispatches once; one arriving after the drain began is recorded Not sent (REV-32, D4). Held so stop() also
       // waits for that refusal's write.
-      const flight = (async () => {
-        await emailSender.request(id, revision, () => service.prepareSend(id, revision));
-      })();
+      const flight = emailSender.request(id, revision, () => service.prepareSend(id, revision));
       sendsInFlight.add(flight);
       try {
-        await flight;
+        const attempt = await flight;
+        return { ...session(id), sendAttemptId: attempt.id };
       } finally {
         sendsInFlight.delete(flight);
       }
-      return session(id);
-    },
-    undo: async (id) => {
-      await emailSender.undo(id);
-      return session(id);
     },
     checkSent: async (id) => {
       const state = session(id).status;
@@ -299,7 +291,7 @@ export function createEmailComposeRuntime(deps: EmailComposeRuntimeDeps) {
       if (failure?.status === 'rejected') throw failure.reason;
     },
     /**
-     * A normal Quit (REV-32, D4). A pending Send first drains: its countdown finishes (Undo still works), it
+     * A normal Quit (REV-32, D4). A pending Send first drains: it
      * dispatches once, and its result is awaited up to QUIT_SEND_SETTLE_MS. Only then does the sender stop, never
      * overlapping the drain: a dispatch the bound aborted has left the sender's owned sends, and only the drain
      * awaits its provider work. Sessions stop after the drain, so its outcome still reaches the composer.

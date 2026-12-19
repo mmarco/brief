@@ -13,6 +13,14 @@ export interface RankScore {
   score: number;
 }
 
+/**
+ * Every target with one neutral score, so planWaves keeps the reader's order: unread first, then newest first. The
+ * fixture path and one-stage matching without a shortlist use it (simplify-ai-provider-settings D2).
+ */
+export function neutralRanking(targets: readonly { id: string }[]): RankScore[] {
+  return targets.map((target) => ({ id: target.id, score: 1 }));
+}
+
 /** The reader supplies the canonical tie order. Keep each pair's rank for negative-write protection. */
 export function planWaves(
   targets: RankCandidate[],

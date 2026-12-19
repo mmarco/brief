@@ -30,9 +30,12 @@ export interface ImportRunStart {
   windowStartMs: number | null;
   /** The account's durable import state is importing or interrupted. */
   importing: boolean;
+  /** Identity of this dispatch. Older dispatches cannot update its status. */
+  operationId?: string;
 }
 
 interface Entry {
+  operationId: string | undefined;
   generation: number;
   windowStartMs: number | null;
   progress?: ImportProgress;
@@ -79,11 +82,13 @@ export class ImportProgressStore {
     if (current && !current.readingDone && !marked) {
       // The next dispatch of the same import: it clears a failure and counts on top of what is committed (D2).
       current.active = true;
+      current.operationId = run.operationId;
       current.failed = false;
       current.base = current.progress?.read.count ?? current.base;
       return;
     }
     this.entries.set(key, {
+      operationId: run.operationId,
       generation: run.generation,
       windowStartMs: run.windowStartMs,
       ...(current && !current.readingDone && current.progress ? { progress: current.progress } : {}),
@@ -120,14 +125,20 @@ export class ImportProgressStore {
   }
 
   /** Reports from one run; each names its account, or belongs to the spec's account. */
-  report(source: SourceKind, specAccountId: string | null, reports: readonly ImportProgressReport[]): void {
+  report(
+    source: SourceKind,
+    specAccountId: string | null,
+    reports: readonly ImportProgressReport[],
+    operationId?: string,
+  ): void {
     for (const r of reports) {
       const accountId = r.accountId ?? specAccountId;
       if (accountId === null) continue;
       const key = keyOf(source, accountId);
+      const entry = this.entries.get(key);
+      if (entry?.operationId !== undefined && entry.operationId !== operationId) continue;
       const latest = mergeImportProgress(this.latest.get(key), r.progress);
       if (latest) this.latest.set(key, latest);
-      const entry = this.entries.get(key);
       if (entry && !entry.readingDone) {
         const counted = { ...r.progress, read: { ...r.progress.read, count: entry.base + r.progress.read.count } };
         const merged = mergeImportProgress(entry.progress, counted);
@@ -142,9 +153,14 @@ export class ImportProgressStore {
   }
 
   /** A dispatch settled. */
-  settle(source: SourceKind, accountId: string, outcome: 'yielded' | 'failed' | 'reading-done'): void {
+  settle(
+    source: SourceKind,
+    accountId: string,
+    outcome: 'yielded' | 'failed' | 'reading-done',
+    operationId?: string,
+  ): void {
     const entry = this.entries.get(keyOf(source, accountId));
-    if (!entry) return;
+    if (!entry || (entry.operationId !== undefined && entry.operationId !== operationId)) return;
     entry.active = false;
     if (outcome === 'yielded') return;
     if (outcome === 'failed') {
@@ -154,8 +170,10 @@ export class ImportProgressStore {
     this.finish(entry);
   }
 
-  clear(source: SourceKind, accountId: string): void {
+  clear(source: SourceKind, accountId: string, operationId?: string): void {
     const key = keyOf(source, accountId);
+    const entry = this.entries.get(key);
+    if (entry?.operationId !== undefined && entry.operationId !== operationId) return;
     this.entries.delete(key);
     this.marked.delete(key);
     this.latest.delete(key);

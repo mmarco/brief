@@ -27,6 +27,7 @@
  */
 import { z } from 'zod';
 import type { Page } from '../../../shared/node/browser-session/attach';
+import { noteAuthenticatedRead } from '../../../shared/node/authenticatedRead.js';
 import { BrowserNeedsUpdateError, BrowserSignInNeededError } from '../../../shared/node/browser-session/errors';
 import { readNavigationBody, type NavigationBody } from '../../../shared/node/browser-session/navigationBody';
 import {
@@ -35,7 +36,7 @@ import {
   type InPageBytes,
   type InPageResponse,
 } from '../../../shared/node/browser-session/observe';
-import type { Pacer } from '../../../shared/node/browser-session/pacing';
+import { pacedRequest, type Pacer } from '../../../shared/node/browser-session/pacing';
 import type { ProviderOriginSet } from '../../../shared/node/browser-session/providerOrigins';
 import { parseItems, parseShape } from '../../../shared/node/browser-session/shape';
 import { entryDigest } from '../../shared/itemGuard';
@@ -347,6 +348,7 @@ export function createGoogleDriveBrowserClient(
   const service = o.origins.app.driveApi;
   const app = createWebAppSession(page, {
     origin: o.origins.app.drive,
+    signInOrigin: o.origins.signIn,
     entry: `/drive/my-drive?authuser=${encodeURIComponent(o.account)}`,
     // A call of the app to its own Drive service (`drivefrontend-pa`), with the session header that the page computed.
     observe: {
@@ -375,10 +377,12 @@ export function createGoogleDriveBrowserClient(
     const headers = Object.fromEntries(
       opened.observed.headerNames.filter((name) => !SESSION_HEADERS.has(name)).map((name) => [name, null]),
     );
-    return app.call(
+    const response = await app.call(
       { origin: api, path, method: 'GET', query: { ...DROPPED_QUERY, ...query }, headers, dropBody: true },
       ERRORS,
     );
+    if (response.status === 200) noteAuthenticatedRead();
+    return response;
   }
 
   /** The reasons and the status word of a Drive API error answer, as the REST path reads them. */
@@ -437,7 +441,7 @@ export function createGoogleDriveBrowserClient(
     if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) throw new Error('invalid-drive-read-bound');
     await app.open();
     o.signal.throwIfAborted();
-    await o.pacer.beforeRequest(o.signal);
+    using _request = await pacedRequest(o.pacer, o.signal);
     let answer: NavigationBody;
     try {
       answer = await readNavigationBody(page, `${base}${pathWithQuery}`, { maxBytes, signal: o.signal, allowRedirect });
@@ -596,7 +600,7 @@ export function createGoogleDriveBrowserClient(
       if (!own && (url.protocol !== 'https:' || !/(^|\.)googleusercontent\.com$/.test(url.hostname)))
         throw new BrowserNeedsUpdateError('gdrive.thumbnail');
       o.signal.throwIfAborted();
-      await o.pacer.beforeRequest(o.signal);
+      using _request = await pacedRequest(o.pacer, o.signal);
       let answer: InPageBytes | null;
       try {
         answer = await fetchBytesInPage(page, url.href, {

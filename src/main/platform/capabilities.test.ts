@@ -67,7 +67,7 @@ function modules(calls: string[]): Record<SourceKind, SourceModule> {
 it('keeps every stored module while blocking acquisition and skipping Apple boot/housekeeping', async () => {
   const calls: string[] = [];
   const registry = buildSourceModules(modules(calls), 'win32');
-  expect(Object.keys(registry)).toHaveLength(13);
+  expect(Object.keys(registry)).toHaveLength(14);
   for (const source of APPLE) {
     await expect(registry[source].connect()).rejects.toThrow('source-platform-unsupported');
     await expect(registry[source].runScheduled!('held', 1, 'held')).rejects.toThrow('source-platform-unsupported');
@@ -84,6 +84,8 @@ function sourceOps(): SourceOperations {
   return {
     connect: vi.fn(async (id) => ({ id, status: 'connected' as const })),
     statuses: async () => [],
+    checkConnections: () => undefined,
+    retryRead: () => false,
     syncStatus: async () => [],
     whatsappHistory: async () => ({}),
     setAside: () => [],

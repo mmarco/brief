@@ -278,7 +278,7 @@ describe('Slack account rows and Free up space', () => {
     expect(reclaimLine(null)).toBeNull();
     expect(reclaimLine({ files: 3, bytes: 40 * 1024 * 1024, suggest: false })).toBeNull();
     expect(reclaimLine({ files: 1, bytes: 350 * 1024 * 1024, suggest: true })).toBe(
-      '350 MB in 1 file older than 3 months, not opened in Brief for 30 days.',
+      '1 downloaded file · 350 MB recoverable',
     );
     expect(sizeLabel(1.5 * 1024 ** 3)).toBe('1.5 GB');
     expect(freeSpaceQuestion({ files: 2, bytes: 200 * 1024 * 1024 }, 'Acme')).toMatch(

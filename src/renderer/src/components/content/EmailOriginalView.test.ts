@@ -77,6 +77,10 @@ it('a link click calls openExternal and does not navigate; an unsafe link opens 
   doc.getElementById('js')!.dispatchEvent(bad);
   expect(bad.defaultPrevented).toBe(true);
   expect(openExternal).toHaveBeenCalledTimes(1);
+  doc.body.innerHTML = '<a href="http://example.org/mail">Review</a>';
+  await act(async () => doc.querySelector('a')!.click());
+  expect(document.querySelector('[role=dialog]')?.textContent).toContain('http://example.org/mail');
+  expect(openExternal).toHaveBeenCalledTimes(1);
 });
 
 it('height follows the content', async () => {
@@ -88,6 +92,13 @@ it('height follows the content', async () => {
   doc.body.appendChild(img);
   img.dispatchEvent(new Event('load'));
   expect(frame.style.height).toBe('1395px');
+  // A narrower body can shrink after reflow. The old viewport must not set a floor.
+  Object.defineProperty(doc.documentElement, 'scrollHeight', {
+    configurable: true,
+    get: () => Math.max(420, parseInt(frame.style.height, 10) || 0),
+  });
+  img.dispatchEvent(new Event('load'));
+  expect(frame.style.height).toBe('420px');
 });
 
 it('releases the grant when the email leaves the reader', async () => {

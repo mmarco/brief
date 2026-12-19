@@ -70,6 +70,13 @@ it('matching announces the state once, and a count change does not change the an
   expect(region.textContent).toBe(announced);
 });
 
+// The ranking stage is named "Shortlist model" in Settings (simplify-ai-provider-settings), so the line uses that name.
+it('ranking limit names the shortlist model and links to Settings', async () => {
+  await render({ state: 'ranking-limit' });
+  expect(shown()).toBe('The Shortlist model cannot rank this many messages in one run.');
+  expect(link()).not.toBeNull();
+});
+
 it('changes the announced text when the state changes', async () => {
   await render({ state: 'matching', done: 1, total: 2 });
   const region = live()!;
@@ -112,19 +119,46 @@ it('key-refused says that the provider refused its key and links to Settings ›
 
 // Value: protects=inbox-priorities "Anthropic is the provider" (unify-ai-provider 7.3): the page says that matching is
 // off because the provider has no decision models, and links to the fix; fails_when=no line, no link, or another name
-it.each([
-  ['anthropic', 'Anthropic'],
-  ['llamacpp', 'Bonsai'],
-] as const)(
-  'unavailable on %s says that the provider has no decision models, with the Settings link',
-  async (provider, name) => {
-    await render({ state: 'unavailable', provider });
-    expect(shown()).toBe(`Matching is off: ${name} has no decision models.`);
-    expect(link()!.getAttribute('href')).toBe(MATCHING_HREF);
-    expect(link()!.textContent).toBe('Settings › AI provider');
-    expect(live()!.textContent).toBe(`Matching is off: ${name} has no decision models.`);
-  },
-);
+it('unavailable on anthropic says that the provider has no decision models, with the Settings link', async () => {
+  await render({ state: 'unavailable', provider: 'anthropic' });
+  expect(shown()).toBe('Matching is off: Anthropic has no decision models.');
+  expect(link()!.getAttribute('href')).toBe(MATCHING_HREF);
+  expect(link()!.textContent).toBe('Settings › AI provider');
+  expect(live()!.textContent).toBe('Matching is off: Anthropic has no decision models.');
+});
+
+// Value: protects=inbox-priorities "Ollama stops during a run" and the design copy (simplify-ai-provider-settings 6.3):
+// on Ollama with no Matching model to use (Ollama not running and none saved), Priorities and Prioritized Inbox say
+// that matching waits for Ollama, with the Settings link where Open Ollama is; fails_when=the line says "unavailable",
+// "no decision models", "Not available" or names Bonsai; seam=PriorityMatchingStatusLine
+it('ollama unavailable says matching waits until Ollama is running', async () => {
+  await render({ state: 'unavailable', provider: 'ollama' });
+  expect(shown()).toBe('Matching waits until Ollama is running.');
+  expect(live()!.textContent).toBe('Matching waits until Ollama is running.');
+  expect(link()!.getAttribute('href')).toBe(MATCHING_HREF);
+  expect(host.textContent).not.toMatch(/unavailable|no decision models|Not available|Bonsai/i);
+});
+
+// Value: protects=inbox-priorities "No ranking status without a shortlist" (simplify-ai-provider-settings 6.3): a run on
+// Claude goes straight to the matching counts, and no state it reports draws ranking text; fails_when=a Claude run shows
+// "Ranking" or the reranker limit; seam=PriorityMatchingStatusLine over the statuses a one-stage run reports
+it('claude run shows matching counts and no ranking text', async () => {
+  const run: PriorityMatchingStatus[] = [
+    { state: 'idle' },
+    { state: 'matching', done: 0, total: 80 },
+    { state: 'matching', done: 3, total: 80 },
+    { state: 'paused' },
+    { state: 'matching', done: 80, total: 80 },
+    { state: 'key-refused', provider: 'anthropic' },
+  ];
+  const seen: string[] = [];
+  for (const status of run) {
+    await render(status);
+    seen.push(host.textContent ?? '');
+  }
+  expect(seen[2]).toContain('Matching 3 of 80 messages');
+  expect(seen.join(' ')).not.toMatch(/Ranking|rerank|rank this many/i);
+});
 
 it('paused says that matching is paused and continues, names no cause and has no link', async () => {
   await render({ state: 'paused' });

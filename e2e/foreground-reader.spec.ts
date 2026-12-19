@@ -20,7 +20,7 @@ test('foreground reading spans Inbox, Content, Contacts and saved Ask beside qui
         ...process.env,
         BRIEF_GMAIL_FIXTURE: '1',
         BRIEF_IMESSAGE_FIXTURE: '1',
-        BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
+        BRIEF_OLLAMA_ORIGIN: 'http://127.0.0.1:1',
       },
     });
   try {

@@ -38,6 +38,7 @@ import type { MeetingSelection } from '../../shared/web/meetingSelection';
  */
 import { randomUUID } from 'node:crypto';
 import type { Db } from '../index';
+import { materializeFileMarkers } from './fileEvidence';
 import { stmt } from '../statements';
 import type { SourceEntry } from '../../shared/web/types';
 import { UNAVAILABLE_TOOL_RESULT, type SourceVersionRef } from '../../shared/web/sourceLifecycle';
@@ -99,7 +100,7 @@ const DENIED_MARKER: Record<Exclude<SegmentKind, 'source'>, string> = {
  * deleted. `record` and `account` are SQL expressions.
  */
 export function evidenceDeniedSql(record: string, account: string): string {
-  return `(EXISTS(SELECT 1 FROM source_record_lifecycle dl WHERE dl.record_id=${record} AND dl.state='deleted-from-brief')
+  return `(((${record}) GLOB 'teams:*' AND NOT EXISTS(SELECT 1 FROM teams_visible_citations tc WHERE tc.record_id=${record})) OR EXISTS(SELECT 1 FROM source_record_lifecycle dl WHERE dl.record_id=${record} AND dl.state='deleted-from-brief')
     OR EXISTS(SELECT 1 FROM source_connections dc WHERE dc.account_id=${account} AND dc.phase='deleting'))`;
 }
 
@@ -269,6 +270,11 @@ function captureDenied(
   record: { state: string; account_id: string } | undefined,
   accountId: string | null,
 ): boolean {
+  if (
+    recordId.startsWith('teams:') &&
+    !db.prepare('SELECT 1 FROM teams_visible_citations WHERE record_id=?').get(recordId)
+  )
+    return true;
   if (isRecordPurged(db, recordId)) return true;
   if (record && record.state !== 'live' && getSourceLifecycle(db, recordId)?.state !== 'deleted-at-source') return true;
   return (
@@ -668,11 +674,13 @@ export function materializeToolCall(
   purpose: 'display' | 'replay' = 'display',
   meetings?: MeetingReplayScope,
 ): { text: string | null; recordIds: string[]; purgedRecordIds: string[] } {
+  const withFiles = (text: string | null): string | null =>
+    text === null ? null : materializeFileMarkers(db, row.id, text);
   const replay = purpose === 'replay';
   const recordIds = parseIds(row.record_ids_json);
   if (!hasSourceEvidenceStore(db))
     return {
-      text: recordIds.some((id) => meetings?.ids.has(id)) ? UNAVAILABLE_TOOL_RESULT : row.result_text,
+      text: withFiles(recordIds.some((id) => meetings?.ids.has(id)) ? UNAVAILABLE_TOOL_RESULT : row.result_text),
       recordIds,
       purgedRecordIds: [],
     };
@@ -692,7 +700,7 @@ export function materializeToolCall(
     const lost =
       replay &&
       recordIds.some((id) => (stmt(db, `SELECT ${accessLostSql('?')} lost`).get(id) as { lost: number }).lost !== 0);
-    return { text: lost ? ACCESS_LOST_MARKER.result : row.result_text, recordIds, purgedRecordIds: [] };
+    return { text: withFiles(lost ? ACCESS_LOST_MARKER.result : row.result_text), recordIds, purgedRecordIds: [] };
   }
   const ownerRows = stmt(
     db,
@@ -731,7 +739,7 @@ export function materializeToolCall(
     for (const id of deniedOwners.length ? deniedOwners : owners.map((o) => o.record_id)) purged.add(id);
     return s.kind === 'source' ? deletedRecordSegment(s.record_id!) : DENIED_MARKER[s.kind];
   });
-  return { text: parts.join(''), recordIds, purgedRecordIds: [...purged] };
+  return { text: withFiles(parts.join('')), recordIds, purgedRecordIds: [...purged] };
 }
 
 /** One stored call's result, materialized behind the purge boundary (saved readers, activity and replay). */

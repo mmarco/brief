@@ -81,6 +81,9 @@ test('Inbox keeps custom months across navigation and restores 14 days in Priori
       await months.fill('2');
       await months.press('Enter');
       await expect(range).toHaveAccessibleName('Date range: Last 2 months');
+      await page.getByTestId('inbox-filter-unread').click();
+      await expect(range).toHaveAccessibleName('Date range: Last 2 months');
+      await page.getByTestId('inbox-filter-unread').click();
 
       await page.evaluate(() => {
         location.hash = '/today';

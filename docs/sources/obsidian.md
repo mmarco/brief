@@ -76,3 +76,7 @@ See also: [Obsidian design](../designs/obsidian-source-storage.md).
   - Retry unit: the path. A set-aside path is read again only when it is due, at most 20 for each check. A due path that
     a complete walk no longer finds leaves the list, and the vault's deletion rule decides about its note.
   - A vault root that is gone, refused or replaced stays a failure of the source.
+
+## Import recovery
+
+A missing, replaced or inaccessible vault affects only that vault. Brief checks its identity and permissions before using a walk to update held notes. File access and size failures use the per-file rules above.

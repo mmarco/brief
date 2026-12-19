@@ -76,7 +76,20 @@ export type WhatsappPayload = BasePayload & {
   deleted: { at: number; reason: WhatsappDeletionReason } | null;
   attachments: WhatsappAttachment[];
   reactions: WhatsappReaction[];
+  /**
+   * WhatsApp's own album link (messaging-polish D2): the bare message id of the album message, on each photo or video
+   * of the album. Absent when WhatsApp gives none. Display data only.
+   */
+  album?: WhatsappLink;
+  /** WhatsApp's HD link: the bare message id of the first copy, on the HD copy of a photo or video. Display data only. */
+  hdOf?: WhatsappLink;
 };
+/** A link to another message of the same chat, by its bare WhatsApp message id. */
+export interface WhatsappLink {
+  key: string;
+}
+/** A bare WhatsApp message id: the id part of a message key. */
+const WHATSAPP_MESSAGE_ID = /^[A-Za-z0-9]{4,128}$/;
 export function whatsappNativeKey(chatJid: string, messageId: string): string {
   return JSON.stringify([chatJid, messageId]);
 }
@@ -148,12 +161,20 @@ export function validateWhatsappPayload(value: PayloadFields): asserts value is 
   }
   list(value.attachments);
   list(value.reactions);
+  for (const field of ['album', 'hdOf'] as const) {
+    const link = value[field];
+    if (link === undefined) continue;
+    object(link);
+    requireSource(typeof link.key === 'string' && WHATSAPP_MESSAGE_ID.test(link.key), 'invalid-whatsapp-link');
+  }
   if (value.deleted !== null)
     requireSource(
       value.body === '' &&
         value.attachments.length === 0 &&
         value.reactions.length === 0 &&
-        value.quotedMessageId === null,
+        value.quotedMessageId === null &&
+        value.album === undefined &&
+        value.hdOf === undefined,
       'whatsapp-deleted-carries-content',
     );
   const keys = new Set<string>();

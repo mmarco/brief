@@ -4,12 +4,7 @@
  * page is in components/settings/BrandPage.test.ts.
  */
 import { it, expect } from 'vitest';
-import {
-  GOOGLE_ACCOUNT_STATE,
-  googleAccountActions,
-  googleActionLabel,
-  googleEntryActions,
-} from './googleAccountStates';
+import { GOOGLE_ACCOUNT_STATE, googleAccountActions, googleEntryActions } from './googleAccountStates';
 import { BROWSER_DRIVE_DISCLOSURE } from '../../../shared/web/browserSession';
 import type { ConnectorState } from '../../../shared/web/types';
 
@@ -30,16 +25,13 @@ it('offers each state only the actions the spec table allows', () => {
     expect(GOOGLE_ACCOUNT_STATE[state], state).toBeTruthy();
 });
 
-it('offers Disconnect Drive on the Drive entry of a connected account only (D13)', () => {
+it('keeps Disconnect on the Google account menu instead of a service row', () => {
   const connected = { id: 'a', state: 'connected' as const, count: 3 };
-  expect(googleEntryActions(connected, 'google-drive')).toEqual(['reimport', 'disconnect']);
-  expect(googleActionLabel('disconnect', 'google-drive')).toBe('Disconnect Drive');
-  for (const source of ['gmail', 'google-calendar', 'google-contacts'] as const)
-    expect(googleEntryActions(connected, source)).toEqual(['reimport']);
+  expect(googleEntryActions(connected)).toEqual(['reimport']);
   // A Drive off by the user's choice offers Connect on its row; an account that needs sign-in offers nothing there.
-  expect(googleEntryActions({ id: 'a', state: 'paused', count: 3 }, 'google-drive')).toEqual(['connect']);
-  expect(googleEntryActions({ id: 'a', state: 'sign-in-needed', count: 3 }, 'google-drive')).toEqual([]);
-  expect(googleEntryActions({ id: 'a', state: 'sign-in-again', count: 3 }, 'google-drive')).toEqual([]);
+  expect(googleEntryActions({ id: 'a', state: 'paused', count: 3 })).toEqual(['connect']);
+  expect(googleEntryActions({ id: 'a', state: 'sign-in-needed', count: 3 })).toEqual([]);
+  expect(googleEntryActions({ id: 'a', state: 'sign-in-again', count: 3 })).toEqual([]);
 });
 
 it('puts the Drive disclosure in the notice before a Google sign-in (D13)', () => {

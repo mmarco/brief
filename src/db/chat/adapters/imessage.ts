@@ -143,7 +143,7 @@ export const imessageChatAdapter: ChatSourceAdapter = {
   },
   threadCompareOrder: (a, b) => Number(a.order) - Number(b.order),
   descriptorUsesParties: true,
-  descriptorLabel: (db, ref, row, parties) => {
+  descriptorLabel: (db, ref, row, parties, heading) => {
     let label = chatLabel(
       parties,
       {
@@ -151,12 +151,15 @@ export const imessageChatAdapter: ChatSourceAdapter = {
         name: row.kind === 'group' ? row.display_name || null : null,
       },
       cleanText(row.label || ref.nativeConversationId),
+      heading,
     )!;
     if (row.kind === 'direct' && row.identifier) {
       const identity = row.identifier.includes('@')
         ? row.identifier.trim().toLowerCase()
         : storedPhone(row.identifier, '');
-      label = contactName(contactByIdentity(db, identity)) ?? label;
+      const contact = contactByIdentity(db, identity);
+      label = contactName(contact) ?? label;
+      if (contact && identity) heading.participants = [{ identity, text: label, contact }];
     }
     return label;
   },

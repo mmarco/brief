@@ -1,3 +1,4 @@
+import { useReadDay } from '../lib/useReadDay';
 import { InboxPageSummaries, type InboxSummarySnapshot } from './inboxPageSummaries';
 import { brief } from '../lib/brief.js';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -55,7 +56,8 @@ export function useInboxConversationPages(
   visit: string,
   pageEnabled = true,
 ) {
-  const scopeKey = JSON.stringify(scope),
+  const day = useReadDay();
+  const scopeKey = JSON.stringify([scope, day]),
     key = `groups|${scopeKey}|${visit}`,
     slot = `${historyKey}|${scopeKey}`,
     warmKey = inboxWarmKey(scope);
@@ -116,7 +118,7 @@ export function useInboxConversationPages(
         const revision = accessRevision.current;
         const ticket = ++request.current;
         const page = await (lane === 'background' ? brief('background') : brief()).listInboxConversations({
-          ...(JSON.parse(scopeKey) as InboxConversationScope),
+          ...(JSON.parse(scopeKey)[0] as InboxConversationScope),
           limit: INBOX_PAGE_SIZE,
           ...(cursor ? { cursor } : {}),
         });
@@ -145,7 +147,7 @@ export function useInboxConversationPages(
         summaryDelivery.accept(
           scopeKey,
           {
-            ...(JSON.parse(scopeKey) as InboxConversationScope),
+            ...(JSON.parse(scopeKey)[0] as InboxConversationScope),
             limit: INBOX_PAGE_SIZE,
             ...(cursor ? { cursor } : {}),
           },
@@ -208,7 +210,7 @@ export function useInboxConversationPages(
       let live = true;
       const ticket = ++request.current;
       void (lane === 'background' ? brief('background') : brief())
-        .listInboxConversations({ ...(JSON.parse(scopeKey) as InboxConversationScope), countsOnly: true, limit: 1 })
+        .listInboxConversations({ ...(JSON.parse(scopeKey)[0] as InboxConversationScope), countsOnly: true, limit: 1 })
         .then(
           (page) => {
             if (!live || !current(scopeKey, ticket)) return;

@@ -12,6 +12,7 @@ const LABELS: Readonly<Record<string, string>> = {
   'body-too-large': 'a body too large to edit',
   'document-too-complex': 'layout too complex to edit',
   'invalid-html': "formatting Brief can't read",
+  'reply-threading': 'the original reply thread',
 };
 export const UNKNOWN_LOSS_LABEL = "formatting Brief can't edit";
 

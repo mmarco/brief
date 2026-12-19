@@ -90,10 +90,11 @@ export function withReactionRequests(
   detail: SlackDetail,
   requests: readonly ReactionRequestRow[] | undefined,
 ): SlackDetail;
-export function withReactionRequests(
-  detail: WhatsappDetail,
+/** A WhatsApp detail keeps its own type, so the chat reader's album and HD links stay required. */
+export function withReactionRequests<D extends WhatsappDetail>(
+  detail: D,
   requests: readonly ReactionRequestRow[] | undefined,
-): WhatsappDetail;
+): D;
 export function withReactionRequests(
   detail: SlackDetail | WhatsappDetail,
   requests: readonly ReactionRequestRow[] | undefined,

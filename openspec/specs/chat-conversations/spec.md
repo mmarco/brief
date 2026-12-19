@@ -114,7 +114,10 @@ A successful read of known WhatsApp conversation mute metadata during existing s
 
 ### Requirement: Source messages share the Brief action toolbar
 
-Each held Slack, iMessage and WhatsApp message in channel/DM histories and discussion panes SHALL expose the same top-right Star, React, Reply, Mark unread and Show more toolbar used by catch-up messages. React SHALL be offered for Slack and WhatsApp messages only, under message-reactions; an iMessage message SHALL have no React control. Star SHALL be the exact-message star under message-stars. Show more SHALL contain Open record, opening the selected stored Content record, and Copy message. Copy message SHALL put the message text that Brief holds on the system clipboard without a change, and only after the user selects it. A message with no held text SHALL show no Copy message. If the clipboard refuses the text, the message SHALL say that the copy failed and SHALL NOT report a copy. Mark unread SHALL use blue action colour and always set only that record locally unread, including outgoing/already-unread records; it SHALL NOT toggle to read or change provider read points. Explicit unread intent SHALL not be immediately undone by current-row visibility marking. In the shared Inbox and Ask live reader, Slack and WhatsApp Reply SHALL act on that reader's reply box (inbox-conversations, "The conversation reader ends with a reply box") and SHALL NOT leave the reader. Elsewhere, Reply SHALL navigate to the current exact-account native discussion/local composer for Slack. A Slack reply in a Thread that shows its own reply field SHALL have no Reply control, because that field already replies in the thread; its other controls SHALL keep their order. The original message in that Thread SHALL keep Reply. A reply shown where no thread field is present SHALL keep Reply: in an expanded discussion of a conversation history, in the Threads feed, in a preview and in a Contact history. In every host, Slack Reply SHALL retain the canonical parent from any reply; iMessage SHALL expose Reply in Messages and use the stored-record native handoff under imessage-sending without creating a reply draft, copying local work or claiming an exact message selection; WhatsApp SHALL use its ordinary conversation composer with a removable quote bound to that exact live stored message and sender under whatsapp-sending, without inventing a thread or subscription. A missing/deleted quote target SHALL require explicit removal or replacement before quoted sending. Existing drafts and history/Back positions SHALL survive. Explicit Slack text sending is available from the prepared composer under slack-text-sending; Reply activation itself SHALL not send. Explicit WhatsApp sending SHALL follow whatsapp-sending; iMessage conversation text/file sending SHALL follow imessage-sending; native threaded replies SHALL be completed in Messages.
+The Mark unread action and read shortcuts below SHALL apply only to messages in the shared 30-day window.
+Other toolbar actions SHALL retain their existing eligibility and order.
+
+Each held Slack, iMessage and WhatsApp message in channel/DM histories and discussion panes SHALL expose the same top-right Star, React, Reply, eligible Mark unread and Show more toolbar used by catch-up messages. React SHALL be offered for Slack and WhatsApp messages only, under message-reactions; an iMessage message SHALL have no React control. Star SHALL be the exact-message star under message-stars. Show more SHALL contain Open record, opening the selected stored Content record, and Copy message. Copy message SHALL put the message text that Brief holds on the system clipboard without a change, and only after the user selects it. A message with no held text SHALL show no Copy message. If the clipboard refuses the text, the message SHALL say that the copy failed and SHALL NOT report a copy. Mark unread SHALL use blue action colour and always set only that record locally unread, including outgoing/already-unread records; it SHALL NOT toggle to read or change provider read points. Explicit unread intent SHALL not be immediately undone by current-row visibility marking. In the shared Inbox and Ask live reader, Slack and WhatsApp Reply SHALL act on that reader's reply box (inbox-conversations, "The conversation reader ends with a reply box") and SHALL NOT leave the reader. Elsewhere, Reply SHALL navigate to the current exact-account native discussion/local composer for Slack. A Slack reply in a Thread that shows its own reply field SHALL have no Reply control, because that field already replies in the thread; its other controls SHALL keep their order. The original message in that Thread SHALL keep Reply. A reply shown where no thread field is present SHALL keep Reply: in an expanded discussion of a conversation history, in the Threads feed, in a preview and in a Contact history. In every host, Slack Reply SHALL retain the canonical parent from any reply; iMessage SHALL expose Reply in Messages and use the stored-record native handoff under imessage-sending without creating a reply draft, copying local work or claiming an exact message selection; WhatsApp SHALL use its ordinary conversation composer with a removable quote bound to that exact live stored message and sender under whatsapp-sending, without inventing a thread or subscription. A missing/deleted quote target SHALL require explicit removal or replacement before quoted sending. Existing drafts and history/Back positions SHALL survive. Explicit Slack text sending is available from the prepared composer under slack-text-sending; Reply activation itself SHALL not send. Explicit WhatsApp sending SHALL follow whatsapp-sending; iMessage conversation text/file sending SHALL follow imessage-sending; native threaded replies SHALL be completed in Messages.
 
 Controls SHALL be visible on hover, keyboard focus and while their menu is open, and directly reachable without hover on touch/compact layouts. Accessible names, tooltips, visible focus, keyboard menu navigation, Escape dismissal and focus restoration SHALL be provided. Toolbar reveal SHALL neither obscure content nor alter row height/reading anchors. Recycled/removed rows SHALL not transfer menu state or target identity. Mount, reveal and menu opening SHALL issue no target/history/detail acquisition, automatic read mutation, star write, reaction request or media grants. Explicit action failure SHALL expose message-scoped recovery; missing/deleting records SHALL never navigate or mutate another target. Retained local records SHALL remain usable independently of source permission and Search indexing. Existing informational reply counts, explicit Open full record for abbreviated bodies and supported file actions SHALL remain available.
 
@@ -187,6 +190,11 @@ Standalone live Slack/iMessage/WhatsApp Content details SHALL expose the same ex
 - **WHEN** the user opens Show more on a message for which Brief holds no text
 - **THEN** the menu shows Open record and no Copy message
 
+#### Scenario: Expired record in a discussion
+
+- **WHEN** a user opens a discussion containing a message older than the active window
+- **THEN** Mark unread is absent on that message and unrelated eligible actions remain available
+
 ### Requirement: Adjacent source messages form compact sender runs
 
 Slack histories SHALL use a flat dense transcript with one sender/avatar heading per adjacent sender run and small gaps between messages; iMessage and WhatsApp SHALL use grouped left incoming/right outgoing bubbles. Grouping SHALL be presentation only and preserve every message's stable record identity, full body availability, timestamp access, accessible sender label, reactions/edits/forwarding/deletion evidence and individual action target. Direction SHALL not rely on color alone. Tombstones SHALL never reveal former content.
@@ -250,3 +258,175 @@ In Slack, the reaction row SHALL align with the body text. Use 4 px between the 
 #### Scenario: Slack reaction and reply summary spacing
 - **WHEN** a Slack message has a reaction and a reply summary
 - **THEN** reactions align with the body, start 4 px below it, and end 6 px before the summary. The same treatment is visible across the source hosts.
+
+### Requirement: Teams conversations preserve their native destinations
+
+Brief SHALL distinguish direct, group and meeting chats from channels and channel threads. It SHALL scope history by Microsoft account, conversation and applicable root. Brief SHALL separate chat drafts, new channel posts and replies to different roots. Brief SHALL show verified authors, mentions, revisions, reactions and file actions. Brief SHALL expose eligible records to Inbox, Search, priorities and read-only Ask under existing account rules.
+
+#### Scenario: A user replies to a channel post
+- **WHEN** the user opens a channel post and starts a reply
+- **THEN** Brief shows the post and its replies and preserves the draft for that thread until explicit submission
+
+#### Scenario: A Teams record becomes deleted
+- **WHEN** Teams confirms deletion while the list preview still contains the message
+- **THEN** Brief removes the live body from conversation previews, Search and Ask and preserves the thread relationship
+
+#### Scenario: A person has several accounts
+- **WHEN** the same person appears in two Microsoft accounts
+- **THEN** Brief keeps histories and destinations separate and does not recognize a Contact from a name alone
+
+### Requirement: Use shared navigation and conversation readers
+
+Brief SHALL present Teams through Inbox, People, Favorites, Recent, Show all conversations and New message. Manage sources SHALL filter visibility. Brief SHALL NOT require a standalone Teams reader. Standard and Prioritized views SHALL use existing eligibility, account, source, date, people, attachment, read and sort rules.
+
+#### Scenario: A mention leads to a reply
+- **WHEN** a verified mention makes a channel discussion eligible and the user opens its reply summary in Inbox
+- **THEN** the original and replies replace history in the reader and Back restores selection, scroll and the independent post draft
+- **AND** opening the same thread from People preserves the timeline beside it
+
+#### Scenario: Filter conversations
+- **WHEN** the user selects Teams in People or Inbox
+- **THEN** Brief applies the correct surface scope, keeps eligible private channels distinct and displays only evidenced unread and mute information
+- **AND** a channel without an eligibility reason remains browsable without entering Inbox by membership alone
+
+#### Scenario: Follow, mute or star locally
+- **WHEN** the user follows or unfollows a discussion, stars a message, favorites a conversation or sets a conversation attention rule
+- **THEN** Brief stores the choice locally and updates Threads, Starred, Favorites and counts as applicable without changing Teams or a participant's direct messages
+- **AND** Threads counts unread discussions once and honors explicit follow overrides before automatic mention and participation rules
+
+### Requirement: Drafts, sent messages and recovery share one destination model
+
+Brief SHALL route direct, group and meeting messages, posts and replies through the shared composer and outbox. Brief SHALL bind drafts to the account, conversation and applicable original. Brief SHALL show confirmed outgoing records in Sent once.
+
+#### Scenario: Interrupted send
+- **WHEN** dispatch definitely did not start
+- **THEN** Brief retains the editable draft and requires a new explicit action after revalidation
+
+#### Scenario: Unknown outcome
+- **WHEN** a dispatched message has no confirmed outcome
+- **THEN** Brief blocks duplicate submission, reconciles without another write and excludes the attempt from Sent until confirmed
+
+#### Scenario: Missing original
+- **WHEN** the reader has only some replies and cannot verify the original
+- **THEN** Brief identifies incomplete context and blocks sending a reply without replacing it with a post
+
+### Requirement: Recent opens the conversation timeline
+
+When the user selects a conversation in Recent, Brief SHALL open its account-scoped conversation timeline with both sent and received messages. A fresh open SHALL show the latest page from the end of the timeline with earlier messages above. Older imported history SHALL remain available through the existing paging controls.
+
+#### Scenario: Open a direct conversation from Recent
+
+- **WHEN** the user opens a Recent conversation with a sent message and a received reply
+- **THEN** the normal timeline shows the exchange in order and lets the user reach earlier held messages
+
+#### Scenario: Return to a saved reading position
+
+- **WHEN** the user returns to the conversation through Back or Forward
+- **THEN** the reader restores the recorded position
+
+### Requirement: Chat surfaces fill their host
+
+Brief SHALL use the theme surface for chat histories and composer surrounds. Every chat source SHALL fill the available width in People and the expanded Inbox reader. Split Inbox SHALL keep its list until explicit expansion where space permits. Individual bubbles SHALL retain readable widths and left or right alignment.
+
+#### Scenario: Expand any chat
+- **WHEN** the user opens any chat from Inbox
+- **THEN** the list stays visible in the split layout
+- **WHEN** the user expands the reader
+- **THEN** the transcript and bottom composer reach both content gutters
+- **AND** restoring the split preserves the draft and reading position
+
+### Requirement: WhatsApp attachments count as message content
+Brief SHALL omit the empty-body notice when a WhatsApp message contains a photo or file, even without a preview. It SHALL retain captions, file actions, availability and errors. Each thumbnail SHALL use three times its previous width and height, subject to available width. Brief SHALL fit the whole image and wrap multiple previews.
+
+#### Scenario: Photo without a caption
+- **WHEN** a WhatsApp photo has no caption and there is room for the larger preview
+- **THEN** Brief shows the tripled thumbnail without the empty-body notice
+
+#### Scenario: File without a preview
+- **WHEN** a WhatsApp file has no text and its preview cannot load
+- **THEN** Brief shows the file and its status without the empty-body notice
+
+#### Scenario: Empty message
+- **WHEN** a WhatsApp message has neither text nor attachments and the source reports an empty body
+- **THEN** Brief retains the empty-body notice
+
+### Requirement: DM headers link individual participants
+In one-to-one and group DM details across all sources, Brief SHALL link each resolved participant name to that Contact. It SHALL preserve the heading style, order and separators. It SHALL use participant identity and SHALL NOT infer identity by splitting or matching display text.
+
+#### Scenario: A group DM lists two participants
+- **WHEN** the user hovers over or focuses either name
+- **THEN** Brief shows that participant’s profile card
+- **AND** clicking or pressing Enter opens the same Contact
+
+#### Scenario: A title has no reliable identity
+- **WHEN** a name is unresolved or a conversation has a custom title
+- **THEN** Brief keeps that text unlinked and preserves links for any other resolved participant names
+
+### Requirement: WhatsApp albums display as one grid
+Brief SHALL show the WhatsApp messages that share one stored album link, from one sender in one conversation, as one album grid in the conversation, as the WhatsApp app does. The grid SHALL show up to four tiles in import order, with a "+N" count on the fourth tile when the album has more members. The caption SHALL show once, under the grid. Members without a caption SHALL NOT show empty-body text. Each member SHALL remain its own record with its own attachment, star, reactions, reply target and file actions. In Inbox and Chat, a tile SHALL open the selected member in the originating pane's shared media viewer. The viewer SHALL let the user move through the members loaded when the preview opens, in import order. Brief SHALL group only by the stored album link and SHALL NOT infer an album from time, sender or media type. Members that are not loaded in the current window SHALL NOT be fetched to complete a grid.
+
+#### Scenario: Four photos with a caption
+- **WHEN** a group member sends four photos as one WhatsApp album with a caption on the first photo
+- **THEN** the conversation shows one 2×2 grid with the caption under it and one sender line
+- **AND** no tile shows "This item has no body"
+
+#### Scenario: Six photos
+- **WHEN** an album has six members
+- **THEN** the grid shows four tiles and the fourth shows "+2"
+- **AND** opening any tile opens the viewer at that photo with all six reachable
+- **AND** opening the second tile shows one position of 2 of 6, with no second count for the selected file
+
+#### Scenario: Separate photos sent seconds apart
+- **WHEN** a sender sends two photos as two separate messages without an album link
+- **THEN** Brief shows them as two messages
+
+#### Scenario: Act on one member
+- **WHEN** the user stars or reacts to the second tile
+- **THEN** only the second member's record changes
+
+#### Scenario: A loaded album includes a video and an HD copy
+
+- **WHEN** the user opens a video tile directly or moves to it from a photo with an available HD copy
+- **THEN** the HD copy does not add a position or change the photo's message identity
+- **AND** the video stays paused until the user starts playback
+- **AND** file actions apply to the selected media and the grid stays in place
+
+#### Scenario: Only part of the album is loaded
+
+- **WHEN** the user opens a tile before the rest of the album has loaded
+- **THEN** the viewer counts only the loaded members and does not request older messages
+- **AND** later arrivals do not change the count or the selected member until the user reopens the album
+
+### Requirement: Sent messages show their delivery state
+A conversation SHALL show the user's sends to it from Brief at their position in the history until the imported message replaces each part. It SHALL show only sends authorized after this behavior ships; sends that existed before it SHALL NOT appear. Each shown part SHALL carry its delivery state under the message: Sending, Sent, Not sent with Retry, or Not confirmed with Check and Send again. Send again SHALL keep the existing duplicate-risk confirmation. An interrupted multipart send SHALL show Send remaining and Cancel remaining under its last shown part. The state SHALL name the service when the source distinguishes services, for example iMessage or SMS. When the imported message arrives, the state SHALL clear except for any failed or uncertain part. A Not sent or Not confirmed part SHALL offer Dismiss. Dismiss SHALL hide that part from the conversation on every later visit. It SHALL NOT delete the send's record, send, cancel or change any part, or release a draft. A Not sent or Not confirmed part whose draft still exists and cannot send because of that part SHALL always show, even when it was dismissed or existed before this behavior shipped, and SHALL NOT offer Dismiss, so its Check, Send again or Retry stay reachable. When that draft is gone or can send again, Dismiss and the rule for older sends SHALL apply as before. This always-show rule SHALL apply only within the newest 50 send batches that the conversation loads. A blocking part in an older batch MAY stay hidden. A Slack thread reply SHALL show its delivery state under the reply in the thread pane of the conversation page. The Inbox reader and the Contact Slack pane SHALL NOT show send states. Brief SHALL NOT claim recipient delivery or read state for a send.
+
+#### Scenario: Sent text then imported
+- **WHEN** WhatsApp acknowledges a sent text and the import brings the message in
+- **THEN** the message shows Sent until the import, then shows as an ordinary sent message
+
+#### Scenario: Uncertain file
+- **WHEN** the text part is acknowledged and the file part is uncertain
+- **THEN** the text shows as sent and the file shows Not confirmed with Check and Send again
+- **AND** Send again asks the user to accept the duplicate risk before it sends
+
+#### Scenario: Interrupted batch
+- **WHEN** a three-part iMessage send stops after the first part
+- **THEN** the conversation shows Send remaining and Cancel remaining under the first part
+
+#### Scenario: Old unresolved send after the update
+- **WHEN** an uncertain WhatsApp send from before the update exists, its draft is gone or can send again, and the user opens its chat
+- **THEN** the chat does not show that send
+
+#### Scenario: Old unresolved send that still holds its draft
+- **WHEN** an uncertain Slack send from before the update exists and its draft still exists, so Slack refuses a new send from that draft
+- **THEN** the conversation shows the send as Not confirmed with Check and Send again
+- **AND** it offers no Dismiss until the draft is gone
+
+#### Scenario: Slack thread reply
+- **WHEN** a Slack reply sent in a thread is Not confirmed
+- **THEN** the thread pane shows Not confirmed with Check and Send again under the reply
+
+#### Scenario: Dismiss an uncertain part
+- **WHEN** the user dismisses a Not confirmed part whose draft is gone or can send again
+- **THEN** the part leaves the conversation and stays hidden after a relaunch
+- **AND** nothing is sent and the send's record remains

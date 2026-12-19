@@ -20,9 +20,12 @@ import { SourceEmbeddingSection } from '../components/SourceEmbeddingSection.js'
 import { SourceVersionUpgradeNote } from '../components/SourceVersionUpgradeNote.js';
 import { DebugPage } from './DebugPage.js';
 import { SettingsList } from '../components/settings/SettingsList.js';
+import { AutomaticDownloads } from '../components/settings/AutomaticDownloads.js';
+import { brief } from '../lib/brief.js';
+import { FileSearch } from '../components/settings/FileSearch';
+import { FileSettingsProvider } from '../components/settings/FileAnalysis';
 import { BrandPage } from '../components/settings/BrandPage.js';
 import { BrowserUpgradeNoticeSlot } from '../components/settings/BrowserUpgradeNotice.js';
-import { useRepairSignIns } from '../components/settings/RepairSignIns.js';
 import { SettingsDialogs } from '../components/settings/SettingsDialogs.js';
 import { Segmented } from '../components/ui/segmented.js';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '../components/ui/tabs.js';
@@ -40,7 +43,6 @@ export { CALENDAR_ACCOUNT_STATE } from '../lib/settingsBrands.js';
 
 export function SettingsPage({ diagnostics = false }: { diagnostics?: boolean } = {}): JSX.Element {
   const actions = useSettingsActions();
-  const repair = useRepairSignIns();
   const params = useParams<{ section?: string }>();
   const location = useLocation();
   const platform = rendererPlatform();
@@ -55,84 +57,97 @@ export function SettingsPage({ diagnostics = false }: { diagnostics?: boolean } 
   }
 
   return (
-    <main className="settings-page" data-testid="settings-page" data-chosen={chosen}>
-      <div className="settings-page__panes">
-        <SettingsList
-          current={section}
-          brands={brands}
-          availability={actions.statusAvailability}
-          repair={repair}
-          syncStatuses={actions.syncStatuses}
-        />
-        <div className="settings-page__detail">
-          {chosen ? (
-            <Link to="/settings" className="settings-page__back">
-              ← Settings
-            </Link>
-          ) : null}
-          <BrowserUpgradeNoticeSlot repair={repair} />
-          {platform === 'darwin' && banner === 'fda-granted' && (
-            <p className="settings-banner" data-testid="boot-banner-success">
-              Full Disk Access granted. Select Connect or Reimport on Messages to import messages.
-            </p>
-          )}
-          {platform === 'darwin' && banner === 'fda-still-denied' && (
-            <p className="settings-banner settings-banner--error" data-testid="boot-banner-still-denied">
-              Brief restarted but Full Disk Access still appears denied. Try toggling Brief off and back on in{' '}
-              <strong>System Settings › Privacy &amp; Security › Full Disk Access</strong>, then restart Brief again.
-            </p>
-          )}
-          {platform === 'darwin' && actions.fdaDetected && (
-            <div className="settings-banner" data-testid="fda-detected-banner">
-              <span>Brief detected Full Disk Access.</span>
-              <Button type="button" size="compact" onClick={() => void actions.onRestartFromBanner()}>
-                Restart Brief now
-              </Button>
-            </div>
-          )}
-          {error && (
-            <p role="alert" className="settings-failure settings-page__error">
-              {error}
-            </p>
-          )}
-          {!prefs ? (
-            <p role="status">Loading…</p>
-          ) : isBrandId(section) ? (
-            <>
-              {actions.statusAvailability !== 'current' ? (
-                <p role="status" className="settings-note" data-testid="connector-status-availability">
-                  {actions.statusAvailability === 'loading'
-                    ? 'Loading connector status…'
-                    : actions.statuses.length
-                      ? 'Connector status unavailable; shown status is stale.'
-                      : 'Connector status unavailable.'}
-                  {actions.statusAvailability === 'unavailable' ? (
-                    <Button type="button" variant="secondary" size="compact" onClick={() => void actions.refresh()}>
-                      Retry status
-                    </Button>
-                  ) : null}
-                </p>
-              ) : null}
-              <BrandPage
-                key={location.search}
-                brand={brands.find((b) => b.id === section)!}
-                actions={actions}
-                reviewAccount={new URLSearchParams(location.search).get('account')}
-              />
-            </>
-          ) : (
-            <BriefPage section={section} diagnostics={diagnostics} />
-          )}
+    <FileSettingsProvider>
+      <main className="settings-page" data-testid="settings-page" data-chosen={chosen}>
+        <div className="settings-page__panes">
+          <SettingsList
+            current={section}
+            brands={brands}
+            availability={actions.statusAvailability}
+            syncStatuses={actions.syncStatuses}
+            syncStale={actions.syncStale}
+            syncLoaded={actions.syncLoaded !== false}
+          />
+          <div className="settings-page__detail">
+            {chosen ? (
+              <Link to="/settings" className="settings-page__back">
+                ← Settings
+              </Link>
+            ) : null}
+            <BrowserUpgradeNoticeSlot />
+            {platform === 'darwin' && banner === 'fda-granted' && (
+              <p className="settings-banner" data-testid="boot-banner-success">
+                Full Disk Access granted. Select Connect or Reimport on Messages to import messages.
+              </p>
+            )}
+            {platform === 'darwin' && banner === 'fda-still-denied' && (
+              <p className="settings-banner settings-banner--error" data-testid="boot-banner-still-denied">
+                Brief restarted but Full Disk Access still appears denied. Try toggling Brief off and back on in{' '}
+                <strong>System Settings › Privacy &amp; Security › Full Disk Access</strong>, then restart Brief again.
+              </p>
+            )}
+            {platform === 'darwin' && actions.fdaDetected && (
+              <div className="settings-banner" data-testid="fda-detected-banner">
+                <span>Brief detected Full Disk Access.</span>
+                <Button type="button" size="compact" onClick={() => void actions.onRestartFromBanner()}>
+                  Restart Brief now
+                </Button>
+              </div>
+            )}
+            {error && (
+              <p role="alert" className="settings-failure settings-page__error">
+                {error}
+              </p>
+            )}
+            {!prefs ? (
+              <p role="status">Loading…</p>
+            ) : isBrandId(section) ? (
+              <>
+                {actions.statusAvailability !== 'current' ? (
+                  <p role="status" className="settings-note" data-testid="connector-status-availability">
+                    {actions.statusAvailability === 'loading'
+                      ? 'Loading connector status…'
+                      : actions.statuses.length
+                        ? 'Connector status unavailable; shown status is stale.'
+                        : 'Connector status unavailable.'}
+                    {actions.statusAvailability === 'unavailable' ? (
+                      <Button type="button" variant="secondary" size="compact" onClick={() => void actions.refresh()}>
+                        Retry status
+                      </Button>
+                    ) : null}
+                  </p>
+                ) : null}
+                <BrandPage
+                  key={location.search}
+                  brand={brands.find((b) => b.id === section)!}
+                  actions={actions}
+                  reviewAccount={new URLSearchParams(location.search).get('account')}
+                />
+              </>
+            ) : (
+              <BriefPage section={section} diagnostics={diagnostics} prefs={prefs} setPrefs={actions.setPrefs} />
+            )}
+          </div>
         </div>
-      </div>
 
-      <SettingsDialogs actions={actions} />
-    </main>
+        <SettingsDialogs actions={actions} />
+      </main>
+    </FileSettingsProvider>
   );
 }
 
 /** General, People, and Search and Assistant: Brief's own settings, with their saved values unchanged. */
-function BriefPage({ section, diagnostics }: { section: BriefSection; diagnostics: boolean }): JSX.Element {
+function BriefPage({
+  section,
+  diagnostics,
+  prefs,
+  setPrefs,
+}: {
+  section: BriefSection;
+  diagnostics: boolean;
+  prefs: NonNullable<ReturnType<typeof useSettingsActions>['prefs']>;
+  setPrefs: ReturnType<typeof useSettingsActions>['setPrefs'];
+}): JSX.Element {
   const label = BRIEF_SECTIONS.find((s) => s.id === section)!.label;
   return (
     <section
@@ -149,6 +164,15 @@ function BriefPage({ section, diagnostics }: { section: BriefSection; diagnostic
         <GeneralPage />
       ) : section === 'people' ? (
         <PeopleSettingsSection />
+      ) : section === 'automatic-downloads' ? (
+        <AutomaticDownloads
+          overrides={prefs.automaticDownloads ?? {}}
+          onSave={async (next) => {
+            const saved = await brief().setPreferences({ automaticDownloads: next });
+            setPrefs(saved);
+            return saved.automaticDownloads ?? {};
+          }}
+        />
       ) : (
         <AssistantTabs diagnostics={diagnostics} />
       )}
@@ -193,13 +217,24 @@ function AssistantTabs({ diagnostics }: { diagnostics: boolean }): JSX.Element {
         ) : (
           <>
             <SourceVersionUpgradeNote />
+            <FileSearch />
             <SourceEmbeddingSection />
-            <section className="settings-diagnostics-link">
-              <h3>Development</h3>
+            <div className="search-line search-rule search-foot">
+              <details>
+                <summary>How indexing works</summary>
+                <div className="search-inset">
+                  <p>
+                    Brief indexes local files in each account’s import window and all files added directly to Brief.
+                    Messages set to Never are skipped.
+                  </p>
+                  <p>Use the ⋯ menu beside an account to exclude it. Pausing keeps existing matches available.</p>
+                  <p>Ask can share matching text with the active AI provider.</p>
+                </div>
+              </details>
               <DrilldownLink to="/__debug" state={{ settingsDiagnostics: true }}>
-                Open the debug page
+                Diagnostics →
               </DrilldownLink>
-            </section>
+            </div>
           </>
         )}
       </TabsContent>

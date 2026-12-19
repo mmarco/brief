@@ -32,8 +32,8 @@ export const owaMessageShape = z.object({
   ConversationId: ID.nullish(),
   Subject: z.string().max(10_000).nullish(),
   Preview: z.string().max(10_000).nullish(),
-  // Real app (2026-12-06): the body also has `IsTruncated`. An item kind without a body reads as an empty body.
-  Body: z.object({ BodyType: z.enum(['HTML', 'Text']), Value: TEXT }).nullish(),
+  // Real app (2026-12-06): the body also has `IsTruncated`. Preserve absence separately from an explicit empty value.
+  Body: z.object({ BodyType: z.enum(['HTML', 'Text']), Value: TEXT, IsTruncated: z.boolean().optional() }).nullish(),
   DateTimeReceived: z.string().max(64).nullish(),
   DateTimeSent: z.string().max(64).nullish(),
   IsRead: z.boolean(),
@@ -157,6 +157,18 @@ export const owaConversationItemsShape = responseMessages(
 
 export const owaGetItemShape = responseMessages(responseItem({ Items: z.array(owaMessageShape).min(1).max(1) }));
 
+export const attachedItem = z.object({
+  __type: z.string().max(128).optional(),
+  Subject: z.string().max(4096).nullish(),
+  From: owaSingleRecipient.nullish(),
+  DateTimeSent: z.string().max(64).nullish(),
+  Start: z.string().max(64).nullish(),
+  End: z.string().max(64).nullish(),
+  HasAttachments: z.boolean().optional(),
+  Body: z.object({ BodyType: z.enum(['HTML', 'Text']), Value: TEXT, IsTruncated: z.boolean().optional() }).nullish(),
+});
+export type AttachedItem = z.infer<typeof attachedItem>;
+
 export const owaGetAttachmentShape = responseMessages(
   responseItem({
     Attachments: z
@@ -165,7 +177,10 @@ export const owaGetAttachmentShape = responseMessages(
           __type: z.string().max(128),
           AttachmentId: ID,
           Content: z.string().nullish(),
-          Item: z.object({ MimeContent: z.object({ Value: z.string() }) }).nullish(),
+          Item: z
+            .object({ MimeContent: z.object({ Value: z.string() }).nullish() })
+            .passthrough()
+            .nullish(),
         }),
       )
       .min(1)

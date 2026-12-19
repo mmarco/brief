@@ -1,8 +1,11 @@
+import { useReadDay } from '../../lib/useReadDay';
+import { hasReadStatus } from '../../../../shared/web/inboxDateRange';
+import { useRecordDelete } from '../SourceRecordDelete';
 import { InboxReplyLayout } from '../inbox/InboxReplyLayout';
 import { showToast } from '../../lib/openInSource';
 import { IconButton, InlineAction } from '../ui/button';
 import { brief } from '../../lib/brief.js';
-import { useContext, useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useNavigationNavigate } from '../../lib/navigationHistoryContext.js';
 import { CHAT_CAPABILITIES, type SourceConversationRef } from '../../../../shared/web/chat';
@@ -23,6 +26,8 @@ type Action = 'reply' | 'unread' | 'record' | 'copy';
 /** The latest Reply activation across rows: a slower, older one never retargets the reader's reply box. */
 let replySequence = 0;
 interface Props {
+  timestamp?: number | null;
+  localDelete?: { title?: string | null | undefined } | undefined;
   recordId: string;
   expected?: Pick<SourceConversationRef, 'source' | 'accountId'> | undefined;
   unavailable?: boolean | undefined;
@@ -42,6 +47,14 @@ interface Props {
   threadReply?: boolean | undefined;
   /** The message text Brief holds, as it is. With it, Show more offers Copy message; a message without text has none. */
   copyText?: string | null | undefined;
+  /**
+   * A source's own action owner in this toolbar (Teams: TeamsMessageEntry.tsx), shown only where CHAT_CAPABILITIES and
+   * that owner allow: its Star in place of the shared Star, its React in place of the shared React, and its items at
+   * the end of Show more.
+   */
+  sourceStar?: ReactNode;
+  sourceReact?: ReactNode;
+  sourceMenuItems?: ReactNode;
 }
 /** Shared across full messages, bounded previews and Contact history rows. */
 export function ChatMessageActions(props: Props): JSX.Element {
@@ -49,6 +62,8 @@ export function ChatMessageActions(props: Props): JSX.Element {
   return <MessageActions key={props.recordId} {...props} />;
 }
 function MessageActions({
+  timestamp,
+  localDelete,
   recordId,
   expected,
   unavailable = false,
@@ -58,7 +73,11 @@ function MessageActions({
   canReact,
   threadReply = false,
   copyText,
+  sourceStar,
+  sourceReact,
+  sourceMenuItems,
 }: Props): JSX.Element {
+  const day = useReadDay();
   const navigate = useNavigationNavigate('drilldown'),
     location = useLocation(),
     inlineInbox = useContext(InboxReplyLayout),
@@ -67,6 +86,8 @@ function MessageActions({
     scope = useRef<HTMLElement | null>(null),
     epoch = useRef(0),
     active = useRef(false);
+  const deletion = useRecordDelete({ recordId, title: localDelete?.title }, trigger);
+  const canDelete = !!localDelete && !unavailable;
   const [open, setOpen] = useState(false),
     [pending, setPending] = useState<Action | null>(null),
     [failed, setFailed] = useState<Action | null>(null),
@@ -169,7 +190,7 @@ function MessageActions({
   const disabled = unavailable || pending !== null;
   const compact = density !== 'default';
   const buttonSize = compact ? 'small' : 'default';
-  const iconSize = density === 'mini' ? 14 : compact ? 16 : 20;
+  const iconSize = density === 'mini' ? 14 : 16;
   return (
     <>
       <TooltipProvider delayDuration={400}>
@@ -181,14 +202,18 @@ function MessageActions({
           data-pending={pending || undefined}
           onClick={(event) => event.stopPropagation()}
         >
-          <MessageStar
-            recordId={recordId}
-            source={expected && isStarSource(expected.source) ? expected.source : undefined}
-            unavailable={unavailable}
-            compact={compact}
-            iconSize={density === 'mini' ? iconSize : undefined}
-          />
-          {reactSource ? (
+          {sourceStar ?? (
+            <MessageStar
+              recordId={recordId}
+              source={expected && isStarSource(expected.source) ? expected.source : undefined}
+              unavailable={unavailable}
+              compact={compact}
+              iconSize={iconSize}
+            />
+          )}
+          {sourceReact && !reactSource ? (
+            sourceReact
+          ) : reactSource ? (
             <Tooltip>
               {reactBlocked ? (
                 <TooltipTrigger asChild>
@@ -253,23 +278,25 @@ function MessageActions({
               <TooltipContent>{expected?.source === 'imessage' ? 'Reply in Messages' : 'Reply'}</TooltipContent>
             </Tooltip>
           )}
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <IconButton
-                variant="ghost"
-                size={buttonSize}
-                type="button"
-                className="chat-message-actions__unread"
-                label="Mark unread"
-                title={unavailable ? 'This message is unavailable' : 'Mark unread'}
-                disabled={disabled}
-                onClick={() => void run('unread')}
-              >
-                <Icon name="mark_chat_unread" size={iconSize} />
-              </IconButton>
-            </TooltipTrigger>
-            <TooltipContent>Mark unread</TooltipContent>
-          </Tooltip>
+          {hasReadStatus(timestamp, day) && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <IconButton
+                  variant="ghost"
+                  size={buttonSize}
+                  type="button"
+                  className="chat-message-actions__unread"
+                  label="Mark unread"
+                  title={unavailable ? 'This message is unavailable' : 'Mark unread'}
+                  disabled={disabled}
+                  onClick={() => void run('unread')}
+                >
+                  <Icon name="mark_chat_unread" size={iconSize} />
+                </IconButton>
+              </TooltipTrigger>
+              <TooltipContent>Mark unread</TooltipContent>
+            </Tooltip>
+          )}
           <DropdownMenu
             open={open}
             onOpenChange={(next) => {
@@ -284,6 +311,7 @@ function MessageActions({
                     variant="ghost"
                     size={buttonSize}
                     ref={trigger}
+                    data-testid="record-more"
                     type="button"
                     label="Show more"
                     title="Show more"
@@ -301,6 +329,13 @@ function MessageActions({
               className="chat-message-actions__menu"
               onClick={(event) => event.stopPropagation()}
               onCloseAutoFocus={(event) => {
+                deletion.onMenuClose(event);
+                // A source item that opened its own field (the Teams editor) already moved focus there: keep it.
+                const active = document.activeElement;
+                if (active instanceof HTMLElement && active !== document.body && !active.closest('[role="menu"]')) {
+                  if (active !== trigger.current) event.preventDefault();
+                  return;
+                }
                 if (!trigger.current?.isConnected) {
                   event.preventDefault();
                   if (scope.current?.isConnected) scope.current.focus({ preventScroll: true });
@@ -317,8 +352,11 @@ function MessageActions({
                   Copy message
                 </DropdownMenuItem>
               ) : null}
+              {sourceMenuItems}
+              {canDelete && deletion.item}
             </DropdownMenuContent>
           </DropdownMenu>
+          {canDelete && deletion.dialog}
         </div>
       </TooltipProvider>
       {reaction.refusal && (

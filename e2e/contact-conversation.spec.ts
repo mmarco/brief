@@ -6,6 +6,7 @@
  *
  * Gmail and iMessage fixtures; stock Electron (no TCC needed).
  */
+import { addComposerLink, guideURL } from './helpers/composerLink';
 import {
   _electron as electron,
   expect,
@@ -44,7 +45,7 @@ async function launchContactFixture(
     ? await launchServices(dir, {
         BRIEF_GMAIL_FIXTURE: '1',
         BRIEF_IMESSAGE_FIXTURE: '1',
-        BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
+        BRIEF_OLLAMA_ORIGIN: 'http://127.0.0.1:1',
         ...env,
       })
     : await electron.launch({
@@ -54,7 +55,7 @@ async function launchContactFixture(
           BRIEF_GMAIL_FIXTURE: '1',
           BRIEF_IMESSAGE_FIXTURE: '1',
           BRIEF_IMSG_BINARY: resolve('seeds/imsg-fixture/imsg-stub.sh'),
-          BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
+          BRIEF_OLLAMA_ORIGIN: 'http://127.0.0.1:1',
           ...env,
         },
       });
@@ -89,9 +90,23 @@ async function connectContactFixtures(
 }
 
 async function expectCompactActions(page: Page, message: Locator, line: 'sender' | 'body'): Promise<void> {
-  await message.scrollIntoViewIfNeeded();
-  await page.mouse.move(0, 0);
   const bubble = message.locator('.chat-message__bubble');
+  // Show all of the bubble, then wait until it holds still: at the top of the list an older page can still load, and
+  // Virtuoso then shifts the scroll to keep the rows in place. The measurements below must compare the hover only.
+  await expect
+    .poll(
+      async () => {
+        await bubble.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+        const first = await bubble.boundingBox();
+        await page.waitForTimeout(300);
+        const second = await bubble.boundingBox();
+        return !!first && JSON.stringify(first) === JSON.stringify(second);
+      },
+      { timeout: 15_000 },
+    )
+    .toBe(true);
+  await expect(bubble).toBeInViewport({ ratio: 1 });
+  await page.mouse.move(0, 0);
   const toolbar = message.getByRole('group', { name: 'Message actions' });
   await expect(toolbar).toHaveCSS('opacity', '0');
   const before = await bubble.boundingBox();
@@ -192,12 +207,23 @@ test('a Contact reads as one conversation, with no message box', async () => {
     await expect(chips.getByRole('tab', { name: /^Messages/ })).toHaveAttribute('aria-selected', 'true');
     // Open the record's source conversation and return to its position in Contact.
     const scroller = page.locator('[data-testid="contact-history"] [data-virtuoso-scroller]');
-    // Earlier pages can load as the virtual list reaches the start. Follow them until its source link mounts.
+    // The list stays pinned to the newest row while its rows load, and a scroll that ends at the bottom pins it again.
+    // So wait until every Messages record is in the list, then scroll to the start with the wheel, as a user does:
+    // only the user's own scroll unpins the list. A scroll while the rows still load ends pinned to the newest row.
+    const messages = Number(
+      await chips
+        .getByRole('tab', { name: /^Messages/ })
+        .locator('.brief-scope-tab__count')
+        .innerText(),
+    );
+    await expect(page.locator('[data-testid="contact-history"] [data-row-id]')).toHaveCount(messages);
+    await scroller.hover();
+    // Earlier pages can load as the virtual list reaches the start. Follow them until its source link is in view.
     await expect(async () => {
-      await scroller.evaluate((node) => node.scrollTo({ top: 0, behavior: 'instant' }));
-      await expect(page.locator('.contact-conversation__provenance').first()).toContainText('Messages', {
-        timeout: 500,
-      });
+      await page.mouse.wheel(0, -10_000);
+      const first = page.locator('.contact-conversation__provenance').first();
+      await expect(first).toContainText('Messages', { timeout: 500 });
+      await expect(first).toBeInViewport({ timeout: 500 });
     }).toPass({ timeout: 15_000 });
     const sourceRecordId = await page
       .locator('.contact-conversation__provenance')
@@ -206,7 +232,7 @@ test('a Contact reads as one conversation, with no message box', async () => {
     expect(sourceRecordId).toBeTruthy();
     // Open the link of that same record, so the record restored on Back is the one opened.
     const link = page.locator(`[data-row-id="${sourceRecordId}"] .contact-conversation__provenance`);
-    await expect(link).toBeVisible();
+    await expect(link).toBeInViewport();
     await link.click();
     await expect(page).not.toHaveURL(/#\/contact\//);
     await page.getByRole('button', { name: /^Back to / }).click();
@@ -338,6 +364,20 @@ test('a Contact reads as one conversation, with no message box', async () => {
     const timeline = page.getByTestId('contact-history');
     const firstMessage = timeline.locator('.chat-message--incoming').filter({ hasText: 'hey from fixture' });
     const continuation = timeline.locator('.chat-message--last').filter({ hasText: 'second message' });
+    // The first message is the oldest: load every older page first, so Virtuoso does not shift the rows while the
+    // actions are measured.
+    const beginning = timeline.locator('.contact-conversation__beginning');
+    await expect
+      .poll(
+        async () => {
+          await scroller.evaluate((el) => {
+            el.scrollTop = 0;
+          });
+          return beginning.isVisible();
+        },
+        { timeout: 30_000 },
+      )
+      .toBe(true);
     await expectCompactActions(page, firstMessage, 'sender');
     await expectCompactActions(page, continuation, 'body');
     await firstMessage.hover();
@@ -437,8 +477,22 @@ test('Next event opens a held record and Back restores the selected history sour
     const subject = composer.getByLabel('Subject', { exact: true });
     const unsent = 'Unsent design-review reply';
     await subject.fill(unsent);
+    const bodyEditor = composer.getByRole('textbox', { name: 'editable markdown' });
+    await bodyEditor.click();
+    await page.keyboard.insertText('See the design review.');
+    await addComposerLink(page, composer, bodyEditor, 'design review', true);
+    await expect(bodyEditor).toHaveText('See the design review.');
+    await bodyEditor.press('ArrowLeft');
+    await composer.getByRole('button', { name: 'Link', exact: true }).click();
+    const editLink = page.getByRole('dialog', { name: 'Edit link' });
+    await expect(editLink.getByLabel('Link', { exact: true })).toHaveValue(guideURL);
+    await editLink.getByLabel('Text', { exact: true }).fill('agenda');
+    await editLink.getByLabel('Link', { exact: true }).fill(guideURL + '/agenda');
+    await editLink.getByRole('button', { name: 'Save' }).click();
+    await expect(bodyEditor.getByRole('link', { name: 'agenda' })).toHaveAttribute('href', guideURL + '/agenda');
+    await expect(bodyEditor).toHaveText('See the agenda.');
     await expect(composer.locator('.mail-composer__status [role="status"]')).toHaveText(
-      /^(Saved locally|Saved to Gmail)/,
+      /^(Saved in Brief|Saved to Gmail)/,
       {
         timeout: 20_000,
       },
@@ -520,7 +574,7 @@ test('Contact previews compact and expanded reply and both Ask disclosures', asy
     await model.start();
     app = await launchContactFixture(owner.profileDir, {
       BRIEF_SLACK_FIXTURE: '1',
-      BRIEF_LLM_LLAMACPP_URL: model.url,
+      BRIEF_OLLAMA_ORIGIN: model.url,
       ANTHROPIC_API_KEY: '',
       LLMAPI_API_KEY: '',
     });
@@ -567,7 +621,7 @@ test('Contact previews compact and expanded reply and both Ask disclosures', asy
     await expect.poll(findSlackContact, { timeout: 60_000 }).not.toBeNull();
     const contact = (await findSlackContact())!;
     await page.evaluate(async (id) => {
-      await window.brief.setLlmSettings({ ask: { backend: 'llamacpp' } });
+      await window.brief.setLlmSettings({ ask: { backend: 'ollama' } });
       location.hash = `/contact/${encodeURIComponent(id)}`;
     }, contact.id);
     const slackTab = page.getByRole('tab', { name: /^Slack/ });
@@ -590,14 +644,15 @@ test('Contact previews compact and expanded reply and both Ask disclosures', asy
     const format = reply.getByRole('toolbar', { name: 'Slack formatting' });
     await send.scrollIntoViewIfNeeded();
     await expect(send).toBeDisabled();
-    await expect(format).toHaveCount(0);
+    await expect(format).toBeVisible();
     await page.screenshot({ path: info.outputPath('contact-reply-compact.png') });
     await message.focus();
     await expect(format).toBeVisible();
     await message.fill('I’ll review the latest draft tomorrow.');
-    await expect(message).toHaveValue('I’ll review the latest draft tomorrow.');
+    await expect(message).toHaveText('I’ll review the latest draft tomorrow.');
     await expect(send).toBeEnabled();
     await page.screenshot({ path: info.outputPath('contact-reply-expanded.png') });
+    await addComposerLink(page, reply, message, 'latest draft', false);
     await message.fill('');
 
     const answer = hold();

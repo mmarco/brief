@@ -3,7 +3,7 @@ import { isContentBrowsable } from '../source/sourceLifecycle';
 import { listWhere, type InboxFilter } from '../inbox/inboxMembership';
 import { mailBodyOrInlineSql } from '../source/mailAttachmentPolicy';
 import type { Db } from '../index';
-import { MESSAGE_ATTACHMENT_AUTO_LIMIT } from '../../shared/web/messageAttachmentSize';
+import { automaticDownloadLimitBytesFor } from '../../shared/web/messageAttachmentSize';
 import { appleMailAccounts } from './appleMailAccounts';
 import { getSourceConnection, getSourceAccount, phaseHidden } from '../source/sourceAccounts';
 import { currentRecordSql, getSourceRecord } from '../source/sourceRecords';
@@ -70,7 +70,7 @@ export function appleMailSummaries(db: Db): InspectionSummary[] {
     };
     const files = db
       .prepare(
-        `SELECT coalesce(sum(d.state='downloading' OR (d.state='pending' AND (d.requested_at IS NOT NULL OR EXISTS(SELECT 1 FROM apple_mail_attachments a WHERE a.id=d.attachment_id AND (${mailBodyOrInlineSql} OR (a.declared_size IS NOT NULL AND a.declared_size>=0 AND a.declared_size<${MESSAGE_ATTACHMENT_AUTO_LIMIT})))))),0) pendingAttachments,coalesce(sum(state IN ('failed','missing','not-downloaded') AND coalesce(error_code,'')<>'attachment-auto-size-limit'),0) failedAttachments FROM apple_mail_attachment_downloads d
+        `SELECT coalesce(sum(d.state='downloading' OR (d.state='pending' AND (d.requested_at IS NOT NULL OR EXISTS(SELECT 1 FROM apple_mail_attachments a WHERE a.id=d.attachment_id AND (${mailBodyOrInlineSql} OR (a.declared_size IS NOT NULL AND a.declared_size>=0 AND a.declared_size<${automaticDownloadLimitBytesFor('apple-mail')})))))),0) pendingAttachments,coalesce(sum(state IN ('failed','missing','not-downloaded') AND coalesce(error_code,'')<>'attachment-auto-size-limit'),0) failedAttachments FROM apple_mail_attachment_downloads d
         WHERE d.account_id=? AND d.attachment_id NOT IN (SELECT x.id FROM apple_mail_attachments x JOIN source_records r ON r.id=x.record_id WHERE r.account_id=? AND r.state='deleted')`,
       )
       .get(a.id, a.id) as {
@@ -129,7 +129,7 @@ export function listAppleMailContent(
  ORDER BY coalesce(m.timestamp,${MIN_TIMESTAMP}) DESC,m.record_id DESC LIMIT ?`,
     )
     .all(
-      { ...readStateParams(accountId), ...inbox?.params },
+      { ...readStateParams(accountId, _now), ...inbox?.params },
       ...afterTimestampCursorArgs(cursor),
       r.limit + 1,
     ) as Array<Omit<InspectionItem, 'source' | 'accountId' | 'unread'> & { unread: number }>;
@@ -197,7 +197,7 @@ export function inspectAppleMail(db: Db, id: string): AppleMailDetail | null {
     db
       .prepare(
         `SELECT a.id,CASE WHEN a.body_format IS NOT NULL THEN 'Message body ('||a.body_format||')' ELSE a.filename END filename,a.mime_type mimeType,a.declared_size size,d.byte_count bytes,
-         CASE WHEN (d.state='pending' AND d.requested_at IS NULL AND NOT ${mailBodyOrInlineSql} AND (a.declared_size IS NULL OR a.declared_size<0 OR a.declared_size>=${MESSAGE_ATTACHMENT_AUTO_LIMIT})) OR (d.state='failed' AND d.error_code='attachment-auto-size-limit') THEN 'on-demand' ELSE d.state END state,d.error_code error FROM apple_mail_attachments a JOIN apple_mail_attachment_downloads d ON d.attachment_id=a.id WHERE a.record_id=? ORDER BY a.part_key`,
+         CASE WHEN (d.state='pending' AND d.requested_at IS NULL AND NOT ${mailBodyOrInlineSql} AND (a.declared_size IS NULL OR a.declared_size<0 OR a.declared_size>=${automaticDownloadLimitBytesFor('apple-mail')})) OR (d.state='failed' AND d.error_code='attachment-auto-size-limit') THEN 'on-demand' ELSE d.state END state,d.error_code error FROM apple_mail_attachments a JOIN apple_mail_attachment_downloads d ON d.attachment_id=a.id WHERE a.record_id=? ORDER BY a.part_key`,
       )
       .all(id) as MailAttachment[]
   ).map((x) => ({ ...x, filename: clean(x.filename), mimeType: clean(x.mimeType) }));

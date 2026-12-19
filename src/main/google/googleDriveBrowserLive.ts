@@ -38,6 +38,7 @@ export function googleDriveBrowserLiveClient(
           return call(...args) as Promise<Awaited<ReturnType<GoogleDriveLiveClient[M]>>>;
         },
         signal,
+        'google-drive.read',
       );
     } catch (error) {
       if (

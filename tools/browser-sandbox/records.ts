@@ -220,6 +220,37 @@ function detail(workspace: SandboxWorkspace, runtime: SandboxRuntime, record: In
         thread: null,
         deepLinkUri: null,
       };
+    case 'teams': {
+      const own = record.direction === 'outgoing';
+      return {
+        ...base,
+        source: 'teams',
+        direction: record.direction ?? 'incoming',
+        conversation: {
+          name: record.label ?? record.title ?? 'Teams chat',
+          kind: workspace.conversationKinds[workspace.recordConversationKeys[record.id] ?? ''] ?? 'direct',
+        },
+        parent: workspace.threadParentIds[record.id] ?? null,
+        mentionsSelf: workspace.mentionsSelf.includes(record.id),
+        deepLinkUri: null,
+        // The author only: the user for an own message, else the member with a verified email (identityForContact).
+        participants: [
+          own
+            ? { role: 'sender', self: true, name: me.name, address: me.address, contact: null }
+            : { role: 'sender', self: false, name: person?.displayName ?? null, address: identity, contact: party },
+        ],
+        reactions: reactions.map((emoji) => ({
+          emoji,
+          sender: 'You',
+          self: true,
+          contact: null,
+          timestamp: record.timestamp ?? workspace.now,
+        })),
+        files: [],
+        editedAt: null,
+        teamsRevision: 1,
+      };
+    }
     case 'google-calendar':
       return {
         ...base,

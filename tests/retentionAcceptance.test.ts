@@ -79,7 +79,9 @@ describe('owned retention acceptance setup', () => {
     const env = retentionAcceptanceEnv(lab, 'http://127.0.0.1:12345');
     expect(env.ANTHROPIC_API_KEY).toBe('');
     expect(env.LLMAPI_API_KEY).toBe('');
-    expect(env.BRIEF_LLM_LLAMACPP_URL).toBe('http://127.0.0.1:12345');
+    expect(env.BRIEF_OLLAMA_ORIGIN).toBe('http://127.0.0.1:12345');
+    expect(env.BRIEF_LLM_LLAMACPP_URL).toBeUndefined();
+    expect(() => retentionAcceptanceEnv(lab, 'http://[::1]:12345')).toThrow(/loopback/);
     expect(() => retentionAcceptanceEnv(lab, 'https://example.test/model')).toThrow(/loopback/);
     expect(() => retentionAcceptanceEnv(lab, 'http://127.0.0.1.example.test')).toThrow(/loopback/);
   });

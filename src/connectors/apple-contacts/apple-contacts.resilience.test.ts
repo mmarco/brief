@@ -184,13 +184,13 @@ describe('Apple Contacts item faults (make-source-imports-resilient 12.2)', () =
     }
   });
 
-  it('stops the account when most cards of a read have another form, and sets none aside', async () => {
+  it('stops the source when most cards of a read have another form, and sets none aside', async () => {
     const s = await contactsSetup(
       { now: () => start },
       { faults: [1, 2, 3, 4].map((n) => [`card-${n}`, 'im-no-user'] as const) },
     );
     try {
-      expect(await s.run()).toEqual({ state: 'failed', errorCode: 'needs-update' });
+      expect(await s.run()).toEqual({ state: 'failed', errorCode: 'source-needs-update' });
       expect(asides(s)).toEqual([]);
       expect(stored(s)).toBe(0);
     } finally {

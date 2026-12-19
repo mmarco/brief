@@ -12,7 +12,7 @@ import { pipeline } from 'node:stream/promises';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { Db } from '../../db/index';
 import { requireSource } from '../../source/contract';
-import { MESSAGE_ATTACHMENT_AUTO_LIMIT } from '../../shared/web/messageAttachmentSize';
+import { automaticDownloadLimitBytesFor } from '../../shared/web/messageAttachmentSize';
 import { limitSourceFileStream } from '../../shared/node/limitSourceFileStream';
 import {
   imessageFileEngine,
@@ -76,6 +76,7 @@ async function copyOriginal(
   tempPath: string,
   signal: AbortSignal,
   afterRead?: (job: ImessageFileJob) => Promise<void>,
+  automaticLimit = automaticDownloadLimitBytesFor('imessage'),
 ): Promise<void> {
   const original = await resolveImessageOriginal(attachmentsRoot, job.original_path);
   const before = await lstat(original);
@@ -83,7 +84,7 @@ async function copyOriginal(
   try {
     await pipeline(
       handle.createReadStream({ autoClose: false }),
-      limitSourceFileStream(job.requested_at == null ? MESSAGE_ATTACHMENT_AUTO_LIMIT : undefined),
+      limitSourceFileStream(job.requested_at == null ? automaticLimit : undefined),
       createWriteStream(tempPath, { flags: 'wx', mode: 0o600 }),
       { signal },
     );
@@ -126,10 +127,17 @@ export async function copyImessageFiles(
     {
       cancelledCode: 'copy-cancelled',
       failedCode: 'copy-failed',
-      automaticLimitBytes: MESSAGE_ATTACHMENT_AUTO_LIMIT,
+      automaticLimitBytes: () => automaticDownloadLimitBytesFor('imessage'),
       ...(maxJobs === undefined ? {} : { maxJobs }),
       acquire: (job, tempPath, abortSignal) =>
-        copyOriginal(attachmentsRoot, job, tempPath, abortSignal, hooks.afterRead),
+        copyOriginal(
+          attachmentsRoot,
+          job,
+          tempPath,
+          abortSignal,
+          hooks.afterRead,
+          automaticDownloadLimitBytesFor('imessage'),
+        ),
     },
     hooks,
   );

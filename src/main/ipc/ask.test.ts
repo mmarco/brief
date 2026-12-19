@@ -136,15 +136,15 @@ describe('branchTurns', () => {
 });
 
 describe('askRoute', () => {
-  type Models = { anthropic: string | null; llmapi: string | null; openai: string | null; llamacpp: string | null };
-  const settings = (backend: 'anthropic' | 'llmapi' | 'openai' | 'llamacpp', models: Partial<Models> = {}) => ({
+  type Models = { anthropic: string | null; llmapi: string | null; openai: string | null; ollama: string | null };
+  const settings = (backend: 'anthropic' | 'llmapi' | 'openai' | 'ollama', models: Partial<Models> = {}) => ({
     ...DEFAULT_LLM_SETTINGS,
     ask: { ...DEFAULT_LLM_SETTINGS.ask, backend, models: { ...DEFAULT_LLM_SETTINGS.ask.models, ...models } },
   });
 
   it('answers on Claude by default, with the saved Claude model', () => {
     expect(
-      askRoute(settings('anthropic', { anthropic: 'claude-opus-5', llamacpp: null }), { ANTHROPIC_API_KEY: 'sk' }),
+      askRoute(settings('anthropic', { anthropic: 'claude-opus-5', ollama: null }), { ANTHROPIC_API_KEY: 'sk' }),
     ).toEqual({
       ready: true,
       backend: 'anthropic',
@@ -152,26 +152,22 @@ describe('askRoute', () => {
     });
   });
 
-  it('answers on local Bonsai with its own model, whatever the Claude slot holds', () => {
+  it('answers on Ollama with its own saved model, else the newest installed one, whatever the Claude slot holds', () => {
     expect(
-      askRoute(settings('llamacpp', { anthropic: 'claude-opus-5', llamacpp: 'bonsai-ptq1' }), {
-        ANTHROPIC_API_KEY: 'sk',
-      }),
+      askRoute(
+        settings('ollama', { anthropic: 'claude-opus-5', ollama: 'llama3.1:8b' }),
+        { ANTHROPIC_API_KEY: 'sk' },
+        'qwen3:14b',
+      ),
     ).toEqual({
       ready: true,
-      backend: 'llamacpp',
-      route: { backend: 'llamacpp', tier: 0, modelId: 'bonsai-ptq1', downgradeReason: null, reasoningEffort: null },
+      backend: 'ollama',
+      route: { backend: 'ollama', tier: 0, modelId: 'llama3.1:8b', downgradeReason: null, reasoningEffort: null },
     });
-    expect(askRoute(settings('llamacpp'), { ANTHROPIC_API_KEY: 'sk' })).toEqual({
+    expect(askRoute(settings('ollama'), {}, 'qwen3:14b')).toEqual({
       ready: true,
-      backend: 'llamacpp',
-      route: {
-        backend: 'llamacpp',
-        tier: 0,
-        modelId: 'Ternary-Bonsai-2-27B',
-        downgradeReason: null,
-        reasoningEffort: null,
-      },
+      backend: 'ollama',
+      route: { backend: 'ollama', tier: 0, modelId: 'qwen3:14b', downgradeReason: null, reasoningEffort: null },
     });
   });
 
@@ -182,7 +178,7 @@ describe('askRoute', () => {
   });
 
   it('refuses Claude without its key, never routing locally, and keeps the chosen model for the record (REV-24)', () => {
-    expect(askRoute(settings('anthropic', { anthropic: 'claude-opus-5', llamacpp: 'bonsai-ptq1' }), {})).toEqual({
+    expect(askRoute(settings('anthropic', { anthropic: 'claude-opus-5', ollama: 'qwen3:14b' }), {})).toEqual({
       ready: false,
       backend: 'anthropic',
       missingKey: 'ANTHROPIC_API_KEY',

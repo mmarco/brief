@@ -1,4 +1,7 @@
 import { it, expect, vi } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { open, type Db } from '../../db/index';
 import { createRetrievalWorker } from './retrieval-worker';
 import type { RetrievalReply } from './retrieval-protocol';
@@ -308,3 +311,39 @@ it('takes the embedding runtime origin from main, replies nothing, and retries e
     db.close();
   }
 });
+
+// Value: protects=Settings status reads while another process holds the database write lock (a heavy import);
+// fails_when=an index write of the worker waits for the lock on the worker's thread, so a status read passes its 5 s
+// limit; why_new=the status was unavailable during a backfill; seam=worker handle
+it('answers a status read while another connection holds the write lock', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'brief-retrieval-'));
+  const db = open(join(dir, 'brief.db'));
+  const writer = open(join(dir, 'brief.db'));
+  const replies: RetrievalReply[] = [];
+  let worker: ReturnType<typeof createRetrievalWorker> | undefined;
+  try {
+    seedRecord(db, 'apple-notes', 'one', {
+      edit: (p) => {
+        p.title = 'Lisbon offsite';
+      },
+    });
+    worker = createRetrievalWorker(db, (r) => replies.push(r));
+    writer.exec('BEGIN IMMEDIATE');
+    const start = Date.now();
+    worker.handle({ id: 20, type: 'sync-status' });
+    await vi.waitFor(() => expect(replies.some((r) => r.id === 20)).toBe(true), { timeout: 8000 });
+    expect(Date.now() - start).toBeLessThan(2000);
+    expect(replies.find((r) => r.id === 20)?.type).toBe('result');
+    // The index work stays queued and completes after the other writer commits.
+    writer.exec('COMMIT');
+    await vi.waitFor(() => expect(db.prepare('SELECT count(*) n FROM rag_documents').get()).toEqual({ n: 1 }), {
+      timeout: 8000,
+    });
+  } finally {
+    if (writer.inTransaction) writer.exec('ROLLBACK');
+    await worker?.stop();
+    writer.close();
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 20_000);

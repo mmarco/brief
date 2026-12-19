@@ -4,6 +4,7 @@
  * sync token of its read, so the next run goes on where the last one ended, and a changed sync token starts the read
  * again at the first card.
  */
+import { runWithSourceReadTrace } from '../../../shared/node/sourceReadTrace';
 import { afterEach, describe, expect, it } from 'vitest';
 import { open, type Db } from '../../../db';
 import { ensureSourceAccount, setSourceEnabled } from '../../../db/source/sourceAccounts';
@@ -83,6 +84,19 @@ function setup(client: IcloudContactsReads) {
 }
 
 describe('iCloud Contacts run under the page budget (make-source-imports-resilient 12.3)', () => {
+  it('proves a complete card snapshot on retry after a short read', async () => {
+    const client = book(2, { token: () => 's1' });
+    const cards = client.cards;
+    client.cards = async () => ({ ...(await cards()), listed: 3 });
+    const t = setup(client);
+    const reads = new Set<string>();
+    await expect(runWithSourceReadTrace(reads, t.run)).rejects.toMatchObject({ where: 'icloud.contacts.cards' });
+    expect(reads.has('icloud.contacts.cards')).toBe(false);
+    client.cards = cards;
+    await runWithSourceReadTrace(reads, t.run);
+    expect(reads.has('icloud.contacts.cards')).toBe(true);
+  });
+
   it('reaches the end of an address book of 3,000 cards in 2 scheduled runs', async () => {
     expect(SCHEDULED_COMMITTED_PAGES).toBe(25);
     const t = setup(book(3000, { token: () => 's1' }));

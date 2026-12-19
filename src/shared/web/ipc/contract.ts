@@ -1,3 +1,14 @@
+import type { ProviderSaveResult } from '../providerSettings';
+import { FILE_SOURCES, type FileIndexStatus, type FilePageDetails } from '../fileIndex';
+import {
+  newTeamsChatDraft,
+  newTeamsChatDraftQuery,
+  teamsDraftTarget,
+  teamsDraftUpdate,
+  type NewTeamsChatDraft,
+  type SavedNewTeamsChatDraft,
+  type TeamsDraft,
+} from '../teamsDraft';
 import { supportedPriorityReranker } from '../types/settings';
 import type {
   GroupMemberCandidatesPage,
@@ -28,8 +39,12 @@ import {
   type PriorityWriteResult,
 } from '../types/priorities.js';
 import type { PriorityContextSettings } from '../types/priorities.js';
+import type { OllamaCatalog } from '../ollama.js';
 import { INBOX_SCHEMA as ins } from './inboxSchema';
 import { ASK_THREAD_SCHEMA as ats, CONTACT_EMAIL_SCHEMA as ces } from './askThreadSchema';
+import { teamsQuery, type TeamsView, type TeamsImportSettings, type TeamsPermissions } from '../teamsView';
+import type { TeamsSourceState } from '../teamsSource';
+import { teamsActionSchema, type TeamsActionResult } from '../teamsActions';
 import type { ContactSlackThread } from '../contactSlackThread';
 import type { AskThreadTargetResult, ContactEmailThreadTarget } from '../askThreadReader';
 import type {
@@ -101,6 +116,7 @@ import type {
   ChatMessage,
   ChatNavigationState,
   ChatRecipient,
+  ChatSendDismissal,
   ChatThreadPage,
   ChatThreadExcerpt,
   ChatThreadReplies,
@@ -212,7 +228,6 @@ import {
   type LlmapiModelList,
 } from '../askBackends.js';
 import { DECISION_PROVIDER_IDS } from '../decisionProviders.js';
-import type { LocalAskModelStatus } from '../localAskModels.js';
 import type {
   ChatDeltaEvent,
   ChatPage,
@@ -364,6 +379,10 @@ const request =
     args,
   });
 const none = z.tuple([]);
+/** The sources whose sends a conversation shows from their send stores (messaging-polish D4, D9). */
+const sentChatSource = z.enum(['whatsapp', 'imessage', 'slack']);
+/** One part of a send: a WhatsApp operation, a Messages part or a Slack attempt id. */
+const sendPartId = z.string().min(1).max(200);
 /** An Ask backend whose key can be saved in Settings. */
 const savedAskKeyBackend = z.enum(KEYED_ASK_BACKEND_IDS) satisfies z.ZodType<KeyedAskBackendId>;
 /** A priority's quadrant (add-inbox-priorities): 1 Urgent and important, 2, 3, or 4 Neither. */
@@ -387,7 +406,112 @@ const priorityPlace = z
  */
 export type InboxListPage = InspectionPage & { generation?: string };
 
+const llmPatch = z
+  .object({
+    ask: z
+      .object({
+        backend: z.enum(ASK_BACKEND_IDS).optional(),
+        systemPrompt: z.string().optional(),
+        models: z
+          .object({
+            openrouter: z.string().max(256).nullable().optional(),
+            anthropic: z.string().max(256).nullable().optional(),
+            openai: z.string().max(256).nullable().optional(),
+            ollama: z.string().max(256).nullable().optional(),
+            llmapi: z.string().max(256).nullable().optional(),
+          })
+          .strict()
+          .optional(),
+        efforts: z
+          .object({ llmapi: z.enum(LLMAPI_EFFORT_LEVELS).nullable().optional() })
+          .strict()
+          .optional(),
+      })
+      .strict()
+      .optional(),
+    // The Priority matching switch (add-inbox-priorities D2).
+    priorityMatching: z.boolean().optional(),
+    // The decision model per provider (unify-ai-provider D2); null = that provider's default.
+    decisionModels: z
+      .object({
+        llmapi: z.string().max(256).nullable().optional(),
+        openrouter: z.string().max(256).nullable().optional(),
+        openai: z.string().max(256).nullable().optional(),
+      })
+      .strict()
+      .optional(),
+    // The Matching model per vendor (simplify-ai-provider-settings D1); null = that vendor's default. Only
+    // OpenRouter lists both kinds, so only its entry carries one.
+    matchingModels: z
+      .object({
+        openrouter: z
+          .object({ id: z.string().trim().min(1).max(256), kind: z.enum(['decision', 'chat']) })
+          .strict()
+          .nullable()
+          .optional(),
+        anthropic: z.string().trim().min(1).max(256).nullable().optional(),
+        openai: z.string().trim().min(1).max(256).nullable().optional(),
+        ollama: z.string().trim().min(1).max(256).nullable().optional(),
+        llmapi: z.string().trim().min(1).max(256).nullable().optional(),
+      })
+      .strict()
+      .optional(),
+    // OpenRouter's Shortlist model; null = Voyage 2.5 Lite.
+    shortlistModel: z.string().trim().max(256).refine(supportedPriorityReranker).nullable().optional(),
+    priorityMatchingConsent: z.boolean().optional(),
+  })
+  .strict();
+const historyPatch = z
+  .object({
+    historyEnabled: z.boolean().optional(),
+    includeSentReplies: z.boolean().optional(),
+    teamsHistoryEnabled: z.boolean().optional(),
+    teamsIncludeSentReplies: z.boolean().optional(),
+  })
+  .strict();
+const providerSubmission = z
+  .object({
+    vendor: z.enum(ASK_BACKEND_IDS),
+    active: z.enum(ASK_BACKEND_IDS),
+    expected: z
+      .object({
+        llm: z.string().optional(),
+        history: z.string().optional(),
+        vision: z.string().optional(),
+        key: z.string().optional(),
+      })
+      .strict(),
+    credential: z
+      .discriminatedUnion('action', [
+        z.object({ action: z.literal('set'), key: z.string().trim().min(1).max(512) }).strict(),
+        z.object({ action: z.literal('remove') }).strict(),
+      ])
+      .optional(),
+    llm: llmPatch.optional(),
+    history: historyPatch.optional(),
+    vision: z
+      .object({ enabled: z.boolean(), model: z.string().trim().max(200) })
+      .strict()
+      .optional(),
+  })
+  .strict()
+  .refine(({ active, vendor, expected, credential, llm, history, vision }) => {
+    if (!credential && !llm && !history && !vision) return false;
+    if (credential && (vendor === 'ollama' || !expected.key)) return false;
+    if (vendor !== active && (llm || history || vision)) return false;
+    if (llm && (!expected.llm || llm.ask?.backend !== undefined || llm.decisionModels !== undefined)) return false;
+    if (history && !expected.history) return false;
+    if (vision && (!expected.vision || (vision.enabled && !vision.model))) return false;
+    if (vendor !== 'openrouter' && llm?.shortlistModel !== undefined) return false;
+    if (vendor !== 'llmapi' && llm?.ask?.efforts) return false;
+    return [llm?.ask?.models, llm?.matchingModels].every((m) => !m || Object.keys(m).every((k) => k === vendor));
+  });
 export const REQUESTS = {
+  saveProviderSettings: request<ProviderSaveResult>()(
+    REQUEST_CHANNELS.saveProviderSettings,
+    z.tuple([providerSubmission]),
+    { execution: 'effect' },
+  ),
   slackSendDraftAttempt: request<SlackSendAttempt | null>()(
     REQUEST_CHANNELS.slackSendDraftAttempt,
     z.tuple([z.string().uuid()]),
@@ -438,6 +562,7 @@ export const REQUESTS = {
         .object({
           accountId: id,
           draftId: id.optional(),
+          targetJid: id.optional(),
           cursor: cursor.optional(),
           limit: z.number().int().min(1).max(50).optional(),
         })
@@ -473,6 +598,56 @@ export const REQUESTS = {
     { execution: 'effect' },
   ),
   listKnowledge: request<KnowledgePage>()(REQUEST_CHANNELS.listKnowledge, z.tuple([ks.list]), { execution: 'reader' }),
+  fileIndexStatus: request<FileIndexStatus>()(REQUEST_CHANNELS.fileIndexStatus, none, { execution: 'main-state-read' }),
+  configureFileIndex: request<void>()(
+    REQUEST_CHANNELS.configureFileIndex,
+    z.tuple([
+      z.union([
+        z
+          .object({ change: z.literal('account'), source: z.enum(FILE_SOURCES), accountId: id, enabled: z.boolean() })
+          .strict(),
+        z
+          .object({
+            change: z.literal('vision'),
+            vendor: z.enum(ASK_BACKEND_IDS),
+            model: z.string().trim().max(200),
+            enabled: z.boolean(),
+          })
+          .strict(),
+        z
+          .object({
+            change: z.literal('search'),
+            allowance: z.number().int().positive().max(1000000).nullable(),
+          })
+          .strict(),
+        z
+          .object({
+            vendor: z.string().max(30).nullable(),
+            model: z.string().trim().max(200),
+            paused: z.boolean(),
+            excluded: z.array(z.enum(FILE_SOURCES)).max(FILE_SOURCES.length),
+            allowance: z.number().int().positive().max(1000000).nullable(),
+          })
+          .strict(),
+      ]),
+    ]),
+    { execution: 'effect' },
+  ),
+  fileIndexAction: request<void>()(
+    REQUEST_CHANNELS.fileIndexAction,
+    z.tuple([z.enum(['retry', 'download', 'cancel', 'pause', 'resume', 'preview'])]),
+    { execution: 'effect' },
+  ),
+  inspectFilePage: request<FilePageDetails | null>()(
+    REQUEST_CHANNELS.inspectFilePage,
+    z.tuple([ks.file, z.number().int().positive()]),
+    { execution: 'reader' },
+  ),
+  resolveFileMatch: request<import('../knowledge').KnowledgeFileKey | null>()(
+    REQUEST_CHANNELS.resolveFileMatch,
+    z.tuple([z.string().min(1).max(2000), z.string().min(1).max(1000), z.number().int().positive()]),
+    { execution: 'reader' },
+  ),
   knowledgeSources: request<KnowledgeSource[]>()(REQUEST_CHANNELS.knowledgeSources, none, { execution: 'reader' }),
   inspectKnowledge: request<InspectionDetail | null>()(REQUEST_CHANNELS.inspectKnowledge, z.tuple([ks.detail]), {
     execution: 'reader',
@@ -790,9 +965,124 @@ export const REQUESTS = {
     execution: 'reader',
     testHook: true,
   }),
+  readTeamsView: request<TeamsView>()(REQUEST_CHANNELS.readTeamsView, z.tuple([teamsQuery]), { execution: 'reader' }),
+  getTeamsDraft: request<TeamsDraft>()(REQUEST_CHANNELS.getTeamsDraft, z.tuple([teamsDraftTarget]), {
+    execution: 'reader',
+  }),
+  saveTeamsDraft: request<TeamsDraft>()(REQUEST_CHANNELS.saveTeamsDraft, z.tuple([teamsDraftUpdate]), {
+    execution: 'effect',
+  }),
+  // A new Teams chat's draft (unify-teams-shared-surfaces 5.11): a chat_drafts row without a conversation.
+  getNewTeamsChatDraft: request<SavedNewTeamsChatDraft | null>()(
+    REQUEST_CHANNELS.getNewTeamsChatDraft,
+    z.tuple([newTeamsChatDraftQuery]),
+    { execution: 'reader' },
+  ),
+  saveNewTeamsChatDraft: request<NewTeamsChatDraft>()(
+    REQUEST_CHANNELS.saveNewTeamsChatDraft,
+    z.tuple([newTeamsChatDraft]),
+    { execution: 'effect' },
+  ),
+  getTeamsImportSettings: request<TeamsImportSettings>()(REQUEST_CHANNELS.getTeamsImportSettings, z.tuple([id]), {
+    execution: 'reader',
+  }),
+  setTeamsImportWindow: request<TeamsImportSettings>()(
+    REQUEST_CHANNELS.setTeamsImportWindow,
+    z.tuple([
+      id,
+      z
+        .number()
+        .int()
+        .refine((days) => (ALLOWED_BACKFILL_DAYS as readonly number[]).includes(days)),
+    ]),
+    { execution: 'effect' },
+  ),
+  setTeamsImportChoice: request<TeamsImportSettings>()(
+    REQUEST_CHANNELS.setTeamsImportChoice,
+    z.tuple([id, id, z.boolean()]),
+    { execution: 'effect' },
+  ),
+  getTeamsSourceStates: request<TeamsSourceState[]>()(REQUEST_CHANNELS.getTeamsSourceStates, none, {
+    execution: 'main-state-read',
+  }),
+  connectTeamsSource: request<TeamsSourceState>()(
+    REQUEST_CHANNELS.connectTeamsSource,
+    z.tuple([id, z.string().uuid().optional()]),
+    {
+      execution: 'effect',
+    },
+  ),
+  pauseTeamsSource: request<TeamsSourceState>()(REQUEST_CHANNELS.pauseTeamsSource, z.tuple([id]), {
+    execution: 'effect',
+  }),
+  disconnectTeamsSource: request<TeamsSourceState>()(
+    REQUEST_CHANNELS.disconnectTeamsSource,
+    z.tuple([id, z.enum(['keep', 'delete'])]),
+    { execution: 'effect' },
+  ),
+  setTeamsAttention: request<void>()(
+    REQUEST_CHANNELS.setTeamsAttention,
+    z.tuple([id, id, z.enum(ATTENTION_LEVELS).nullable()]),
+    { execution: 'effect' },
+  ),
+  getTeamsRecipients: request<{ id: string; name: string }[]>()(REQUEST_CHANNELS.getTeamsRecipients, z.tuple([id]), {
+    execution: 'main-state-read',
+  }),
+  pickTeamsFiles: request<{ id: string; name: string }[]>()(
+    REQUEST_CHANNELS.pickTeamsFiles,
+    z.tuple([id, id, id.nullable()]),
+    { execution: 'effect' },
+  ),
+  // Held grants of the shown messages only. Opening a conversation acquires no provider page.
+  teamsMessagePermissions: request<TeamsPermissions>()(
+    REQUEST_CHANNELS.teamsMessagePermissions,
+    z.tuple([
+      id,
+      id,
+      id.nullable(),
+      z.array(z.object({ id, revision: z.number().int().nonnegative().safe() }).strict()).max(50),
+    ]),
+    { execution: 'main-state-read' },
+  ),
+  previewTeamsFile: request<{ url: string; grantId: string } | null>()(
+    REQUEST_CHANNELS.previewTeamsFile,
+    z.tuple([id, id, id, id]),
+    {
+      execution: 'effect',
+    },
+  ),
+  teamsAction: request<TeamsActionResult>()(
+    REQUEST_CHANNELS.teamsAction,
+    z.tuple([
+      z
+        .object({
+          accountKey: id,
+          attempt: id,
+          draft: teamsDraftUpdate.pick({ version: true, generation: true }).optional(),
+          newChat: z.object({ id, revision: z.number().int().nonnegative().safe() }).strict().optional(),
+          action: teamsActionSchema,
+        })
+        .strict(),
+    ]),
+    { execution: 'effect' },
+  ),
   chatConversations: request<SourceChatPage<SourceConversation>>()(
     REQUEST_CHANNELS.chatConversations,
     z.tuple([cs.conversations]),
+    { execution: 'reader' },
+  ),
+  newMessageDestination: request<import('../newMessageSend').NewMessageDestination>()(
+    REQUEST_CHANNELS.newMessageDestination,
+    z.tuple([
+      z
+        .object({
+          source: z.enum(['gmail', 'apple-mail', 'outlook-mail', 'slack', 'whatsapp', 'imessage']),
+          accountId: id,
+          draftId: id,
+          attemptId: id,
+        })
+        .strict(),
+    ]),
     { execution: 'reader' },
   ),
   chatRecordTarget: request<ChatRecordTarget | null>()(REQUEST_CHANNELS.chatRecordTarget, z.tuple([cs.native]), {
@@ -801,6 +1091,18 @@ export const REQUESTS = {
   chatNativeRecord: request<string | null>()(REQUEST_CHANNELS.chatNativeRecord, z.tuple([cs.conversation, cs.native]), {
     execution: 'reader',
   }),
+  // unify-teams-shared-surfaces: an earlier Teams link names the Microsoft key; main answers the shared conversation.
+  chatTeamsLink: request<{
+    conversation: SourceConversationRef;
+    messageId: string | null;
+    accountKey: string;
+  } | null>()(
+    REQUEST_CHANNELS.chatTeamsLink,
+    z.tuple([
+      z.object({ accountId: cs.native, nativeConversationId: cs.native, message: cs.native.nullable() }).strict(),
+    ]),
+    { execution: 'reader' },
+  ),
   chatSelectedMessages: request<ChatMessage[]>()(
     REQUEST_CHANNELS.chatSelectedMessages,
     z.tuple([cs.conversation, z.array(cs.native).max(50)]),
@@ -879,6 +1181,19 @@ export const REQUESTS = {
     REQUEST_CHANNELS.markChatRecords,
     z.tuple([z.array(cs.native).max(50), z.boolean()]),
     { execution: 'effect' },
+  ),
+  // messaging-polish D9: hide one Not sent or Not confirmed send part from its conversation. Main writes only the
+  // dismissal row; it never sends, cancels or changes a part, and never releases a draft.
+  dismissChatSend: request<void>()(
+    REQUEST_CHANNELS.dismissChatSend,
+    z.tuple([z.object({ source: sentChatSource, operationId: sendPartId }).strict()]),
+    { execution: 'effect' },
+  ),
+  // The hidden parts, with their reasons, among the shown parts of a conversation or draft (useConversationSends).
+  dismissedChatSends: request<ChatSendDismissal[]>()(
+    REQUEST_CHANNELS.dismissedChatSends,
+    z.tuple([z.object({ source: sentChatSource, operationIds: z.array(sendPartId).max(1000) }).strict()]),
+    { execution: 'reader', read: 'listDismissedChatSends' },
   ),
 
   // Debug search preview and the source index (basic-rag-search).
@@ -1014,7 +1329,7 @@ export const REQUESTS = {
   ),
   peopleReviewItem: request<PeopleReviewItem | null>()(
     REQUEST_CHANNELS.peopleReviewItem,
-    z.tuple([z.object({ kind: z.enum(['contact', 'suggestion']), id: id.max(512) }).strict()]),
+    z.tuple([z.object({ kind: z.enum(['contact', 'suggestion', 'name-match']), id: id.max(512) }).strict()]),
     { execution: 'reader', read: 'peopleReviewItem' },
   ),
   attentionPolicy: request<AttentionPolicy>()(REQUEST_CHANNELS.attentionPolicy, none, {
@@ -1394,6 +1709,25 @@ export const REQUESTS = {
     z.tuple([id, id, z.string().min(1).max(128)]),
     { execution: 'effect' },
   ),
+  decideContactNameMatch: request<{ ok: true; pending?: true } | { ok: false; reason: 'changed' }>()(
+    REQUEST_CHANNELS.decideContactNameMatch,
+    z.tuple([
+      z
+        .object({
+          contactId: id,
+          revision: z.string().min(1).max(128),
+          action: z.enum(['merge', 'dismiss']),
+          selected: z.array(id).max(50),
+        })
+        .strict()
+        .refine(({ action, selected }) =>
+          action === 'dismiss'
+            ? selected.length === 0
+            : selected.length >= 2 && new Set(selected).size === selected.length,
+        ),
+    ]),
+    { execution: 'effect' },
+  ),
   setContactKind: request<{ pending: true }>()(REQUEST_CHANNELS.setContactKind, z.tuple([id, z.enum(CONTACT_KINDS)]), {
     execution: 'effect',
   }),
@@ -1640,6 +1974,7 @@ export const REQUESTS = {
           key: z.string().min(1).max(65_536),
           source: z.union([z.literal('all'), z.enum(INSPECTION_SOURCES)]).optional(),
           cursor: cursor.optional(),
+          issueCursor: cursor.optional(),
           limit: z.number().int().min(1).max(50),
         })
         .strict(),
@@ -1814,10 +2149,16 @@ export const REQUESTS = {
             .strict()
             .optional(),
           fda_check_pending: z.boolean().optional(),
+          automaticDownloads: z
+            .record(
+              z.string(),
+              z.union([z.literal(5), z.literal(10), z.literal(25), z.literal(50), z.literal(100), z.literal('manual')]),
+            )
+            .optional(),
         })
         .strict(),
     ]),
-    { execution: 'effect', testHook: true },
+    { execution: 'effect' },
   ),
   // First-run Setup's saved choices (self-contained-mac-install D6): null until the page first changes something.
   getSetup: request<SetupState | null>()(REQUEST_CHANNELS.getSetup, none, { execution: 'main-state-read' }),
@@ -1870,6 +2211,12 @@ export const REQUESTS = {
    * The items and parts that 1 account's runs set aside (make-source-imports-resilient task 2.5): kind, reason code
    * and times, oldest first, with no provider key.
    */
+  checkConnections: request<void>()(
+    REQUEST_CHANNELS.checkConnections,
+    z.tuple([z.object({ accountId: id.optional() }).strict()]),
+    { execution: 'effect' },
+  ),
+  retrySourceRead: request<boolean>()(REQUEST_CHANNELS.retrySourceRead, z.tuple([id]), { execution: 'effect' }),
   sourceSetAside: request<SetAsideEntry[]>()(REQUEST_CHANNELS.sourceSetAside, z.tuple([id]), {
     execution: 'specialized-read',
   }),
@@ -1884,6 +2231,7 @@ export const REQUESTS = {
           googlePermissions: z.boolean().optional(),
           /** Bind a signed-in session that the user chose after `several-signed-in`, with no window (D3). */
           chooseSignedIn: z.boolean().optional(),
+          browserSignInRequestId: z.string().uuid().optional(),
           context: z.enum(['personal', 'work', 'ambiguous']).optional(),
         })
         .strict()
@@ -1972,9 +2320,13 @@ export const REQUESTS = {
     { execution: 'main-state-read' },
   ),
   /** Repair sign-ins: the one request that opens the browser for every account that needs sign-in. */
-  browserRepairStart: request<BrowserRepairResult>()(REQUEST_CHANNELS.browserRepairStart, none, {
-    execution: 'effect',
-  }),
+  browserRepairStart: request<BrowserRepairResult>()(
+    REQUEST_CHANNELS.browserRepairStart,
+    z.tuple([z.string().uuid().optional()]),
+    {
+      execution: 'effect',
+    },
+  ),
   /**
    * Check again: reads the identity of a source's account that shows "Brief needs an update", and returns its state
    * after the read (add-browser-session-sources D7). It reads only, and writes nothing at the provider.
@@ -1987,6 +2339,14 @@ export const REQUESTS = {
   browserSignInProgress: request<readonly BrowserSignInProgress[]>()(REQUEST_CHANNELS.browserSignInProgress, none, {
     execution: 'main-state-read',
   }),
+  /** Cancels the specified visible sign-in attempt, including a repair. */
+  browserSignInCancel: request<boolean>()(
+    REQUEST_CHANNELS.browserSignInCancel,
+    z.tuple([z.number().int().positive()]),
+    {
+      execution: 'effect',
+    },
+  ),
   /** Not now: the user closes the list of signed-in sessions of a provider. Binds nothing. */
   dismissBrowserSignedInChoice: request<void>()(
     REQUEST_CHANNELS.dismissBrowserSignedInChoice,
@@ -2053,17 +2413,6 @@ export const REQUESTS = {
   askCancel: request<void>()(REQUEST_CHANNELS.askCancel, z.tuple([z.object({ assistantMessageId: id }).strict()]), {
     execution: 'effect',
   }),
-  // The local model's state, managed by Brief or not (self-contained-mac-install D5): the health check plus main's own
-  // download, verification and server state.
-  getLocalAskStatus: request<LocalAskModelStatus>()(REQUEST_CHANNELS.getLocalAskStatus, none, {
-    execution: 'specialized-read',
-  }),
-  // Settings' local model actions (D5). Each starts in main and returns at once; getLocalAskStatus follows the work.
-  // They take nothing from the window: the file, URL and hash are main's pinned recipe.
-  downloadLocalAskModel: request<void>()(REQUEST_CHANNELS.downloadLocalAskModel, none, { execution: 'effect' }),
-  cancelLocalAskModel: request<void>()(REQUEST_CHANNELS.cancelLocalAskModel, none, { execution: 'effect' }),
-  useFoundLocalAskModel: request<void>()(REQUEST_CHANNELS.useFoundLocalAskModel, none, { execution: 'effect' }),
-  startLocalAskModel: request<void>()(REQUEST_CHANNELS.startLocalAskModel, none, { execution: 'effect' }),
   // Whether each cloud Ask backend's key is set, and where it comes from: never the key (complete-uat-ws06-ask-sessions
   // D3, self-contained-mac-install D3).
   getAskBackendReadiness: request<AskBackendReadiness>()(REQUEST_CHANNELS.getAskBackendReadiness, none, {
@@ -2102,6 +2451,16 @@ export const REQUESTS = {
   getOpenAiModels: request<AskModelList>()(REQUEST_CHANNELS.getOpenAiModels, none, {
     execution: 'specialized-read',
   }),
+  // The user's Ollama at 127.0.0.1:11434 (simplify-ai-provider-settings D4, D12): its state and the installed models
+  // each list allows. `true` reads it again ("Check again"). The read carries no user data.
+  getOllamaCatalog: request<OllamaCatalog>()(REQUEST_CHANNELS.getOllamaCatalog, z.tuple([z.boolean()]), {
+    execution: 'specialized-read',
+  }),
+  // Whether Ollama.app is in /Applications or ~/Applications; always false on Windows.
+  ollamaAppInstalled: request<boolean>()(REQUEST_CHANNELS.ollamaAppInstalled, none, { execution: 'main-state-read' }),
+  // "Open Ollama" opens the installed app; "Get Ollama" opens ollama.com/download. Brief starts no process itself.
+  openOllama: request<void>()(REQUEST_CHANNELS.openOllama, none, { execution: 'effect' }),
+  getOllama: request<void>()(REQUEST_CHANNELS.getOllama, none, { execution: 'effect' }),
   // Chats.
   getChat: request<ChatView | null>()(REQUEST_CHANNELS.getChat, z.tuple([id]), { execution: 'reader' }),
   listChats: request<ChatPage>()(
@@ -2122,79 +2481,10 @@ export const REQUESTS = {
   }),
   setPriorityContextSettings: request<PriorityContextSettings>()(
     REQUEST_CHANNELS.setPriorityContextSettings,
-    z.tuple([
-      z.object({ historyEnabled: z.boolean().optional(), includeSentReplies: z.boolean().optional() }).strict(),
-    ]),
-    { execution: 'effect' },
+    z.tuple([historyPatch]),
+    { execution: 'effect', testHook: true },
   ),
-  setLlmSettings: request<LlmSettings>()(
-    REQUEST_CHANNELS.setLlmSettings,
-    z.tuple([
-      z
-        .object({
-          ask: z
-            .object({
-              backend: z.enum(ASK_BACKEND_IDS).optional(),
-              systemPrompt: z.string().optional(),
-              models: z
-                .object({
-                  anthropic: z.string().max(256).nullable().optional(),
-                  llmapi: z.string().max(256).nullable().optional(),
-                  openrouter: z.string().max(256).nullable().optional(),
-                  openai: z.string().max(256).nullable().optional(),
-                  llamacpp: z.string().max(256).nullable().optional(),
-                })
-                .strict()
-                .optional(),
-              efforts: z
-                .object({ llmapi: z.enum(LLMAPI_EFFORT_LEVELS).nullable().optional() })
-                .strict()
-                .optional(),
-            })
-            .strict()
-            .optional(),
-          // The Priority matching switch (add-inbox-priorities D2).
-          priorityMatching: z.boolean().optional(),
-          // The decision model per provider (unify-ai-provider D2); null = that provider's default.
-          decisionModels: z
-            .object({
-              llmapi: z.string().max(256).nullable().optional(),
-              openrouter: z.string().max(256).nullable().optional(),
-              openai: z.string().max(256).nullable().optional(),
-            })
-            .strict()
-            .optional(),
-          priorityReranker: z
-            .object({
-              provider: z.literal('openrouter'),
-              model: z.string().trim().max(256).refine(supportedPriorityReranker),
-            })
-            .strict()
-            .optional(),
-          priorityClassifier: z
-            .discriminatedUnion('kind', [
-              z
-                .object({
-                  kind: z.literal('decision'),
-                  provider: z.enum(DECISION_PROVIDER_IDS),
-                  model: z.string().trim().min(1).max(256),
-                })
-                .strict(),
-              z
-                .object({
-                  kind: z.literal('chat'),
-                  provider: z.enum(['openrouter', 'anthropic']),
-                  model: z.string().trim().min(1).max(256),
-                })
-                .strict(),
-            ])
-            .optional(),
-          priorityMatchingConsent: z.boolean().optional(),
-        })
-        .strict(),
-    ]),
-    { execution: 'effect' },
-  ),
+  setLlmSettings: request<LlmSettings>()(REQUEST_CHANNELS.setLlmSettings, z.tuple([llmPatch]), { execution: 'effect' }),
   // Provider-neutral email composition. Main owns every provider operation; only local IDs and Markdown cross IPC.
   composeOpen: request<ComposeSession>()(REQUEST_CHANNELS.composeOpen, z.tuple([composeTarget]), {
     execution: 'effect',
@@ -2216,10 +2506,13 @@ export const REQUESTS = {
     },
   ),
   composeFlush: request<ComposeSession>()(REQUEST_CHANNELS.composeFlush, z.tuple([composeId]), { execution: 'effect' }),
-  composeSend: request<ComposeSession>()(REQUEST_CHANNELS.composeSend, z.tuple([composeId, composeRevision]), {
-    execution: 'effect',
-  }),
-  composeUndo: request<ComposeSession>()(REQUEST_CHANNELS.composeUndo, z.tuple([composeId]), { execution: 'effect' }),
+  composeSend: request<ComposeSession & { sendAttemptId: string }>()(
+    REQUEST_CHANNELS.composeSend,
+    z.tuple([composeId, composeRevision]),
+    {
+      execution: 'effect',
+    },
+  ),
   /** Check again is read-only with respect to provider mutation. */
   composeCheckSent: request<ComposeSession>()(REQUEST_CHANNELS.composeCheckSent, z.tuple([composeId]), {
     execution: 'effect',

@@ -6,7 +6,7 @@ import type { ComposeAccount, MailProvider } from '../../src/shared/web/emailCom
 import { createTestProfile } from './profileOwnership';
 import { launchServices } from './launchServices';
 import { connectGoogleFixture } from './googleBrowserFixture';
-import { connectAppleFixture, holdAppleCalendarBack } from './appleBrowserFixture';
+import { connectAppleFixture, waitForAppleCalendarPause } from './appleBrowserFixture';
 import { connectOutlookFixture } from './outlookBrowserFixture';
 export const mailFixtureProviders: readonly MailProvider[] =
   process.platform === 'darwin' ? ['gmail', 'apple-mail', 'outlook-mail'] : ['gmail', 'outlook-mail'];
@@ -61,22 +61,16 @@ export async function installComposeStatusDiagnostics(page: Page): Promise<void>
   });
 }
 
-/**
- * Waits until main has announced a quit drain on a pending Send: an `undo` status carrying `quitting` (REV-32, D4).
- * The status is recorded as it arrives (installComposeStatusDiagnostics), so it cannot be missed the way the quitting
- * note can, which shows only while the countdown is still running and is gone once dispatch begins.
- */
-export async function expectQuitAnnounced(page: Page): Promise<void> {
+/** Wait for main to admit the send before requesting Quit, even if the provider answers immediately. */
+export async function expectSendStarted(page: Page): Promise<void> {
   await expect
     .poll(
       () =>
         page.evaluate(() => {
           const owner = window as typeof window & {
-            __briefComposeE2EDiagnostics?: { statuses: { state: string; quitting?: true }[] };
+            __briefComposeE2EDiagnostics?: { statuses: { state: string }[] };
           };
-          return (owner.__briefComposeE2EDiagnostics?.statuses ?? []).some(
-            (status) => status.state === 'undo' && status.quitting === true,
-          );
+          return (owner.__briefComposeE2EDiagnostics?.statuses ?? []).some((status) => status.state === 'sending');
         }),
       { timeout: 10_000, intervals: [50, 100, 250] },
     )
@@ -180,7 +174,7 @@ export async function connectFixtureMail(
   if (process.platform === 'darwin') {
     const apple = await connectAppleFixture(app, page, profile);
     expect(apple.status, apple.error).toBe('connected');
-    await holdAppleCalendarBack(page, profile);
+    await waitForAppleCalendarPause(page);
   } else
     await expect(page.evaluate(() => window.brief.connectConnector('apple-mail'))).rejects.toThrow(
       'source-platform-unsupported',

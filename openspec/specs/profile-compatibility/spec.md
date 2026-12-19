@@ -153,3 +153,37 @@ Preferences version 22 SHALL add a saved decision model for each provider that h
 #### Scenario: Older build opens a version 22 file
 - **WHEN** a version 21 build reads a version 22 file with OpenAI selected
 - **THEN** it shows that the saved choice is unavailable, Ask uses Claude, and it keeps the other models and the prompt
+
+### Requirement: Preferences read forward to version 24
+Preferences version 24 SHALL store one vendor for Ask and matching, one saved Matching model for each vendor, and one saved Shortlist model for OpenRouter. They SHALL replace the separate reranker and classifier routes. A version 23 or older file SHALL read forward as follows:
+- The saved Ask backend SHALL be the vendor. A saved `llamacpp`, `ollama` or `local` backend SHALL read as Ollama with no Ollama model saved.
+- When the saved classifier's provider equals the vendor, its model SHALL become that vendor's Matching model. Otherwise, the vendor's Matching model SHALL read as none saved.
+- When the vendor is OpenRouter and a supported reranker model is saved, it SHALL become the Shortlist model.
+- The matching switch and matching consent SHALL read as on, whatever their saved values (owner decision, 2026-12-12). After the upgrade, a choice the user makes SHALL persist.
+- Every Ask model, the efforts and the prompt SHALL keep their saved values.
+
+The next save SHALL write version 24. A build that predates version 24 SHALL read a saved Ollama vendor as its own local backend (Bonsai), and SHALL read the missing routes as its defaults with consent not given.
+
+#### Scenario: Version 23 file with matching on the Ask vendor
+- **WHEN** Brief reads a version 23 file with OpenRouter for Ask, an OpenRouter reranker, an OpenRouter classifier `~typesafe/jev-latest` and consent given
+- **THEN** OpenRouter is the vendor, its Matching model is `~typesafe/jev-latest`, its Shortlist model is the saved reranker, consent is given, and the next save writes version 24
+
+#### Scenario: Version 23 file with matching on another vendor
+- **WHEN** Brief reads a version 23 file with Claude for Ask, an OpenRouter reranker, an OpenRouter classifier and consent given
+- **THEN** Claude is the vendor, its Matching model is the default, consent is given, and the next matching requests go to Claude and no longer to OpenRouter
+
+#### Scenario: Version 23 file on Bonsai
+- **WHEN** Brief reads a version 23 file with `llamacpp` for Ask and the Bonsai model saved
+- **THEN** Ollama is the vendor with no Ollama model saved, and the other vendors' models stay
+
+#### Scenario: Older build opens a version 24 file
+- **WHEN** a version 23 build reads a version 24 file with Ollama selected
+- **THEN** it shows Bonsai selected, starts matching only after consent is given again, and keeps the other models and the prompt
+
+#### Scenario: Version 23 file with matching off and no consent
+- **WHEN** Brief reads a version 23 file with Claude for Ask, the matching switch off and consent not given
+- **THEN** the matching switch and consent read as on, and matching sends to Claude once the Anthropic key is saved in Settings
+
+#### Scenario: A choice after the upgrade
+- **WHEN** the user turns "Allow background matching" off after the upgrade and Brief starts again
+- **THEN** consent stays off

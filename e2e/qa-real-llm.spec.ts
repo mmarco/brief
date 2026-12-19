@@ -1,14 +1,14 @@
 /**
- * /qa real-LLM verification — exercises Tier 0 (llama.cpp, the shared local
- * model DEFAULT_LOCAL_MODEL, Ternary Bonsai 2 27B since 2026-09-25) and
- * Tier 1 (Anthropic, claude-sonnet-5) against a fresh Electron
- * userData dir. Not part of the standard CI run — gated on having a real
- * key and a running llama-server. Skips when prerequisites are missing.
+ * /qa real-LLM verification — exercises Tier 0 (the user's own Ollama at the
+ * standard address, its newest installed model that can use tools; simplify-
+ * ai-provider-settings D4) and Tier 1 (Anthropic, claude-sonnet-5) against a
+ * fresh Electron userData dir. Not part of the standard CI run — gated on
+ * having a real key and a running Ollama. Skips when prerequisites are missing.
  *
  * Ask is tool-driven
- * (openspec mcp-tool-ask): Settings select the backend (Claude, LLM API or
- * Bonsai), the model calls Brief's MCP tools, and the router downgrades to
- * local only when the chosen cloud backend has no key.
+ * (openspec mcp-tool-ask): Settings select the vendor (Claude, LLM API or
+ * Ollama), the model calls Brief's MCP tools, and an answer runs only on the
+ * vendor the user chose.
  *
  * LLM API (add-llmapi-ask-backend) runs the model and effort the user's Settings
  * select (their preferences.json, read only; the shipped default when none is
@@ -20,7 +20,7 @@
  * unless ANTHROPIC_API_KEY is exported).
  */
 
-import { DEFAULT_LOCAL_MODEL, DEFAULT_OPENROUTER_MODEL } from '../src/shared/web/types';
+import { DEFAULT_OPENROUTER_MODEL } from '../src/shared/web/types';
 import type { AskBackendId } from '../src/shared/web/askBackends';
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { cpSync, mkdtempSync, realpathSync, rmSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -33,6 +33,8 @@ import { resolveDotenvFile } from '../src/main/dotenv';
 import { homedir } from 'node:os';
 import { livePrefsPath, llmapiSelection } from '../scripts/lib/askBench';
 import { openSettings } from './helpers/settings';
+import { cleanUpSpec, removeTempDir } from './helpers/specCleanup';
+import { connectGmailDefaultSix } from './helpers/fixtureMailSources';
 
 /** The slice of `window.brief` these tests drive. */
 interface AskBridge {
@@ -43,8 +45,8 @@ interface AskBridge {
     assistantMessageId: string;
   }>;
   getChat(chatId: string): Promise<ChatView | null>;
-  // A llama-server the user runs reads as `external` (self-contained-mac-install D5).
-  getLocalAskStatus(): Promise<{ state: string; managed: boolean }>;
+  // The user's own Ollama as main last read it (simplify-ai-provider-settings D4, D10).
+  getOllamaCatalog(refresh: boolean): Promise<{ state: string; ask: Array<{ name: string }> }>;
   sourceSearch(request: RagRequest): Promise<RagResult>;
   connectConnector(id: string): Promise<unknown>;
 }
@@ -98,7 +100,7 @@ async function bootElectron(env: Record<string, string>): Promise<{
  * gstack-shortcut(dec-e07cfac6): the Ask flows below run on real models only.
  *
  * CEILING: `stream()` and the Ask backends have no stub in the app (D57), so
- * an Ask answer can only be exercised with llama-server running or
+ * an Ask answer can only be exercised with Ollama running or
  * `ANTHROPIC_API_KEY` set, and on a machine with neither every Ask test here
  * skips. The tool loop, saved copies and citation checks
  * are unit-tested with a scripted provider (src/ask/*.test.ts,
@@ -113,7 +115,8 @@ async function bootElectron(env: Record<string, string>): Promise<{
  * here judges the text.
  */
 
-const LLAMACPP_URL = process.env.BRIEF_LLM_LLAMACPP_URL ?? 'http://127.0.0.1:8080';
+/** The standard address of the user's own Ollama (src/main/localOllama.ts OLLAMA_ORIGIN); Brief never starts it. */
+const OLLAMA_URL = 'http://127.0.0.1:11434';
 const FIXTURES = {
   BRIEF_GMAIL_FIXTURE: '1',
   BRIEF_IMESSAGE_FIXTURE: '1',
@@ -121,21 +124,24 @@ const FIXTURES = {
   // Ask is what these describes measure; the Brief worker would spend the key in the background.
 };
 
-/** Tier 0 has no stub to fall back on, so a Mac without a ready llama-server skips. */
-async function llamaServerIsUp(): Promise<boolean> {
+/** Tier 0 has no stub to fall back on, so a Mac without a running Ollama skips. */
+async function ollamaIsUp(): Promise<boolean> {
   try {
-    const res = await fetch(`${LLAMACPP_URL}/health`, { signal: AbortSignal.timeout(2_000) });
+    const res = await fetch(`${OLLAMA_URL}/api/version`, { signal: AbortSignal.timeout(2_000) });
     return res.status === 200;
   } catch {
     return false;
   }
 }
 
-/** Connect the Gmail and iMessage fixtures and wait until Search finds both. */
-async function connectFixtures(page: Page): Promise<void> {
-  for (const id of ['gmail', 'imessage']) {
-    await page.evaluate((c) => (window as unknown as { brief: AskBridge }).brief.connectConnector(c), id);
-  }
+/**
+ * Connect the Gmail and iMessage fixtures and wait until Search finds both. Gmail signs in through the fixture Google
+ * window with the default six messages (browser-session sources); iMessage connects directly.
+ */
+async function connectFixtures(ctx: { app: ElectronApplication; window: Page; userDataDir: string }): Promise<void> {
+  const page = ctx.window;
+  await connectGmailDefaultSix(ctx.app, page, ctx.userDataDir);
+  await page.evaluate(() => (window as unknown as { brief: AskBridge }).brief.connectConnector('imessage'));
   await expect
     .poll(
       () =>
@@ -207,6 +213,7 @@ test('OpenRouter GLM 5.3 answers a synthetic question in Brief', async () => {
   test.skip(process.env.BRIEF_OPENROUTER_QA !== '1' || !key, 'Set BRIEF_OPENROUTER_QA=1 and OPENROUTER_API_KEY.');
   test.setTimeout(150_000);
   const ctx = await bootElectron({ OPENROUTER_API_KEY: key ?? '' });
+  let failed = false;
   try {
     const answer = await askOnce(ctx.window, {
       backend: 'openrouter',
@@ -224,9 +231,15 @@ test('OpenRouter GLM 5.3 answers a synthetic question in Brief', async () => {
     expect(answer.toolNames).toContain('brief_context');
     await ctx.window.evaluate((chatId) => (location.hash = `/ask/${encodeURIComponent(chatId)}`), answer.chatId);
     await expect(ctx.window.locator('.ask-answer__text')).toContainText('BRIEF_OPENROUTER_OK');
+  } catch (error) {
+    failed = true;
+    throw error;
   } finally {
-    await ctx.app.close();
-    rmSync(ctx.userDataDir, { recursive: true, force: true });
+    await cleanUpSpec(
+      failed,
+      () => ctx.app.close(),
+      () => removeTempDir(ctx.userDataDir),
+    );
   }
 });
 
@@ -242,32 +255,33 @@ const summary = (a: AnswerShape) => ({
   chars: a.content.length,
 });
 
-test.describe(`Tier 0 — Bonsai ${DEFAULT_LOCAL_MODEL} on llama-server`, () => {
+test.describe("Tier 0 — the user's Ollama on this Mac", () => {
   let ctx: Awaited<ReturnType<typeof bootElectron>>;
 
   test.beforeAll(async () => {
-    test.skip(!(await llamaServerIsUp()), `llama-server is not answering at ${LLAMACPP_URL}`);
+    test.skip(!(await ollamaIsUp()), `Ollama is not answering at ${OLLAMA_URL}`);
     test.setTimeout(180_000);
     ctx = await bootElectron({ ANTHROPIC_API_KEY: '', ...FIXTURES });
-    await connectFixtures(ctx.window);
+    await connectFixtures(ctx);
   });
 
   test.afterAll(async () => {
     await ctx?.app?.close();
     if (ctx?.userDataDir && existsSync(ctx.userDataDir)) {
-      rmSync(ctx.userDataDir, { recursive: true, force: true });
+      removeTempDir(ctx.userDataDir);
     }
   });
 
-  test(`${DEFAULT_LOCAL_MODEL} calls tools natively and answers on device with tier=0`, async () => {
-    // Bonsai reasons before it answers, and prefill is slow on laptop GPUs.
+  test('the newest Ollama model that can use tools calls tools natively and answers on device with tier=0', async () => {
+    // A local model may reason before it answers, and prefill is slow on laptop GPUs.
     test.setTimeout(960_000);
-    expect(
-      await ctx.window.evaluate(() => (window as unknown as { brief: AskBridge }).brief.getLocalAskStatus()),
-    ).toMatchObject({ state: 'external', managed: false });
+    const catalog = await ctx.window.evaluate(() =>
+      (window as unknown as { brief: AskBridge }).brief.getOllamaCatalog(true),
+    );
+    test.skip(catalog.state !== 'running', `Ollama has no installed model that can use tools (${catalog.state})`);
     const answer = await askOnce(ctx.window, {
       question: 'What did Anna write about the Q3 launch sync? Look it up.',
-      backend: 'llamacpp',
+      backend: 'ollama',
       timeoutMs: 900_000,
     });
     console.log('[QA T0 native] ask:', summary(answer));
@@ -287,13 +301,13 @@ test.describe('Tier 1 — Claude with tools on the Gmail and iMessage fixtures',
     test.setTimeout(180_000);
     // The personal-local override is set on purpose: Ask ignores it (mcp-tool-ask).
     ctx = await bootElectron({ ANTHROPIC_API_KEY: apiKey, BRIEF_LLM_PERSONAL_LOCAL: '1', ...FIXTURES });
-    await connectFixtures(ctx.window);
+    await connectFixtures(ctx);
   });
 
   test.afterAll(async () => {
     await ctx?.app?.close();
     if (ctx?.userDataDir && existsSync(ctx.userDataDir)) {
-      rmSync(ctx.userDataDir, { recursive: true, force: true });
+      removeTempDir(ctx.userDataDir);
     }
   });
 
@@ -457,8 +471,8 @@ test.describe('Tier 1 — Claude over a note Deleted at source, then Deleted fro
 
   test.afterAll(async () => {
     await ctx?.app?.close();
-    if (ctx?.userDataDir && existsSync(ctx.userDataDir)) rmSync(ctx.userDataDir, { recursive: true, force: true });
-    if (dir) rmSync(dir, { recursive: true, force: true });
+    if (ctx?.userDataDir && existsSync(ctx.userDataDir)) removeTempDir(ctx.userDataDir);
+    if (dir) removeTempDir(dir);
   });
 
   test('qualifies a retained note as Deleted at source, then explains Deleted from Brief without its text', async () => {
@@ -596,7 +610,7 @@ test.describe('LLM API — the Settings selection through llmapi.ai on the Gmail
     test.setTimeout(180_000);
     // No Anthropic key, so a mistaken route to Claude would fail rather than pass.
     ctx = await bootElectron({ LLMAPI_API_KEY: apiKey, ANTHROPIC_API_KEY: '', ...FIXTURES });
-    await connectFixtures(ctx.window);
+    await connectFixtures(ctx);
     await ctx.window.evaluate(
       (s) =>
         window.brief.setLlmSettings({
@@ -610,7 +624,7 @@ test.describe('LLM API — the Settings selection through llmapi.ai on the Gmail
   test.afterAll(async () => {
     await ctx?.app?.close();
     if (ctx?.userDataDir && existsSync(ctx.userDataDir)) {
-      rmSync(ctx.userDataDir, { recursive: true, force: true });
+      removeTempDir(ctx.userDataDir);
     }
   });
 

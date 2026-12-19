@@ -128,7 +128,7 @@ export function runGoogleDriveSource(
         // A failure of this shared drive: its committed pages stay, and the walk goes to the next corpus (D7).
         if (!(error instanceof SourceItemError) || error.itemKind !== 'drive' || driveId === undefined) throw error;
         failedDrives.push({ kind: 'drive', key: driveId, code: error.code });
-        tally.failed('drive', error.code);
+        tally.failed('drive', error.code, driveId);
         tally.check();
         advanceGoogleDriveCorpus(db, account.id, (index + 1) % corpora.length);
         continue;

@@ -82,7 +82,8 @@ describe('migration 049: obsidian source', () => {
       ).map((r) => r.source);
       expect(kinds).toEqual(
         SOURCE_KINDS.filter(
-          (source) => source !== 'google-drive' && source !== 'slack' && source !== 'outlook-mail',
+          (source) =>
+            source !== 'google-drive' && source !== 'slack' && source !== 'outlook-mail' && source !== 'teams',
         ).sort(),
       );
       expect(db.pragma('foreign_keys', { simple: true })).toBe(1);

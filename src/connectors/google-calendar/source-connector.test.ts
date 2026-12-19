@@ -3,6 +3,7 @@
  * driver into an in-memory database, against the test-only in-memory source.
  */
 import { describe, expect, it } from 'vitest';
+import { withAuthenticatedRead } from '../../shared/node/authenticatedRead.js';
 import { open, type Db } from '../../db';
 import { activateGoogleCalendar } from '../../db/google/googleCalendarAccounts';
 import { googleCalendarCalendars, storedGoogleCalendarOccurrence } from '../../db/google/googleCalendar';
@@ -105,6 +106,32 @@ function harness(over: Partial<Omit<FakeCalendarApiOptions, 'now'>> = {}) {
     },
   };
 }
+
+it('reports only a primary calendar read for the expected account', async () => {
+  const reads: number[] = [];
+  const own = harness();
+  try {
+    await withAuthenticatedRead(
+      (at) => reads.push(at),
+      () => own.run(),
+    );
+    expect(reads).toHaveLength(1);
+  } finally {
+    own.db.close();
+  }
+  const other = harness({ account: 'other@example.com' });
+  try {
+    await expect(
+      withAuthenticatedRead(
+        (at) => reads.push(at),
+        () => other.run(),
+      ),
+    ).rejects.toThrow('google-calendar-account-mismatch');
+    expect(reads).toHaveLength(1);
+  } finally {
+    other.db.close();
+  }
+});
 const close = (db: Db) => db.close();
 /** The set-aside items of the account, by kind and key. */
 const setAside = (h: ReturnType<typeof harness>): Array<{ kind: string; key: string; code: string }> =>

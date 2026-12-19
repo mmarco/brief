@@ -18,6 +18,9 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
+import { TeamsStore } from '../src/db/teams/store';
+import { reconcileTeamsReadPositions } from '../src/db/teams/teamsReadPositions';
+import type { Db } from '../src/db/index';
 import { refreshInbox } from './helpers/inbox';
 import { openContent, openSettings } from './helpers/settings';
 import { holdRequest } from './helpers/heldRequest';
@@ -253,10 +256,10 @@ test('grouped mail and chat preserve exact targets, per-original replies, files 
       })
       .toBe(1);
     await connectSlackInboxConversations(app, page, profile);
-    const sql = (query: string) => {
+    const sql = <T = { n: number }>(query: string) => {
       const db = new Database(join(profile, 'brief.db'), { readonly: true });
       try {
-        return db.prepare(query).all() as Array<Record<string, any>>;
+        return db.prepare(query).all() as T[];
       } finally {
         db.close();
       }
@@ -267,7 +270,25 @@ test('grouped mail and chat preserve exact targets, per-original replies, files 
         timeout: 300_000,
       })
       .toBe(1);
-    const native = sql(
+    const groupRecord = sql<{ id: string; account: string }>(
+      "SELECT record_id id,account_id account FROM slack_messages WHERE conversation_id='G1TRIO' LIMIT 1",
+    )[0]!;
+    await go(
+      page,
+      `/inbox?source=slack&account=${encodeURIComponent(groupRecord.account)}&record=${encodeURIComponent(groupRecord.id)}`,
+    );
+    const groupHeading = page.getByTestId('conversation-reader-frame').locator('.reader-pane-title');
+    const people = groupHeading.locator('a[href*="/contact/"]');
+    await expect(people).toHaveCount(2);
+    await expect(groupHeading).toContainText(/Ana, (Dev|devp)/);
+    await people.first().hover();
+    await expect(page.locator('.contact-profile-card')).toBeVisible();
+    await people.first().focus();
+    await expect(people.first()).toBeFocused();
+    await expect(page.locator('.contact-profile-card')).toBeVisible();
+    await people.last().press('Enter');
+    await expect(page).toHaveURL(/\/contact\//);
+    const native = sql<{ id: string; account: string; ts: string; parent: string }>(
       "SELECT record_id id,account_id account,ts,thread_ts parent FROM slack_messages WHERE normalized_preview='Inbox reply 1.1'",
     )[0]!;
     expect(native).toBeTruthy();
@@ -342,11 +363,15 @@ test('grouped mail and chat preserve exact targets, per-original replies, files 
     await checkReplyLayout();
     const draftsBefore = countRows(profile, 'SELECT count(*) n FROM chat_drafts');
     const box = page.getByRole('region', { name: 'Reply box', exact: true });
-    // The Inbox Thread exposes only its thread field, named "Reply in thread…" (inbox-conversations).
-    await expect(box.getByRole('textbox', { name: 'Reply message' })).toHaveAttribute(
-      'placeholder',
-      'Reply in thread…',
-    );
+    // The rich editor is visible. Its hidden Markdown source still identifies the thread target.
+    const expectThreadReply = async () => {
+      await expect(box.getByRole('textbox', { name: 'Reply message' })).toHaveAttribute('data-placeholder', 'Reply…');
+      await expect(box.locator('textarea[aria-label="Message source"]')).toHaveAttribute(
+        'placeholder',
+        'Reply in thread…',
+      );
+    };
+    await expectThreadReply();
     await page.waitForTimeout(500);
     expect(countRows(profile, 'SELECT count(*) n FROM chat_drafts')).toBe(draftsBefore);
     await page.screenshot({ animations: 'disabled', path: info.outputPath('inbox-exact-reply-1440.png') });
@@ -429,10 +454,7 @@ test('grouped mail and chat preserve exact targets, per-original replies, files 
     await originalMessage.hover();
     await originalMessage.getByRole('button', { name: 'Reply', exact: true }).click();
     await expect(box.getByRole('textbox', { name: 'Reply message' })).toBeFocused();
-    await expect(box.getByRole('textbox', { name: 'Reply message' })).toHaveAttribute(
-      'placeholder',
-      'Reply in thread…',
-    );
+    await expectThreadReply();
     expect(page.url()).toContain('#/inbox');
     expect(page.url()).not.toContain('/chat/conversation');
     expect(countRows(profile, 'SELECT count(*) n FROM chat_drafts')).toBe(draftsBefore);
@@ -495,7 +517,7 @@ test('choosing an Inbox row marks it read at once and a chat marks its conversat
   test.setTimeout(480_000);
   const profile = mkdtempSync(join(tmpdir(), 'brief-inbox-read-on-choosing-'));
   let app: ElectronApplication | undefined;
-  const sql = <T = Record<string, any>>(query: string, ...args: unknown[]): T[] => {
+  const sql = <T = Record<string, unknown>>(query: string, ...args: unknown[]): T[] => {
     const db = new Database(join(profile, 'brief.db'), { readonly: true });
     try {
       return db.prepare(query).all(...args) as T[];
@@ -773,6 +795,7 @@ test('Inbox and Unread open warm, and a deleted account never shows', async ({},
     // deleted account's pages keeps its rows off screen.
     const heldAfterDelete = await holdRequest(app, 'brief:listInboxConversations');
     await openSettings(page, 'google');
+    await page.getByTestId('google-account-fixture-user@gmail.com-menu').click();
     await page.getByTestId('disconnect-google-fixture-user@gmail.com').click();
     await page.getByTestId('delete-imported-data').check();
     await page.getByTestId('confirm-disconnect').click();
@@ -812,6 +835,148 @@ test('Inbox and Unread open warm, and a deleted account never shows', async ({},
       body: JSON.stringify({ warmInbox: true, warmUnread: true, heldReads, deletedSamples: samples }),
       contentType: 'application/json',
     });
+  } finally {
+    await app?.close();
+    rmSync(profile, { recursive: true, force: true });
+  }
+});
+
+// unify-teams-shared-surfaces 5.7 (inbox-conversations delta): Teams conversations are rows of the one Inbox list. They
+// load after the mail rows without taking the list's height, open in the shared reader and send no read marker to Teams.
+test('Teams rows join the one Inbox list, keep its height and open in the shared reader', async ({}, info) => {
+  test.setTimeout(180000);
+  const profile = mkdtempSync(join(tmpdir(), 'brief-inbox-teams-'));
+  let app: ElectronApplication | undefined;
+  try {
+    app = await launchFixture(profile, { BRIEF_GMAIL_FIXTURE: '1' });
+    const page = await app.firstWindow();
+    await page.waitForFunction(() => !!window.brief);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await connectGmailSix(app, page, profile);
+    await go(page, '/inbox?mode=standard');
+    const list = page.getByTestId('inbox-list');
+    const rows = list.getByTestId('inbox-row');
+    // The six fixture messages are fewer conversations: a thread groups some of them.
+    const mail = (
+      await page.evaluate(() => window.brief.listInboxConversations({ mode: 'standard', unread: false, limit: 25 }))
+    ).rows.length;
+    expect(mail).toBeGreaterThan(1);
+    await expect(rows).toHaveCount(mail);
+    const before = (await list.boundingBox())?.height ?? 0;
+    expect(before).toBeGreaterThan(0);
+    // A Teams account of the fixture work Microsoft account, written while the list is shown.
+    const sent = Date.now() - 1000;
+    const key = '72f988bf-86f1-41af-91ab-2d7cd011db47:alex@example.org';
+    const observe = (through: number, at: number) => {
+      const connection = new Database(join(profile, 'brief.db'), { fileMustExist: true });
+      try {
+        reconcileTeamsReadPositions(connection as unknown as Db, {
+          accountKey: key,
+          selected: ['dm'],
+          observedAt: at,
+          now: Date.now,
+          current: () => true,
+          flags: [],
+          positions: new Map([['dm', { id: 'dm', through, latest: sent }]]),
+        });
+      } finally {
+        connection.close();
+      }
+    };
+    const db = new Database(join(profile, 'brief.db'), { fileMustExist: true });
+    try {
+      db.prepare("INSERT INTO microsoft_accounts VALUES(?,?,?,'work',null,0,0)").run(
+        key,
+        'alex@example.org',
+        key.split(':')[0],
+      );
+      db.prepare("INSERT INTO browser_accounts VALUES('microsoft',?,'connected',null,0,0)").run(key);
+      new TeamsStore(db as unknown as Db, key).commit({
+        accountKey: key,
+        stream: 'inbox',
+        previous: null,
+        next: '1',
+        conversations: [
+          { kind: 'direct', id: 'dm', name: 'Mina Torres' },
+          { kind: 'channel', teamId: 'work', id: 'general', name: 'General' },
+        ],
+        messages: [
+          {
+            id: String(sent),
+            conversation: 'dm',
+            author: 'mina',
+            body: 'Can we meet at three?',
+            sentAt: sent,
+            revision: 1,
+            parent: null,
+            deleted: false,
+            mentions: [],
+            files: [],
+            reactions: [],
+          },
+          // An ordinary channel post: no mention and no part in its discussion, so it is not in Inbox.
+          {
+            id: 'plain',
+            conversation: 'general',
+            author: 'mina',
+            body: 'Lunch is in the kitchen.',
+            sentAt: Date.now(),
+            revision: 1,
+            parent: null,
+            deleted: false,
+            mentions: [],
+            files: [],
+            reactions: [],
+          },
+        ],
+      });
+    } finally {
+      db.close();
+    }
+    await refreshInbox(page);
+    const teamsRow = rows.filter({ hasText: 'Can we meet at three?' });
+    await expect(teamsRow).toHaveCount(1);
+    const unreadTeams = () =>
+      page.evaluate(
+        async () =>
+          (await window.brief.listInboxConversations({ source: 'teams', mode: 'standard', unread: true, limit: 25 }))
+            .rows.length,
+      );
+    await expect(teamsRow).not.toHaveAttribute('data-unread', 'true');
+    observe(sent - 1, sent + 1);
+    await refreshInbox(page);
+    await expect(teamsRow).toHaveAttribute('data-unread', 'true');
+    expect(await unreadTeams()).toBe(1);
+    observe(sent, sent + 2);
+    await refreshInbox(page);
+    await expect(teamsRow).not.toHaveAttribute('data-unread', 'true');
+    expect(await unreadTeams()).toBe(0);
+    await expect(rows).toHaveCount(mail + 1);
+    await expect(rows.filter({ hasText: 'Lunch is in the kitchen.' })).toHaveCount(0);
+    // One list and one pager: no separate Teams section, and the list keeps its height.
+    await expect(page.getByTestId('teams-inbox-list')).toHaveCount(0);
+    await expect(page.getByTestId('page-label')).toHaveCount(1);
+    expect((await list.boundingBox())?.height ?? 0).toBeGreaterThan(0);
+    await page.screenshot({ path: info.outputPath('inbox-teams-rows.png') });
+    // The shared reader opens the conversation; Teams gets no read marker.
+    await teamsRow.click();
+    const reader = page.locator('.conversation-source-reader');
+    await expect(reader.getByText('Can we meet at three?')).toBeVisible();
+    expect(new URL(page.url()).hash).toContain('record=');
+    // The reader ends with the Teams conversation composer in its reply box, as a Slack conversation does.
+    const box = reader.getByRole('region', { name: 'Reply box', exact: true });
+    await expect(box).toBeAttached();
+    const opener = reader.getByTestId('reader-reply-opener');
+    if (await opener.isVisible()) await opener.click();
+    await expect(box.getByRole('textbox', { name: /^Message / })).toBeVisible();
+    // An untouched box saves no draft.
+    expect(countRows(profile, "SELECT count(*) n FROM chat_drafts WHERE source='teams'")).toBe(0);
+    expect(countRows(profile, 'SELECT count(*) n FROM teams_attempts')).toBe(0);
+    // The Inbox source choice of Teams lists only the Teams conversation.
+    const teamsOnly = await page.evaluate(
+      async () => (await window.brief.listInboxConversations({ source: 'teams', limit: 25 })).rows.length,
+    );
+    expect(teamsOnly).toBe(1);
   } finally {
     await app?.close();
     rmSync(profile, { recursive: true, force: true });

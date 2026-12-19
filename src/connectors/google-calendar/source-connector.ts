@@ -21,6 +21,7 @@
 import { createHash } from 'node:crypto';
 import type { Pacer } from '../../shared/node/browser-session/pacing';
 import { noteRunActivity } from '../../shared/node/runActivity';
+import { noteAuthenticatedRead } from '../../shared/node/authenticatedRead.js';
 import { canonical } from '../../source/fingerprint';
 import { SourceItemError, type SetAsideItem, type SetAsideKind } from '../../source/itemErrors';
 import { ItemFaultTally, readEach } from '../shared/itemGuard';
@@ -227,6 +228,7 @@ export class GoogleCalendarSourceConnector implements Connector<SourceEnvelope> 
     this.options.signal?.throwIfAborted();
     const primary = await this.options.client.primaryCalendar();
     requireSource(googleAccountKey(primary.id) === this.options.accountKey, 'google-calendar-account-mismatch');
+    noteAuthenticatedRead();
   }
 
   private emit(
@@ -391,8 +393,9 @@ export class GoogleCalendarSourceConnector implements Connector<SourceEnvelope> 
       } catch (error) {
         // The mapper refuses this 1 event (an impossible date, an end of another kind): a fault of that event (D1).
         if (!(error instanceof GoogleCalendarError && error.code === 'google-calendar-invalid-response')) throw error;
-        setAside.push(this.eventAside(calendarId, event.id, eventStartDay(event), eventDigest(event)));
-        this.tally.failed('event', EVENT_UNREADABLE);
+        const aside = this.eventAside(calendarId, event.id, eventStartDay(event), eventDigest(event));
+        setAside.push(aside);
+        this.tally.failed('event', EVENT_UNREADABLE, aside.key);
         continue;
       }
       if (!payload) continue;
@@ -419,8 +422,9 @@ export class GoogleCalendarSourceConnector implements Connector<SourceEnvelope> 
     this.tally.read('event', page.items.length + bad.length);
     this.tally.passed();
     const listed = bad.map((b) => {
-      this.tally.failed('event', EVENT_UNREADABLE);
-      return this.eventAside(calendarId, b.id, b.day, b.digest);
+      const aside = this.eventAside(calendarId, b.id, b.day, b.digest);
+      this.tally.failed('event', EVENT_UNREADABLE, aside.key);
+      return aside;
     });
     this.tally.check();
     const { mutations, setAside } = await this.mutations(calendarId, entry, page.items, lower, upper, pageKey);
@@ -556,8 +560,9 @@ export class GoogleCalendarSourceConnector implements Connector<SourceEnvelope> 
         // The occurrences of the range count as reads, and each of another form is set aside as 1 event (review S9).
         this.tally.read('event', value.items.length + value.bad.length);
         for (const b of value.bad) {
-          setAside.push(this.eventAside(item.calendarId, b.id, b.day, b.digest));
-          this.tally.failed('event', EVENT_UNREADABLE);
+          const aside = this.eventAside(item.calendarId, b.id, b.day, b.digest);
+          setAside.push(aside);
+          this.tally.failed('event', EVENT_UNREADABLE, aside.key);
         }
         this.tally.check();
         const out = await this.mutations(
@@ -737,7 +742,7 @@ export class GoogleCalendarSourceConnector implements Connector<SourceEnvelope> 
           const aside = calendarAside(err, c.id);
           if (aside !== null) {
             this.log(`[google-calendar] calendar ${index} set aside (${aside.code}); its records stay`);
-            this.tally.failed('calendar', aside.code);
+            this.tally.failed('calendar', aside.code, aside.key);
             this.tally.check();
             yield this.emit(cp, [], false, { setAside: [aside] });
             this.options.ports.markCalendar(c.id, 'unavailable', aside.code);

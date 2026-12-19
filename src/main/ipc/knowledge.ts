@@ -352,6 +352,10 @@ export function createKnowledgeIpc(deps: KnowledgeDeps) {
       scopedOrigin(key, (db, generation) => detail(db, () => read('inspectKnowledge', generation, key))),
     inspectKnowledgeFile: async (_e, key) =>
       scopedOrigin(key, async (_db, generation) => limitedPreview(await read('inspectKnowledgeFile', generation, key))),
+    inspectFilePage: async (_e, key, page) =>
+      scopedOrigin(key, async (_db, generation) => read('inspectFilePage', generation, key, page)),
+    resolveFileMatch: async (_e, id, revision, page) =>
+      scoped(async (_db, generation) => read('resolveFileMatch', generation, id, revision, page)),
     knowledgeImage,
     knowledgeFileAction: fileAction,
     openKnowledgeFilePreview: preview.open,

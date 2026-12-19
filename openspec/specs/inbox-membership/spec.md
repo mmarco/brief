@@ -116,14 +116,14 @@ A Slack message in Inbox SHALL read as unread when it is newer than the user's l
 - **THEN** it stays unread in Brief even after Slack reports it read, and Slack is not told
 
 ### Requirement: Inbox can show only unread items
-Inbox SHALL offer an Unread filter, opened from the sidebar at its own address (`/inbox/unread`), in every Inbox scope (All sources, Email only, Messaging only and each Gmail, Apple Mail, Outlook Mail, iMessage, WhatsApp and Slack source/account), with the number of unread Inbox items in that scope on the sidebar's Unread filter. An item SHALL count as unread by exactly the existing per-record unread rule: the provider's state (Gmail's UNREAD label, Apple Mail's read flag, Outlook's read flag, Slack's read points, and for Messages and WhatsApp the account's fixed unread start), overridden by the user's own read or unread choice in Brief. The filter SHALL apply together with the selected Inbox mode's membership (Standard, or Prioritized under inbox-attention) before native-conversation grouping and newest-first cursor pagination, so a page holds up to 50 qualifying conversations and successive stable pages show each conversation exactly once. Unread SHALL NOT list a held unread record merely because it is unread: a record outside the selected mode's Inbox membership SHALL stay out of Unread and its counts and remain reachable through its conversation and existing destinations. The pressed Unread control SHALL identify the filter. Omit the routine scope line and its space. Keep the applicable bulk-read action and matching progress. The empty state SHALL explain where other unread messages remain available. The count SHALL be the scope's unread qualifying-message count; the page total SHALL separately count conversations with at least one such message. A grouped row SHALL use unread weight when any qualifying member is unread and can preview newer read context without counting it. The filter SHALL be kept in the Inbox address, so a reload, Back and a change of source or account keep it; an old `unread=1` address SHALL open it. A group whose qualifying item the user reads while the filter is on SHALL stay on the shown page until the list is next read, while the unread message count drops at once. The list is next read only by an explicit list read: Refresh, a page turn, Mark all read, leaving and reopening the view, or a change of source choice, account, view or mode. A refresh the user did not ask for (a committed sync, the read choice itself and its conversation-read job, another read-state change, the window regaining focus or a timer) SHALL NOT remove such a group from the shown page; it SHALL show the group as read, while that refresh still updates every other row, the counts and the page total. Its row SHALL retain unread weight if another qualifying member is unread. The selected reader SHALL not automatically switch targets. The filter SHALL change nothing at the provider and no stored Content.
+Inbox SHALL offer an Unread filter, opened from the sidebar at its own address (`/inbox/unread`), in every Inbox scope (All sources, Email only, Messaging only and each Gmail, Apple Mail, Outlook Mail, iMessage, WhatsApp, Slack and Teams source/account), with the number of unread Inbox items in that scope on the sidebar's Unread filter. Within the active 30-day window the user's read or unread choice in Brief SHALL take precedence for each item. Without a choice, Brief SHALL use Gmail's UNREAD label, Apple Mail and Outlook read flags, Slack read points or verified Teams read flags. Messages SHALL use verified incoming observations with its fixed start as fallback. WhatsApp SHALL use verified incoming observations only. The filter SHALL apply together with the selected Inbox mode's membership (Standard, or Prioritized under inbox-attention) before native-conversation grouping and newest-first cursor pagination, so a page holds up to 50 qualifying conversations and successive stable pages show each conversation exactly once. Unread SHALL NOT list a held unread record merely because it is unread: a record outside the selected mode's Inbox membership SHALL stay out of Unread and its counts and remain reachable through its conversation and existing destinations. The pressed Unread control SHALL identify the filter. Omit the routine scope line and its space. Keep the applicable bulk-read action and matching progress. The empty state SHALL explain where other unread messages remain available. The count SHALL be the scope's unread qualifying-message count; the page total SHALL separately count conversations with at least one such message. A grouped row SHALL use unread weight when any qualifying member is unread and can preview newer read context without counting it. The filter SHALL be kept in the Inbox address, so a reload, Back and a change of source or account keep it; an old `unread=1` address SHALL open it. A group whose qualifying item the user reads while the filter is on SHALL stay on the shown page until the list is next read, while the unread message count drops at once. The list is next read only by an explicit list read: Refresh, a page turn, Mark all read, leaving and reopening the view, or a change of source choice, account, view or mode. A refresh the user did not ask for (a committed sync, the read choice itself and its conversation-read job, another read-state change, the window regaining focus or a timer) SHALL NOT remove such a group from the shown page; it SHALL show the group as read, while that refresh still updates every other row, the counts and the page total. Its row SHALL retain unread weight if another qualifying member is unread. The selected reader SHALL not automatically switch targets. The filter SHALL change nothing at the provider and no stored Content.
 
 #### Scenario: Unread filter per scope with count
 - **WHEN** a Gmail account has 40 Inbox items, 3 of them unread, and the user opens Unread with that account selected
 - **THEN** the sidebar's Unread count shows 3 unread messages, and Inbox lists their qualifying conversations in latest-held-message order, with a page total equal to the number of distinct conversations; under All sources the message count and qualifying groups cover every visible account's unread Inbox items
 
 #### Scenario: Brief's own read choice wins
-- **WHEN** the user opened an unread Gmail message in Brief and marked a Messages message from before its account's unread start unread
+- **WHEN** the user opened an unread Gmail message in Brief and marked an eligible Messages message from before its account's unread start unread
 - **THEN** the Unread filter leaves out the Gmail message and lists the Messages one, and both counts agree
 
 #### Scenario: Slack unread from last_read
@@ -176,45 +176,121 @@ An Outlook Mail message in Inbox SHALL read as unread when Outlook's read flag s
 - **WHEN** the user marks an Outlook message unread in Brief
 - **THEN** it stays unread in Brief after Outlook reports it read, and Outlook is not told
 
-### Requirement: Messages and WhatsApp unread starts once and lasts until read
-Each iMessage and WhatsApp account SHALL have one fixed unread start, recorded the first time the account is activated, equal to that activation time minus seven days. An incoming message with no Brief read or unread choice SHALL read as unread when its source timestamp is at or after its account's unread start, and as read when it is earlier. The unread start SHALL never move afterwards: not as time passes, and not on Refresh, Retry, Reimport, a Disconnect that keeps data and a later reconnect, a Disconnect that deletes data and a later reconnect of the same account, a WhatsApp relink of the same number, a wider import window, an older-history request or a change of the Mac's clock. An account that was already connected when this rule first applies SHALL receive the moment it first applies minus seven days as its unread start, so its unread messages at that moment stay unread and its read ones stay read. A Brief read or unread choice SHALL always win over this rule. The rule SHALL apply to every place that shows or counts Messages or WhatsApp unread state: Inbox and Inbox Unread, sidebar and account counts, the Chat rail, conversation histories, Threads, Content, Contact conversations, the Ask thread pane, and Ask's `unread` filter. Applying the rule SHALL NOT write a Brief read choice, a choice revision, a provider read state, a read receipt or a typing or presence signal. Messages arriving while an import or a check runs SHALL follow the same rule. Outgoing messages SHALL keep their existing presentation and SHALL NOT qualify for Inbox.
+### Requirement: Teams messages enter Inbox by eligibility
 
-#### Scenario: First connection seeds the previous seven days
-- **WHEN** a Messages store is connected for the first time and holds incoming messages received 6 days 23 hours ago and 7 days 1 hour ago
-- **THEN** the first is unread, the second is read, and Inbox Unread and its counts list only the first
+A received message of a direct, group or meeting chat in Teams SHALL be in Inbox. A channel message SHALL be in Inbox only when it is received and at least one of these holds in the latest held facts:
+- it mentions the user with verified evidence;
+- it is a reply in a discussion that the user follows.
 
-#### Scenario: An unopened message passes seven days
-- **WHEN** an incoming WhatsApp message received after the unread start is never opened and more than seven days pass
-- **THEN** it is still unread in Inbox Unread, the Chat rail and its conversation, and its counts are unchanged
+The user SHALL follow a discussion when the user followed it in Brief, or when a held message of the discussion was sent by the user or mentions the user with verified evidence, and the user did not unfollow it in Brief. Teams gives no follow evidence, so this is the follow of the Teams Threads view. This is the rule of the requirement "Slack Inbox follows the user's own priorities", applied to Teams facts. Teams has no star, mute or VIP evidence, so those terms do not apply. A follow SHALL apply to every reply of the discussion, also to a reply that arrived before the user took part. The root post of a discussion SHALL enter Inbox only when it mentions the user. A message that the user sent SHALL NOT enter Inbox as received. A channel without an eligibility reason SHALL stay browsable from People and SHALL NOT enter Inbox.
 
-#### Scenario: A new message after the initial import
-- **WHEN** the initial import has finished and a new incoming message arrives on a later check
-- **THEN** it is unread until the user opens it or marks it read, however long that takes
+#### Scenario: A direct chat message
+- **WHEN** another person sends a message in a direct chat
+- **THEN** the conversation is in Inbox
 
-#### Scenario: Reimport, keep-Disconnect and relink keep the start
-- **WHEN** the user Reimports an account, or disconnects it keeping data and reconnects, or relinks the same WhatsApp number
-- **THEN** the unread start is unchanged, every Brief read or unread choice is kept, and no message becomes unread or read because of the reconnection
+#### Scenario: An ordinary channel post
+- **WHEN** another person posts in a channel, the post does not mention the user and the user takes no part in its discussion
+- **THEN** the post is not in Inbox, and the channel shows the post when opened from People
 
-#### Scenario: Delete and reconnect never reseed
-- **WHEN** the user disconnects an account with Delete and later connects the same Messages store or WhatsApp number again
-- **THEN** the account keeps its original unread start, and restored messages read as they would have without the Delete, with any Brief choice still held winning
+#### Scenario: A verified mention
+- **WHEN** a channel post mentions the user with verified evidence
+- **THEN** the post is in Inbox
 
-#### Scenario: Older history requested later
-- **WHEN** a later older-history request or a wider import window brings in incoming messages timestamped before the unread start
-- **THEN** they read as read, and messages at or after the start keep their state
+#### Scenario: A reply to the user's discussion
+- **WHEN** another person replies in a discussion that the user started or replied in
+- **THEN** the discussion is in Inbox and in Threads
 
-#### Scenario: Upgrade freezes the current view
-- **WHEN** a profile with a connected Messages account is opened by the first build with this rule
-- **THEN** the messages that were unread in the last seven days stay unread, older ones stay read, nothing changes visibly at that launch, and from then on none of them turns read by age
+#### Scenario: A reply before the user took part
+- **WHEN** another person replies in a discussion, and the user replies in that discussion later
+- **THEN** the earlier reply of the other person is in Inbox
 
-#### Scenario: A Brief choice wins either way
-- **WHEN** the user marks a message from before the unread start unread, and opens an unread message after it
-- **THEN** the first is unread and the second read, both survive relaunch, and neither is changed by later checks
+#### Scenario: A reply after a mention
+- **WHEN** a reply of a discussion mentions the user with verified evidence, and a later reply does not
+- **THEN** both replies are in Inbox, and the root post is not in Inbox when it does not mention the user
 
-#### Scenario: Other sources keep their provider state
-- **WHEN** Gmail, Apple Mail, Outlook Mail and Slack messages are in the same Inbox scope
-- **THEN** their unread state still comes from their provider's state overridden by Brief's choices, and the Messages and WhatsApp unread start does not apply to them
+#### Scenario: A discussion followed in Brief
+- **WHEN** the user follows a discussion in Brief in which the user took no part
+- **THEN** the replies of the discussion are in Inbox, and its root post is not
 
-#### Scenario: Nothing reaches the source
-- **WHEN** the unread start applies to an account's messages
-- **THEN** no read receipt, read state, typing or presence signal is sent, and the Mac's Messages app and the phone show the messages as they did before
+#### Scenario: An unfollowed discussion
+- **WHEN** the user unfollowed a discussion in Brief and a new reply arrives that does not mention the user
+- **THEN** the discussion does not enter Inbox
+
+### Requirement: Read status covers the last 30 local dates everywhere
+
+For Gmail, Apple Mail, Outlook Mail, iMessage, WhatsApp, Slack and Teams, Brief SHALL apply one read window before any local choice, source state or fallback.
+The window SHALL include local midnight 29 dates before today and exclude local midnight tomorrow.
+An older message or a message without a valid timestamp SHALL have no active read status, badge, unread count or read action.
+Historical content SHALL remain available under its existing access rules.
+This rule SHALL NOT erase original source fields or saved user choices.
+All readers, counts, Chat, contact conversations, history, filters and Ask SHALL agree on message eligibility.
+
+#### Scenario: The oldest eligible date
+
+- **WHEN** one message arrives at the oldest midnight and another arrives 1 millisecond before it
+- **THEN** only the first can be unread, even across a daylight saving change or a wider displayed date range
+
+#### Scenario: An explicit choice expires
+
+- **WHEN** a user marks an eligible message unread and its date leaves the window
+- **THEN** the message leaves unread results and counts even if the source still reports it unread
+- **AND** neither content nor provider state changes
+
+#### Scenario: Mixed ages in one conversation
+
+- **WHEN** one eligible member is unread and a second unread member is too old
+- **THEN** the group has unread weight and counts only the eligible member
+- **AND** after that member becomes read the older message cannot keep the group unread
+
+### Requirement: Incoming chat status requires the correct source evidence
+
+Within the window, Brief SHALL prefer an explicit local choice over the newest verified individual observation.
+For iMessage only, a missing observation SHALL use the fixed start set 7 days before first activation.
+Reconnect, reimport, removal and restoration SHALL preserve that start.
+An outgoing message SHALL NOT acquire inferred unread status.
+
+#### Scenario: Existing WhatsApp flags
+
+- **WHEN** a chat has 371 incoming records with only the legacy fallback and 1 individually confirmed unread record
+- **THEN** Brief shows 1 unread on first read without a sync or a mass local read choice
+- **AND** when the source confirms that message as read, Brief shows 0
+
+#### Scenario: A positive count without an identity
+
+- **WHEN** WhatsApp reports 1 unread without individual evidence or a qualifying local choice
+- **THEN** no message or chat badge appears and the chat is absent from Unread
+- **AND** the chat remains available in All under the same membership rules
+
+#### Scenario: Local choice and a source update
+
+- **WHEN** an eligible WhatsApp message marked unread in Brief later receives a verified read observation
+- **THEN** the local choice wins while eligible and the provider receives no write
+
+#### Scenario: Missing Messages flag
+
+- **WHEN** an eligible incoming iMessage has no local choice or source flag
+- **THEN** the original account start still determines its fallback until a flag arrives or the record expires
+
+### Requirement: Teams read evidence applies to eligible individual messages
+
+Brief SHALL apply verified Teams evidence only to the matching live incoming message within the shared read window. Brief SHALL preserve explicit local choices, channel eligibility and the existing rules for grouping and counting unread messages. Without individual evidence or an eligible local choice, Brief SHALL show no unread badge.
+
+#### Scenario: A quiet chat changes in Teams
+- **WHEN** Brief commits a verified change for a message without a local choice
+- **THEN** its badge, Unread membership and applicable counts reflect the same state on the next read
+- **AND** Chat and Ask agree for the same eligible message and scope
+
+#### Scenario: A local choice overrides a verified position
+- **WHEN** the user marked an eligible message read in Brief and Teams places it after the read position
+- **THEN** Brief keeps that message read and sends no provider write
+- **AND** a local unread choice likewise wins over a source read while the message is eligible
+
+#### Scenario: A boundary covers excluded messages
+- **WHEN** a position spans an outgoing, deleted, inaccessible or expired message
+- **THEN** the excluded message contributes no source unread badge or count
+- **AND** a delayed observation cannot restore status outside the 30 local dates
+
+#### Scenario: A channel post qualifies for Inbox
+- **WHEN** a mention qualifies a channel post for Inbox but Teams supplies no verified individual status
+- **THEN** the post stays in Inbox without a source unread badge
+- **AND** a read position alone cannot add an otherwise ineligible post or reply to Inbox

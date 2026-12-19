@@ -30,7 +30,7 @@ test('Search lists each person once, however they are typed, with their messages
       BRIEF_GMAIL_FIXTURE: '1',
       BRIEF_IMESSAGE_FIXTURE: '1',
       BRIEF_IMSG_BINARY: resolve('seeds/imsg-fixture/imsg-stub.sh'),
-      BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
+      BRIEF_OLLAMA_ORIGIN: 'http://127.0.0.1:1',
     });
     const page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief);

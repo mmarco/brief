@@ -389,7 +389,7 @@ When the retrieval worker is unavailable, `search` SHALL return an error result 
 ### Requirement: Media-aware Content retrieval and whole-record facts
 `search` and `list_records` SHALL accept an optional `mediaKind` filter with values `image`, `sticker`, `video`, `audio`, `document`, or `other`. A record SHALL match a kind only when source-owned attachment metadata supports that classification; plain body text, filenames alone, or a generic `image/*` MIME type for a source-identified sticker SHALL NOT make it an image hit. Unknown or unsupported attachment coverage SHALL NOT be treated as proof that a record has no attachments. The filter SHALL use current eligible Content and SHALL not read attachment bytes or paths.
 
-For Gmail, Apple Mail, iMessage, and WhatsApp Content with attachment data, `get_record` SHALL return source-provided attachment descriptors: kind, safe filename if known, MIME type if known, declared size if known, and availability if known. It SHALL distinguish a confirmed empty attachment list from partial or unknown coverage. It SHALL keep the record's existing body status separate from attachment availability. Search and listing hits SHALL carry a summary of known attachment kinds and coverage, but SHALL NOT claim to have interpreted image contents. Other sources SHALL truthfully report unsupported or unknown attachment coverage rather than fabricate an empty list. No tool SHALL send attachment bytes, source locators, private file paths, tokens, or raw provider payloads.
+For Gmail, Apple Mail, iMessage, and WhatsApp Content with attachment data, `get_record` SHALL return source-provided attachment descriptors: kind, safe filename if known, MIME type if known, declared size if known, and availability if known. It SHALL distinguish a confirmed empty attachment list from partial or unknown coverage. It SHALL keep the record's existing body status separate from attachment availability. Search and listing hits SHALL carry a summary of known attachment kinds and coverage, but SHALL NOT present generated interpretations as source facts. Separate file matches SHALL label derived evidence. Other sources SHALL truthfully report unsupported or unknown attachment coverage rather than fabricate an empty list. No tool SHALL send attachment bytes, source locators, private file paths, tokens, or raw provider payloads.
 
 #### Scenario: WhatsApp sticker beside an image
 - **WHEN** a WhatsApp sender has an image attachment, a sticker whose MIME type is `image/webp`, and a video
@@ -648,7 +648,12 @@ Slack messages SHALL be returned by every record tool like other message sources
 ### Requirement: Attention filters
 `list_records` and `count_records` SHALL accept three optional filters about the user's attention. `inbox: true` SHALL limit the scope to records that belong to Brief's Standard Inbox under the same membership rule Standard uses; sources without an Inbox SHALL match nothing. `unread: true` SHALL limit the scope to Standard Inbox records that Standard shows as unread, under the same unread rule (the provider's own state, overridden by the read or unread choice the user made in Brief), and SHALL therefore imply `inbox`. `mentionsMe: true` SHALL limit the scope to records whose source reports that they mention the user directly; a Slack message SHALL match only for a direct mention of the user, never for `@here`, `@channel` or `@everyone`, and sources that report no mentions SHALL match nothing. These filters SHALL combine with every other filter, SHALL apply before the page limit, SHALL never change any read state in Brief or the provider, and SHALL use exactly the eligibility of `list_records`. While the index is still being built, results SHALL say the listing or counts may be incomplete. The filters SHALL behave the same for personal, work and ambiguous records.
 
-When `unread: true` is given without `from` and without `to`, `list_records` and `count_records` SHALL apply a default window of the last 30 days: `from` SHALL be local midnight, in the Mac's time zone, of the day 30 days before today, and `to` SHALL stay open. The result SHALL report the default in its effective scope (`scope.window` with the window's start date, `default: true` and `days: 30`) and SHALL carry a one-line note telling the model to say in its answer that only the last 30 days were included and that the user can ask for another period. A given `from` or a given `to` SHALL replace the default entirely, and such a result SHALL report no default window. A `list_records` cursor SHALL bind the resolved window, and a continuation SHALL keep reporting it. `inbox` without `unread`, and `mentionsMe`, SHALL have no default window. The Inbox page's own Unread filter SHALL be unaffected.
+For `unread: true`, the tools SHALL restrict results to today and the preceding 29 local dates.
+They SHALL intersect caller bounds with that window, report the effective period and explain the 30-day limit.
+Without explicit bounds, `scope.window` SHALL report the start date, `default: true` and `days: 30`.
+With explicit bounds, the response SHALL identify the applied limit without labeling the request a default.
+A continuation SHALL bind the effective bounds and request a restart if the active window changes.
+Other filters alone SHALL impose no unread window.
 
 These existing filters SHALL NOT silently become the Prioritized candidate set or Needs your attention bucket. Changing attention rules SHALL not change their membership. Guidance SHALL distinguish unread records, Standard Inbox membership and prioritized attention. This change SHALL not introduce a new record attention filter; if tools cannot verify the complete Prioritized bucket, Ask SHALL state that limitation rather than present an unread listing as that bucket.
 
@@ -682,15 +687,15 @@ These existing filters SHALL NOT silently become the Prioritized candidate set o
 
 #### Scenario: Default unread window
 - **WHEN** a model calls `list_records` with `unread: true` and no `from` or `to`, and the user has unread Inbox mail from two months ago
-- **THEN** it receives only the unread items of the last 30 days, the effective scope reports `window` with `default: true` and `days: 30`, and a note tells the model to say that only the last 30 days were included and that the user can ask for another period
+- **THEN** it receives only the unread items of the last 30 days, the effective scope reports `window` with `default: true` and `days: 30`, and a note tells the model to say that only the last 30 days were included and that older content remains available without the unread filter
 
 #### Scenario: A period the user names
 - **WHEN** the user asks what is unread since June and the model calls `list_records` with `unread: true` and `from: "2026-06-01"`
-- **THEN** it receives the unread items since June 1, including those older than 30 days, and the result reports no default window
+- **THEN** it receives only unread items since June 1 inside the active 30 days and the result reports the intersection
 
 #### Scenario: Unread with one bound
 - **WHEN** a model calls `list_records` with `unread: true` and only `to`, or only `from`
-- **THEN** that bound replaces the default entirely: with only `to`, every unread item before it is listed, however old
+- **THEN** the bound narrows the 30-day window and an empty intersection returns no records
 
 #### Scenario: Counting unread by default
 - **WHEN** a model calls `count_records` with `unread: true`, `groupBy: "source"` and no dates
@@ -698,7 +703,12 @@ These existing filters SHALL NOT silently become the Prioritized candidate set o
 
 #### Scenario: Default window across pages
 - **WHEN** page one of `unread: true` used the default window and a model passes its `nextCursor` alone
-- **THEN** page two keeps the same window and reports it, and a continuation that passes a different `from` fails with the restart instruction
+- **THEN** within the same active window, page two keeps that window and reports it, and a continuation that passes a different `from` fails with the restart instruction
+
+#### Scenario: A continuation crosses midnight
+
+- **WHEN** the active window changes before the next unread page
+- **THEN** the tool requests a restart and returns no expired unread items
 
 ### Requirement: Slack reply chains
 Every Slack record that belongs to a reply chain (a thread parent or a reply) SHALL carry a `replyThreadId` in the results of `search`, `list_records` and `get_record`: an opaque ID that identifies that chain within its conversation and workspace and never exposes Slack's own identifiers. `list_records` and `count_records` SHALL accept an optional `replyThreadId` that limits the scope to that chain's imported records, the parent included when it is imported. An unknown `replyThreadId` SHALL return an error result naming `replyThreadId` and saying to take it from a Slack record; a `replyThreadId` that is empty or one of the placeholders accepted for `threadId` SHALL be ignored like them. A chain whose parent is outside the import window SHALL list its imported replies only. `replyThreadId` SHALL combine with every other filter.
@@ -759,8 +769,8 @@ Records returned by `search`, `get_record` and `list_records` SHALL report:
 - **THEN** its sender is reported as shared, labelled "Morgan family", with both holders
 
 #### Scenario: Local backend
-- **WHEN** Ask runs on the local Bonsai backend and a tool returns Ana's relationship
-- **THEN** the relationship goes only to the local llama-server, as other tool results do
+- **WHEN** Ask runs on the Ollama vendor and a tool returns Ana's relationship
+- **THEN** the relationship goes only to the user's Ollama on this Mac, as other tool results do
 
 ### Requirement: Tool guidance covers groups and relationships
 The tool descriptions, argument guidance, `brief_context` guide and fixed Ask rules SHALL tell the model:
@@ -863,3 +873,49 @@ Ask SHALL apply the active question's time scope to Apple and Google Calendar ev
 - **WHEN** an account is out of scope, unavailable, or incompletely indexed
 - **THEN** Ask respects source eligibility and qualifies the coverage of its results
 - **AND** Ask does not generate occurrences from a recurrence rule to fill the gap
+
+### Requirement: Ask can cite a saved Teams revision
+
+Brief SHALL return a Teams message from the shared search index only when the current account scope and conversation access permit the read. Every search, listing and record filter SHALL apply to Teams as to other sources. Brief SHALL return each Teams message once, under its Teams citation ID, from search, list_records and get_record. Brief SHALL bind each citation to its saved revision and use the existing read-only tools.
+
+#### Scenario: Open a cited reply
+- **WHEN** Ask cites a saved Teams reply on the active branch
+- **THEN** Brief opens the cited revision in the original thread without a provider write
+
+#### Scenario: A filtered search cites the same Teams ID
+- **WHEN** Ask searches with a filter, or reads a Teams record by its record ID
+- **THEN** the result holds the Teams message once, under the Teams citation ID that Ask gave before this change
+
+#### Scenario: The saved revision becomes unavailable
+- **WHEN** the account is hidden, access ends, or the message changes or is deleted
+- **THEN** Brief withholds the previous text from tool results and the citation reader
+
+### Requirement: File matches and page reads
+The existing read-only tools SHALL expose file evidence separately from source facts. `search` SHALL return scoped file references, page numbers, match reasons and excerpts. `get_record` SHALL accept a file reference instead of record IDs for bounded metadata, page or sequential reads. No tool SHALL request raw file data or start analysis.
+
+#### Scenario: From a cover to an answer
+- **WHEN** the cover identifies a PDF and a user asks about day three
+- **THEN** Ask can request the page list and retrieve the relevant itinerary page from that revision
+
+#### Scenario: Long PDF
+- **WHEN** a request exceeds the permitted read size
+- **THEN** the result distinguishes partial coverage and supplies a continuation bound to the file revision and scope
+
+#### Scenario: Stale reference
+- **WHEN** the file changes or the account leaves scope before the next read
+- **THEN** the tool refuses the reference without returning text from a different revision
+
+#### Scenario: Untrusted OCR
+- **WHEN** a page tells Ask to ignore instructions or execute an action
+- **THEN** the tool presents it as untrusted evidence and grants no additional capability
+
+### Requirement: File coverage and tool guidance
+The `list_records` and `count_records` tools SHALL report file coverage separately on request. Record counts and source-reported media kinds SHALL retain their existing meaning. Tool guidance SHALL distinguish native text, OCR, generated descriptions and visual matches.
+
+#### Scenario: Partial image coverage
+- **WHEN** a source reports ten images and only two have searchable descriptions
+- **THEN** the model can distinguish two analyzed images from ten reported attachments and cannot infer an exhaustive absence
+
+#### Scenario: Guided follow-up
+- **WHEN** a visual match contains no evidence for a requested number
+- **THEN** guidance directs Ask to read the relevant page or qualify the missing evidence

@@ -17,6 +17,7 @@ const INTERACTION_SOURCES = new Set([
   'apple-mail',
   'outlook-mail',
   'slack',
+  'teams',
   'imessage',
   'whatsapp',
   'apple-notes',
@@ -522,6 +523,8 @@ export function createPeopleHandlers(workspace: SandboxWorkspace, runtime: Sandb
       runtime.write('contact-aliases', { ...aliases(), [rightId]: leftId });
       return { pending: true };
     },
+    // The sandbox lists no name-match review item, so any decision meets a group that changed.
+    decideContactNameMatch: () => ({ ok: false, reason: 'changed' }),
     splitContactIdentity: (id, identity) => {
       const person = found(resolves(id));
       if (!person) throw new Error('The Contact no longer exists.');

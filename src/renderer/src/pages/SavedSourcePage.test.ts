@@ -149,7 +149,7 @@ it('a frozen Slack copy shows a custom emoji code as typed and mounts no image',
   expect(host.querySelector('img')).toBeNull();
 });
 
-it('a frozen Ask source copy renders no star', async () => {
+it('a frozen Ask source copy renders no star or composer', async () => {
   const states = vi.fn(async () => []),
     star = vi.fn();
   setBriefForTests({
@@ -164,6 +164,7 @@ it('a frozen Ask source copy renders no star', async () => {
   await act(async () => new Promise((resolve) => setTimeout(resolve, 30)));
   expect(host.querySelector('button[aria-label="Star"]')).toBeNull();
   expect(host.querySelector('.message-star, .chat-message-actions')).toBeNull();
+  expect(host.querySelector('.mail-composer, .chat-composer, .reader-reply')).toBeNull();
   expect(states).not.toHaveBeenCalled();
   expect(star).not.toHaveBeenCalled();
 });
@@ -775,7 +776,7 @@ it('drops a copy purged in another window at once, offers no fallback, then show
   expect(host.textContent).toContain('Frozen message text');
   expect(host.querySelector('[data-testid="source-status-note"]')?.textContent).toContain('Deleted at source');
   expect(host.querySelector('[data-testid="saved-source-legacy"]')).not.toBeNull();
-  const remove = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Delete from Brief');
+  const remove = host.querySelector<HTMLButtonElement>('[data-testid="record-more"]');
   expect(remove?.disabled).toBe(false);
 
   await act(async () => purge({ recordIds: ['record-1'], accountIds: [] }));
@@ -784,7 +785,7 @@ it('drops a copy purged in another window at once, offers no fallback, then show
   expect(afterPurgeText).not.toContain('Frozen message text');
   expect(afterPurgeText).not.toContain('Saved message');
   expect(host.querySelector('[data-testid="saved-source-live"]')).toBeNull();
-  expect([...host.querySelectorAll('button')].some((b) => b.textContent === 'Delete from Brief')).toBe(false);
+  expect(host.querySelector('[data-testid="record-more"]')).toBeNull();
   // The re-read the purge asked for answers with the reader's content-free copy.
   await act(async () => reread.resolve(chat({ ...messageCopy(), lifecycle: 'deleted-from-brief' })));
   expect(host.textContent).not.toContain('Frozen message text');

@@ -248,6 +248,15 @@ describe('main-thread guard (move-list-reads-off-main)', () => {
 // each one); fails_when=a request that arrives after the quit started reaches its handler or throws; why_new=first
 // real app import 2026-12-06; seam=none
 describe('requests after the quit started', () => {
+  it('dispatches sign-in cancellation with the exact attempt id', () => {
+    const calls: string[] = [];
+    const call = registered(allHandlers(calls));
+    call('browserSignInCancel', event(), 17);
+    expect(calls).toEqual(['browserSignInCancel:[17]']);
+    expect(() => call('browserSignInCancel', event(), 0)).toThrow();
+    expect(calls).toHaveLength(1);
+  });
+
   it('does not run a request that arrives after the quit started, and does not throw', async () => {
     const calls: string[] = [];
     const handlers = allHandlers(calls);
@@ -276,10 +285,7 @@ describe('requests after the quit started', () => {
     expect(settled).toBe(false);
   });
 
-  // Value: protects=Undo during the quit drain cancels the pending send (REV-32, D4); fails_when=the Undo request is
-  // left open like any late request, so the send goes out after its countdown; why_new=e2e/gmail-compose.spec.ts "Undo
-  // while quitting sends nothing" (task 17.1); seam=none
-  it('still runs Undo of a send that the quit drains, and no other request', () => {
+  it('routes a late send to the coordinator for durable quit refusal', () => {
     const calls: string[] = [];
     const map = new Map<string, (event: never, ...args: unknown[]) => unknown>();
     registerAll(
@@ -291,8 +297,7 @@ describe('requests after the quit started', () => {
       () => true,
     );
     const call = (name: RequestName, ...args: unknown[]) => map.get(REQUESTS[name].channel)!(event(), ...args);
-    void call('composeUndo', 'c1');
     void call('composeSend', 'c1', 1);
-    expect(calls).toEqual(['composeUndo:["c1"]']);
+    expect(calls).toEqual(['composeSend:["c1",1]']);
   });
 });

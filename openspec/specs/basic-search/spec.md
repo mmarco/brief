@@ -594,3 +594,33 @@ Search SHALL apply the selected Contact's participant scope together with the so
 - **WHEN** a restored Contact ID has no eligible Contact or redirect
 - **THEN** Search marks the Contact unavailable and keeps the query
 - **AND** the user can remove or replace the chip before a new Search runs
+
+### Requirement: File matches retain their identity
+Search SHALL include eligible image and PDF results within Content. Brief SHALL group page matches under one file occurrence and link to the relevant pages. Ordinary record results and keyword counts SHALL retain their meaning. Brief SHALL report file counts separately.
+
+#### Scenario: Several matching pages
+- **WHEN** a cover and two interior pages match
+- **THEN** one PDF appears at its best page rank with links to the matching pages
+
+#### Scenario: Two matching attachments
+- **WHEN** one message contains two different matching images
+- **THEN** each image opens separately with its correct message context
+
+#### Scenario: Contact selection
+- **WHEN** the selected Contact has no relationship to a managed local file
+- **THEN** that file cannot appear through a visual match
+
+### Requirement: Local ranking honors exact text and scope
+File search SHALL combine available keyword, text and visual evidence. Brief MUST apply eligibility and filters before rank limits. Quoted phrases MUST match in full within a single indexed field on the same page or image. Search MUST NOT start cloud analysis.
+
+#### Scenario: Lookalike with different label
+- **WHEN** a query quotes a product identifier found on only one of two similar images
+- **THEN** Brief excludes the image without matching text even if its visual score is higher
+
+#### Scenario: Phrase crosses a page boundary
+- **WHEN** adjacent pages each contain part of a quoted phrase
+- **THEN** the PDF cannot match that phrase through those fragments
+
+#### Scenario: Index incomplete
+- **WHEN** only some selected files have analysis
+- **THEN** Brief returns available matches and identifies incomplete coverage

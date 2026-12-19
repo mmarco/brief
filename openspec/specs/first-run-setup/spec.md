@@ -69,19 +69,35 @@ After the checklist, Setup SHALL walk the checked sources one at a time in a fix
 - **THEN** Gmail's import continues in the background with its usual progress, and the walk does not wait for it
 
 ### Requirement: Setup covers Ask and models
-Setup SHALL end with an Ask step and a search step. The Ask step SHALL offer the same backend choice as Settings, a field to save the selected cloud backend's key, and, for Bonsai, the local model's download or detected install. The search step SHALL offer Download and use for the search embedding model. Both steps SHALL use the same owners and states as Settings, SHALL say what is downloaded and its size before starting, and SHALL allow continuing without them. Lexical search SHALL work whether or not the search model is downloaded.
+Setup SHALL end with an Ask step and a search step. The Ask step SHALL offer the same vendor row as Settings, in the same order and with the same default. For a cloud vendor, it SHALL offer a field to save that vendor's key. For Ollama, it SHALL show the Ollama status with "Open Ollama" or "Get Ollama" and "Check again", as Settings does. The search step SHALL offer Download and use for the search embedding model. Both steps SHALL use the same owners and states as Settings, SHALL say what is downloaded and its size before starting, and SHALL allow continuing without them. Lexical search SHALL work whether or not the search model is downloaded.
 
 #### Scenario: Cloud key in Setup
-- **WHEN** the user picks Claude in Setup and saves a key
-- **THEN** Ask can answer immediately, and Settings shows Claude selected with its key present
+- **WHEN** the user keeps OpenRouter in Setup and saves a key
+- **THEN** Ask can answer immediately, and Settings shows OpenRouter selected with its key present
+
+#### Scenario: Ollama in Setup
+- **WHEN** the user selects Ollama in Setup while Ollama runs with a model that can use tools
+- **THEN** Setup shows Ollama as running, Ask can answer with that model, and Brief downloads nothing
+
+#### Scenario: Ollama not running in Setup
+- **WHEN** the user selects Ollama in Setup and nothing answers at the standard address
+- **THEN** Setup shows that Ollama is not running with "Open Ollama" or "Get Ollama" and "Check again", and the user can continue without it
 
 #### Scenario: Finishing without models
 - **WHEN** the user finishes Setup without a key or any model
-- **THEN** Search works lexically, Ask shows its missing-backend guidance, and Setup is recorded as finished
+- **THEN** Search works lexically, Ask shows its missing-vendor guidance, and Setup is recorded as finished
 
 ### Requirement: Setup shows the same sign-in phases as Settings
-When Setup connects a source that signs in through the browser, it SHALL show the connect block of settings-brand-accounts with the same 4 steps, the same phases and the same result texts. Setup SHALL go to the next source only after the block states a result. A result that connected no account SHALL leave the source unchecked as not connected, SHALL offer "Try again" and SHALL let the user go on without it.
+
+When Setup requests a visible browser sign-in, it SHALL show the browser sign-in takeover defined in `settings-brand-accounts`. Setup SHALL keep the current source step until the request ends. After the takeover closes, Setup SHALL show the existing result beside the source that started the sign-in. A result that connects no account SHALL leave the source unconnected, offer **Try again** when available, and let the user continue without that source.
 
 #### Scenario: A sign-in in Setup that connects nothing
-- **WHEN** the user closes the browser window in Setup without a sign-in
-- **THEN** Setup shows that the source is not connected with its reason, offers "Try again", and lets the user continue to the next source
+
+- **WHEN** the user closes Chrome without signing in
+- **THEN** Setup returns to the connection screen, shows the reason beside the source that did not connect, offers **Try again**, and lets the user continue to the next source
+
+#### Scenario: A sign-in blocks Setup navigation
+
+- **WHEN** the browser sign-in takeover is present in Setup
+- **THEN** the user can follow the takeover instructions or cancel the sign-in while cancellation is available
+- **AND** the user cannot move to another Setup step until the request ends

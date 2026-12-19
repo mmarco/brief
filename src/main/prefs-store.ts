@@ -15,7 +15,13 @@
  * the `contacts` and `calendars` permission keys.
  */
 
-import { supportedPriorityReranker } from '../shared/web/types/settings';
+import {
+  supportedPriorityReranker,
+  type MatchingKind,
+  type OpenRouterMatchingModel,
+  type PriorityClassifierRoute,
+  type PriorityRerankerRoute,
+} from '../shared/web/types/settings';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import {
   DEFAULT_LLM_SETTINGS,
@@ -35,7 +41,7 @@ import {
 import { SOURCE_DESCRIPTOR_KINDS, type SourceKind } from '../shared/web/sourceDescriptors.js';
 import { ALLOWED_BACKFILL_DAYS, type AllowedBackfillDays } from '../shared/web/backfillWindow.js';
 import { DEFAULT_ASK_SYSTEM_PROMPT, FORMER_ASK_SYSTEM_PROMPTS } from '../shared/web/askPrompt.js';
-import { isAskBackendId, isLlmapiEffort } from '../shared/web/askBackends.js';
+import { isAskBackendId, isLlmapiEffort, type AskBackendId } from '../shared/web/askBackends.js';
 import { DECISION_PROVIDER_IDS, decisionProviderOf } from '../shared/web/decisionProviders.js';
 import {
   DEFAULT_GROUP_SUGGESTION_INSTRUCTIONS,
@@ -49,6 +55,13 @@ import {
   isEmbeddingModelId,
 } from '../shared/web/embeddingModels.js';
 import { SLACK_CUSTOM_NAME } from '../shared/web/sourceBody/slackEmoji.js';
+import {
+  AUTOMATIC_DOWNLOAD_SOURCES,
+  AUTOMATIC_DOWNLOAD_LIMITS,
+  type AutomaticDownloadOverrides,
+  type AutomaticDownloadSource,
+  type AutomaticDownloadLimit,
+} from '../shared/web/messageAttachmentSize.js';
 
 /**
  * Bumped to 2 when the permission keys moved from per-connector
@@ -111,7 +124,18 @@ import { SLACK_CUSTOM_NAME } from '../shared/web/sourceBody/slackEmoji.js';
 // 23 also (add-browser-session-sources task 17.10) drops `permissions.contacts` and `permissions.calendars`: the Apple sources
 // read iCloud in the browser and ask macOS for nothing. The drop does not depend on the version: a file reads without
 // them, and the next save omits them.
-const PREFS_VERSION = 23;
+// 24 (simplify-ai-provider-settings D1, D5, D9) makes `llm.ask.backend` the one vendor for Ask and matching. It
+// replaces `priorityReranker` and `priorityClassifier` with `matchingModels` (one Matching model per vendor, null = the
+// vendor's default; OpenRouter stores the kind with the model) and `shortlistModel` (OpenRouter only). A v23 classifier
+// moves to the vendor's slot only when its provider is the vendor, and a v23 reranker becomes the Shortlist model only on
+// OpenRouter. The matching switch and consent read as on (default-on-matching-at-upgrade). Bonsai (`llamacpp`) and the older `ollama` and `local` read as the Ollama
+// vendor with no Ollama model saved. A version 23 build reads a saved `ollama` backend as Bonsai (`llamacpp`).
+// 25 adds sparse per-source automatic attachment download limits.
+// 26 reserves file analysis consent for the profile's atomic usage and policy store.
+// Upgrades never infer approval from existing Ask settings.
+const PREFS_VERSION = 26;
+/** From this version `llm` stores a Matching model per vendor, not the two matching routes. */
+const VENDOR_MATCHING_VERSION = 24;
 /** From this version `llm.ask` stores a backend, not a provider. */
 const ASK_BACKEND_VERSION = 11;
 
@@ -137,9 +161,42 @@ export function readPrefs(prefsPath: string): Preferences {
     return mergeDefaults(parsed);
   } catch {
     // Malformed JSON, unreadable, etc. The user can re-set in Settings.
-    return DEFAULT_PREFERENCES;
+    return UNREADABLE_PREFERENCES;
   }
 }
+
+/**
+ * The version a preferences file stores, or null when the file is missing, cannot be read or stores no version. Read it
+ * before anything saves the file: a save writes the current version.
+ */
+export function storedPrefsVersion(prefsPath: string): number | null {
+  if (!existsSync(prefsPath)) return null;
+  try {
+    const parsed = JSON.parse(readFileSync(prefsPath, 'utf-8')) as unknown;
+    if (!parsed || typeof parsed !== 'object') return null;
+    const version = (parsed as { version?: unknown }).version;
+    return typeof version === 'number' ? version : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * True for a version 23 or older file: its first start turns the matching switch, consent and both Slack history
+ * choices on once (default-on-matching-at-upgrade).
+ */
+export function isUpgradeVersion(version: number | null): boolean {
+  return version !== null && version > 0 && version < VENDOR_MATCHING_VERSION;
+}
+
+/**
+ * The defaults for a file that exists but cannot be read. Such a profile is not fresh (D7), so it never reads as
+ * matching consent given: saved keys must not start background sends by themselves.
+ */
+const UNREADABLE_PREFERENCES: Preferences = {
+  ...DEFAULT_PREFERENCES,
+  llm: { ...DEFAULT_LLM_SETTINGS, priorityMatchingConsent: false },
+};
 
 /**
  * Write preferences to disk. Returns the value as written so callers can
@@ -157,6 +214,7 @@ export function writePrefs(prefsPath: string, prefs: Preferences): Preferences {
  * without re-stating the others.
  */
 export interface PreferencesPatch {
+  automaticDownloads?: AutomaticDownloadOverrides;
   permissions?: Partial<Preferences['permissions']>;
   /**
    * Pass `true` to set the boot-time FDA-check flag. Pass `false` (or
@@ -181,8 +239,13 @@ export interface PreferencesPatch {
  */
 export function updatePrefs(prefsPath: string, patch: PreferencesPatch): Preferences {
   const current = readPrefs(prefsPath);
+  const automaticDownloads =
+    patch.automaticDownloads === undefined
+      ? (current.automaticDownloads ?? {})
+      : validateAutomaticDownloads(patch.automaticDownloads);
   const merged: Preferences = {
     permissions: { ...current.permissions, ...(patch.permissions ?? {}) },
+    automaticDownloads,
   };
   if (patch.fda_check_pending === true) {
     merged.fda_check_pending = true;
@@ -285,7 +348,7 @@ export function updateSetup(prefsPath: string, patch: SetupPatch, now: () => num
 }
 
 function mergeDefaults(parsed: Partial<OnDiskShape> | null | undefined): Preferences {
-  if (!parsed || typeof parsed !== 'object') return DEFAULT_PREFERENCES;
+  if (!parsed || typeof parsed !== 'object') return UNREADABLE_PREFERENCES;
 
   // v1 used per-connector keys (contacts | notes). v2 uses per-TCC-category
   // keys. The Notes connector was the only consumer of the v1 `notes` key,
@@ -302,6 +365,7 @@ function mergeDefaults(parsed: Partial<OnDiskShape> | null | undefined): Prefere
   const llm = readLlm(parsed.llm, typeof parsed.version === 'number' ? parsed.version : 0);
 
   return {
+    automaticDownloads: readAutomaticDownloads(parsed.automaticDownloads),
     permissions: {
       full_disk_access:
         validPerm(incoming.full_disk_access) ?? v1NotesMigrated ?? DEFAULT_PREFERENCES.permissions.full_disk_access,
@@ -318,6 +382,28 @@ function mergeDefaults(parsed: Partial<OnDiskShape> | null | undefined): Prefere
     },
     recentEmoji: readRecentEmoji(parsed.recentEmoji),
   };
+}
+
+function readAutomaticDownloads(raw: unknown): AutomaticDownloadOverrides {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const result: AutomaticDownloadOverrides = {};
+  for (const source of AUTOMATIC_DOWNLOAD_SOURCES) {
+    const value = (raw as Record<string, unknown>)[source];
+    if (AUTOMATIC_DOWNLOAD_LIMITS.some((limit) => limit === value) && value !== 25)
+      result[source] = value as AutomaticDownloadLimit;
+  }
+  return result;
+}
+
+function validateAutomaticDownloads(raw: AutomaticDownloadOverrides): AutomaticDownloadOverrides {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('invalid-automatic-downloads');
+  for (const [source, limit] of Object.entries(raw))
+    if (
+      !AUTOMATIC_DOWNLOAD_SOURCES.includes(source as AutomaticDownloadSource) ||
+      !AUTOMATIC_DOWNLOAD_LIMITS.some((allowed) => allowed === limit)
+    )
+      throw new Error('invalid-automatic-downloads');
+  return readAutomaticDownloads(raw);
 }
 
 /** Stored Group suggestion settings; enablement never reads as on without a consented route. */
@@ -419,36 +505,94 @@ function readSourceEmbeddings(raw: unknown): NonNullable<Preferences['sourceEmbe
  * throwing: the rule the rest of this store already follows.
  */
 function readLlm(raw: unknown, version = PREFS_VERSION): LlmSettings {
-  const parsed = (raw ?? {}) as Partial<Record<keyof LlmSettings, unknown>>;
+  const parsed = (raw ?? {}) as Partial<Record<keyof LlmSettings | 'priorityReranker' | 'priorityClassifier', unknown>>;
   const ask = readAsk((parsed.ask ?? {}) as Record<string, unknown>, version);
   const decisionModels = readDecisionModels(parsed.decisionModels);
-  const oldProvider = decisionProviderOf(ask.backend);
-  const oldChoice = oldProvider === null ? null : decisionModels[oldProvider];
-  const upgradedClassifier =
-    oldProvider !== null && oldChoice !== null
-      ? { provider: oldProvider, kind: 'decision' as const, model: oldChoice }
-      : DEFAULT_LLM_SETTINGS.priorityClassifier;
-  const storedReranker = parsePriorityReranker(parsed.priorityReranker);
-  const storedClassifier = parsePriorityClassifier(parsed.priorityClassifier);
-  const priorityReranker = storedReranker ?? DEFAULT_LLM_SETTINGS.priorityReranker;
-  const priorityClassifier =
-    version < 23 ? upgradedClassifier : (storedClassifier ?? DEFAULT_LLM_SETTINGS.priorityClassifier);
+  const matching =
+    version >= VENDOR_MATCHING_VERSION
+      ? {
+          matchingModels: readMatchingModels(parsed.matchingModels),
+          shortlistModel: readShortlistModel(parsed.shortlistModel),
+        }
+      : upgradeMatching(parsed, version, ask.backend, decisionModels);
+  // The upgrade to v24 turns the matching switch and consent on once, whatever was saved (owner decision 2026-12-12,
+  // default-on-matching-at-upgrade). The next save writes v24, so a later choice of the user's persists. A file without
+  // a version (read as 0) is not an upgrade from a known version and keeps consent off, like an unreadable file (D7).
+  const upgrade = isUpgradeVersion(version);
   // A saved `briefs` entry (v12 and older) is ignored: Briefs are retired.
   return {
     ask,
-    // v20 and older have no switch: matching is on by default (v21).
-    priorityMatching:
-      typeof parsed.priorityMatching === 'boolean' ? parsed.priorityMatching : DEFAULT_LLM_SETTINGS.priorityMatching,
+    // A value that is not a boolean reads as on (v21).
+    priorityMatching: upgrade
+      ? true
+      : typeof parsed.priorityMatching === 'boolean'
+        ? parsed.priorityMatching
+        : DEFAULT_LLM_SETTINGS.priorityMatching,
     // v21 and older have no decision models: each provider uses its default (v22).
     decisionModels,
-    priorityReranker,
-    priorityClassifier,
-    priorityMatchingConsent:
-      version >= 23 && storedReranker !== null && storedClassifier !== null && parsed.priorityMatchingConsent === true,
+    ...matching,
+    // From v24 the stored value stays. Anything but true reads as not given.
+    priorityMatchingConsent: upgrade || parsed.priorityMatchingConsent === true,
   };
 }
 
-function parsePriorityReranker(raw: unknown): LlmSettings['priorityReranker'] | null {
+/**
+ * The v24 matching fields from a v23 or older file (D9). The stored classifier moves to the vendor's slot only when
+ * its provider is the vendor; a v22 explicit decision choice for the vendor counts as that classifier, as v23 read it.
+ * The stored reranker becomes the Shortlist model only on OpenRouter. Everything else reads as the vendor's default.
+ */
+function upgradeMatching(
+  parsed: Partial<Record<string, unknown>>,
+  version: number,
+  vendor: AskBackendId,
+  decisionModels: LlmSettings['decisionModels'],
+): Pick<LlmSettings, 'matchingModels' | 'shortlistModel'> {
+  const oldProvider = decisionProviderOf(vendor);
+  const oldChoice = oldProvider === null ? null : decisionModels[oldProvider];
+  const classifier: PriorityClassifierRoute | null =
+    version < 23
+      ? oldProvider !== null && oldChoice !== null
+        ? { provider: oldProvider, kind: 'decision', model: oldChoice }
+        : null
+      : parsePriorityClassifier(parsed.priorityClassifier);
+  const matchingModels = { ...DEFAULT_LLM_SETTINGS.matchingModels };
+  if (classifier !== null && classifier.provider === vendor) {
+    if (classifier.provider === 'openrouter')
+      matchingModels.openrouter = { id: classifier.model, kind: classifier.kind };
+    else matchingModels[classifier.provider] = classifier.model;
+  }
+  const reranker = version < 23 ? null : parsePriorityReranker(parsed.priorityReranker);
+  return { matchingModels, shortlistModel: vendor === 'openrouter' && reranker !== null ? reranker.model : null };
+}
+
+/** v24 Matching models: an invalid entry reads as null, the vendor's default. */
+function readMatchingModels(raw: unknown): LlmSettings['matchingModels'] {
+  const stored = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+  return {
+    openrouter: readOpenRouterMatchingModel(stored['openrouter']),
+    anthropic: validModelId(stored['anthropic']),
+    openai: validModelId(stored['openai']),
+    ollama: validOllamaModel(stored['ollama']) ?? null,
+    llmapi: validModelId(stored['llmapi']),
+  };
+}
+
+function readOpenRouterMatchingModel(raw: unknown): OpenRouterMatchingModel | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const row = raw as Record<string, unknown>;
+  const id = validModelId(row.id);
+  const kind = (['decision', 'chat'] as const satisfies readonly MatchingKind[]).find((k) => k === row.kind);
+  return id !== null && kind !== undefined ? { id, kind } : null;
+}
+
+/** v24 Shortlist model: a supported OpenRouter rerank model, or null for the default. */
+function readShortlistModel(raw: unknown): string | null {
+  const model = validModelId(raw);
+  return model !== null && supportedPriorityReranker(model) ? model : null;
+}
+
+/** A v23 reranker route, read only to upgrade it. */
+function parsePriorityReranker(raw: unknown): PriorityRerankerRoute | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const row = raw as Record<string, unknown>;
   const model = validModelId(row.model);
@@ -457,7 +601,8 @@ function parsePriorityReranker(raw: unknown): LlmSettings['priorityReranker'] | 
     : null;
 }
 
-function parsePriorityClassifier(raw: unknown): LlmSettings['priorityClassifier'] | null {
+/** A v23 classifier route, read only to upgrade it. */
+function parsePriorityClassifier(raw: unknown): PriorityClassifierRoute | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const row = raw as Record<string, unknown>;
   const model = validModelId(row.model);
@@ -486,8 +631,8 @@ function readAsk(ask: Record<string, unknown>, version: number): AskFeatureSetti
   const storedEfforts = (ask['efforts'] ?? {}) as Record<string, unknown>;
   const efforts = { llmapi: isLlmapiEffort(storedEfforts['llmapi']) ? storedEfforts['llmapi'] : null };
   if (version < ASK_BACKEND_VERSION) {
-    // A saved local model was an Ollama tag: the llama.cpp default replaces it.
-    if (validProvider(ask['provider']) === 'local') return { backend: 'llamacpp', models, efforts, systemPrompt };
+    // A saved local model is not an installed Ollama model this build knows: none is saved (D5).
+    if (validProvider(ask['provider']) === 'local') return { backend: 'ollama', models, efforts, systemPrompt };
     models.anthropic = validModelId(ask['modelId']);
     return { backend: 'anthropic', models, efforts, systemPrompt };
   }
@@ -496,14 +641,16 @@ function readAsk(ask: Record<string, unknown>, version: number): AskFeatureSetti
   models.llmapi = validModelId(stored['llmapi']);
   models.openrouter = validModelId(stored['openrouter']);
   models.openai = validModelId(stored['openai']);
-  models.llamacpp = validLocalModel(stored['llamacpp']) ?? null;
+  // Before v24 the slot held a Bonsai file name or an old Ollama tag: neither is kept (D5).
+  models.ollama = version >= VENDOR_MATCHING_VERSION ? (validOllamaModel(stored['ollama']) ?? null) : null;
   const saved = ask['backend'];
+  // Bonsai (v15 to v23) and the older Ollama and local backends read as the Ollama vendor (D5).
+  if (saved === 'llamacpp' || saved === 'ollama' || saved === 'local')
+    return { backend: 'ollama', models, efforts, systemPrompt };
   if (isAskBackendId(saved)) return { backend: saved, models, efforts, systemPrompt };
-  // The retired Ollama backend (v14 and older) is the local choice today.
-  if (saved === 'ollama') return { backend: 'llamacpp', models, efforts, systemPrompt };
   return {
-    // Preserve the historical recovery route for a profile with an unavailable saved backend.
-    backend: typeof saved === 'string' && saved.trim() ? 'anthropic' : DEFAULT_LLM_SETTINGS.ask.backend,
+    // A missing or unknown saved vendor reads as the default vendor; an unknown one keeps a note for Settings.
+    backend: DEFAULT_LLM_SETTINGS.ask.backend,
     models,
     efforts,
     systemPrompt,
@@ -516,9 +663,9 @@ function mergeLlm(current: LlmSettings, patch: PreferencesPatch['llm']): LlmSett
   const models = { ...current.ask.models };
   for (const [id, value] of Object.entries(patch?.ask?.models ?? {})) {
     if (!isAskBackendId(id)) continue;
-    // null means "back to the default"; an invalid local model name keeps the current one.
+    // null means "back to the default"; an invalid Ollama model name keeps the current one.
     if (value === null || value === undefined) models[id] = null;
-    else if (id === 'llamacpp') models.llamacpp = validLocalModel(value) ?? current.ask.models.llamacpp;
+    else if (id === 'ollama') models.ollama = validOllamaModel(value) ?? current.ask.models.ollama;
     else models[id] = validModelId(value);
   }
   // A new LLM API model clears its effort (the level was chosen for the old one);
@@ -540,16 +687,17 @@ function mergeLlm(current: LlmSettings, patch: PreferencesPatch['llm']): LlmSett
     },
     priorityMatching: patch?.priorityMatching ?? current.priorityMatching,
     decisionModels: mergeDecisionModels(current.decisionModels, patch?.decisionModels),
-    priorityReranker: patch?.priorityReranker ?? current.priorityReranker,
-    priorityClassifier: patch?.priorityClassifier ?? current.priorityClassifier,
-    priorityMatchingConsent:
-      (patch?.priorityReranker?.provider !== undefined &&
-        patch.priorityReranker.provider !== current.priorityReranker.provider) ||
-      (patch?.priorityClassifier?.provider !== undefined &&
-        patch.priorityClassifier.provider !== current.priorityClassifier.provider)
-        ? patch?.priorityMatchingConsent === true
-        : (patch?.priorityMatchingConsent ?? current.priorityMatchingConsent),
+    matchingModels: { ...current.matchingModels, ...definedEntries(patch?.matchingModels) },
+    // null means "back to Voyage 2.5 Lite".
+    shortlistModel: patch?.shortlistModel !== undefined ? patch.shortlistModel : current.shortlistModel,
+    // A vendor change never changes consent (D8): one tick covers whichever vendor is selected.
+    priorityMatchingConsent: patch?.priorityMatchingConsent ?? current.priorityMatchingConsent,
   });
+}
+
+/** The patch's named entries; null means "back to that vendor's default", and an absent vendor keeps its model. */
+function definedEntries<T extends object>(patch: Partial<T> | undefined): Partial<T> {
+  return Object.fromEntries(Object.entries(patch ?? {}).filter(([, value]) => value !== undefined)) as Partial<T>;
 }
 
 /** null means "back to the provider's default"; an absent provider keeps its model. */
@@ -566,10 +714,9 @@ function mergeDecisionModels(
 }
 
 /**
- * A model name for llama-server: an alias or a GGUF file name such as
- * `Ternary-Bonsai-2-27B`. Printable, no whitespace, at most 128 characters.
+ * An installed Ollama model name, such as `qwen3:14b`. Printable, no whitespace, at most 128 characters.
  */
-function validLocalModel(v: unknown): string | undefined {
+function validOllamaModel(v: unknown): string | undefined {
   return typeof v === 'string' && /^[^\s\p{C}]{1,128}$/u.test(v.trim()) ? v.trim() : undefined;
 }
 

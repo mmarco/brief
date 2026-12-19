@@ -33,6 +33,8 @@ export interface RunAccount {
 /** A source owns activation, worker spec and error mapping; the coordinator owns account fencing. */
 export interface GoogleSourceBehavior {
   activate(db: Db, key: string, fullReimport: boolean): RunAccount;
+  /** Starts eligible held files before a metadata dispatch. Only Gmail supplies this. */
+  starting?(shared: GoogleBehaviorContext, db: Db, account: RunAccount): void;
   /** A run in the account's page (add-browser-session-sources task 4.5). */
   run(
     ctx: SourceContext,

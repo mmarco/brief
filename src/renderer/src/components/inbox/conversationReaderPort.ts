@@ -6,7 +6,7 @@ import type {
   InboxTargetRequest,
 } from '../../../../shared/web/inboxConversations';
 import type { InspectionDetail, InspectionItem, MailParticipant } from '../../../../shared/web/sourceInspection';
-import type { SourceConversation } from '../../../../shared/web/chat';
+import type { DmHeadingParticipant, SourceConversation } from '../../../../shared/web/chat';
 import { brief } from '../../lib/brief';
 import { freshInboxRead } from '../../hooks/useInboxConversationPages';
 import type { SourceKind } from '../../../../shared/web/sourceDescriptors';
@@ -19,12 +19,20 @@ export interface ConversationReaderPort {
 export interface ReaderHeading {
   recordId: string;
   title: string;
+  headingParticipants?: DmHeadingParticipant[] | undefined;
+  headingTail?: string | undefined;
   source: SourceKind;
   accountLabel: string | null;
   /** Native chat kind for the Messages reader's subordinate source context. */
   conversationKind?: 'direct' | 'group' | 'channel' | 'private' | undefined;
   timestamp: number | null;
-  mail?: { participants: MailParticipant[]; accountAddress: string | null } | undefined;
+  mail?:
+    | {
+        origin?: { source: SourceKind; accountId?: string | null | undefined };
+        participants: MailParticipant[];
+        accountAddress: string | null;
+      }
+    | undefined;
 }
 interface ReaderCallbacks {
   onHeading?: ((header: ReaderHeading | null) => void) | undefined;

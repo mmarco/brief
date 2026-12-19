@@ -198,7 +198,30 @@ test('a browser-session Setup asks for no macOS access, shows the connect block 
     await expect(google).not.toContainText('test user of Brief');
 
     // The window closes before the sign-in completes: Try again, and the walk moves on to the Apple Account.
-    await page.getByTestId('setup-connect-google').click();
+    const connect = page.getByTestId('setup-connect-google');
+    const takeover = page.getByTestId('browser-sign-in-takeover');
+    const start = async () => {
+      await connect.click();
+      await expect(takeover.getByRole('heading')).toHaveText('Finish signing in', { timeout: 60_000 });
+      await expect(takeover).toContainText('Sign in to Google in Chrome.');
+    };
+    await start();
+    await takeover.getByRole('button', { name: 'Cancel' }).click();
+    await expect(takeover).toHaveCount(0, { timeout: 60_000 });
+    await expect(google).toHaveAttribute('data-outcome', 'current');
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const focused = document.activeElement;
+          return (
+            focused?.matches('h1, h2, h3, main, [role="status"]') ||
+            focused?.getAttribute('data-testid') === 'setup-connect-google'
+          );
+        }),
+      )
+      .toBe(true);
+
+    await start();
     await waitForSignInWindow(profile.profileDir);
     await closeSignInWindow(profile.profileDir);
     await expect(status(page, 'google')).toHaveText('Sign-in not completed', { timeout: 60_000 });
@@ -209,7 +232,7 @@ test('a browser-session Setup asks for no macOS access, shows the connect block 
     await expect(page.getByTestId('setup-connect-apple')).toHaveText('Connect');
 
     // Try again, sign in and close the window: Gmail connects.
-    await page.getByTestId('setup-connect-google').click();
+    await start();
     await signInInWindow(profile.profileDir, () =>
       running.evaluate(
         (_electron, email) => globalThis.__briefBrowserFixture!.complete('google', { email, name: 'Fixture User' }),

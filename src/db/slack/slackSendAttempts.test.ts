@@ -17,6 +17,7 @@ import {
   cancelSlackSend,
   claimSlackSend,
   getSlackSendAttempt,
+  listSlackSendAttempts,
   recoverSlackSendAttempts,
   recoverSlackSendAttempt,
   settleSlackSend,
@@ -74,6 +75,14 @@ function fixture() {
   const request = { action: 'send' as const, draftId: draft.id, revision: draft.revision, requestId: randomUUID() };
   return { account, target, draft, request };
 }
+it('lists the attempts of one conversation only', () => {
+  const f = fixture();
+  const first = acceptSlackSend(db, f.request, 3);
+  expect(listSlackSendAttempts(db, { accountId: f.account.id, conversationId: 'D1' }).items.map((a) => a.id)).toEqual([
+    first.id,
+  ]);
+  expect(listSlackSendAttempts(db, { accountId: f.account.id, conversationId: 'D2' }).items).toEqual([]);
+});
 it('accepts one immutable attempt for repeated clicks and refuses a second in-flight revision', () => {
   const f = fixture();
   const first = acceptSlackSend(db, f.request, 3);

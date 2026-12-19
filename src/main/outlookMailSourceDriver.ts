@@ -2,13 +2,19 @@
  * Outlook Mail in the backfill worker (add-microsoft-outlook-mail): the folder walk, then attachment files. The
  * worker reads through the account's Outlook web app page (add-browser-session-sources D14).
  */
+import { bodyRevisionFence } from '../db/source/bodyRevisionFence';
 import type { Db } from '../db/index.js';
 import { getSourceConnection } from '../db/source/sourceAccounts.js';
 import { readSourceRecords } from '../db/source/sourceRecords.js';
 import { sourceCheckpoint } from '../db/source/sourceSync.js';
 import { setAsidePorts } from '../db/source/sourceSetAside.js';
 import { ownAppleMailAddresses, ownWorkAddresses } from '../db/contacts/ownAddresses.js';
-import { outlookMailRepository } from '../db/outlook-mail/outlookMail.js';
+import {
+  outlookMailRepository,
+  outlookBodyState,
+  outlookRepairItems,
+  recentOutlookInbox,
+} from '../db/outlook-mail/outlookMail.js';
 import {
   applyOutlookFolderTree,
   liveOutlookMessagesInFolder,
@@ -17,7 +23,7 @@ import {
 } from '../db/outlook-mail/outlookMailFolders.js';
 import { finishOutlookMailImport, type OutlookMailSourceAccount } from '../db/outlook-mail/outlookMailAccounts.js';
 import type { OutlookMailSourceClient } from '../connectors/outlook-mail/source-client.js';
-import { budgetAndBarriers, runExclusive, runSourceStream } from '../index/sourceStream.js';
+import { budgetAndBarriers, runMailStep, runSourceStream } from '../index/sourceStream.js';
 import type { SourceEnvelope } from '../source/contract.js';
 import type { RunBackfillResult } from './workers/backfill-protocol.js';
 import {
@@ -58,7 +64,7 @@ export function runOutlookMailSource(
   account: OutlookMailSourceAccount,
   o: OutlookMailDriverOptions,
 ): Promise<RunBackfillResult> {
-  return runExclusive(db, account.id, 'outlook-mail-import-already-running', () =>
+  return runMailStep(db, account.id, o.step, 'outlook-mail-import-already-running', () =>
     importOutlookMail(db, client, account, o),
   );
 }
@@ -104,6 +110,16 @@ async function importOutlookMail(
     // The connector's first envelope only restates the checkpoint; it is not a provider page.
     consumesBudget: (_envelope, index) => index > 1,
     ...barriers,
+    beforeAccept: async (envelope) => {
+      if (!barriers.beforeAccept) return;
+      const keys =
+        envelope.type === 'batch'
+          ? envelope.mutations.flatMap((m) => (m.type === 'upsert' ? [m.payload.nativeKey] : []))
+          : [];
+      const current = bodyRevisionFence(db, account.id, keys);
+      await barriers.beforeAccept(envelope);
+      if (!current()) throw new Error('stale-outlook-mail-request');
+    },
     afterAccept: async (envelope, committed) => {
       if (committed) saveCommittedLink(db, account.id);
       await barriers.afterAccept?.(envelope, committed);
@@ -122,6 +138,14 @@ async function importOutlookMail(
         ...(o.now ? { now: o.now } : {}),
       };
       const ports: OwaMailPorts = {
+        storedItem: (key) => {
+          const record = readSourceRecords(db, account.id, [key]).get(key);
+          const payload = record && outlookMailRepository.readStored(db, record)?.payload;
+          return payload?.source === 'outlook-mail' ? payload : undefined;
+        },
+        bodyState: (key) => outlookBodyState(db, account.id, key),
+        recentInbox: (after, lower) => recentOutlookInbox(db, account.id, now(), after, lower),
+        repairItems: (lower, after) => outlookRepairItems(db, account.id, lower, after),
         progress: () => ({
           checkpoint: sourceCheckpoint(db, account.id, OUTLOOK_MAIL_STREAM),
           sequence: getSourceConnection(db, account.id).last_sequence,

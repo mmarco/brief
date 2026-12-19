@@ -18,5 +18,6 @@ export const SOURCE_KINDS = [
   'obsidian',
   'slack',
   'outlook-mail',
+  'teams',
 ] as const;
 export type SourceKind = (typeof SOURCE_KINDS)[number];

@@ -1,3 +1,4 @@
+import { withRequestTurns } from '../../shared/node/browser-session/requestTurns';
 /**
  * The browser session of main (add-browser-session-sources D1, D2, D3): the one Chrome runtime, the page leases
  * and the visible sign-in window, composed once. Main creates it lazily on its first use, so boot starts no
@@ -12,7 +13,7 @@ import { PROVIDER_ORIGINS, type ProviderOriginSet } from '../../shared/node/brow
 import { devFixtures } from '../devFixturePort';
 import { systemClock, type Clock } from './clock';
 import { browserLaunchPlan, type BrowserLaunchResult } from './fixtureMode';
-import { BrowserPageLeases, type LeasePurpose } from './leases';
+import { BrowserPageLeases, type AcquireOptions, type LeasePurpose } from './leases';
 import { BrowserRuntime, type BrowserProcess, type BrowserSpawnOptions } from './runtime';
 import { BrowserVisibility } from './visibility';
 import { browserProfileDir } from './profile';
@@ -63,7 +64,7 @@ export interface BrowserSession {
     account: BrowserAccountKey,
     run: (page: Page) => Promise<T>,
     signal: AbortSignal,
-    o?: { purpose?: LeasePurpose },
+    o?: Pick<AcquireOptions, 'feature' | 'purpose' | 'background' | 'onYield'>,
   ): Promise<T>;
   /** The origins that collectors of `provider` use: the provider's own, or the fixture page server's (D10). */
   origins(provider: BrowserProvider): ProviderOriginSet;
@@ -142,15 +143,18 @@ export function createBrowserSession(deps: BrowserSessionDeps): BrowserSession {
     leases,
     visibility,
     async withAccountPage(account, run, signal, o) {
-      const lease = await leases.acquire(account, signal, o?.purpose ? { purpose: o.purpose } : {});
+      const lease = await leases.acquire(account, signal, o);
       try {
-        return await run(await leases.pageOf(lease));
+        const page = await leases.pageOf(lease);
+        return await withRequestTurns(lease.turns, () => run(page));
       } finally {
         lease.release();
       }
     },
     origins,
     async removeSiteData(provider) {
+      // A sign-in can finish its read while this removal waits for the lease hold.
+      journal.request(provider, clock.now());
       const hold = await leases.holdAll();
       try {
         await removeProviderSiteData(provider, siteDataDeps(withHiddenBrowser));

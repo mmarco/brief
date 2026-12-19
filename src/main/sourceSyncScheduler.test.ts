@@ -531,3 +531,85 @@ describe('source sync scheduler', () => {
     expect(h.runs).toHaveLength(1);
   });
 });
+
+// Value: protects=a send imports its one conversation at once, coalesced and inside the account's run ownership
+// (messaging-polish D6); fails_when=scoped requests queue one run each, a scoped request hides the whole-account
+// check, or a scoped run starts beside the account's active run; why_new=SyncTrigger.scope; seam=SourceSyncScheduler.request
+describe('conversation-scoped requests (messaging-polish D6)', () => {
+  const scoped = (h: ReturnType<typeof harness>, name: string, ...conversations: string[]): SyncTrigger => ({
+    ...h.key(name),
+    priority: 'manual',
+    scope: { conversations },
+  });
+  const completeFirst = async (h: ReturnType<typeof harness>): Promise<void> => {
+    h.pending.shift()!({ state: 'completed' });
+    await Promise.resolve();
+  };
+
+  it('three scoped requests for one chat leave one pending entry', async () => {
+    const h = harness();
+    h.due.push(h.key('other'));
+    h.scheduler.start();
+    expect(h.runs.map((run) => run.executionKey)).toEqual(['other']);
+    h.scheduler.request(scoped(h, 'wa', 'chat-1'));
+    h.scheduler.request(scoped(h, 'wa', 'chat-1'));
+    h.scheduler.request(scoped(h, 'wa', 'chat-2'));
+    await completeFirst(h);
+    expect(h.runs.map((run) => run.executionKey)).toEqual(['other', 'wa']);
+    expect(h.runs[1]?.priority).toBe('manual');
+    expect(h.runs[1]?.scope?.conversations).toEqual(['chat-1', 'chat-2']);
+    await completeFirst(h);
+    expect(h.runs).toHaveLength(2);
+  });
+
+  it('scoped and unscoped requests merge to unscoped', async () => {
+    const h = harness();
+    h.due.push(h.key('other'));
+    h.scheduler.start();
+    h.scheduler.request(scoped(h, 'wa', 'chat-1'));
+    h.scheduler.request({ ...h.key('wa'), priority: 'automatic' });
+    h.scheduler.request(scoped(h, 'wa', 'chat-2'));
+    await completeFirst(h);
+    expect(h.runs.map((run) => run.executionKey)).toEqual(['other', 'wa']);
+    expect(h.runs[1]?.scope).toBeUndefined();
+    expect(h.runs[1]?.priority).toBe('manual');
+  });
+
+  it("a scoped request never runs beside the account's active run", async () => {
+    const h = harness();
+    h.due.push(h.key('wa', 'whatsapp'));
+    h.scheduler.start();
+    expect(h.runs).toHaveLength(1);
+    h.scheduler.request({ ...scoped(h, 'wa', 'chat-1'), lane: 'whatsapp' });
+    expect(h.runs).toHaveLength(1);
+    expect(h.scheduler.stateFor('wa')).toBe('checking');
+    await completeFirst(h);
+    expect(h.runs).toHaveLength(2);
+    expect(h.runs[1]?.scope?.conversations).toEqual(['chat-1']);
+  });
+
+  it("a scoped run keeps the account's ordinary check pending and its planned time", async () => {
+    const h = harness();
+    h.due.push(h.key('other'), { ...h.key('wa'), nextEligibleAt: h.now() + 600_000 });
+    h.scheduler.start();
+    h.scheduler.request(scoped(h, 'wa', 'chat-1'));
+    await completeFirst(h);
+    expect(h.runs[1]?.scope?.conversations).toEqual(['chat-1']);
+    // The ordinary check falls due while the scoped run is active.
+    h.scheduler.request({ ...h.key('wa'), priority: 'automatic' });
+    await completeFirst(h);
+    expect(h.settled.at(-1)).toMatchObject({ key: 'wa', next: 1_000 + 600_000 });
+    expect(h.runs).toHaveLength(3);
+    expect(h.runs[2]?.scope).toBeUndefined();
+  });
+
+  it('a request of another generation replaces the pending scoped entry', async () => {
+    const h = harness();
+    h.due.push(h.key('other'));
+    h.scheduler.start();
+    h.scheduler.request(scoped(h, 'wa', 'chat-1'));
+    h.scheduler.request({ ...scoped(h, 'wa', 'chat-2'), generation: 2 });
+    await completeFirst(h);
+    expect(h.runs[1]).toMatchObject({ generation: 2, scope: { conversations: ['chat-2'] } });
+  });
+});

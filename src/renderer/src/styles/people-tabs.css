@@ -668,6 +668,80 @@
   gap: var(--brief-space-3);
   margin-top: var(--brief-space-3);
 }
+.brief-theme .brief-name-match__rows {
+  margin-top: var(--brief-space-3);
+  border-top: 1px solid var(--brief-outline);
+}
+.brief-theme .brief-name-match__row {
+  display: grid;
+  grid-template-columns: 20px 32px minmax(0, 1fr) auto;
+  gap: var(--brief-space-3);
+  align-items: center;
+  min-height: 100px;
+  padding: var(--brief-space-3);
+  border-bottom: 1px solid var(--brief-outline);
+  color: var(--brief-ink);
+  cursor: pointer;
+}
+.brief-theme .brief-name-match__row--selected {
+  background: var(--brief-hover);
+}
+.brief-theme .brief-name-match__row[data-preview='true'] {
+  grid-template-columns: 32px minmax(0, 1fr) auto;
+  cursor: default;
+}
+.brief-theme .brief-name-match__row input {
+  margin: 0;
+}
+.brief-theme .brief-name-match__details {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+  font: var(--brief-type-small);
+}
+.brief-theme .brief-name-match__details strong {
+  font: var(--brief-type-body-line);
+  font-weight: 700;
+}
+.brief-theme .brief-name-match__details span,
+.brief-theme .brief-name-match__reason,
+.brief-theme .brief-name-match__hint {
+  color: var(--brief-muted);
+  font: var(--brief-type-small);
+  overflow-wrap: anywhere;
+}
+.brief-theme .brief-name-match__reason {
+  text-align: right;
+}
+.brief-theme .brief-name-match__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--brief-space-2);
+  align-items: center;
+  margin-top: var(--brief-space-3);
+}
+.brief-theme .brief-name-match__actions [data-testid='review-name-match-preview'] {
+  margin-left: auto;
+}
+.brief-theme .brief-name-match__preview h3 {
+  margin: var(--brief-space-3) 0;
+  font: var(--brief-type-body-line);
+  font-weight: 700;
+}
+.brief-theme .brief-name-match__preview p {
+  color: var(--brief-muted);
+  font: var(--brief-type-small);
+}
+@media (max-width: 600px) {
+  .brief-theme .brief-name-match__row {
+    grid-template-columns: 20px 32px minmax(0, 1fr);
+  }
+  .brief-theme .brief-name-match__reason {
+    grid-column: 3;
+    text-align: left;
+  }
+}
 @media (max-width: 900px) {
   .brief-theme .brief-review {
     grid-template-columns: minmax(0, 1fr);

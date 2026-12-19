@@ -3,7 +3,7 @@
  * e2e/helpers/whatsappSending.ts): a part waits while an earlier part is uncertain or failed, and only an explicit
  * Check, Retry or Send remaining parts acts on it.
  */
-import { expect, test, type ElectronApplication } from '@playwright/test';
+import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createTestProfile } from './helpers/profileOwnership';
@@ -22,6 +22,8 @@ import {
 // A write without an acknowledgement waits 30 s for WhatsApp's confirmation before it is uncertain.
 test.describe.configure({ timeout: 300_000 });
 
+/** The send in the conversation, shown at its place with its state under it until the import (messaging-polish D4). */
+const pendingSend = (page: Page, text: string) => page.locator('[data-chat-send]').filter({ hasText: text });
 const states = (dir: string, state: string): number =>
   count(dir, 'SELECT COUNT(*) n FROM whatsapp_send_operations WHERE state=?', state);
 
@@ -53,12 +55,15 @@ test('an uncertain text holds its file until Check confirms the text, then Send 
       1,
     );
     expect(await whatsappFixture(app).sends()).toHaveLength(1);
-    const batch = page.locator('.chat-send-status__batch');
-    await expect(batch).toHaveCount(1);
-    await expect(batch.getByRole('button', { name: 'Send remaining parts' })).toBeDisabled();
+    // The file never left Brief: it waits behind Send remaining, under the text, until the text is confirmed.
+    const batch = page.getByTestId('chat-history');
+    await expect(pendingSend(page, 'Uncertain text fixture')).toHaveCount(1);
+    await expect(batch.getByRole('button', { name: 'Send remaining', exact: true })).toBeDisabled();
 
     await whatsappFixture(app).acknowledge();
-    await batch.getByRole('button', { name: 'Check text delivery' }).click();
+    await pendingSend(page, 'Uncertain text fixture')
+      .getByRole('button', { name: 'Check delivery', exact: true })
+      .click();
     await expect
       .poll(() => count(dir, "SELECT COUNT(*) n FROM whatsapp_send_operations WHERE kind='text' AND state='sent'"), {
         timeout: 60_000,
@@ -68,8 +73,8 @@ test('an uncertain text holds its file until Check confirms the text, then Send 
       1,
     );
     expect(await whatsappFixture(app).sends()).toHaveLength(1);
-    await expect(batch.getByRole('button', { name: 'Send remaining parts' })).toBeEnabled();
-    await batch.getByRole('button', { name: 'Send remaining parts' }).click();
+    await expect(batch.getByRole('button', { name: 'Send remaining', exact: true })).toBeEnabled();
+    await batch.getByRole('button', { name: 'Send remaining', exact: true }).click();
     await expect.poll(() => states(dir, 'sent'), { timeout: 60_000 }).toBe(2);
     expect((await whatsappFixture(app).sends()).map((s) => s.file?.name ?? null)).toEqual([null, 'held-document.txt']);
     for (const kind of ['text', 'file'])
@@ -108,8 +113,8 @@ test('an uncertain file holds the later file, and Check and Send remaining parts
     expect((await whatsappFixture(app).sends()).map((s) => s.file?.name)).toEqual(['first-document.txt']);
 
     // The later file waits while the first is unresolved; Send remaining parts is refused before any page turn.
-    const batch = page.locator('.chat-send-status__batch');
-    await expect(batch.getByRole('button', { name: 'Send remaining parts' })).toBeDisabled();
+    const batch = page.getByTestId('chat-history');
+    await expect(batch.getByRole('button', { name: 'Send remaining', exact: true })).toBeDisabled();
     const refused = await page.evaluate(async (accountId) => {
       const held = (await window.brief.whatsappBatches({ accountId, limit: 50 })).rows[0]!;
       try {
@@ -126,9 +131,10 @@ test('an uncertain file holds the later file, and Check and Send remaining parts
     }, account);
     expect(refused).toMatch(/preceding-unresolved/);
     // Check only reads the chat: the file stays uncertain, and nothing is sent again.
-    await batch.getByRole('button', { name: 'Check file delivery' }).click();
-    await expect(batch).toContainText('Delivery uncertain', { timeout: 60_000 });
-    await expect(batch.getByRole('button', { name: 'Check file delivery' })).toBeEnabled();
+    const firstFile = pendingSend(page, 'first-document.txt');
+    await firstFile.getByRole('button', { name: 'Check delivery', exact: true }).click();
+    await expect(firstFile).toContainText('Not confirmed by WhatsApp', { timeout: 60_000 });
+    await expect(firstFile.getByRole('button', { name: 'Check delivery', exact: true })).toBeEnabled();
     expect(states(dir, 'uncertain')).toBe(1);
     expect(states(dir, 'prepared')).toBe(1);
     expect(await whatsappFixture(app).sends()).toHaveLength(1);

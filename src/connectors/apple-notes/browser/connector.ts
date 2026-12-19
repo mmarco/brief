@@ -9,10 +9,11 @@
  *
  * Item faults (make-source-imports-resilient 14.2, D6): a note that the client gives as `unreadable` is set aside, and
  * its page commits with the token after it, so the same record does not stop every run. The run's tally counts the
- * notes of all pages: many notes of another form stop the account, and 5 dead note bodies in a row end the run as an
+ * notes of all pages: many notes of another form pause this reader, and 5 dead note bodies in a row end the run as an
  * iCloud outage. At the start of a run the due set-aside notes are read again by record lookup.
  */
 import { createHash, randomUUID } from 'node:crypto';
+import { observeSourceRead } from '../../../shared/node/sourceReadTrace';
 import { BrowserNeedsUpdateError } from '../../../shared/node/browser-session/errors';
 import type { Pacer } from '../../../shared/node/browser-session/pacing';
 import { canonical } from '../../../source/fingerprint';
@@ -184,6 +185,7 @@ export class IcloudNotesSourceConnector {
       // No records, the same token and more to come: the next call gives the same page, and the walk never ends.
       if (page.moreComing && page.changes.length === 0 && page.syncToken === checkpoint.syncToken)
         throw new BrowserNeedsUpdateError('icloud.notes.changes');
+      observeSourceRead('icloud.notes.changes');
       const setAside = this.unreadable(page.changes, tally, pageKeyOf(checkpoint));
       const folders = await this.withFolders(page.changes, checkpoint.folders);
       const removed = page.changes.flatMap((c) => (c.kind === 'removed' ? [c.key] : []));
@@ -228,7 +230,7 @@ export class IcloudNotesSourceConnector {
       // A record with no name: its digest when iCloud gave the raw record, which is the same at each run (review S5).
       const key = change.key ?? (change.digest ? `page:notes:${change.digest}` : `page:${pageKey}:${index}`);
       setAside.push({ kind: 'note', key, code: change.code });
-      tally.failed('note', change.code);
+      tally.failed('note', change.code, key);
       tally.check();
     });
     tally.check();

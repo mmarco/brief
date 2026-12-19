@@ -10,6 +10,7 @@ import { createLlmapiLimiter } from '../../llm/llmapiLimiter';
 import type { MatchingGate } from '../../llm/matchingGate';
 import type { PriorityMatchingStatus } from '../../shared/web/types/priorities';
 import type { AskBackendId } from '../../shared/web/askBackends';
+import { MatchingFailure, type RankedSession } from './rankedSession';
 import {
   PRIORITY_ANNOUNCE_MS,
   PRIORITY_MATCH_BATCH,
@@ -197,6 +198,39 @@ function harness(opts: { limiter?: (clock: ManualClock) => MatchingGate } = {}) 
 }
 
 describe('PriorityMatcher', () => {
+  // Value: protects=inbox-priorities "No ranking status without a shortlist" (simplify-ai-provider-settings 6.3): after a
+  // switch from OpenRouter to a vendor with no Shortlist model, the page never keeps the old ranking text while the new
+  // run reads its corpus; fails_when=the ranking-limit or ranking status outlives the vendor that reported it;
+  // seam=PriorityMatcher with a fake ranked session
+  it('a vendor switch clears a ranking status that the new run does not report', async () => {
+    const h = harness();
+    h.addMessages('m1');
+    let run: RankedSession['run'] = async () => {
+      throw new MatchingFailure('unsupported-corpus', 'openrouter');
+    };
+    const session = {
+      run: (signal: AbortSignal, status: (s: PriorityMatchingStatus) => void, announce: () => void) =>
+        run(signal, status, announce),
+      reuseIfUnchanged: () => undefined,
+    } as unknown as RankedSession;
+    const matcher = new PriorityMatcher({ ...h.deps, rankedSession: () => session });
+    matcher.start();
+    await matcher.idle();
+    expect(matcher.status()).toEqual({ state: 'ranking-limit' });
+    // Claude's one-stage run reads its corpus and inputs before it reports any matching progress.
+    let reading = false;
+    run = (signal) => {
+      reading = true;
+      return hang(signal).then(() => undefined);
+    };
+    h.state.provider = 'anthropic';
+    matcher.settingsChanged();
+    await vi.waitFor(() => expect(reading).toBe(true));
+    expect(matcher.status()).toEqual({ state: 'idle' });
+    expect(h.statuses.at(-1)).toEqual({ state: 'idle' });
+    await matcher.stop();
+  });
+
   it('asks work in the order readWork returns it and keeps the textUpdatedAt of each work item', async () => {
     const h = harness();
     h.addMessages('m3', 'm2', 'm1');
@@ -452,9 +486,9 @@ describe('PriorityMatcher', () => {
     expect(h.deps.decide).not.toHaveBeenCalled();
 
     // Another provider without decisions is a new status.
-    h.state.provider = 'llamacpp';
+    h.state.provider = 'ollama';
     h.matcher.settingsChanged();
-    expect(h.statuses).toContainEqual({ state: 'unavailable', provider: 'llamacpp' });
+    expect(h.statuses).toContainEqual({ state: 'unavailable', provider: 'ollama' });
 
     h.state.enabled = 'on';
     h.state.provider = 'openai';

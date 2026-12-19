@@ -13,7 +13,7 @@ import { queueSlackFileRemoval, SLACK_FILE_GONE, SLACK_FILE_NOT_DOWNLOADABLE, ty
 import { createFileJobs, fileRetrySql } from '../source/sourceFileJobs';
 import { getSourceConnection } from '../source/sourceAccounts';
 import { requireSource } from '../../source/contract';
-import { MESSAGE_ATTACHMENT_AUTO_LIMIT } from '../../shared/web/messageAttachmentSize';
+import { automaticDownloadLimitBytesFor } from '../../shared/web/messageAttachmentSize';
 
 export interface SlackFileJob extends SlackAttachmentRow {
   account_id: string;
@@ -80,7 +80,7 @@ export function pendingSlackFile(db: Db, account: string, now: number = Date.now
       AND (d.requested_at IS NOT NULL OR (a.declared_size>=0 AND a.declared_size<?))
     ${hasRetainedVersionStore(db) ? `AND NOT ${acquisitionRetiredSql('slack_attachments', 'd.attachment_id')}` : ''}
     ORDER BY ${retry.nextTry}, d.requested_at IS NULL, d.requested_at DESC, m.timestamp DESC, d.attachment_id LIMIT 1`,
-  ).get(account, now, MESSAGE_ATTACHMENT_AUTO_LIMIT) as { id: string } | undefined;
+  ).get(account, now, automaticDownloadLimitBytesFor('slack')) as { id: string } | undefined;
   return row ? slackFileJob(db, row.id) : undefined;
 }
 /**
@@ -95,16 +95,8 @@ export function deferOlderSlackFiles(db: Db, account: string, now: number): numb
       JOIN slack_attachments a ON a.id=d.attachment_id
       WHERE d.account_id=? AND d.state='pending' AND d.requested_at IS NULL
         AND (a.declared_size IS NULL OR a.declared_size<0 OR a.declared_size>=?) LIMIT 100)`,
-  ).run(now, account, MESSAGE_ATTACHMENT_AUTO_LIMIT).changes;
-  const queued = stmt(
-    db,
-    `UPDATE slack_attachment_downloads SET state='pending',updated_at=?
-    WHERE attachment_id IN (SELECT d.attachment_id FROM slack_attachment_downloads d
-      JOIN slack_attachments a ON a.id=d.attachment_id
-      WHERE d.account_id=? AND d.state='on-demand' AND d.requested_at IS NULL AND d.error_code IS NULL
-        AND a.downloadable=1 AND a.declared_size>=0 AND a.declared_size<? LIMIT 100)`,
-  ).run(now, account, MESSAGE_ATTACHMENT_AUTO_LIMIT).changes;
-  return deferred + queued;
+  ).run(now, account, automaticDownloadLimitBytesFor('slack')).changes;
+  return deferred;
 }
 /**
  * Explicit Download stamps when the user requested a file and queues it

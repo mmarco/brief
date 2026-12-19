@@ -13,6 +13,7 @@ import {
   type ImessageDetail,
   type PartyContact,
   type SlackDetail,
+  type TeamsDetail,
   type WhatsappDetail,
 } from '../../../../shared/web/sourceInspection';
 import {
@@ -35,7 +36,7 @@ import { Tooltip, TooltipArrow, TooltipContent, TooltipProvider, TooltipTrigger 
 import { PartyName } from './DetailParts';
 import './messageReactions.css';
 
-type NativeReactionDetail = Pick<ImessageDetail, 'source' | 'reactions'>;
+type NativeReactionDetail = Pick<ImessageDetail, 'source' | 'reactions'> | Pick<TeamsDetail, 'source' | 'reactions'>;
 type LiveFields = 'id' | 'accountId' | 'canReact' | 'reactionRequests';
 type SlackReactionDetail = Pick<SlackDetail, 'source' | 'reactions' | 'emoji' | LiveFields>;
 type WhatsappReactionDetail = Pick<WhatsappDetail, 'source' | 'reactions' | LiveFields>;
@@ -516,7 +517,7 @@ export function MessageReactions({
   /** A live Slack or WhatsApp record: draw the user's own reaction controls. iMessage and frozen copies never do. */
   reactable?: boolean;
 }): JSX.Element | null {
-  if (reactable && detail.source !== 'imessage')
+  if (reactable && detail.source !== 'imessage' && detail.source !== 'teams')
     return <ReactableReactions detail={detail} testId={testId} inContent={inContent} />;
   const groups = reactionGroups(detail);
   if (!groups.length) return null;

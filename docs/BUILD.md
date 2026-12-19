@@ -122,7 +122,7 @@ iMessage talks to a Swift helper (`imsg` — [github.com/openclaw/imsg](https://
 ### Install flow
 
 `npm install` triggers `scripts/install-helper.cjs`, which installs every
-pinned helper (`imsg`, `reader-media`, `ollama` and `llama-prism`,
+pinned helper (`imsg`, `reader-media` and `ollama`,
 `KNOWN_HELPERS`) from its own `<name>.lock.json`. No source helper other than
 `imsg` remains. For imsg:
 
@@ -342,8 +342,8 @@ this item.
 ## Cloud Ask keys
 
 Claude, LLM API, OpenRouter and OpenAI use a key from Settings › Search and Assistant › AI provider or from Brief's
-environment for Ask. The selected Ask provider also serves Contact Group suggestions. Priority matching selects its
-Reranker and Classifier independently and requires their keys saved in Settings, plus matching consent:
+environment for Ask. The selected AI vendor also serves priority matching, row summaries and Contact Group
+suggestions. Background matching needs the vendor's key saved in Settings, plus "Allow background matching":
 
 - **Claude:** an Anthropic key, from https://console.anthropic.com/settings/keys
   (`ANTHROPIC_API_KEY` in the environment).
@@ -352,9 +352,9 @@ Reranker and Classifier independently and requires their keys saved in Settings,
   AI provider; the model list there is llmapi.ai's public list (tool-capable text
   models only), and an empty choice means `DEFAULT_LLMAPI_MODEL`, currently
   `gpt-6-sol` (`BRIEF_LLM_MODEL_LLMAPI` overrides it).
-- **OpenRouter** uses `z-ai/glm-5.3` by default. Select another text model from the dropdown in Settings › AI provider. Create a key on the [OpenRouter key page](https://openrouter.ai/keys). Paste it in Settings › AI provider and click Save. To supply the key through the environment, set `OPENROUTER_API_KEY`.
+- **OpenRouter** uses `DEFAULT_OPENROUTER_MODEL` by default. Select another text model from the dropdown in Settings › AI provider. Create a key on the [OpenRouter key page](https://openrouter.ai/keys). Paste it in Settings › AI provider and click Save. To supply the key through the environment, set `OPENROUTER_API_KEY`.
 - **OpenAI:** an OpenAI key, from https://platform.openai.com/api-keys (`OPENAI_API_KEY`). Ask uses `gpt-6-sol` by
-  default; a selected OpenAI decision classifier can use `gpt-6-luna` when the account has it.
+  default; matching uses `gpt-6-luna` by default when the account has it.
 
 A saved key is encrypted with `safeStorage` in
 `<userData>/connector-state/ask-keys.bin` (`src/main/askKeys.ts`), applies to
@@ -368,69 +368,38 @@ A selected cloud backend with no key is refused before anything is sent; it
 never answers on another backend. To check the gateway's wire format after a
 change, run `npx vite-node scripts/probe-llmapi.ts` (synthetic prompts only).
 
-## Local Ask model: Bonsai on llama-server
+## Local Ask model: your Ollama
 
-Ask's local backend (Settings → Ask → "Bonsai (llama.cpp on this Mac)") talks
-to a `llama-server` on this Mac. On macOS there are two ways to have one
-(openspec `self-contained-mac-install` D5, which reverses
-`replace-ollama-ask-with-bonsai`'s never-start rule on macOS only):
+The "Ollama · this Mac" vendor (Settings › Search and Assistant › AI provider) uses the Ollama that you run on this
+Mac, at `http://127.0.0.1:11434` only. Brief does not install, start, stop or update Ollama, and it does not pull
+models. Ask, priority matching, row summaries and group suggestions then use your installed models. The decisions are
+in simplify-ai-provider-settings (D4, D5, D12).
 
-- **Brief manages it.** Brief ships the pinned Prism build below
-  (`llama-prism.lock.json`, `resources/llama-prism/` in dev, Contents/Resources
-  when packaged). When no server answers at the configured address, Settings ›
-  Ask offers to download the pinned GGUF (about 7.2 GB, from Hugging Face hosts
-  only, resumable, sha256-verified) into `<userData>/models/bonsai/`, or to use
-  a copy already at `~/Models/Ternary-Bonsai-2-27B/Ternary-Bonsai-2-27B-PQ2_0.gguf`
-  after verifying it. Brief then starts its own `llama-server` on a free
-  loopback port while Bonsai is the selected backend and stops it when another
-  backend is chosen or Brief quits (`src/main/localAskModel.ts`). It never
-  restarts it in a loop.
-- **You run it yourself**, as below. A server that already answers is used as
-  is and never stopped by Brief. Setting `BRIEF_LLM_LLAMACPP_URL` says the
-  server at that address is yours: Brief then only reads its health, even
-  while it is down, and never offers a download or starts its own. On Windows
-  this is the only way.
+**Before you start**
+- Ollama 0.8.0 or later (`OLLAMA_MIN_VERSION`, [Ask](ask.md)).
+- At least 1 installed model that can use tools, for Ask.
+- At least 1 installed model that can return structured answers, for matching.
 
-Search embeddings no longer need a separate Ollama either: see `docs/search.md`.
+**Steps**
 
-The manual steps:
+1. Install Ollama from https://ollama.com/download.
+2. Start Ollama.
+3. Pull a model, for example `ollama pull qwen3:14b`.
+4. In Settings › AI provider, select "Ollama · this Mac".
+5. Select an Ask model and a Matching model, or keep the defaults.
+   NOTE: With no saved model, Brief uses the most recently modified installed model.
 
-Ternary Bonsai 2 27B uses ternary GGUF types (`PQ2_0`, `PTQ1_0`) that only
-[PrismML's llama.cpp fork](https://github.com/PrismML-Eng/llama.cpp) runs.
-Ollama, LM Studio and stock llama.cpp either reject the file or load it and
-produce garbage. Tested on 2026-09-25 with release `prism-b10735-842b188` and
-`Ternary-Bonsai-2-27B-PQ2_0.gguf` (7.21 GB, sha256 `3907dc16…2ec1`), which is the
-packing Prism measures on Apple Silicon.
+**Result**
+Settings shows "Running · N models installed". If Ollama does not answer, Settings shows "Not running on this Mac"
+with "Open Ollama" (or "Get Ollama") and "Check again".
 
-```bash
-mkdir -p ~/Models/Ternary-Bonsai-2-27B/llama-prism && cd ~/Models/Ternary-Bonsai-2-27B
-curl -L -o Ternary-Bonsai-2-27B-PQ2_0.gguf https://huggingface.co/prism-ml/Ternary-Bonsai-2-27B-gguf/resolve/main/Ternary-Bonsai-2-27B-PQ2_0.gguf
-curl -L -o llama-prism.tar.gz https://github.com/PrismML-Eng/llama.cpp/releases/download/prism-b10735-842b188/llama-prism-b10735-842b188-bin-macos-arm64.tar.gz
-tar -xzf llama-prism.tar.gz -C llama-prism --strip-components=1
-```
-
-Compare both files with the digests their pages publish (`shasum -a 256`).
-Then start the server and leave it running while you use Ask:
-
-```bash
-~/Models/Ternary-Bonsai-2-27B/llama-prism/llama-server -m ~/Models/Ternary-Bonsai-2-27B/Ternary-Bonsai-2-27B-PQ2_0.gguf -ngl 99 -fa on -c 65536 --jinja --port 8080
-```
-
-- **Address.** Brief expects `http://127.0.0.1:8080`. For another port, set
-  `BRIEF_LLM_LLAMACPP_URL` in `.env` (it is also forwarded by
-  `dev-launch.cjs`). Only loopback hosts are accepted.
-- **Context.** Each search or list result is about 12k tokens, and a tool loop
-  reached 39k tokens in the benchmark. `-c 65536` leaves room for that.
-- **Settings.** Settings reads `/health` and shows one of three states: ready,
-  loading the model, or not running.
-- **Speed.** On an M1 Pro (32 GB), prefill ran at about 50–60 tokens/s and
-  generation at about 10 tokens/s. A median answer took about 6.5 minutes,
-  against 18 s on Claude, and a heavy email question ran past 20 minutes.
-  Re-measure with `npx vite-node scripts/bench-ask-local.ts -- --backends
-  anthropic,llama`. Add `--profile <COPY of brief.db>` to run on a copy of your
-  profile; the script refuses the live one.
-- **KNOWN_ISSUES.** Check the model repo's KNOWN_ISSUES.md before changing the
-  request in `src/llm/providers/llamacpp.ts`.
+- **Development override.** `BRIEF_LLM_MODEL_T0` sets the Ollama Ask model when no model is saved. It goes in `.env`.
+- **Test-only address.** `BRIEF_OLLAMA_ORIGIN` points the vendor at a loopback stub in a build with development
+  switches only. It accepts only `http://127.0.0.1:<port>` ([validation rules](agent-reference/validation.md)).
+- **Brief's own Ollama.** Brief's bundled `ollama` helper serves only the Search embeddings on a private port
+  (`docs/search.md`). It never answers Ask or matching.
+- **Earlier Bonsai files.** Brief no longer ships `llama-prism` and never deletes a Bonsai model file. An old copy can
+  stay at `~/Models/Ternary-Bonsai-2-27B/` or in `<userData>/models/bonsai/`. You can delete these folders.
 
 ## Production packaging
 
@@ -473,7 +442,7 @@ never` and fails on the first miss:
 - `codesign --verify --deep --strict`;
 - a certificate-leaf designated requirement, never a cdhash;
 - one signing authority across every helper Mach-O in `Contents/Resources`
-  (imsg, ollama and llama-prism);
+  (imsg and ollama);
 - `Contents/MacOS/Brief --brief-smoke` exits 0, so better-sqlite3 and
   sqlite-vec load from the package (`src/main/smokeBoot.ts`);
 - the same run, started with `--brief-env=BRIEF_DEV_PROJECT_DIR=…` and
@@ -553,6 +522,20 @@ BRIEF_IMESSAGE_FIXTURE=1 npm run dev
 Settings → iMessage → Connect should succeed without an FDA prompt, populate the index with the four fixture messages, and surface "Connected" on the status pill.
 
 ## Common failures
+
+## Local file analysis runtime
+
+Windows ARM64 setup uses `npm run install:ollama` through the shared helper installer. It verifies the archive and the ARM64 executable against `ollama.lock.json`. The installer extracts only `resources/ollama/ollama.exe`. The Windows package includes the same executable. No system service or machine-wide installer is required.
+
+Brief prefers a compatible user server. Otherwise it starts the private server on a free loopback port. A Windows job contains the server and its inference workers. The profile owns the model store. This server supports embeddings only. The Ollama option for Ask still requires a user-managed server.
+
+The file analysis worker uses pinned `pdfjs-dist`, `@napi-rs/canvas`, `tesseract.js`, English OCR data, and `onnxruntime-node`. The Electron package must unpack the native ONNX, canvas, and Tesseract binaries. `npm run build` emits `out/main/file-media-worker.js` as a separate worker entry. The worker receives verified file bytes from main and does not use Python.
+
+Main starts a separate Electron utility process for each PDF page. PDF.js uses its local worker module and native canvas surfaces. The process sends extracted text before native rendering starts. A renderer failure leaves the main process available for the next file.
+
+Vision weights are not part of the installer. Automatic file indexing calls `downloadVision` for eligible files. Settings also provides manual retry. The download uses a pinned Nomic ONNX revision. Brief checks the file size and SHA256 before it publishes the weights. `visionInstalled` checks the hash before inference. If the model is missing or invalid, visual embedding stops. Text extraction and OCR can continue.
+
+Set the model directory with `setVisionDirectory` before the first Vision call. Use a Brief-owned model directory in the selected profile. Do not use a source folder or the real profile for tests.
 
 | Symptom | Cause | Fix |
 |---|---|---|

@@ -1,10 +1,11 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LATEST_SCHEMA_VERSION, type Db } from '../../db/index';
 import { openAt } from '../../db/testing/openAt';
 import { browserAccounts, browserAccountState, setBrowserAccountState } from '../../db/browser/browserAccounts';
+import { signedInRecord, writeSignedInRecord } from '../../db/browser/browserSignedInRecords';
 import { TEST_CHROMIUM_ARGS, testChromiumPath } from '../../shared/node/browser-session/testing/chromium';
 import {
   startFixturePageServer,
@@ -13,6 +14,7 @@ import {
 import { createSignInFixture, type SignInFixture } from '../../shared/node/browser-session/testing/signInFixture';
 import type { BrowserProvider, BrowserSignInPhase, BrowserSignInResultEntry } from '../../shared/web/browserSession';
 import type { SignedInIdentity } from './identity';
+import * as identityRead from './identity';
 import { ChromeUnavailableError, createBrowserSession, type BrowserSession } from './index';
 import { dbSiteDataJournal, type SiteDataDeps } from './siteData';
 import {
@@ -26,6 +28,9 @@ import {
 import { createSignInProgress } from './signInProgress';
 import type { VisibleSessionEnd } from './visibility';
 import { headlessOnly, quitVisibleChrome } from './testing/fakes';
+import { browserProfileDir } from './profile';
+import * as signedInIdentities from './signedInIdentities';
+import { stubSignInWindow } from './testing/signInWindow';
 
 let fixture: SignInFixture;
 let server: FixturePageServer;
@@ -114,6 +119,22 @@ describe.skipIf(process.platform === 'win32')('runBrowserSignIn on fixture pages
     ]);
     expect(fixture.typed()).toBe(0);
     expect(session.runtime.mode()).toBe('hidden');
+  }, 90_000);
+
+  it('does not serve a provider app page before a first Connect window opens', async () => {
+    const served = fixture.appPagesServed('google');
+    const result = runBrowserSignIn(
+      { provider: 'google', mode: 'connect' },
+      {
+        ...deps,
+        profileExists: () => existsSync(browserProfileDir(userData)),
+      },
+    );
+    await windowOpen();
+    const servedAtOpen = fixture.appPagesServed('google');
+    await closeWindow();
+    await result;
+    expect(servedAtOpen).toBe(served);
   }, 90_000);
 
   it('changes no account when the user closes the window without a sign-in', async () => {
@@ -398,6 +419,196 @@ describe.skipIf(process.platform === 'win32')('runBrowserSignIn on fixture pages
     await closeWindow();
     expect((await first).kind).toBe('signed-in');
   }, 90_000);
+});
+
+describe('the signed-in record of a Connect, Reconnect or Choose', () => {
+  const ada: SignedInIdentity = {
+    provider: 'google',
+    accountKey: 'ada@example.com',
+    label: 'ada@example.com',
+    tenant: null,
+  };
+  const bob: SignedInIdentity = { ...ada, accountKey: 'bob@example.com', label: 'bob@example.com' };
+  let db: Db;
+  let profileExists: boolean;
+  let identities: SignedInIdentity[];
+  let reads: number;
+  let onOpen: () => void;
+  let deps: BrowserSignInDeps;
+
+  beforeEach(() => {
+    db = openAt(':memory:', LATEST_SCHEMA_VERSION);
+    profileExists = true;
+    identities = [];
+    reads = 0;
+    onOpen = () => undefined;
+    vi.spyOn(signedInIdentities, 'readSignedInIdentityList').mockImplementation(async () => {
+      reads += 1;
+      return { identities, complete: true };
+    });
+    deps = {
+      db,
+      now: () => 5,
+      profileExists: () => profileExists,
+      log: vi.fn(),
+      session: async () => ({
+        visibility: stubSignInWindow(() => onOpen()),
+        origins: () => ({
+          signIn: 'http://signin.google.localhost:9',
+          app: { mail: 'http://mail.google.localhost:9' },
+          siteDataDomains: [],
+        }),
+        siteDataDeps: (withBrowser) => ({
+          withBrowser,
+          journal: dbSiteDataJournal(
+            () => db,
+            () => 8,
+          ),
+          now: () => 5,
+          origins: server.origins,
+        }),
+      }),
+    };
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    db.close();
+  });
+
+  const connect = (signal?: AbortSignal) =>
+    runBrowserSignIn(
+      {
+        provider: 'google',
+        mode: 'connect',
+        ...(signal ? { signal } : {}),
+      },
+      deps,
+    );
+  const useRecord = () => writeSignedInRecord(db, 'google', [ada], 4);
+
+  it('opens the first window with no read when there is no profile', async () => {
+    profileExists = false;
+    onOpen = () => {
+      expect(reads).toBe(0);
+      identities = [ada];
+    };
+    await expect(connect()).resolves.toMatchObject({ kind: 'signed-in', identity: ada });
+  });
+
+  it('uses the record of the last window and records the new identities in order', async () => {
+    onOpen = () => {
+      identities = [ada];
+    };
+    await expect(connect()).resolves.toMatchObject({ kind: 'signed-in', identity: ada });
+    const previousReads = reads;
+    onOpen = () => {
+      expect(reads).toBe(previousReads);
+      identities = [ada, bob];
+    };
+    await expect(connect()).resolves.toMatchObject({ kind: 'signed-in', identity: bob });
+    expect(signedInRecord(db, 'google')).toEqual({
+      identities: [
+        { accountKey: ada.accountKey, label: ada.label, tenant: null },
+        { accountKey: bob.accountKey, label: bob.label, tenant: null },
+      ],
+      usable: true,
+      recordedAt: 5,
+    });
+  });
+
+  it('reads live with no record', async () => {
+    onOpen = () => expect(reads).toBe(1);
+    await expect(connect()).resolves.toEqual({ kind: 'closed' });
+  });
+
+  it('marks the record not usable once the Reconnect window opens', async () => {
+    useRecord();
+    onOpen = () => {
+      expect(reads).toBe(0);
+      expect(signedInRecord(db, 'google')?.usable).toBe(false);
+      identities = [ada];
+    };
+    await expect(
+      runBrowserSignIn({ provider: 'google', mode: 'reconnect', expected: ada }, deps),
+    ).resolves.toMatchObject({ kind: 'signed-in', identity: ada });
+  });
+
+  it('cancel leaves the record not usable and the next Connect reads live', async () => {
+    useRecord();
+    const cancel = new AbortController();
+    onOpen = () => {
+      identities = [ada, bob];
+      cancel.abort();
+    };
+    await expect(connect(cancel.signal)).resolves.toEqual({ kind: 'closed' });
+    expect(signedInRecord(db, 'google')?.usable).toBe(false);
+    expect(reads).toBe(0);
+    onOpen = () => expect(reads).toBe(1);
+    await connect();
+  });
+
+  it('cancel before the window changes no record', async () => {
+    useRecord();
+    const previous = signedInRecord(db, 'google');
+    await expect(connect(AbortSignal.abort())).resolves.toEqual({ kind: 'closed' });
+    expect(reads).toBe(0);
+    expect(signedInRecord(db, 'google')).toEqual(previous);
+    expect(deps.log).not.toHaveBeenCalled();
+  });
+
+  it('leaves the record unusable if a Google page cannot be read after the window closes', async () => {
+    useRecord();
+    vi.mocked(signedInIdentities.readSignedInIdentityList).mockRestore();
+    vi.spyOn(identityRead, 'readSignedInIdentity')
+      .mockResolvedValueOnce({ kind: 'signed-in', identity: ada })
+      .mockResolvedValue({ kind: 'needs-update' });
+    await connect();
+    expect(signedInRecord(db, 'google')).toEqual({
+      identities: [{ accountKey: ada.accountKey, label: ada.label, tenant: null }],
+      usable: false,
+      recordedAt: 4,
+    });
+  });
+
+  it('Choose records the identities that it read', async () => {
+    identities = [ada, bob];
+    await expect(runBrowserSignIn({ provider: 'google', mode: 'choose', expected: bob }, deps)).resolves.toMatchObject({
+      kind: 'signed-in',
+      identity: bob,
+    });
+    expect(signedInRecord(db, 'google')?.identities.map((identity) => identity.accountKey)).toEqual([
+      ada.accountKey,
+      bob.accountKey,
+    ]);
+    expect(deps.log).not.toHaveBeenCalled();
+  });
+
+  it('a refused Reconnect that removes the site data leaves an empty usable record', async () => {
+    useRecord();
+    setBrowserAccountState(db, ada, 'sign-in-needed', 4);
+    onOpen = () => {
+      identities = [bob];
+    };
+    await expect(runBrowserSignIn({ provider: 'google', mode: 'reconnect', expected: ada }, deps)).resolves.toEqual({
+      kind: 'wrong-account',
+      identity: bob,
+    });
+    expect(browserAccountState(db, ada)).toBe('sign-in-needed');
+    expect(signedInRecord(db, 'google')).toEqual({ identities: [], usable: true, recordedAt: 8 });
+  });
+
+  it('writes 1 timing line with no account key', async () => {
+    onOpen = () => {
+      identities = [ada];
+    };
+    await connect();
+    expect(deps.log).toHaveBeenCalledTimes(1);
+    expect(deps.log).toHaveBeenCalledWith(
+      expect.stringMatching(
+        /^\[browser-session\] sign-in window provider=google mode=connect before=live session=\d+ms shown=\d+ms$/,
+      ),
+    );
+  });
 });
 
 describe('the Microsoft sign-in page (add-browser-session-sources task 7.4)', () => {

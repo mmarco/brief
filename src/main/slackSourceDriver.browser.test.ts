@@ -14,7 +14,9 @@ import {
   SLACK_REFUSED_BACKOFF_MS,
   slackConversation,
 } from '../db/slack/slackConversations';
-import { readSourceRecords } from '../db/source/sourceRecords';
+import { readSourceRecords, putSourceRecord } from '../db/source/sourceRecords';
+import { slackRepository } from '../db/slack/slack';
+import { captureSourceVersion } from '../db/source/sourceVersions';
 import { slackMessageKey } from '../source/payloads/slack';
 import type { SourceEnvelope } from '../source/contract';
 import { attachBrowser, type AttachedBrowser, type Page } from '../shared/node/browser-session/attach';
@@ -288,4 +290,149 @@ describe('the Slack driver with the browser workspace source (task 8.5)', () => 
     await h.run('check');
     expect(historyOf('C1001')).toBe(before);
   });
+});
+
+// Value: protects=quiet channel recovery; fails_when=unchanged history skips legacy bodies; why_new=structured-only; seam=browser plus driver
+it('recovers an empty message from section blocks after restart, then rejects an empty replay', async () => {
+  const h = harness();
+  await h.run('catalog');
+  setSlackSelection(db, h.a.id, [{ conversationId: 'C1001', selected: true }], NOW);
+  const msg = fixture
+    .workspace('T0001')
+    .messages.get('C1001')!
+    .find((m) => !m.thread_ts)!;
+  msg.text = '';
+  await h.run('check');
+  const body = () =>
+    db.prepare("SELECT body FROM slack_messages WHERE conversation_id='C1001' AND ts=?").pluck().get(msg.ts);
+  expect(body()).toBe('');
+  const parties = () =>
+    db
+      .prepare(
+        "SELECT sender_name,participants_json,members_json FROM slack_messages WHERE conversation_id='C1001' AND ts=?",
+      )
+      .get(msg.ts);
+  const original = parties();
+  expect(original).toMatchObject({ sender_name: expect.any(String) });
+  Object.assign(msg, { blocks: [{ type: 'section', text: { type: 'mrkdwn', text: 'Restored section' } }] });
+  h.restart();
+  h.tick(HOUR);
+  await h.run('check');
+  expect(body()).toBe('Restored section');
+  expect(parties()).toEqual(original);
+  Object.assign(msg, { blocks: [] });
+  h.restart();
+  h.tick(HOUR);
+  owe(h.a.id, ['C1001'], msg.ts);
+  await h.run('check');
+  expect(body()).toBe('Restored section');
+});
+
+// Value: protects=deferred recovery; fails_when=an omitted timestamp is forgotten; why_new=legacy without prior retry; seam=fixture
+it('keeps a missing legacy candidate due after advancing the repair cursor', async () => {
+  const h = harness();
+  await h.run('catalog');
+  setSlackSelection(db, h.a.id, [{ conversationId: 'C1001', selected: true }], NOW);
+  const list = fixture.workspace('T0001').messages.get('C1001')!;
+  const msg = list.find((m) => !m.thread_ts)!;
+  msg.text = '';
+  await h.run('check');
+  list.splice(list.indexOf(msg), 1);
+  h.restart();
+  h.tick(HOUR);
+  await h.run('check');
+  expect(
+    db
+      .prepare('SELECT count(*) FROM source_set_aside_items WHERE item_key=?')
+      .pluck()
+      .get(slackMessageKey('C1001', msg.ts)),
+  ).toBe(1);
+});
+
+// Value: protects=historical party evidence; fails_when=targeted imports lose their sender; why_new=live repair; seam=driver
+it('reconciles a lost sender on the same edit and leaves a healthy empty replay unchanged', async () => {
+  const h = harness();
+  await h.run('catalog');
+  setSlackSelection(db, h.a.id, [{ conversationId: 'C1001', selected: true }], NOW);
+  const msg = fixture
+    .workspace('T0001')
+    .messages.get('C1001')!
+    .find((m) => !m.thread_ts)!;
+  msg.text = '';
+  await h.run('check');
+  const key = slackMessageKey('C1001', msg.ts);
+  const stored = () =>
+    db
+      .prepare(
+        'SELECT r.revision,m.sender_name FROM slack_messages m JOIN source_records r ON r.id=m.record_id WHERE r.native_key=?',
+      )
+      .get(key);
+  const original = stored();
+  h.restart();
+  h.tick(HOUR);
+  await h.run('check');
+  expect(stored()).toEqual(original);
+  // Reproduce an older exact-time read without directory context, in the isolated fixture.
+  const record = readSourceRecords(db, h.a.id, [key]).get(key)!;
+  const value = slackRepository.readStored(db, record)!;
+  const payload = value.payload;
+  if (payload.source !== 'slack' || payload.type !== 'message' || !payload.sender)
+    throw Error('missing fixture sender');
+  payload.sender.name = null;
+  for (const p of payload.participants) p.party.name = null;
+  const damaged = { ...record, revision: record.revision + 1, input_hash: 'legacy', payload_hash: 'legacy' };
+  db.transaction(() => {
+    putSourceRecord(db, damaged);
+    slackRepository.write(db, damaged, value);
+    captureSourceVersion(db, damaged, value, NOW);
+  })();
+  expect(stored()).toMatchObject({ sender_name: null });
+  h.restart();
+  h.tick(HOUR);
+  await h.run('check');
+  expect(stored()).toEqual({ ...(original as object), revision: damaged.revision + 1 });
+  h.restart();
+  h.tick(HOUR);
+  await h.run('check');
+  expect(stored()).toMatchObject({ revision: damaged.revision + 1 });
+});
+
+// Value: protects=sender metadata; fails_when=due retry republishes a cached sibling without a directory; why_new=second cycle; seam=browser
+it('limits a due retry to its timestamp even with a later repair still in memory', async () => {
+  const h = harness();
+  await h.run('catalog');
+  setSlackSelection(db, h.a.id, [{ conversationId: 'C1001', selected: true }], NOW);
+  const list = [...fixture.workspace('T0001').messages.get('C1001')!].sort((a, b) => a.ts.localeCompare(b.ts));
+  const first = list[0]!,
+    later = list.at(-1)!;
+  expect(first.ts < later.ts).toBe(true);
+  first.text = '';
+  later.text = '';
+  Object.assign(later, { user: 'U0002' });
+  await h.run('check');
+  const key = slackMessageKey('C1001', later.ts);
+  const held = () =>
+    db
+      .prepare(
+        'SELECT r.revision,m.sender_name FROM slack_messages m JOIN source_records r ON r.id=m.record_id WHERE r.native_key=?',
+      )
+      .get(key);
+  const before = held();
+  expect(before).toMatchObject({ sender_name: expect.any(String) });
+  Object.assign(first, { blocks: [{ type: 'unknown' }] });
+  h.restart();
+  h.tick(HOUR);
+  await h.run('check');
+  expect(held()).toEqual(before);
+  h.messages.length = 0;
+  h.tick(2 * HOUR);
+  await h.run('check');
+  expect(
+    db
+      .prepare('SELECT tries FROM source_set_aside_items WHERE item_key=?')
+      .pluck()
+      .get(slackMessageKey('C1001', first.ts)),
+  ).toBe(2);
+  expect(held()).toEqual(before);
+  expect(h.messages).not.toContain(key);
 });

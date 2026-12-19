@@ -15,6 +15,9 @@
  */
 import { randomUUID } from 'node:crypto';
 import { stmt } from '../statements';
+import { getSourceRecord, putSourceRecord } from '../source/sourceRecords';
+import { enqueueProjection } from '../source/sourceProjection';
+import { getSourceConnection } from '../source/sourceAccounts';
 import type { Db } from '../index';
 import {
   enumerateScopeByTable,
@@ -37,7 +40,7 @@ import {
   type WhatsappReaction,
 } from '../../source/contract';
 import type { SourceRepository, StoredSource } from '../source/sourceRepository';
-import { autoDownloadMessageAttachment } from '../../shared/web/messageAttachmentSize';
+import { autoDownloadMessageAttachment, automaticDownloadLimitFor } from '../../shared/web/messageAttachmentSize';
 
 type Payload = SourcePayloads['whatsapp'];
 interface MessageRow extends NormalizedColumns {
@@ -58,6 +61,9 @@ interface MessageRow extends NormalizedColumns {
   body_format: Payload['bodyFormat'];
   body_status: Payload['bodyStatus'];
   preview: string | null;
+  /** WhatsApp's album and HD links (migration 132, messaging-polish D2). `write` sets them apart from the row. */
+  album_key?: string | null;
+  hd_of_key?: string | null;
 }
 export interface WhatsappAttachmentRow {
   id: string;
@@ -106,7 +112,10 @@ export function initialDownload(a: Pick<WhatsappAttachment, 'size' | 'downloadab
     return { state: 'unavailable', error_code: WHATSAPP_MEDIA_OVER_LIMIT };
   if (a.unavailableAt !== null) return { state: 'unavailable', error_code: WHATSAPP_MEDIA_EXPIRED };
   if (!a.downloadable) return { state: 'unavailable', error_code: WHATSAPP_MEDIA_NOT_DOWNLOADABLE };
-  return { state: autoDownloadMessageAttachment(a.size) ? 'pending' : 'on-demand', error_code: null };
+  return {
+    state: autoDownloadMessageAttachment(a.size, automaticDownloadLimitFor('whatsapp')) ? 'pending' : 'on-demand',
+    error_code: null,
+  };
 }
 
 export function whatsappAttachments(db: Db, recordId: string): WhatsappAttachmentRow[] {
@@ -205,8 +214,12 @@ const ATTACHMENTS: AttachmentTables<WhatsappAttachment, WhatsappAttachmentRow> =
       a.unavailableAt,
       old.id,
     );
+    // Only a read that reports new availability queues an unavailable download again. A revision that changes
+    // something else (an album link, an edit) keeps the media state: expired media comes back only when the user opens
+    // the message (messaging-polish final review, Minor 4).
+    const availabilityChanged = old.downloadable !== Number(a.downloadable) || old.unavailable_at !== a.unavailableAt;
     const next = initialDownload(a);
-    if (next.state === 'pending')
+    if (availabilityChanged && next.state === 'pending')
       stmt(
         db,
         "UPDATE whatsapp_attachment_downloads SET state='pending',phase='queued',error_code=NULL,updated_at=? WHERE attachment_id=? AND state='unavailable' AND error_code<>?",
@@ -215,6 +228,21 @@ const ATTACHMENTS: AttachmentTables<WhatsappAttachment, WhatsappAttachmentRow> =
   queueRemoval: queueWhatsappFileRemoval,
 };
 
+const linkColumns = new WeakSet<Db>();
+/**
+ * Whether this connection's profile has the link columns (migration 132). Every profile `open()` returns does: it
+ * migrates to the latest schema before anything writes. Only historical migration tests seed a profile held below 132
+ * (`openAt`) through current ingestion: `sourceVersionBackfill.test.ts` at 078 and `chatUnreadStartsMigration.test.ts`
+ * at 080. There, `write` stores no link and reports nothing; such a profile has no column to hold one. A found column
+ * is remembered per connection. Remove this check when no test seeds WhatsApp below 132.
+ */
+function hasWhatsappLinkColumns(db: Db): boolean {
+  if (linkColumns.has(db)) return true;
+  const found =
+    stmt(db, "SELECT 1 FROM pragma_table_info('whatsapp_messages') WHERE name='album_key'").get() !== undefined;
+  if (found) linkColumns.add(db);
+  return found;
+}
 export const whatsappRepository: SourceRepository = {
   source: 'whatsapp',
   publicationPolicy: 'per-page',
@@ -249,7 +277,9 @@ export const whatsappRepository: SourceRepository = {
       preview: p.preview ?? null,
       ...normalizedColumns(stored.normalized),
     };
-    upsertColumns(db, 'whatsapp_messages', row);
+    // Each write sets both links, so a link that WhatsApp no longer gives is cleared.
+    const links = { album_key: p.album?.key ?? null, hd_of_key: p.hdOf?.key ?? null };
+    upsertColumns(db, 'whatsapp_messages', hasWhatsappLinkColumns(db) ? { ...row, ...links } : row);
     if (previous && previous.chat_jid !== p.chatKey) collectChat(db, record.account_id, previous.chat_jid);
     stmt(db, 'DELETE FROM whatsapp_message_participants WHERE record_id=?').run(record.id);
     const insertParty = stmt(
@@ -349,6 +379,8 @@ export const whatsappRepository: SourceRepository = {
       attachments,
       reactions,
       ...(r.preview === null ? {} : { preview: r.preview }),
+      ...(r.album_key ? { album: { key: r.album_key } } : {}),
+      ...(r.hd_of_key ? { hdOf: { key: r.hd_of_key } } : {}),
     };
     return { payload, normalized: readNormalized(r) };
   },
@@ -366,7 +398,84 @@ export const whatsappRepository: SourceRepository = {
     enumerateScopeByTable(db, 'whatsapp_messages', account, scope, after, limit),
 };
 
-/** What Brief holds for these native keys: live records, whether marked deleted, and their edit time. */
+/** Local, explicitly requested repair. Keep both payloads, versions and file owners.
+ * Only the redundant registry entry leaves active reads. Never claim a provider deletion. */
+export function archiveWhatsappReplays(db: Db, accountId: string, expected: number, restore = false): number {
+  return db
+    .transaction(() => {
+      const connection = getSourceConnection(db, accountId);
+      requireSource(connection.enabled && connection.phase !== 'deleting', 'whatsapp-account-unavailable');
+      const ids: string[] = [];
+      if (restore) {
+        ids.push(
+          ...(stmt(
+            db,
+            "SELECT id FROM source_records WHERE account_id=? AND kind='whatsapp' AND state='deleted' AND input_hash GLOB 'wa-replay:*'",
+          )
+            .pluck()
+            .all(accountId) as string[]),
+        );
+      } else {
+        const pairs = stmt(
+          db,
+          `
+        WITH direct AS (
+          SELECT m.record_id id,m.message_id mid,m.chat_jid jid,m.timestamp ts,m.direction,m.body,m.edited_at edited,
+            EXISTS (SELECT 1 FROM record_read_state s WHERE s.record_id=m.record_id) AS choice,
+            EXISTS (SELECT 1 FROM whatsapp_attachments a JOIN whatsapp_attachment_downloads d ON d.attachment_id=a.id
+              WHERE a.record_id=m.record_id AND d.state='downloaded') AS downloaded
+          FROM whatsapp_messages m JOIN source_records r ON r.id=m.record_id AND r.account_id=m.account_id
+          JOIN source_record_lifecycle l ON l.record_id=r.id AND l.state='current' AND l.current_version_id IS NOT NULL
+          WHERE m.account_id=? AND r.kind='whatsapp' AND r.state='live' AND m.deleted_at IS NULL
+            AND length(m.message_id)>=16 AND (m.chat_jid LIKE '%@lid' OR m.chat_jid LIKE '%@s.whatsapp.net')
+        ), matches AS (
+          SELECT a.jid lid,b.jid phone,a.id newer,b.id older,a.ts=b.ts exact,
+            a.choice OR length(a.body)>length(b.body) newChoice,
+            b.choice OR length(b.body)>length(a.body) oldChoice,a.downloaded newFile,b.downloaded oldFile,
+            coalesce(b.edited,0)>coalesce(a.edited,0) phoneEditedLater
+          FROM direct a JOIN direct b ON a.mid=b.mid AND a.direction=b.direction
+          WHERE a.jid LIKE '%@lid' AND b.jid LIKE '%@s.whatsapp.net'
+            AND (a.body=b.body OR (a.edited IS NULL AND b.edited IS NULL AND
+              (instr(a.body,b.body)>0 OR instr(b.body,a.body)>0)))
+            AND (a.ts=b.ts OR (abs(a.ts-b.ts)=1000 AND a.body=b.body AND length(a.body)>0))
+        )
+        SELECT * FROM matches WHERE lid IN (SELECT lid FROM matches GROUP BY lid HAVING count(DISTINCT phone)=1 AND max(exact)=1)
+          AND phone IN (SELECT phone FROM matches GROUP BY phone HAVING count(DISTINCT lid)=1 AND max(exact)=1)
+      `,
+        ).all(accountId) as Array<{
+          newer: string;
+          older: string;
+          oldChoice: number;
+          newChoice: number;
+          oldFile: number;
+          newFile: number;
+          phoneEditedLater: number;
+        }>;
+        for (const p of pairs) {
+          const keepOld = p.oldChoice || (p.oldFile && !p.newFile);
+          const keepNew = p.newChoice || (p.newFile && !p.oldFile);
+          if (keepOld && keepNew) continue;
+          ids.push(keepOld || (!keepNew && p.phoneEditedLater) ? p.newer : p.older);
+        }
+      }
+      requireSource(ids.length === expected && new Set(ids).size === expected, 'whatsapp-replay-count-changed');
+      for (const id of ids) {
+        const record = getSourceRecord(db, id)!;
+        const next = {
+          ...record,
+          revision: record.revision + 1,
+          state: restore ? ('live' as const) : ('deleted' as const),
+          input_hash: restore ? record.input_hash.slice('wa-replay:'.length) : 'wa-replay:' + record.input_hash,
+        };
+        putSourceRecord(db, next);
+        enqueueProjection(db, next, connection.generation);
+      }
+      return ids.length;
+    })
+    .immediate();
+}
+
+/** Include locally archived aliases so an older page cannot reinsert them. */
 export function whatsappRecordStates(
   db: Db,
   accountId: string,
@@ -375,8 +484,8 @@ export function whatsappRecordStates(
   const out = new Map<string, { deleted: boolean; editedAt: number | null }>();
   const q = stmt(
     db,
-    `SELECT m.deleted_at, m.edited_at FROM source_records r JOIN whatsapp_messages m ON m.record_id=r.id
-   WHERE r.account_id=? AND r.native_key=? AND r.state='live'`,
+    `SELECT CASE WHEN r.state='deleted' THEN 0 ELSE m.deleted_at END deleted_at, m.edited_at FROM source_records r JOIN whatsapp_messages m ON m.record_id=r.id
+   WHERE r.account_id=? AND r.native_key=? AND (r.state='live' OR r.input_hash GLOB 'wa-replay:*')`,
   );
   for (const key of new Set(nativeKeys)) {
     const row = q.get(accountId, key) as { deleted_at: number | null; edited_at: number | null } | undefined;
@@ -394,6 +503,89 @@ export function whatsappStoredPayload(db: Db, accountId: string, nativeKey: stri
   if (!record) return;
   const stored = whatsappRepository.readStored(db, record);
   return stored?.payload.source === 'whatsapp' ? stored.payload : undefined;
+}
+
+/** Suppress an exact direct replay across phone and LID keys without linking contacts or changing existing rows. */
+export function whatsappDirectReplays(db: Db, accountId: string, chat: string, fresh: readonly Payload[]) {
+  const other = chat.endsWith('@lid') ? '%@s.whatsapp.net' : chat.endsWith('@s.whatsapp.net') ? '%@lid' : null;
+  const keys = new Set<string>();
+  if (!other || !fresh.length) return keys;
+  const byId = new Map(fresh.map((p) => [p.messageId, p]));
+  const matches = stmt(
+    db,
+    `
+    SELECT m.message_id, m.timestamp, m.direction FROM whatsapp_messages m
+    JOIN source_records r ON r.id=m.record_id
+    WHERE m.account_id=? AND m.chat_jid LIKE ? AND r.state='live'
+      AND m.message_id IN (SELECT value FROM json_each(?))
+  `,
+  ).all(accountId, other, JSON.stringify([...byId.keys()])) as Array<{
+    message_id: string;
+    timestamp: number;
+    direction: string;
+  }>;
+  for (const match of matches) {
+    const p = byId.get(match.message_id);
+    if (p && p.timestamp === match.timestamp && p.direction === match.direction) keys.add(p.nativeKey);
+  }
+  return keys;
+}
+
+/** Resume coverage after a restart without reading message bodies or reviving withdrawn records. */
+export function whatsappStoredSpans(db: Db, accountId: string) {
+  return stmt(
+    db,
+    `SELECT m.chat_jid, min(m.timestamp)/1000 AS oldest, max(m.timestamp)/1000 AS newest
+     FROM whatsapp_messages m JOIN source_records r ON r.id=m.record_id
+     WHERE m.account_id=? AND m.deleted_at IS NULL AND r.state='live'
+     GROUP BY m.chat_jid`,
+  ).all(accountId) as Array<{ chat_jid: string; oldest: number; newest: number }>;
+}
+
+// Select chat keys only. An earlier version can contain withdrawn content.
+export function whatsappRepairChats(db: Db, accountId: string, lower: number) {
+  return stmt(
+    db,
+    `SELECT m.chat_jid, max(CASE m.body_status WHEN 'failed' THEN 2 WHEN 'source-empty' THEN 1 ELSE 0 END) priority
+ FROM whatsapp_messages m JOIN source_records r ON r.id=m.record_id
+ WHERE m.account_id=? AND m.timestamp>=? AND m.deleted_at IS NULL AND r.state='live'
+ GROUP BY m.chat_jid ORDER BY priority DESC, sum(m.body_status='failed') DESC, m.chat_jid`,
+  ).all(accountId, lower) as { chat_jid: string; priority: number }[];
+}
+
+/**
+ * The chats whose live messages in the window include a photo or video without an album link (messaging-polish D2
+ * backfill), each with its count of live messages in the window. Chat keys and counts only.
+ */
+export function whatsappAlbumRepairChats(db: Db, accountId: string, lower: number): Map<string, number> {
+  const rows = stmt(
+    db,
+    `SELECT m.chat_jid, count(*) held,
+       sum(m.album_key IS NULL AND EXISTS (SELECT 1 FROM whatsapp_attachments a
+         WHERE a.record_id=m.record_id AND a.media_type IN ('image','video'))) unlinked
+     FROM whatsapp_messages m JOIN source_records r ON r.id=m.record_id
+     WHERE m.account_id=? AND m.timestamp>=? AND m.deleted_at IS NULL AND r.state='live'
+     GROUP BY m.chat_jid HAVING unlinked>0 ORDER BY m.chat_jid`,
+  ).all(accountId, lower) as Array<{ chat_jid: string; held: number }>;
+  return new Map(rows.map((r) => [r.chat_jid, r.held]));
+}
+
+/** A gap anywhere in a chat matters, even if both endpoints were read. */
+export function whatsappRepairGap(
+  db: Db,
+  accountId: string,
+  chat: string,
+  lower: number,
+  keys: readonly string[],
+): { missing: number; recovered: number } {
+  return stmt(
+    db,
+    `WITH observed AS (SELECT value FROM json_each(?))
+     SELECT count(*) FILTER (WHERE r.native_key NOT IN observed) missing,
+            count(*) FILTER (WHERE m.body_status='failed' AND r.native_key IN observed) recovered
+     FROM whatsapp_messages m JOIN source_records r ON r.id=m.record_id
+     WHERE m.account_id=? AND m.chat_jid=? AND m.timestamp>=? AND m.deleted_at IS NULL AND r.state='live'`,
+  ).get(JSON.stringify(keys), accountId, chat, lower) as { missing: number; recovered: number };
 }
 
 /** Oldest stored message time per chat, for older-history planning. */

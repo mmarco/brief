@@ -574,7 +574,6 @@ it('Gmail: text whose unmount save failed comes back in the reopened composer', 
 // fails_when=the row brings back a composer for a message already being sent; why_new=task 6.2 fix round 1 (R49);
 // seam=brief() bridge fake and its status events
 it.each([
-  ['its Undo window', { state: 'undo', sendsAt: 1, attemptId: 'attempt' }],
   // Fix round 2 (N3): a send whose outcome is unknown may have gone; nothing reopens and no text is kept.
   ['an unknown send outcome', { state: 'unknown', operation: 'send' }],
 ] as const)('Gmail: a composer unmounted during %s is not reopened', async (_label, state) => {
@@ -769,7 +768,7 @@ it('Outlook: the PDF and the attached email are filename buttons with their stat
   expect(onOpenExternal).not.toHaveBeenCalledWith('http://intranet.example/plan');
 });
 
-it('Outlook: Open in Outlook opens its web link; compose actions are available and no management menu shows', async () => {
+it('Outlook opens its web link and offers compose actions and only local deletion in More', async () => {
   const { onOpenExternal, setRecordRead } = renderOutlook();
   const openInOutlook = buttons().find((b) => b.textContent?.startsWith('Open in Outlook'))!;
   act(() => openInOutlook.click());
@@ -785,7 +784,17 @@ it('Outlook: Open in Outlook opens its web link; compose actions are available a
         .some((b) => b.getAttribute('aria-disabled') !== 'true' && !b.disabled),
       label,
     ).toBe(true);
-  expect(container!.querySelector('[aria-label="Show more"]')).toBeNull();
+  const more = container!.querySelector<HTMLButtonElement>('[aria-label="Show more"][data-testid="record-more"]')!;
+  await act(async () => {
+    more.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+  });
+  const items = [...document.querySelectorAll('[role="menuitem"]')];
+  expect(items).toHaveLength(1);
+  expect(items[0]?.getAttribute('data-testid')).toBe('source-record-delete');
+  expect(items[0]?.textContent).toContain('Delete from Brief');
+  await act(async () => {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  });
   await act(async () => container!.querySelector<HTMLButtonElement>('[aria-label="Mark unread"]')!.click());
   expect(setRecordRead).toHaveBeenCalledWith('outlook-mail:1', false);
 });

@@ -4,6 +4,10 @@ import type { SourceContext } from '../context.js';
 import type { GoogleShared } from './shared.js';
 import { GoogleAccountRuns } from './accountRuns.js';
 import { ImportProgressStore } from '../../importProgressStore.js';
+import { open } from '../../../db/index.js';
+import { activateGmail } from '../../../db/gmail/gmailAccounts.js';
+import { setBrowserAccountState } from '../../../db/browser/browserAccounts.js';
+import type { GoogleSourceBehavior } from './model.js';
 
 it('joins an account run instead of creating a second slot', async () => {
   const runs = new RunSlots();
@@ -58,4 +62,38 @@ it('a Reimport marks the import so Settings opens its entry for a caught-up acco
     { accountId: null, progress: { step: 'reading', read: { noun: 'events', count: 2 } } },
   ]);
   expect(importProgress.view('google-calendar', 'cal')?.read.count).toBe(2);
+});
+
+it('starts Gmail file work before a connected metadata run', async () => {
+  const db = open(':memory:');
+  try {
+    const account = activateGmail(db, 'one@example.com', 0);
+    setBrowserAccountState(db, { provider: 'google', accountKey: account.key }, 'connected', Date.now());
+    const order: string[] = [];
+    const ctx = { db, runs: new RunSlots() } as unknown as SourceContext;
+    const behavior = {
+      starting: () => {
+        order.push('files');
+      },
+      run: async () => {
+        order.push('metadata');
+        return { batchesProcessed: 0, contactsSeen: 0, contentSeen: 0, durationMs: 0 };
+      },
+      completed: undefined,
+      failure: vi.fn(),
+    } as unknown as GoogleSourceBehavior;
+    const owner = new GoogleAccountRuns({
+      ctx,
+      browser: { spec: async () => ({}) } as never,
+      behavior: () => behavior,
+      mark: vi.fn(),
+      rowError: vi.fn(),
+      settleRow: vi.fn(),
+      self: { ctx } as unknown as GoogleShared,
+    });
+    await owner.start('gmail', account);
+    expect(order).toEqual(['files', 'metadata']);
+  } finally {
+    db.close();
+  }
 });

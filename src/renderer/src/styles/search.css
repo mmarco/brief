@@ -483,3 +483,14 @@
   color: var(--brief-brand-text);
   font-weight: 700;
 }
+.brief-theme .search-file-result__pages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding: 0.25rem 0.75rem 0.5rem;
+}
+
+.brief-theme .search-file-result__pages a {
+  color: var(--color-accent, currentColor);
+  font-size: 0.8rem;
+}

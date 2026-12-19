@@ -215,7 +215,7 @@ describe('Apple Calendar item faults (make-source-imports-resilient 13.2)', () =
     }
   });
 
-  it('stops the account when most occurrences of a run have another form, and sets none aside', async () => {
+  it('stops the source when most occurrences of a run have another form, and sets none aside', async () => {
     // 5 occurrences in 1 slice of the walk, each of another form: the slice that shows the change is the first.
     const s = await calendarSetup({ now: () => START }, (web) => {
       web.events.splice(0);
@@ -225,7 +225,7 @@ describe('Apple Calendar item faults (make-source-imports-resilient 13.2)', () =
       }
     });
     try {
-      expect(await s.run()).toEqual({ state: 'failed', errorCode: 'needs-update' });
+      expect(await s.run()).toEqual({ state: 'failed', errorCode: 'source-needs-update' });
       expect(asides(s)).toEqual([]);
       expect(stored(s)).toBe(0);
     } finally {

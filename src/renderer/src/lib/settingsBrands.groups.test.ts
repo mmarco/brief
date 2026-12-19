@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ConnectorState } from '../../../shared/web/types';
-import { appStatus, brandViews } from './settingsBrands';
+import type { SourceSyncSnapshot } from '../../../shared/web/sourceSyncStatus';
+import { appStatus, brandIndexSummary, brandViews } from './settingsBrands';
 
 const row = (id: ConnectorState['id'], accounts: NonNullable<ConnectorState['accounts']>): ConnectorState => ({
   id,
@@ -17,6 +18,118 @@ const account = (id: string, key: string, label = 'Same name') => ({
 });
 
 describe('brand account groups', () => {
+  it('keeps empty brands and the approved brand order on each platform', () => {
+    expect(brandViews([]).map((brand) => brand.id)).toEqual([
+      'apple',
+      'google',
+      'microsoft',
+      'whatsapp',
+      'slack',
+      'obsidian',
+    ]);
+    expect(brandViews([], 'win32').map((brand) => brand.id)).toEqual([
+      'google',
+      'microsoft',
+      'whatsapp',
+      'slack',
+      'obsidian',
+    ]);
+    expect(brandIndexSummary(brandViews([]).find((brand) => brand.id === 'google')!)).toEqual({
+      kind: 'off',
+      text: 'Not connected',
+    });
+  });
+
+  it('counts grouped accounts once and distinguishes a kept account', () => {
+    const google = brandViews([
+      row('gmail', [
+        account('mail', 'active@example.com'),
+        { ...account('old', 'kept@example.com'), state: 'disconnected-retained' },
+      ]),
+      row('google-calendar', [account('calendar', 'active@example.com')]),
+    ]).find((brand) => brand.id === 'google')!;
+    expect(brandIndexSummary(google)).toEqual({ kind: 'on', text: '1 connected · 1 kept' });
+  });
+
+  it('puts device permission above connected accounts without counting the device as an iCloud account', () => {
+    const apple = brandViews([
+      row('apple-mail', [account('mail', 'me@icloud.com')]),
+      { id: 'imessage', status: 'permission-denied' },
+    ]).find((brand) => brand.id === 'apple')!;
+    expect(brandIndexSummary(apple)).toEqual({ kind: 'need', text: '1 account · Full Disk Access needed' });
+  });
+
+  it('keeps the recovery reason when the account needs a Brief update', () => {
+    const brand = brandViews([
+      row('outlook-mail', [{ ...account('one', 'one@example.com'), state: 'needs-update' }]),
+    ]).find((b) => b.id === 'microsoft')!;
+    expect(brandIndexSummary(brand)).toEqual({ kind: 'err', text: '1 account · Brief needs an update' });
+  });
+
+  it('counts importing accounts only once', () => {
+    const brand = brandViews([
+      row('outlook-mail', [{ ...account('one', 'one@example.com'), state: 'importing' }]),
+    ]).find((b) => b.id === 'microsoft')!;
+    expect(brandIndexSummary(brand)).toEqual({ kind: 'busy', text: '1 account · 1 importing' });
+  });
+
+  it('counts paused Slack workspaces once', () => {
+    const slack = brandViews([
+      row('slack', [
+        account('one', 'slack:T1:U1'),
+        {
+          ...account('two', 'slack:T2:U2'),
+          slack: { pausedUntil: 1_900_000_000_000, needsSelection: false, windowDays: 365, reclaim: null },
+        },
+      ]),
+    ]).find((brand) => brand.id === 'slack')!;
+    expect(brandIndexSummary(slack)).toEqual({ kind: 'busy', text: '2 workspaces · 1 paused by Slack' });
+  });
+
+  it('surfaces a current import failure from sync even while the account is connected', () => {
+    const microsoft = brandViews([row('outlook-mail', [account('one', 'one@example.com')])]).find(
+      (brand) => brand.id === 'microsoft',
+    )!;
+    const sync: SourceSyncSnapshot = {
+      source: 'outlook-mail',
+      accountId: 'one',
+      label: null,
+      enabled: true,
+      status: 'waiting-to-retry',
+      lastAttemptAt: null,
+      lastSuccessAt: null,
+      nextEligibleAt: null,
+      errorCode: 'outlook-mail-conversation-unavailable',
+      filePending: 0,
+      fileFailed: 0,
+      projectionPending: 0,
+      projectionFailed: 0,
+    };
+    expect(brandIndexSummary(microsoft, [sync])).toEqual({ kind: 'err', text: '1 account · Import stopped' });
+  });
+
+  it('includes current sync sign-in loss in the brand summary', () => {
+    const microsoft = brandViews([
+      row('outlook-mail', [account('one', 'one@example.com'), account('two', 'two@example.com')]),
+    ]).find((brand) => brand.id === 'microsoft')!;
+    const sync: SourceSyncSnapshot = {
+      source: 'outlook-mail',
+      accountId: 'two',
+      label: null,
+      enabled: true,
+      status: 'reconnect-required',
+      lastAttemptAt: null,
+      lastSuccessAt: null,
+      nextEligibleAt: null,
+      errorCode: null,
+      filePending: 0,
+      fileFailed: 0,
+      projectionPending: 0,
+      projectionFailed: 0,
+    };
+    expect(brandIndexSummary(microsoft, [sync])).toEqual({ kind: 'need', text: '2 accounts · 1 needs sign-in' });
+  });
+
   it('groups current and retained Apple memberships by exact stored identity and reports lost device access', () => {
     const apple = brandViews([
       row('apple-calendar', [account('cal', 'shared')]),

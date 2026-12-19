@@ -13,7 +13,6 @@ import type {
 } from '../shared/node/emailComposeProvider';
 import { seedRecord } from '../db/rag/testing';
 import { readEmailDraft } from '../db/email-compose/drafts';
-import { emailComposeTarget } from '../db/email-compose/targets';
 import { createEmailComposeApp } from './emailComposeApp';
 
 const db = open(':memory:');
@@ -24,7 +23,7 @@ afterEach(async () => {
   db.close();
   if (directory) await rm(directory, { recursive: true, force: true });
 });
-it('saves a formatted preparation with the actual account owner and blocks provider construction failure before effects', async () => {
+it('keeps a formatted new preparation local even while provider construction is unavailable', async () => {
   directory = await mkdtemp(join(tmpdir(), 'brief-email-app-'));
   const active = activateAccount(db, 'gmail', 'me@example.test', null, 'unavailable');
   let current: ProviderDraftSnapshot | null = null;
@@ -66,6 +65,7 @@ it('saves a formatted preparation with the actual account owner and blocks provi
     markup: {
       render: async (_id, _revision, markdown) => renderEmailMarkdown(markdown),
       import: async (html) => importEmailHtml(html),
+      shape: async (html) => html,
       prepareReplyQuote: async (markdown) => prepareEmailReplyQuote(markdown),
       dispose: async () => {},
     },
@@ -102,16 +102,12 @@ it('saves a formatted preparation with the actual account owner and blocks provi
     subject: 'Hello',
     markdown: '**Formatted**',
   });
-  expect((await app.operations.flush(edited.composeId)).status).toMatchObject({
-    state: 'save-failed',
-    code: 'permission-missing',
-  });
+  expect((await app.operations.flush(edited.composeId)).status).toMatchObject({ state: 'local' });
   expect(effect).not.toHaveBeenCalled();
-  // The provider can be built again (a sign-in repaired): the next flush saves.
+  // Reconnecting still does not create a provider draft before explicit Send.
   enabled = true;
   await app.operations.flush(edited.composeId);
-  expect(effect).toHaveBeenCalledTimes(1);
-  expect(effect.mock.calls[0]?.[0].message.html).toContain('<strong>Formatted</strong>');
+  expect(effect).not.toHaveBeenCalled();
 });
 
 const PARENT_MESSAGE_ID = '<parent@example.test>';
@@ -194,6 +190,7 @@ async function lossyImportedReply(heldParents: number) {
     markup: {
       render: async (_id, _revision, markdown) => renderEmailMarkdown(markdown),
       import: async (html) => importEmailHtml(html),
+      shape: async (html) => html,
       prepareReplyQuote: async (markdown) => prepareEmailReplyQuote(markdown),
       dispose: async () => {},
     },
@@ -228,44 +225,34 @@ it('separate copy of a lossy imported reply keeps its held parent and thread', a
   const run = await lossyImportedReply(1);
   try {
     const parent = run.parents[0]!;
-    expect(run.copy.composeId).not.toBe(run.opened.composeId);
-    expect(run.copy).toMatchObject({ kind: 'reply', fields: { to: 'ana@example.test', subject: 'Re: Plans' } });
+    expect(run.copy.composeId).toBe(run.opened.composeId);
+    expect(run.copy).toMatchObject({ kind: 'draft', fields: { to: 'ana@example.test', subject: 'Re: Plans' } });
     expect(run.copy.unthreadedCopy).toBeUndefined();
-    expect(readEmailDraft(run.db, run.copy.composeId)?.parentRecordId).toBe(parent.id);
-    expect(run.saves).toHaveLength(1);
-    expect(run.saves[0]).toMatchObject({ logicalDraftId: run.copy.composeId, binding: null });
-    expect(run.saves[0]!.message.thread).toEqual({
-      kind: 'reply',
-      parentRecordId: parent.id,
-      nativeParentId: emailComposeTarget(run.db, parent.id)!.payload.messageId,
-      inReplyTo: PARENT_MESSAGE_ID,
-      references: [],
-    });
+    expect(readEmailDraft(run.db, run.copy.composeId)?.replyParentRecordId).toBe(parent.id);
+    expect(run.saves).toHaveLength(0);
     expect(readEmailDraft(run.db, run.opened.composeId)?.state).toBe('active');
   } finally {
     await run.dispose();
   }
 });
 
-it('separate copy without a held parent is an unthreaded new message', async () => {
+it('separate local copy without a held parent warns that Send will be unthreaded', async () => {
   const run = await lossyImportedReply(0);
   try {
-    expect(run.copy).toMatchObject({ kind: 'new', unthreadedCopy: true, fields: { subject: 'Re: Plans' } });
-    expect(readEmailDraft(run.db, run.copy.composeId)?.parentRecordId).toBeNull();
-    expect(run.saves).toHaveLength(1);
-    expect(run.saves[0]).toMatchObject({ binding: null, message: { thread: null } });
+    expect(run.copy).toMatchObject({ kind: 'draft', unthreadedCopy: true, fields: { subject: 'Re: Plans' } });
+    expect(readEmailDraft(run.db, run.copy.composeId)?.replyParentRecordId).toBeNull();
+    expect(run.saves).toHaveLength(0);
   } finally {
     await run.dispose();
   }
 });
 
-it('two held messages matching In-Reply-To make an unthreaded copy', async () => {
+it('two held messages matching In-Reply-To keep the local copy unthreaded', async () => {
   const run = await lossyImportedReply(2);
   try {
-    expect(run.copy).toMatchObject({ kind: 'new', unthreadedCopy: true });
-    expect(readEmailDraft(run.db, run.copy.composeId)?.parentRecordId).toBeNull();
-    expect(run.saves).toHaveLength(1);
-    expect(run.saves[0]!.message.thread).toBeNull();
+    expect(run.copy).toMatchObject({ kind: 'draft', unthreadedCopy: true });
+    expect(readEmailDraft(run.db, run.copy.composeId)?.replyParentRecordId).toBeNull();
+    expect(run.saves).toHaveLength(0);
   } finally {
     await run.dispose();
   }
@@ -304,6 +291,7 @@ it('preview opens no session', async () => {
     markup: {
       render: async (_id, _revision, markdown) => renderEmailMarkdown(markdown),
       import: async (html) => importEmailHtml(html),
+      shape: async (html) => html,
       prepareReplyQuote: async (markdown) => prepareEmailReplyQuote(markdown),
       dispose: async () => {},
     },

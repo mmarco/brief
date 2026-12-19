@@ -6,10 +6,19 @@ import { validateImessageSnapshot } from '../../shared/web/imessageCompose';
 import type {
   ImessageBatch,
   ImessageFrozenFile,
+  ImessagePartState,
   ImessageSendPart,
   ImessageSendSnapshot,
   ImessageSendTarget,
 } from '../../shared/web/imessageSend';
+
+/**
+ * The part states after which Brief never dispatches the part again: Messages took it (`accepted`, `observed`, as
+ * `completeImessageDraftIfAccepted` counts a batch complete) or the user cancelled it. A `failed-before-dispatch` part
+ * can be claimed again, and an `uncertain` part can be repeated. A part with a successor is replaced by that
+ * successor. The live profile step of the personal test profiles reads this set.
+ */
+export const IMESSAGE_PART_FINAL_STATES: readonly ImessagePartState[] = ['accepted', 'observed', 'cancelled'];
 
 interface BatchRow {
   id: string;

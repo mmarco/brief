@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ChatDraft } from '../../../shared/web/chat';
 import type { ImessageBatch, ImessageSendService } from '../../../shared/web/imessageSend';
 import { brief, type BriefApi } from './brief';
+import { liveTestRefusalIn, liveTestRefusalText } from '../../../shared/web/liveTestRefusal';
 
 export function useImessageDelivery(input: {
   draft: ChatDraft | null;
@@ -93,7 +94,9 @@ export function useImessageDelivery(input: {
         .catch((cause: unknown) => {
           if (scope.current === startScope)
             setError(
-              'Could not confirm this Messages action. Check Messages and review the saved draft before trying again.',
+              liveTestRefusalIn(cause)
+                ? liveTestRefusalText(liveTestRefusalIn(cause)!)
+                : 'Could not confirm this Messages action. Check Messages and review the saved draft before trying again.',
             );
           throw cause;
         })

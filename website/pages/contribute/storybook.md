@@ -2,7 +2,9 @@
 
 Storybook is Brief’s official catalog of shipped UI. Use it to find a shared control, inspect a feature such as an Inbox row or mail composer, or see how the parts work together on a full screen.
 
-Open **Components → Contacts → Contact profile hover** to compare a selected mention with a shared address. Check that the avatar, name and identity form one link, only the name underlines on hover or focus, each shared holder has its own link, and an unavailable profile has none. These states also serve Inbox, Search, Ask, Assistant answers and message participants. Use the **ContactUpcomingEvents** story to expand the meeting from its initial summary.
+Open **Components → Ask → Answer → Live File Page Citation** and **Saved File Page Citation** to compare the two file evidence links. A live citation opens the exact page in Knowledge. A saved citation opens the excerpt that Ask received after the indexed revision changes. It does not substitute a replacement page.
+
+Open **Components → Contacts → Contact profile hover** to compare a selected mention with a shared address. Check that only **View profile** links to the Contact, the source and account appear once, each shared holder has its own link, and an unavailable profile has none. These states also serve Inbox, Search, Ask, Assistant answers and message participants. Use the **ContactUpcomingEvents** story to expand the meeting from its initial summary.
 
 ## Find the component Brief uses
 

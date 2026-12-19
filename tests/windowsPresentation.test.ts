@@ -17,10 +17,12 @@ function key(target: Element, init: KeyboardEventInit = {}) {
   return event;
 }
 it('Windows acquisition brands follow capabilities while the Mac catalog remains identical', () => {
-  expect(brandViews([], 'win32').map((b) => b.id)).toEqual(['google', 'microsoft', 'whatsapp', 'obsidian', 'slack']);
-  expect(platformCapabilities('win32').sources).toHaveLength(8);
+  expect(brandViews([], 'win32').map((b) => b.id)).toEqual(['google', 'microsoft', 'whatsapp', 'slack', 'obsidian']);
+  // The 8 earlier non-Apple kinds and Teams, which became a source kind in unify-teams-shared-surfaces.
+  expect(platformCapabilities('win32').sources).toHaveLength(9);
+  expect(platformCapabilities('win32').sources).toContain('teams');
   expect(brandViews([], 'darwin')).toEqual(brandViews([]));
-  expect(brandViews([]).map((b) => b.id)).toEqual(['apple', 'google', 'microsoft', 'whatsapp', 'obsidian', 'slack']);
+  expect(brandViews([]).map((b) => b.id)).toEqual(['apple', 'google', 'microsoft', 'whatsapp', 'slack', 'obsidian']);
   expect(settingsSection('apple', 'win32')).toBe('general');
   expect(settingsSection('apple', 'darwin')).toBe('apple');
   for (const brand of ['google', 'microsoft', 'whatsapp', 'obsidian', 'slack'])

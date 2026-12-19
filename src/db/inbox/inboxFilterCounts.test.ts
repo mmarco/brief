@@ -11,6 +11,9 @@ import { countChatThreads } from '../chat/chatThreads';
 import { inboxAccountCounts } from './inboxMembership';
 import { setRecordRead } from './recordReadState';
 import { catalogEntry, party, slackHarness, slackMessage } from '../testing/slack';
+import { commitTeamsPage, teamsRecordId, teamsTestMessage } from '../testing/teams';
+import { setMessageStar } from '../stars/messageStars';
+import { getTeamsDraft, saveTeamsDraft } from '../teams/teamsDrafts';
 
 const threadCounts = vi.hoisted(() => vi.fn());
 vi.mock('../chat/chatThreads', async (actual) => {
@@ -21,10 +24,15 @@ vi.mock('../chat/chatThreads', async (actual) => {
 
 let db: Db;
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(NOW);
   db = open(':memory:');
   threadCounts.mockClear();
 });
-afterEach(() => db.close());
+afterEach(() => {
+  vi.useRealTimers();
+  db.close();
+});
 const NOW = 1_800_000_000_000;
 
 it('sums per group exactly as per source, drops deleting accounts, and agrees with every list', () => {
@@ -64,7 +72,7 @@ it('sums per group exactly as per source, drops deleting accounts, and agrees wi
     },
   });
   // A Slack thread whose reply is past the thread's read point: one Threads destination with a new reply.
-  const root = '1700000100.000001';
+  const root = '1799999100.000001';
   const slack = slackHarness([catalogEntry('C1', 'channel', { lastRead: '1800000000.000000' })], db);
   slack.send([
     slackMessage({
@@ -75,7 +83,7 @@ it('sums per group exactly as per source, drops deleting accounts, and agrees wi
       from: party('U1'),
       mentionsSelf: true,
     }),
-    slackMessage({ conversation: 'C1', ts: '1700000101.000001', threadTs: root, from: party('U2') }),
+    slackMessage({ conversation: 'C1', ts: '1799999101.000001', threadTs: root, from: party('U2') }),
   ]);
   db.prepare(
     'INSERT INTO slack_threads(account_id,conversation_id,thread_ts,subscribed,last_read) VALUES(?,?,?,1,?)',
@@ -133,7 +141,10 @@ it("counts each account's Inbox and unread members exactly as inboxAccountCounts
     seedRecord(db, 'gmail', key, {
       accountKey: account,
       edit: (p) => {
-        if (p.source === 'gmail') p.labels = labels;
+        if (p.source === 'gmail') {
+          p.timestamp = NOW;
+          p.labels = labels;
+        }
       },
     }).id;
   mail('unread', ['INBOX', 'UNREAD']);
@@ -162,12 +173,12 @@ it("counts each account's Inbox and unread members exactly as inboxAccountCounts
   // same conversation is not, nor is a record pending deletion.
   const slack = slackHarness([catalogEntry('D1', 'im', { lastRead: '1000000000.000000' })], db);
   slack.send([
-    slackMessage({ conversation: 'D1', kind: 'im', ts: '1700000200.000001', from: party('U1') }),
-    slackMessage({ conversation: 'D1', kind: 'im', ts: '1700000201.000001', from: party('U1'), system: true }),
-    slackMessage({ conversation: 'D1', kind: 'im', ts: '1700000202.000001', from: party('U1') }),
+    slackMessage({ conversation: 'D1', kind: 'im', ts: '1799999200.000001', from: party('U1') }),
+    slackMessage({ conversation: 'D1', kind: 'im', ts: '1799999201.000001', from: party('U1'), system: true }),
+    slackMessage({ conversation: 'D1', kind: 'im', ts: '1799999202.000001', from: party('U1') }),
   ]);
   db.prepare("UPDATE source_records SET state='deleted' WHERE id=?").run(
-    slack.record('message:D1:1700000202.000001').id,
+    slack.record('message:D1:1799999202.000001').id,
   );
   // Apple Mail and iMessage count unread through listWhere with the same held rule.
   seedRecord(db, 'apple-mail', 'am', {
@@ -206,7 +217,10 @@ it("counts each account's Inbox and unread members exactly as inboxAccountCounts
 it('never counts a message row without a record id, as inboxAccountCounts does not', () => {
   const member = seedRecord(db, 'gmail', 'member', {
     edit: (p) => {
-      if (p.source === 'gmail') p.labels = ['INBOX', 'UNREAD'];
+      if (p.source === 'gmail') {
+        p.timestamp = NOW;
+        p.labels = ['INBOX', 'UNREAD'];
+      }
     },
   });
   db.exec('CREATE TEMP TABLE orphan AS SELECT * FROM gmail_messages');
@@ -218,4 +232,43 @@ it('never counts a message row without a record id, as inboxAccountCounts does n
     inboxAccountCounts(db, { unread }).find((c) => c.accountId === member.account_id)!.count;
   expect([row.all, row.unread]).toEqual([expected(false), expected(true)]);
   expect([row.all, row.unread]).toEqual([1, 1]);
+});
+
+// Value: protects=the sidebar and source menu count a Teams account by the shared rules in every view; fails_when=Teams is
+// not counted, its Threads count is skipped or a view's list disagrees with its count; why_new=unify-teams-shared-surfaces
+// 5.4; seam=none
+it('counts a Teams account in All, Unread, Starred, Threads, Drafts and Sent', () => {
+  const key = 'tenant:alex@example.org';
+  const account = commitTeamsPage(db, key, {
+    conversations: [
+      { kind: 'direct', id: 'dm', name: 'Mina Torres' },
+      { kind: 'channel', id: 'general', teamId: 'team', name: 'General' },
+    ],
+    messages: [
+      teamsTestMessage('dm', 'hello', NOW - 5000, { read: false }),
+      teamsTestMessage('dm', 'answer', NOW - 4000, { own: true }),
+      teamsTestMessage('general', 'post', NOW - 3000, { mentionsSelf: true, read: true }),
+      teamsTestMessage('general', 'reply', NOW - 2000, { parent: 'post', read: false }),
+    ],
+  });
+  setMessageStar(db, teamsRecordId(db, key, 'dm', 'hello'), true, false, NOW);
+  saveTeamsDraft(db, { ...getTeamsDraft(db, { account: key, conversation: 'dm', root: null }), body: 'Later' });
+  const row = inboxFilterCounts(db, NOW).find((r) => r.accountId === account)!;
+  expect(row).toEqual({
+    accountId: account,
+    source: 'teams',
+    all: 3,
+    unread: 2,
+    threadsWithNewReplies: 1,
+    starred: 1,
+    drafts: 1,
+    sent: 1,
+  });
+  const teams: InboxSourceChoice = { kind: 'source', source: 'teams', accountId: null };
+  expect(listInboxDrafts(db, { choice: teams }).total).toBe(row.drafts);
+  expect(listInboxSent(db, { choice: teams }).total).toBe(row.sent);
+  expect(countChatThreads(db, { scope: { sources: ['teams'], accountIds: [account] }, unreadReplies: true })).toBe(1);
+  // Slack alone lists no Teams conversation.
+  expect(listInboxDrafts(db, { choice: { kind: 'source', source: 'slack', accountId: null } }).total).toBe(0);
+  expect(listInboxConversations(db, { limit: 25, source: 'slack' }, NOW).rows).toEqual([]);
 });

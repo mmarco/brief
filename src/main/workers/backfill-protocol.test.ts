@@ -203,8 +203,8 @@ describe('the outlook-mail spec (add-microsoft-outlook-mail)', () => {
 describe('the browser page-lease messages (add-browser-session-sources D1)', () => {
   const account = { provider: 'google' as const, accountKey: 'me@example.test' };
   const workerMessages: WorkerLeaseMessage[] = [
-    { type: 'browser-lease-request', requestId: 'r1', account },
-    { type: 'browser-lease-request', requestId: 'r2', account, purpose: 'check' },
+    { type: 'browser-lease-request', requestId: 'r1', account, feature: 'gmail.sync' },
+    { type: 'browser-lease-request', requestId: 'r2', account, feature: 'gmail.sync', purpose: 'check' },
     { type: 'browser-lease-release', requestId: 'r1' },
   ];
   const mainMessages: MainLeaseMessage[] = [
@@ -217,10 +217,13 @@ describe('the browser page-lease messages (add-browser-session-sources D1)', () 
     for (const msg of workerMessages) expect(parseWorkerLeaseMessage(structuredClone(msg))).toEqual(msg);
   });
 
-  it('keeps only the purpose check of a lease request (D7)', () => {
+  it('rejects invalid purposes and cross-provider feature keys', () => {
     expect(
       parseWorkerLeaseMessage({ type: 'browser-lease-request', requestId: 'r1', account, purpose: 'write' }),
-    ).toEqual({ type: 'browser-lease-request', requestId: 'r1', account });
+    ).toBeNull();
+    for (const feature of [undefined, 'teams.history', 'google', 'verify', 'gmail.send']) {
+      expect(parseWorkerLeaseMessage({ type: 'browser-lease-request', requestId: 'bad', account, feature })).toBeNull();
+    }
   });
 
   it('round-trips each main message through structured clone', () => {

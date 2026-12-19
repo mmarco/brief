@@ -2,11 +2,12 @@
  * Whether each cloud Ask backend's key is set, and where it comes from (complete-uat-ws06-ask-sessions D3,
  * self-contained-mac-install D3): presence only, never the key. Read once per window session and read again when
  * Settings saves or removes a key (`refreshAskReadiness`), so every question box follows without a restart. Null until
- * the read lands or when it fails; main's refusal stays authoritative either way.
+ * the read lands or when it fails; main's refusal stays authoritative either way. The user's Ollama has its own shared
+ * catalog below (useOllamaCatalog).
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { AskBackendReadiness } from '../../../shared/web/askBackends.js';
-import type { LocalAskModelStatus } from '../../../shared/web/localAskModels.js';
+import type { OllamaCatalog } from '../../../shared/web/ollama.js';
 import { brief } from './brief.js';
 
 let cached: AskBackendReadiness | null = null;
@@ -59,57 +60,73 @@ export function resetAskReadinessForTests(): void {
   cached = null;
   pending = null;
   listeners.clear();
+  ollamaCached = null;
+  ollamaRead = 0;
+  ollamaListeners.clear();
 }
 
-/** While the local model changes on its own (a download, a hash, a server loading), it is read every second. */
-const LOCAL_BUSY_POLL_MS = 1_000;
-/** Otherwise it is read now and then, to notice a server that stopped or one the user started. */
-const LOCAL_IDLE_POLL_MS = 10_000;
-const LOCAL_BUSY: ReadonlySet<LocalAskModelStatus['state']> = new Set([
-  'downloading',
-  'verifying',
-  'starting',
-  'loading',
-]);
+/*
+ * The user's Ollama as the window last read it from main (simplify-ai-provider-settings D10). One copy for every
+ * reader: Settings' status row and "Check again", and each Ask question box. A refresh anywhere reaches every mounted
+ * reader, so Ask follows "Check again" without a restart. Main reads Ollama and stays authoritative.
+ */
+let ollamaCached: OllamaCatalog | null = null;
+let ollamaRead = 0;
+const ollamaListeners = new Set<(value: OllamaCatalog) => void>();
 
 /**
- * The local model's state (self-contained-mac-install D5) while Bonsai is selected: Brief's own download and server, or
- * a server the user runs. Null while unknown or disabled; a failed read reads as unknown, so nothing is blocked by it.
- * `refresh` reads it again at once (after Download, Cancel, Use found file or Start).
+ * Read the catalog from main and update every mounted reader. Without `refresh`, main answers with its last read (no
+ * request to Ollama when it has one); with it, main reads Ollama again, as "Check again" does. A read that started
+ * earlier never replaces a later one. Rejects when the read fails; the readers keep what they had.
  */
-export function useLocalAskStatus(enabled: boolean): { status: LocalAskModelStatus | null; refresh: () => void } {
-  const [status, setStatus] = useState<LocalAskModelStatus | null>(null);
-  const [tick, setTick] = useState(0);
-  const refresh = useCallback(() => setTick((n) => n + 1), []);
+export function refreshOllamaCatalog(refresh = true): Promise<OllamaCatalog> {
+  const n = ++ollamaRead;
+  return Promise.resolve()
+    .then(() => brief().getOllamaCatalog(refresh))
+    .then((value) => {
+      if (n === ollamaRead) {
+        ollamaCached = value;
+        for (const listener of ollamaListeners) listener(value);
+      }
+      return value;
+    });
+}
+
+/** While Ollama cannot answer, the question box reads it again now and then, to notice an Ollama the user started. */
+const OLLAMA_BLOCKED_POLL_MS = 10_000;
+
+/**
+ * The catalog while Ollama is the selected vendor, for the Ask question box: null while unknown, when disabled, or when
+ * the read failed (unknown never blocks; main refuses). While the state cannot answer, it is read again every 10 s.
+ */
+export function useOllamaCatalog(enabled: boolean): OllamaCatalog | null {
+  const [catalog, setCatalog] = useState<OllamaCatalog | null>(enabled ? ollamaCached : null);
   useEffect(() => {
     if (!enabled) {
-      setStatus(null);
+      setCatalog(null);
       return;
     }
     let live = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    // Right after Bonsai is chosen or an action is taken, main's work may not show yet: read quickly a few times.
-    let quick = 5;
-    const read = (): void => {
-      void Promise.resolve()
-        .then(() => brief().getLocalAskStatus())
-        .then((next) => {
-          if (!live) return;
-          setStatus(next);
-          quick -= 1;
-          timer = setTimeout(read, LOCAL_BUSY.has(next.state) || quick > 0 ? LOCAL_BUSY_POLL_MS : LOCAL_IDLE_POLL_MS);
-        })
-        .catch(() => {
-          if (!live) return;
-          setStatus(null);
-          timer = setTimeout(read, LOCAL_IDLE_POLL_MS);
-        });
+    const schedule = (value: OllamaCatalog): void => {
+      if (timer !== undefined) clearTimeout(timer);
+      timer = undefined;
+      if (value.state !== 'running')
+        timer = setTimeout(() => void refreshOllamaCatalog(true).catch(() => undefined), OLLAMA_BLOCKED_POLL_MS);
     };
-    read();
+    const listener = (value: OllamaCatalog): void => {
+      if (!live) return;
+      setCatalog(value);
+      schedule(value);
+    };
+    ollamaListeners.add(listener);
+    if (ollamaCached !== null) setCatalog(ollamaCached);
+    void refreshOllamaCatalog(false).catch(() => undefined);
     return () => {
       live = false;
+      ollamaListeners.delete(listener);
       if (timer !== undefined) clearTimeout(timer);
     };
-  }, [enabled, tick]);
-  return { status, refresh };
+  }, [enabled]);
+  return enabled ? catalog : null;
 }

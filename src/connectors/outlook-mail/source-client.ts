@@ -28,7 +28,7 @@ export interface OutlookMailReadBase {
     path: string,
     signal: AbortSignal,
     maxBytes?: number,
-  ): Promise<number>;
+  ): Promise<number | { preview: true; bytes: number }>;
 }
 
 /** The most message ids of 1 folder read (`messageFolders`). */
@@ -85,6 +85,7 @@ export interface OutlookMailSourceClient extends OutlookMailReadBase {
    * The folder of each message in 1 read, at most `OWA_FOLDER_BATCH` ids. Null only on Microsoft's proof that the
    * message no longer exists (D137). An id whose answer failed is not in the map.
    */
+  messageReadFlags?(ids: readonly string[]): Promise<Map<string, { parentFolderId: string; isRead: boolean }>>;
   messageFolders(ids: readonly string[]): Promise<Map<string, string | null>>;
   /**
    * The ids of the messages with this Internet Message-ID in these folders (review 14.1, finding 4): a move gives a

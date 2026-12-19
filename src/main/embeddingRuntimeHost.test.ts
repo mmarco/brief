@@ -39,13 +39,25 @@ describe('ollamaRuntimePlan (self-contained-mac-install D4)', () => {
       probeExternal: true,
     });
   });
-  it('outside macOS keeps the user-run Ollama only', () => {
-    expect(ollamaRuntimePlan({ ...base, platform: 'win32', env: {}, devBuild: false })).toEqual({ kind: 'external' });
+  it.each([true, false])('uses the Windows ARM64 helper with devBuild=%s', (devBuild) => {
+    expect(ollamaRuntimePlan({ ...base, platform: 'win32', arch: 'arm64', env: {}, devBuild })).toEqual({
+      kind: 'bundled',
+      binaryPath: devBuild
+        ? resolve('/repo', 'resources', 'ollama', 'ollama.exe')
+        : join(base.resourcesPath, 'ollama', 'ollama.exe'),
+      modelsDir: join('/profile', 'models', 'ollama'),
+      probeExternal: true,
+    });
+  });
+  it('keeps unbundled targets external', () => {
+    expect(ollamaRuntimePlan({ ...base, platform: 'win32', arch: 'x64', env: {}, devBuild: false })).toEqual({
+      kind: 'external',
+    });
   });
 });
 
 describe('createMainEmbeddingRuntime', () => {
-  it('outside macOS always answers with the standard address and spawns nothing', async () => {
+  it('an external plan answers with the standard address and spawns nothing', async () => {
     const runtime = createMainEmbeddingRuntime({ kind: 'external' });
     await expect(runtime.ensure()).resolves.toEqual({ origin: OLLAMA_ORIGIN, owner: 'external' });
     expect(runtime.current()).toBe(OLLAMA_ORIGIN);

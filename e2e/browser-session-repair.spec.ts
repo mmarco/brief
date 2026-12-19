@@ -11,15 +11,20 @@
  * and "Hidden work resumes after repair".
  */
 import { test, expect, chromium, _electron as electron, type ElectronApplication, type Page } from '@playwright/test';
-import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createTestProfile } from './helpers/profileOwnership';
-import { closeSignInWindow, signInInWindow, waitForSignInWindow } from './helpers/browserSessionWindow';
+import {
+  closeSignInWindow,
+  expectFeaturePages,
+  signInInWindow,
+  waitForSignInWindow,
+} from './helpers/browserSessionWindow';
 import { openSettings } from './helpers/settings';
 import { openInboxSources } from './helpers/inbox';
 import { devToolsEndpointFromPortFile } from '../src/shared/node/browser-session/attach';
 import { visibleChromePid } from '../src/main/browser-session/testing/fakes';
+import { systemProfileLockSystem } from '../src/main/browser-session/orphan';
 
 const FIRST = 'fixture-user@gmail.com';
 const SECOND = 'me@work.example';
@@ -95,7 +100,9 @@ async function chromeHidden(profileDir: string): Promise<boolean> {
 function visibleCommandLine(profileDir: string): string {
   const pid = visibleChromePid(profileDir);
   if (pid === null) throw new Error('no visible Chrome runs');
-  return execFileSync('ps', ['-ww', '-p', String(pid), '-o', 'command='], { encoding: 'utf8' });
+  const command = systemProfileLockSystem().commandLine(pid);
+  if (command === null) throw new Error('cannot read the visible Chrome command line');
+  return command;
 }
 
 /**
@@ -108,10 +115,11 @@ async function addAccount(app: ElectronApplication, page: Page, email: string, p
       (_electron, address) => globalThis.__briefBrowserFixture!.complete('google', { email: address }),
       email,
     );
-  const connected = page.evaluate(() => window.brief.connectConnector('gmail'));
   // The user signs in in the visible window, then closes it.
-  await signInInWindow(profileDir, complete);
-  await connected;
+  await Promise.all([
+    page.evaluate(() => window.brief.connectConnector('gmail')),
+    signInInWindow(profileDir, complete),
+  ]);
 }
 
 test('2 Google accounts need sign-in; the user repairs 1 in 1 visible session and leaves the other', async () => {
@@ -147,19 +155,31 @@ test('2 Google accounts need sign-in; the user repairs 1 in 1 visible session an
     expect(await chromeHidden(profile.profileDir)).toBe(true);
     expect(await page.evaluate(() => window.brief.browserRepairCandidates())).toMatchObject({ count: 2 });
 
-    // Settings and the Inbox Sources popover offer Repair sign-ins with the count 2, and each account offers Sign in again.
+    // Settings keeps individual sign-in actions. Inbox Sources offers group repair.
     await openSettings(page, 'google');
-    await expect(page.getByTestId('repair-sign-ins-start').first()).toHaveText('Repair sign-ins (2)');
     for (const key of [FIRST, SECOND])
       await expect(page.getByTestId(`reconnect-google-${key}`)).toHaveText('Sign in again');
+    await expect(page.getByTestId('settings-page').getByTestId('repair-sign-ins')).toHaveCount(0);
     await page.evaluate(() => {
       location.hash = '/inbox';
     });
-    await expect((await openInboxSources(page)).getByTestId('repair-sign-ins-start')).toHaveText('Repair sign-ins (2)');
-    await page.keyboard.press('Escape');
+    const sources = await openInboxSources(page);
+    const startRepair = sources.getByTestId('repair-sign-ins-start');
+    await expect(startRepair).toHaveText('Repair sign-ins (2)');
+    const takeover = page.getByTestId('browser-sign-in-takeover');
+    const start = async () => {
+      await startRepair.click();
+      await sources.getByRole('button', { name: 'Continue' }).click();
+      await expect(takeover.getByRole('heading')).toHaveText('Finish signing in', { timeout: 60_000 });
+      await expect(takeover).toContainText('Sign in to the accounts you want to repair in Chrome.');
+    };
+    await start();
+    await takeover.getByRole('button', { name: 'Cancel' }).click();
+    await expect(takeover).toHaveCount(0, { timeout: 60_000 });
+    await expect(startRepair).toHaveText('Repair sign-ins (2)');
 
     // Repair opens 1 window with 2 tabs, 1 for each account, and no DevTools endpoint.
-    const repair = page.evaluate(() => window.brief.browserRepairStart());
+    await start();
     await waitForSignInWindow(profile.profileDir);
     expect(await chromeHidden(profile.profileDir)).toBe(false);
     const commandLine = visibleCommandLine(profile.profileDir);
@@ -184,19 +204,14 @@ test('2 Google accounts need sign-in; the user repairs 1 in 1 visible session an
     // The window does not close by itself, and nothing is bound while it is open.
     expect((await gmailOf(page, FIRST))?.state).toBe('sign-in-needed');
     await closeSignInWindow(profile.profileDir);
-    const result = await repair;
-    expect(result).toEqual({
-      kind: 'closed',
-      progress: [
-        { account: { provider: 'google', accountKey: FIRST }, state: 'repaired' },
-        { account: { provider: 'google', accountKey: SECOND }, state: 'still-needed' },
-      ],
-    });
+    await expect(takeover).toHaveCount(0, { timeout: 60_000 });
+    await expect(sources.getByTestId('repair-progress').locator('li')).toHaveCount(2);
 
     // The first account is connected and imports from its checkpoint, with no duplicate record.
     await expect.poll(async () => (await gmailOf(page, FIRST))?.count, { timeout: 60_000 }).toBe(5);
     await expect.poll(async () => (await gmailOf(page, FIRST))?.state, { timeout: 60_000 }).toBe('connected');
     // The second account stays "Sign-in needed" with Sign in again, and no error shows.
+    await expectFeaturePages(profile.profileDir, 7);
     expect(await gmailOf(page, SECOND)).toEqual({ key: SECOND, state: 'sign-in-needed', count: 2, message: null });
     const gmailError = await page.evaluate(
       async () => (await window.brief.listConnectorStatus()).find((s) => s.id === 'gmail')?.error ?? null,
@@ -204,7 +219,11 @@ test('2 Google accounts need sign-in; the user repairs 1 in 1 visible session an
     expect(gmailError).toBeNull();
     await openSettings(page, 'google');
     await expect(page.getByTestId(`reconnect-google-${SECOND}`)).toHaveText('Sign in again');
-    await expect(page.getByTestId('repair-sign-ins-start').first()).toHaveText('Repair sign-ins (1)');
+    await expect(page.getByTestId('settings-page').getByTestId('repair-sign-ins')).toHaveCount(0);
+    await page.evaluate(() => {
+      location.hash = '/inbox';
+    });
+    await expect((await openInboxSources(page)).getByTestId('repair-sign-ins-start')).toHaveText('Repair sign-ins (1)');
     // After the close, Chrome runs hidden again and no page of the repair is open.
     expect(await chromeHidden(profile.profileDir)).toBe(true);
     expect((await chromePages(profile.profileDir)).filter((url) => url.includes('signin.'))).toEqual([]);

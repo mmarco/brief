@@ -54,7 +54,7 @@ const DOWNGRADE_COPY: Record<LlmDowngradeReason, string> = {
   'personal-local': 'personal content stays on this Mac',
 };
 
-/** "claude-sonnet-5 · Tier 1" or "Ternary-Bonsai-2-27B · Tier 0 · no API key". */
+/** "claude-sonnet-5 · Tier 1" or "qwen3:14b · Tier 0". */
 export function routeLabel(message: ChatMessage): string | null {
   if (message.modelId === null || message.tier === null) return null;
   const base = `${message.modelId} · Tier ${message.tier}`;

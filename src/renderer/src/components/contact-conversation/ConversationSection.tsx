@@ -1,5 +1,5 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
-import { Virtuoso, type ListRange, type VirtuosoHandle } from 'react-virtuoso';
+import { Virtuoso, type IndexLocationWithAlign, type ListRange, type VirtuosoHandle } from 'react-virtuoso';
 import type { ContactInteractionSource, ContactSourceCounts } from '../../../../shared/web/types.js';
 import { layoutConversation, type ConversationEntry } from '../../lib/conversationLayout.js';
 import type { ConversationPages, ConversationRow } from '../../lib/useConversationPages.js';
@@ -138,7 +138,8 @@ export const ConversationSection = forwardRef<
         cancelAnimationFrame(focusFrame.current);
         const attempt = (left: number) =>
           (focusFrame.current = requestAnimationFrame(() => {
-            if (focusTicket.current !== ticket) return;
+            // A scroll of the user's own ends the restore: never pull the list back to the restored record.
+            if (focusTicket.current !== ticket || userScrolled.current) return;
             const row = document.querySelector<HTMLElement>(selector);
             const target =
               row?.querySelector<HTMLElement>('.contact-conversation__footer a') ??
@@ -204,6 +205,18 @@ export const ConversationSection = forwardRef<
   const initial = initialRecord
     ? entries.findIndex((e) => e.type === 'record' && e.row.recordId === initialRecord)
     : -1;
+  // Virtuoso reads its start location only when it first measures rows. Back clears `initialRecord` right after the
+  // list mounts, before that measure, and the list would then open on the newest row. Keep the location the list
+  // mounted with until the list mounts again.
+  const startLocation = useRef<IndexLocationWithAlign | null>(null);
+  if (!listShown) startLocation.current = null;
+  else
+    startLocation.current ??=
+      initial < 0
+        ? { index: 'LAST', align: 'end' }
+        : initialOffset === undefined
+          ? { index: initial, align: 'center' }
+          : { index: initial, align: 'start', offset: -initialOffset };
   const Header = () => (
     <div className="contact-conversation__start">
       {pages.olderError ? (
@@ -300,13 +313,7 @@ export const ConversationSection = forwardRef<
             aria-label="Source history, oldest first"
             data={entries}
             firstItemIndex={firstIndex}
-            initialTopMostItemIndex={
-              initial < 0
-                ? { index: 'LAST', align: 'end' }
-                : initialOffset === undefined
-                  ? { index: initial, align: 'center' }
-                  : { index: initial, align: 'start', offset: -initialOffset }
-            }
+            initialTopMostItemIndex={startLocation.current ?? { index: 'LAST', align: 'end' }}
             computeItemKey={(_index, entry) => entry.key}
             followOutput={(bottom) => (bottom && pinned.current && !holdPosition ? 'auto' : false)}
             atBottomStateChange={bottomChanged}

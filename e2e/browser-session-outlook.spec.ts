@@ -6,7 +6,7 @@
  *   - BRIEF_OUTLOOK_MAIL_FIXTURE=1 selects fixture mode: main starts the test Chromium and the fixture page server.
  *   - Outlook Mail, its compose writer and its star writer use the browser path by default (task 17.3).
  *
- * 2 Microsoft accounts connect through the visible window and import. A send goes past Undo and Sent Items confirms
+ * 2 Microsoft accounts connect through the visible window and import. A send goes and Sent Items confirms
  * it, and a star sets the Outlook flag. Then the Outlook page of 1 account changes: that account reads "Brief needs an
  * update" with no import action, and the other keeps importing. The test plays the user through
  * `globalThis.__briefBrowserFixture` in main. Spec: microsoft-accounts scenario "One account needs an update".
@@ -15,7 +15,7 @@ import { test, expect, _electron as electron, type ElectronApplication, type Pag
 import Database from 'better-sqlite3';
 import { join } from 'node:path';
 import { createTestProfile } from './helpers/profileOwnership';
-import { signInInWindow } from './helpers/browserSessionWindow';
+import { expectFeaturePages, signInInWindow } from './helpers/browserSessionWindow';
 import { addRecipient } from './helpers/emailComposeFixture';
 import { emailActions } from './helpers/inbox';
 import { OUTLOOK_READ_ACTIONS } from '../src/connectors/outlook-mail/browser/client';
@@ -117,6 +117,28 @@ test('2 Outlook accounts connect, import, send and flag; 1 needs an update while
       .toEqual({ [PERSONAL]: ['connected', 6], [WORK]: ['connected', 1] });
     expect((await rowOf(page, WORK))?.key).toBe(`${WORK_TENANT}:${WORK}`);
 
+    await expectFeaturePages(profile.profileDir, 6);
+    // Files must keep moving through both shape paths while the account stays connected.
+    await expect
+      .poll(
+        () => {
+          const read = new Database(join(profile.profileDir, 'brief.db'), { readonly: true, fileMustExist: true });
+          try {
+            return read
+              .prepare(
+                `SELECT a.kind FROM outlook_mail_attachment_downloads j
+          JOIN outlook_mail_attachments a ON j.attachment_id=a.id
+          WHERE a.attachment_key IN ('fx-att-notes','fx-att-deck') AND j.state='downloaded' ORDER BY a.kind`,
+              )
+              .pluck()
+              .all();
+          } finally {
+            read.close();
+          }
+        },
+        { timeout: CHECK_MS },
+      )
+      .toEqual(['file', 'item']);
     // 2. Import is read-only: the unread message stays unread, nothing changed at Outlook, every service call was a
     // read action, and every request went to the fixture Outlook hosts.
     const control = await running.evaluate(() => ({
@@ -133,7 +155,7 @@ test('2 Outlook accounts connect, import, send and flag; 1 needs an update while
     for (const action of control.actions) expect(OUTLOOK_READ_ACTIONS).toContain(action);
     expect(control.providers).toEqual(['microsoft']);
 
-    // 3. Send: a new message from the personal account, past Undo, confirmed from Sent Items.
+    // 3. Send: a new message from the personal account,, confirmed from Sent Items.
     const personal = (await rowOf(page, PERSONAL))!;
     const subject = 'Offsite logistics';
     await go(page, `/inbox/compose?source=outlook-mail&account=${encodeURIComponent(personal.id)}`);
@@ -144,9 +166,10 @@ test('2 Outlook accounts connect, import, send and flag; 1 needs an update while
     const editor = fresh.getByRole('textbox', { name: 'editable markdown' });
     await editor.click();
     await page.keyboard.insertText('Are we still on for the offsite?');
-    await expect(status(fresh)).toHaveText('Saved to Outlook', { timeout: 30_000 });
+    await expect(status(fresh)).toHaveText('Saved in Brief', { timeout: 30_000 });
+    expect(await running.evaluate(() => globalThis.__briefBrowserFixture!.outlook.stateChanges())).toBe(0);
     await fresh.getByRole('button', { name: 'Send', exact: true }).click();
-    await expect(fresh.getByRole('button', { name: 'Undo', exact: true })).toBeVisible();
+    await expect(fresh.getByRole('button', { name: 'Undo', exact: true })).toHaveCount(0);
     await expect(fresh).toHaveCount(0, { timeout: CHECK_MS });
     expect(
       await running.evaluate((_e, email) => globalThis.__briefBrowserFixture!.outlook.sendCalls(email), PERSONAL),
@@ -179,15 +202,19 @@ test('2 Outlook accounts connect, import, send and flag; 1 needs an update while
       ),
     ).toBe('flagged');
 
-    // 5. The Outlook page of the work account changes: that account reads "Brief needs an update" with no import
-    // action, and the personal account keeps importing.
+    // A changed conversation list pauses the work mailbox. The personal mailbox keeps importing.
     const work = (await rowOf(page, WORK))!;
     await running.evaluate(
       (_e, email) => globalThis.__briefBrowserFixture!.outlook.setMalformed('conversations', email),
       WORK,
     );
     await page.evaluate((key) => window.brief.connectConnector('outlook-mail', { accountKey: key }), work.key);
-    await expect.poll(async () => (await rowOf(page, WORK))?.state, { timeout: CHECK_MS }).toBe('needs-update');
+    const workFailure = () =>
+      page.evaluate(
+        async (id) => (await window.brief.listSourceSyncStatus()).find((row) => row.accountId === id)?.errorCode,
+        work.id,
+      );
+    await expect.poll(workFailure, { timeout: CHECK_MS }).toBe('source-needs-update');
     expect((await rowOf(page, WORK))?.count).toBe(1);
     await running.evaluate(
       (_e, email) =>
@@ -205,7 +232,7 @@ test('2 Outlook accounts connect, import, send and flag; 1 needs an update while
     };
     await expect.poll(imported, { timeout: CHECK_MS }).toBe(1);
     await expect.poll(async () => (await rowOf(page, PERSONAL))?.state, { timeout: CHECK_MS }).toBe('connected');
-    expect((await rowOf(page, WORK))?.state).toBe('needs-update');
+    expect(await workFailure()).toBe('source-needs-update');
   } finally {
     await app?.close();
     profile.cleanup();

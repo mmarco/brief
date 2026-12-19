@@ -63,6 +63,7 @@ export function indexFields(read: RetrievalRead): {
       fields = [m.chatName, m.chatIdentifier];
       break;
     case 'whatsapp':
+    case 'teams':
       fields = [m.chatName];
       break;
     case 'apple-notes':
@@ -105,6 +106,7 @@ export function documentTitle(read: RetrievalRead): string {
       return m.displayName;
     case 'imessage':
     case 'whatsapp':
+    case 'teams':
       return m.chatName;
     case 'slack':
       // A profile without a real name is titled by the name it shows (display only; it never names a Contact).

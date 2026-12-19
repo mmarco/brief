@@ -82,6 +82,10 @@ test('Disconnect keeps data by default, deletes only when chosen, and finishes a
 
     // Cancel changes nothing, and the next dialog starts with deletion off again.
     await openSettings(page, 'apple');
+    await page
+      .getByTestId('settings-apple-mac')
+      .getByRole('button', { name: /^Account actions for / })
+      .click();
     await imessageDisconnect(page).click();
     await expect(page.getByTestId('delete-imported-data')).not.toBeChecked();
     await expect(page.getByText(SAVED_CHAT_NOTICE)).toHaveCount(0);
@@ -89,6 +93,10 @@ test('Disconnect keeps data by default, deletes only when chosen, and finishes a
     await expect(page.getByText(SAVED_CHAT_NOTICE)).toBeVisible();
     await page.getByRole('button', { name: 'Cancel', exact: true }).click();
     expect((await status(page, 'imessage'))?.status).toBe('connected');
+    await page
+      .getByTestId('settings-apple-mac')
+      .getByRole('button', { name: /^Account actions for / })
+      .click();
     await imessageDisconnect(page).click();
     await expect(page.getByTestId('delete-imported-data')).not.toBeChecked();
 
@@ -140,6 +148,7 @@ test('Disconnect keeps data by default, deletes only when chosen, and finishes a
 
     // Delete Gmail with the notice; iMessage is untouched.
     await openSettings(page, 'google');
+    await page.getByTestId('google-account-fixture-user@gmail.com-menu').click();
     await page.getByTestId('disconnect-google-fixture-user@gmail.com').click();
     // One sign-in per Google account: the dialog names the account and every Google source.
     await expect(
@@ -165,14 +174,20 @@ test('Disconnect keeps data by default, deletes only when chosen, and finishes a
     // Keep iMessage, then delete the retained data later; a file removal that fails
     // leaves cleanup pending and hidden from Content until a retry finishes it.
     await page.getByTestId('settings-section-apple').click();
+    await page
+      .getByTestId('settings-apple-mac')
+      .getByRole('button', { name: /^Account actions for / })
+      .click();
     await imessageDisconnect(page).click();
     await page.getByTestId('confirm-disconnect').click();
-    await expect(
-      page.locator('[data-testid^="retained-account-imessage-"] [data-testid^="delete-account-"]'),
-    ).toBeVisible();
+    await page
+      .locator('section[data-testid^="retained-account-imessage-"]')
+      .getByRole('button', { name: /^Account actions for / })
+      .click();
+    await expect(page.locator('[data-testid^="delete-account-"]')).toBeVisible();
     const accountDir = join(dir, 'source-files', 'imessage', readdirSync(join(dir, 'source-files', 'imessage'))[0]!);
     chmodSync(accountDir, 0o500);
-    await page.locator('[data-testid^="retained-account-imessage-"] [data-testid^="delete-account-"]').click();
+    await page.locator('[data-testid^="delete-account-"]').click();
     await expect(page.getByTestId('saved-chat-notice')).toBeVisible();
     await page.getByTestId('confirm-disconnect').click();
     await expect(page.getByTestId('retry-retention-imessage')).toHaveText('Retry deletion');
@@ -262,11 +277,13 @@ test('Windows Gmail Keep cleanup retries after restart and Delete preserves reta
       page.evaluate(() => (window.brief.disconnectConnector as (id: string) => Promise<unknown>)('gmail')),
     ).rejects.toThrow('Choose whether to keep or delete');
     await openSettings(page, 'google');
+    await page.getByTestId('google-account-fixture-user@gmail.com-menu').click();
     await page.getByTestId('disconnect-google-fixture-user@gmail.com').click();
     await expect(page.getByTestId('delete-imported-data')).not.toBeChecked();
     await page.getByTestId('delete-imported-data').check();
     await expect(page.getByTestId('saved-chat-notice')).toHaveText(SAVED_CHAT_NOTICE);
     await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await page.getByTestId('google-account-fixture-user@gmail.com-menu').click();
     await page.getByTestId('disconnect-google-fixture-user@gmail.com').click();
     await expect(page.getByTestId('delete-imported-data')).not.toBeChecked();
     restoreCredentials = denyOwnedDirectoryDeletion(credentials);
@@ -297,6 +314,7 @@ test('Windows Gmail Keep cleanup retries after restart and Delete preserves reta
       .toBe('complete');
     expect(read<{ record_id: string }>('SELECT record_id FROM gmail_messages ORDER BY record_id')).toEqual(ids);
     await openSettings(page, 'google');
+    await page.getByTestId('google-account-fixture-user@gmail.com-menu').click();
     await page.getByTestId('disconnect-google-fixture-user@gmail.com').click();
     await page.getByTestId('delete-imported-data').check();
     await expect(page.getByTestId('saved-chat-notice')).toHaveText(SAVED_CHAT_NOTICE);

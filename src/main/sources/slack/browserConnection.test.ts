@@ -4,6 +4,7 @@
  */
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { rmSync } from 'node:fs';
+import * as slackFiles from '../../../db/slack/slackFiles';
 import { join } from 'node:path';
 
 const userData = vi.hoisted(() => {
@@ -45,6 +46,31 @@ function browserHarness(next: () => BrowserSignInResult) {
 }
 
 describe('Add Slack workspace on the browser path (task 8.7)', () => {
+  it('starts held files while a selected workspace check is running', async () => {
+    const b = browserHarness(() => signedIn());
+    await b.source.module.connect({});
+    const id = slackAccounts(b.h.db)[0]!.id;
+    markSlackRead(b.h.db, id, 'catalog', NOW);
+    const pending = vi.spyOn(slackFiles, 'pendingSlackFile').mockReturnValue({ id: 'held-file' } as never);
+    let release: () => void = () => {};
+    b.h.backfill.mockImplementation((spec: BackfillSpec) => {
+      b.runs.push(spec);
+      return spec.kind === 'slack' && spec.step === 'check'
+        ? new Promise((resolve) => {
+            release = () => resolve({ batchesProcessed: 0, contentSeen: 0, contactsSeen: 0, durationMs: 0 });
+          })
+        : Promise.resolve({ batchesProcessed: 0, contentSeen: 0, contactsSeen: 0, durationMs: 0 });
+    });
+    try {
+      b.source.setSelection(id, [{ conversationId: 'C2001', selected: true }]);
+      await vi.waitFor(() => expect(b.runs.some((s) => s.kind === 'slack' && s.step === 'files')).toBe(true));
+      expect(b.runs.some((s) => s.kind === 'slack' && s.step === 'check')).toBe(true);
+    } finally {
+      release();
+      pending.mockRestore();
+      await b.h.idle();
+    }
+  });
   it('signs in in the browser, stores the team and user, and reads only the catalog before the picker opens', async () => {
     const b = browserHarness(() => signedIn());
     await b.source.module.connect({});

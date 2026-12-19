@@ -50,7 +50,7 @@ import {
   type SourceFileJobs,
 } from './sourceFileStore';
 import type { SourceFileProgressOptions } from './sourceFileProgress';
-import { MESSAGE_ATTACHMENT_AUTO_LIMIT } from '../../shared/web/messageAttachmentSize';
+import { automaticDownloadLimitBytesFor } from '../../shared/web/messageAttachmentSize';
 
 /** The shared port, with WhatsApp's explicit requests before automatic small media. */
 export function whatsappFileJobs(db: Db, now: () => number = Date.now): SourceFileJobs<WhatsappFileJob> {
@@ -87,6 +87,7 @@ async function download(
   job: WhatsappFileJob,
   tempPath: string,
   signal: AbortSignal,
+  automaticLimit: number,
 ): Promise<void> {
   // A message deleted since the job was queued is never downloaded (D89).
   requireSource(job.deleted_at === null, 'whatsapp-message-deleted');
@@ -121,7 +122,7 @@ async function download(
     signal.throwIfAborted();
     requireSource((written?.size ?? Infinity) <= WHATSAPP_MEDIA_LIMIT_BYTES, WHATSAPP_MEDIA_OVER_LIMIT);
     requireSource(
-      job.requested_at !== null || (written?.size ?? Infinity) < MESSAGE_ATTACHMENT_AUTO_LIMIT,
+      job.requested_at !== null || (written?.size ?? Infinity) < automaticLimit,
       'attachment-auto-size-limit',
     );
     await rename(target, tempPath);
@@ -160,10 +161,11 @@ export async function downloadWhatsappFiles(
     {
       cancelledCode: 'download-cancelled',
       failedCode: 'download-failed',
-      automaticLimitBytes: MESSAGE_ATTACHMENT_AUTO_LIMIT,
+      automaticLimitBytes: () => automaticDownloadLimitBytesFor('whatsapp'),
       ...(maxJobs === undefined ? {} : { maxJobs }),
       progressOptions: { ...progress, idleMs: WHATSAPP_DOWNLOAD_IDLE_MS, stat: whatsappDownloadSize },
-      acquire: (job, tempPath, abortSignal) => download(client, account, job, tempPath, abortSignal),
+      acquire: (job, tempPath, abortSignal) =>
+        download(client, account, job, tempPath, abortSignal, automaticDownloadLimitBytesFor('whatsapp')),
       // Offline, or the link is gone: every other download would fail the same way. A file that the page could not
       // read (`whatsapp-media-read-failed`, make-source-imports-resilient 16.2) fails only its own job.
       stopOn: (error) =>

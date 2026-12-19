@@ -28,8 +28,7 @@
 .brief-theme .settings-connect__title {
   margin: 0;
   color: var(--brief-ink);
-  font: var(--brief-type-body-line);
-  font-weight: 700;
+  font: var(--brief-type-account-title);
 }
 
 .brief-theme .settings-connect__state {
@@ -65,4 +64,90 @@
   margin: 0;
   padding: var(--brief-space-3);
   list-style: none;
+}
+.brief-theme .settings-connect-group[data-compact] {
+  gap: 8px;
+  padding: 16px;
+  background: var(--brief-paper);
+  border: 0;
+}
+.brief-theme .settings-connect-group[data-compact] .settings-connect {
+  gap: 6px;
+  padding: 0;
+  border: 0;
+}
+.brief-theme .settings-connect-group[data-compact] .settings-connect__rows {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: 16px;
+}
+.brief-theme .settings-connect-group[data-compact] .settings-connect__row {
+  justify-content: flex-start;
+  padding: 0;
+  border: 0;
+}
+.brief-theme .settings-connect-group[data-compact] [data-testid='connect-block-facts'] > span {
+  display: none;
+}
+.brief-theme .settings-connect-group[data-compact] .brief-segmented__option {
+  min-height: 32px;
+  text-transform: uppercase;
+}
+.brief-theme .settings-connect-group[data-compact] .settings-connect__head > button {
+  min-height: 30px;
+}
+.brief-theme .settings-connect-group[data-compact] [data-testid='connect-block-what-to-know'] {
+  font: var(--brief-type-small);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  padding-inline: 8px;
+}
+.brief-theme .settings-connect__who:has(.settings-connect__limit) {
+  display: flex;
+  width: 100%;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.brief-theme .settings-connect__limit {
+  color: var(--brief-ink-soft);
+  font: var(--brief-type-small);
+}
+.brief-theme .settings-connect__limit summary {
+  cursor: pointer;
+}
+.brief-theme .settings-connect__limit[open] {
+  width: 100%;
+}
+.brief-theme .settings-connect-group[data-compact][data-checking] .settings-connect__who {
+  display: flex;
+  width: 100%;
+  min-height: 24px;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+}
+.brief-theme .settings-connect-group[data-compact] .settings-import {
+  border: 0;
+  padding-block: 4px;
+}
+.brief-theme .settings-connect-group[data-compact] > .settings-note {
+  max-width: none;
+}
+.brief-theme .settings-connect-group[data-compact] [data-state='done'] .brief-status-mark__square {
+  width: auto;
+  height: auto;
+  border: 0;
+  background: transparent;
+}
+.brief-theme .settings-connect-group[data-compact] [data-state='done'] .brief-status-mark__square::before {
+  content: '✓';
+}
+.brief-theme .settings-connect-group[data-compact] [data-state='now'] .brief-status-mark__square {
+  width: 5px;
+  height: 5px;
+  border: none;
+  border-radius: 50%;
+  background: currentColor;
 }

@@ -14,11 +14,13 @@ import { openContent } from './helpers/settings';
 
 const CHECK_MS = 120_000;
 
+test.skip(process.platform !== 'darwin', 'Apple Contacts acquisition requires macOS');
+
 async function launch(dir: string): Promise<{ app: ElectronApplication; page: Page }> {
   const app = await electron.launch({
     args: ['.', `--user-data-dir=${dir}`],
     timeout: 30_000,
-    env: { ...process.env, BRIEF_CONTACTS_FIXTURE: '1', BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1' },
+    env: { ...process.env, BRIEF_CONTACTS_FIXTURE: '1', BRIEF_OLLAMA_ORIGIN: 'http://127.0.0.1:1' },
   });
   const page = await app.firstWindow();
   await page.waitForFunction(() => !!window.brief);

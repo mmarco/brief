@@ -27,7 +27,7 @@
   .chat-message:is(.chat-message--inline-actions, .chat-message--compact-reply)
   .chat-message__content
   > .chat-message-actions {
-  --chat-message-action-size: 28px;
+  --chat-message-action-size: 32px;
   position: static;
   width: fit-content;
   max-width: 100%;
@@ -46,6 +46,9 @@
   margin-block: var(--brief-space-1) 0;
 }
 @media (pointer: coarse) {
+  .brief-theme .chat-message-actions {
+    --chat-message-action-size: 44px;
+  }
   .brief-theme
     .chat-message:is(.chat-message--inline-actions, .chat-message--compact-reply)
     .chat-message__content
@@ -54,14 +57,15 @@
   }
 }
 /* The Star carries the shared star states (`.brief-star-button`, ui.css); it takes only the slot size here. */
-.brief-theme .chat-message-actions > button:where(:not(.brief-ui-button, .linklike, .brief-star-button)),
+.brief-theme .chat-message-actions > button:where(:not(.linklike, .brief-star-button)),
 .brief-theme .chat-message-actions > .message-star {
   display: inline-grid;
   place-items: center;
   flex: none;
-  width: var(--chat-message-action-size, 36px);
-  height: var(--chat-message-action-size, 36px);
-  min-height: var(--chat-message-action-size, 36px);
+  width: var(--chat-message-action-size, 32px);
+  height: var(--chat-message-action-size, 32px);
+  min-height: var(--chat-message-action-size, 32px);
+  min-width: var(--chat-message-action-size, 32px);
   padding: 0;
   margin: 0;
   border: 0;
@@ -69,7 +73,7 @@
 }
 /* The Star is an IconButton: a coarse pointer gives it a 44px minimum width, so the slot size sets the minimum too. */
 .brief-theme .chat-message-actions > .message-star {
-  min-width: var(--chat-message-action-size, 36px);
+  min-width: var(--chat-message-action-size, 32px);
 }
 .brief-theme .chat-message-actions > button:where(:not(.brief-ui-button, .linklike, .brief-star-button)) {
   color: var(--brief-ink-soft);

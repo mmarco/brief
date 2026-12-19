@@ -8,12 +8,16 @@
  * `open` or `checking`), only its owner can replace it: a second sign-in that gets `busy` does not hide the phase of the
  * sign-in that runs. Its result goes back to its caller only.
  */
+import { AsyncLocalStorage } from 'node:async_hooks';
 import type {
   BrowserProvider,
   BrowserSignInPhase,
   BrowserSignInProgress,
   BrowserSignInResultEntry,
 } from '../../shared/web/browserSession';
+
+// A connection effect can reach the shared sign-in through several source owners.
+export const signInRequestContext = new AsyncLocalStorage<string | undefined>();
 
 /** The source whose Connect signs in each provider, when the request does not name one. */
 export const SIGN_IN_SOURCE: Readonly<Record<BrowserProvider, string>> = {
@@ -34,7 +38,15 @@ export type SignInProgressBase = Omit<BrowserSignInProgress, 'phase' | 'results'
 /** The owner of the reports of 1 sign-in or 1 repair session. */
 export type SignInProgressOwner = symbol;
 
+export interface VisibleSignInAttempt {
+  id: number;
+  signal: AbortSignal;
+  finish(): void;
+}
+
 export interface SignInProgress {
+  begin(): VisibleSignInAttempt;
+  cancel(id: number): boolean;
   /** The progress of every provider that has one. */
   current(): BrowserSignInProgress[];
   /** A new owner, for the reports of 1 sign-in or 1 repair session. */
@@ -55,6 +67,8 @@ export interface SignInProgress {
 
 export function createSignInProgress(deps: SignInProgressDeps): SignInProgress {
   const byProvider = new Map<BrowserProvider, { progress: BrowserSignInProgress; owner: SignInProgressOwner }>();
+  const cancellable = new Map<number, AbortController>();
+  let nextAttemptId = 0;
   const current = (): BrowserSignInProgress[] =>
     [...byProvider.values()].map(({ progress }) => ({
       ...progress,
@@ -68,6 +82,19 @@ export function createSignInProgress(deps: SignInProgressDeps): SignInProgress {
     deps.send(current());
   };
   return {
+    begin() {
+      const id = ++nextAttemptId;
+      const controller = new AbortController();
+      cancellable.set(id, controller);
+      return { id, signal: controller.signal, finish: () => void cancellable.delete(id) };
+    },
+    cancel(id) {
+      const controller = cancellable.get(id);
+      if (!controller) return false;
+      cancellable.delete(id);
+      controller.abort();
+      return true;
+    },
     current,
     owner,
     report,

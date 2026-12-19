@@ -238,11 +238,11 @@ describe('Apple Notes item faults (make-source-imports-resilient 14.2)', () => {
     }
   });
 
-  it('stops the account when most notes of a run have another form, and sets none aside', async () => {
+  it('stops the source when most notes of a run have another form, and sets none aside', async () => {
     // 4 of the 9 notes of the page have another form.
     const s = await appleNotesSetup(clock, (f) => more(f, 4, 'field-type'));
     try {
-      expect(await s.run()).toEqual({ state: 'failed', errorCode: 'needs-update' });
+      expect(await s.run()).toEqual({ state: 'failed', errorCode: 'source-needs-update' });
       expect(rows(s)).toEqual([]);
       expect(stored(s)).toBe(0);
     } finally {

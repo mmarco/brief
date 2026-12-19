@@ -105,10 +105,10 @@ const summary = (id: string, lastActiveAt: number): ChatSummary => ({
   contactName: 'Jonas Berg',
 });
 
-const settingsFor = (backend: 'anthropic' | 'llmapi' | 'llamacpp') => ({
+const settingsFor = (backend: 'anthropic' | 'llmapi' | 'ollama') => ({
   ask: {
     backend,
-    models: { anthropic: null, llmapi: null, llamacpp: null },
+    models: { openrouter: null, anthropic: null, openai: null, ollama: null, llmapi: null },
     efforts: { llmapi: null },
     systemPrompt: '',
   },

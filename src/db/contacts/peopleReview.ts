@@ -26,6 +26,7 @@ import { readStateParams } from '../inbox/recordReadState';
 import { inspectionRowsForIds } from '../source/sourceInspection';
 import { resolveContactId } from './contactClustering';
 import { contactKindSql } from './contactEntityKind';
+import { contactNameMatches } from './contactNameMatches';
 import { listContactGroupSuggestions } from './contactGroupSuggestions';
 import { foldTokens } from './contactIdentityNames';
 import { contactNameReviewRevision } from './contactNameReviews';
@@ -229,6 +230,7 @@ function duplicateItem(db: Db, duplicate: Duplicate): PeopleReviewItem | null {
 export function peopleReviewCounts(db: Db, now: number): PeopleReviewCounts {
   const same = duplicates(db),
     sameIds = new Set(same.map((d) => d.contactId));
+  const samePerson = same.length + contactNameMatches(db, undefined, { withCounts: false }).length;
   const newSenders = directSenders(db, now).filter((fact) => !sameIds.has(fact.contactId)).length;
   let suggestedGroups = 0;
   for (let cursor: string | undefined; ;) {
@@ -239,9 +241,9 @@ export function peopleReviewCounts(db: Db, now: number): PeopleReviewCounts {
   }
   return {
     newSenders,
-    samePerson: same.length,
+    samePerson,
     suggestedGroups,
-    total: newSenders + same.length + suggestedGroups,
+    total: newSenders + samePerson + suggestedGroups,
     incomplete: contactRecognitionIncomplete(db),
   };
 }
@@ -284,11 +286,14 @@ export function listPeopleReview(
   const same = duplicates(db);
   let items: PeopleReviewItem[], total: number;
   if (opts.section === 'same-person') {
-    total = same.length;
+    const matches = contactNameMatches(db);
+    total = same.length + matches.length;
     items = same
       .slice(offset, offset + limit)
       .map((duplicate) => duplicateItem(db, duplicate))
       .filter((item): item is PeopleReviewItem => item !== null);
+    if (offset + limit > same.length)
+      items.push(...matches.slice(Math.max(0, offset - same.length), offset + limit - same.length));
   } else {
     const sameIds = new Set(same.map((d) => d.contactId));
     const facts = directSenders(db, opts.now).filter((fact) => !sameIds.has(fact.contactId));
@@ -303,9 +308,10 @@ export function listPeopleReview(
 /** One item by reference, for Review again and for reloading a card. Null when it is gone or was merged away. */
 export function peopleReviewItem(
   db: Db,
-  ref: { kind: 'contact' | 'suggestion'; id: string },
+  ref: { kind: 'contact' | 'suggestion' | 'name-match'; id: string },
   now: number,
 ): PeopleReviewItem | null {
+  if (ref.kind === 'name-match') return contactNameMatches(db, ref.id)[0] ?? null;
   if (ref.kind === 'suggestion') {
     for (let cursor: string | undefined, read = 0; read < 500;) {
       const page = listContactGroupSuggestions(db, { limit: 50, cursor });

@@ -90,3 +90,5 @@ src/native/windows-file-facts/build/
 /storybook-static/
 .mcp.json
 /.vscode
+# Playwright test agents: page snapshots and console logs of a run, which can hold real profile content.
+.playwright-mcp/

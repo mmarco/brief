@@ -4,10 +4,13 @@
  * DevTools target id, which the page lease carries between the two processes. `close` ends only this
  * attachment: Chrome keeps running for the other process.
  */
-import type { Browser, BrowserContext, Page } from 'playwright-core';
+import type { Browser, BrowserContext, Page, Response } from 'playwright-core';
 
-/** The page type, for code outside the two browser-session folders, which may not import playwright-core (D16). */
-export type { Page };
+/**
+ * The page and response types, for code outside the two browser-session folders, which may not import
+ * playwright-core (D16).
+ */
+export type { Page, Response };
 
 export interface AttachedBrowser {
   pageByTarget(targetId: string): Promise<Page>;
@@ -61,7 +64,18 @@ export async function attachBrowser(endpoint: string): Promise<AttachedBrowser> 
 
   const pages = async (): Promise<Array<{ page: Page; targetId: string }>> => {
     const open = browser.contexts().flatMap((context) => context.pages());
-    return Promise.all(open.map(async (page) => ({ page, targetId: await targetIdOf(page) })));
+    const results = await Promise.all(
+      open.map(async (page) => {
+        try {
+          return { page, targetId: await targetIdOf(page) };
+        } catch (error) {
+          // A yielding account may close its own page while another account resolves a lease.
+          if (!page.isClosed()) throw error;
+          return null;
+        }
+      }),
+    );
+    return results.filter((entry) => entry !== null);
   };
 
   return {

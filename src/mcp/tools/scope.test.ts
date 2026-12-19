@@ -87,8 +87,11 @@ describe('null and placeholder filters (broaden-ask-tools)', () => {
       unread: true,
       mentionsMe: true,
       defaultWindow: true,
-      from: Date.parse('2026-08-23T00:00:00Z'),
-      allDayFrom: Date.parse('2026-08-23T00:00:00Z'),
+      unreadDay: 'UTC/2026-08-24',
+      to: Date.parse('2026-09-23T00:00:00Z'),
+      allDayTo: Date.parse('2026-09-23T00:00:00Z'),
+      from: Date.parse('2026-08-24T00:00:00Z'),
+      allDayFrom: Date.parse('2026-08-24T00:00:00Z'),
     });
     expect(resolveToolScope(db, { inbox: true, mentionsMe: true }, 'UTC', 'list')).toEqual({
       inbox: true,

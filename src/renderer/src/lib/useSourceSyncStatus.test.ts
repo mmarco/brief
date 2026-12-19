@@ -40,6 +40,19 @@ function Probe(): JSX.Element | null {
   return React.createElement(SourceFreshness, { rows, stale });
 }
 
+it('updates on window focus before the next poll', async () => {
+  const list = vi.fn(async () => [row]);
+  setBriefForTests({ listSourceSyncStatus: list });
+  await act(async () => {
+    root.render(React.createElement(Probe));
+  });
+  await act(async () => {
+    window.dispatchEvent(new Event('focus'));
+    await vi.advanceTimersByTimeAsync(110);
+  });
+  expect(list).toHaveBeenCalledTimes(2);
+});
+
 it('reads at once, polls every five seconds, marks a failed poll stale and recovers', async () => {
   const list = vi
     .fn<() => Promise<SourceSyncSnapshot[]>>()
@@ -106,4 +119,23 @@ it('does not overlap a slow poll and schedules the next interval after settlemen
     await vi.advanceTimersByTimeAsync(1);
   });
   expect(list).toHaveBeenCalledTimes(2);
+});
+
+it('refreshes the status reader when the view becomes visible again', async () => {
+  const list = vi
+    .fn<() => Promise<SourceSyncSnapshot[]>>()
+    .mockResolvedValueOnce([row])
+    .mockResolvedValue([{ ...row, status: 'idle', lastSuccessAt: Date.now() }]);
+  setBriefForTests({ listSourceSyncStatus: list });
+  await act(async () => root.render(React.createElement(Probe)));
+  expect(host.textContent).toContain('Checking now');
+  Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+  document.dispatchEvent(new Event('visibilitychange'));
+  Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+  await act(async () => {
+    document.dispatchEvent(new Event('visibilitychange'));
+    await vi.advanceTimersByTimeAsync(100);
+  });
+  expect(list).toHaveBeenCalledTimes(2);
+  expect(host.textContent).toContain('Checked just now');
 });

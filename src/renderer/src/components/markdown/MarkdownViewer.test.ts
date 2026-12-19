@@ -57,14 +57,14 @@ it('keeps soft breaks in a paragraph, explicit hard breaks, plain and incomplete
   show('just plain text');
   expect(container.querySelector('p')?.textContent).toBe('just plain text');
 });
-it('has no executable or remote resource nodes and only explicit HTTPS link buttons', async () => {
+it('has no executable or remote resource nodes and only explicit web link controls', async () => {
   show(
     '<script>alert(1)</script>\n\n<iframe src="https://remote.test"></iframe>\n\n![remote](https://remote.test/image)\n\n[safe](https://example.com) https://example.org [route](/ask/a/sources/b) [fragment](#b) [file](file:///tmp/a) [bad](javascript:alert(1)) [http](http://example.com) [mail](mailto:a@example.com)',
   );
   expect(container.querySelector('script,iframe,img,video,audio,object,embed,a')).toBeNull();
   expect(openExternal).not.toHaveBeenCalled();
   const buttons = [...container.querySelectorAll<HTMLButtonElement>('button')];
-  expect(buttons.map((button) => button.textContent)).toEqual(['safe', 'https://example.org']);
+  expect(buttons.map((button) => button.textContent)).toEqual(['safe', 'https://example.org', 'http']);
   expect(container.textContent).toContain('route');
   buttons[0]!.focus();
   expect(document.activeElement).toBe(buttons[0]);
@@ -76,6 +76,52 @@ it('has no executable or remote resource nodes and only explicit HTTPS link butt
   await act(async () => buttons[1]!.click());
   expect(toast.mock.calls[0]?.[0].detail.message).toBe('Could not open https://example.org');
   window.removeEventListener(TOAST_EVENT, toast);
+});
+it.each(['slack', 'markdown', 'literal', 'whatsapp', 'obsidian'] as const)(
+  'shows HTTP destinations in %s bodies and offers HTTPS only on request',
+  async (dialect) => {
+    const url = 'http://www.google.com/search?q=test&lang=en';
+    const labeled = dialect === 'slack' || dialect === 'markdown';
+    const text = labeled ? 'Check [Google](' + url + ')' : 'Check ' + url;
+    act(() => root.render(React.createElement(MarkdownViewer, { text, dialect })));
+    const trigger = container.querySelector<HTMLButtonElement>('button.markdown-link');
+    expect(trigger?.textContent).toBe(labeled ? 'Google' : url);
+    expect(trigger?.title).toBe(url);
+    await act(async () => trigger!.click());
+    const dialog = document.querySelector('[role=dialog]');
+    expect(dialog?.textContent).toContain(url);
+    expect(openExternal).not.toHaveBeenCalled();
+    await act(async () =>
+      Array.from(dialog!.querySelectorAll('button'))
+        .find((b) => b.textContent === 'Open HTTPS version')!
+        .click(),
+    );
+    expect(openExternal).toHaveBeenCalledTimes(1);
+    expect(openExternal).toHaveBeenCalledWith('https://www.google.com/search?q=test&lang=en');
+  },
+);
+it('keeps unsupported and credential-bearing source links inert', () => {
+  act(() =>
+    root.render(
+      React.createElement(MarkdownViewer, {
+        text: '[bad](http://name:secret@example.test) [local](/foo) [file](file:///tmp/x)',
+        dialect: 'markdown',
+      }),
+    ),
+  );
+  expect(container.querySelector('button,a')).toBeNull();
+});
+it('reviews an HTTP address in an Ask answer without navigating on cancellation', async () => {
+  show('[Read](http://example.org/ask)');
+  await act(async () => container.querySelector<HTMLButtonElement>('.markdown-link')!.click());
+  const dialog = document.querySelector('[role=dialog]');
+  expect(dialog?.textContent).toContain('http://example.org/ask');
+  await act(async () =>
+    Array.from(dialog!.querySelectorAll('button'))
+      .find((b) => b.textContent === 'Cancel')!
+      .click(),
+  );
+  expect(openExternal).not.toHaveBeenCalled();
 });
 it('extracts readable previews from the grammar without raw HTML, URLs or truncated syntax', () => {
   const source =

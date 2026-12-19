@@ -16,6 +16,23 @@ async function fixture() {
 afterEach(async () => {
   for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
 });
+it.skipIf(process.platform !== 'win32')('verifies a file beyond the legacy Windows path limit', async () => {
+  const root = await fixture();
+  const directory = 'a'.repeat(180);
+  const filename = `${'b'.repeat(70)}.txt`;
+  const relativePath = `account/${directory}/${filename}`;
+  const absolutePath = join(root, relativePath);
+  expect(absolutePath.length).toBeGreaterThan(260);
+  await mkdir(join(root, 'account', directory));
+  await writeFile(absolutePath, 'verified attachment');
+  const { file } = await openContainedFile({ root, relativePath });
+  try {
+    expect(await file.readFile('utf8')).toBe('verified attachment');
+  } finally {
+    await file.close();
+  }
+});
+
 it('holds exact platform-tagged identity and opened bytes independently of later path replacement', async () => {
   const root = await fixture();
   const verified = await openContainedFile({ root, relativePath: 'account/original.txt' });

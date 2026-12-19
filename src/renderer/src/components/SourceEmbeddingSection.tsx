@@ -1,8 +1,9 @@
 /**
  * Settings → semantic search (basic-rag-search): the one local embedding model,
- * Nomic Embed Text v1.5. Downloaded only when the user asks; without it Search
+ * Nomic Embed Text v1.5. Eligible file indexing can acquire it automatically. Without it Search
  * stays keyword-only. Progress is embedded chunks out of indexed chunks.
  */
+import { VisionModel } from './settings/FileSearch';
 import { Button } from './ui/button.js';
 import { brief } from '../lib/brief.js';
 import { ipcErrorText } from '../lib/ipcErrorText.js';
@@ -27,6 +28,7 @@ function explain(error: string): string {
 }
 
 export function SourceEmbeddingSection({ setup = false }: { setup?: boolean }): JSX.Element {
+  const [manage, setManage] = useState(false);
   const [statusStale, setStatusStale] = useState(false);
   const [state, setState] = useState<EmbeddingSnapshot | null>(null),
     [status, setStatus] = useState<RagStatus | null>(null),
@@ -80,36 +82,50 @@ export function SourceEmbeddingSection({ setup = false }: { setup?: boolean }): 
   const chunks = status?.accounts.reduce((n, a) => n + a.chunks, 0) ?? 0,
     embedded = status?.accounts.reduce((n, a) => n + a.embedded, 0) ?? 0;
   const ready = !statusStale && !!state?.enabled && status?.semantic === 'ready' && chunks > 0 && embedded === chunks;
+  const show = setup || manage || busy || !!state?.error || !!error || state?.phase === 'unavailable';
   return (
-    <section aria-label="Semantic search model">
-      <h2>Semantic search</h2>
-      <div className="settings-model">
-        <div className="settings-model__identity">
-          <strong>
-            Nomic Embed Text v1.5 ·{' '}
-            {state === null
-              ? 'checking model status'
-              : state.enabled
-                ? statusStale && state.phase === 'ready'
-                  ? 'progress unavailable'
-                  : ready
-                    ? 'ready'
-                    : state.phase
-                : 'off'}
-            {state?.pending ? ' · downloading' : ''}.
-          </strong>
-          <p>
-            {setup
-              ? 'About 275 MB. Runs on this device through Ollama. Keyword search works without a download.'
-              : `${model.tag} · about 275 MB`}
-          </p>
+    <section aria-label="Semantic search model" className={setup ? undefined : 'search-overview search-rule'}>
+      {setup ? (
+        <h2>Semantic search</h2>
+      ) : (
+        <div className="search-line">
+          <h2>On this device</h2>
+          <button type="button" className="search-action" aria-expanded={manage} onClick={() => setManage(!manage)}>
+            Manage models {manage ? '▴' : '▾'}
+          </button>
         </div>
-        {statusStale ? <p role="status">Semantic search progress unavailable; any shown counts are stale.</p> : null}
-        {state?.enabled && chunks > 0 ? (
-          <p role="status" data-testid="semantic-progress">
-            {embedded.toLocaleString()} of {chunks.toLocaleString()} indexed chunks embedded
-          </p>
-        ) : null}
+      )}
+      <div className={setup ? 'settings-model' : 'search-text-model'}>
+        <div className="search-line">
+          <div className="settings-model__identity">
+            <strong>
+              Nomic Embed Text v1.5 ·{' '}
+              {state === null
+                ? 'checking model status'
+                : state.enabled
+                  ? statusStale && state.phase === 'ready'
+                    ? 'progress unavailable'
+                    : ready
+                      ? 'ready'
+                      : state.phase
+                  : 'off'}
+              {state?.pending ? ' · downloading' : ''}.
+            </strong>
+            {show && (
+              <p>
+                {setup
+                  ? 'About 275 MB. Runs on this device through Ollama. Keyword search works without a download.'
+                  : `${model.tag} · about 275 MB · Runs locally through Ollama`}
+              </p>
+            )}
+          </div>
+          {statusStale ? <p role="status">Semantic search progress unavailable; any shown counts are stale.</p> : null}
+          {state?.enabled && chunks > 0 ? (
+            <p role="status" data-testid="semantic-progress">
+              {embedded.toLocaleString()} of {chunks.toLocaleString()} indexed chunks embedded
+            </p>
+          ) : null}
+        </div>
         {state?.progress ? (
           <p role="status">
             {state.progress.status}
@@ -119,44 +135,41 @@ export function SourceEmbeddingSection({ setup = false }: { setup?: boolean }): 
           </p>
         ) : null}
         {state?.error || error ? <p role="alert">{explain(state?.error ?? error)}</p> : null}
-        <div className="settings-model__actions">
-          <Button
-            type="button"
-            disabled={!state || busy}
-            onClick={() => void act(() => brief().useInstalledSourceEmbedding())}
-          >
-            {state?.error && state.error !== 'qwen-retired' ? 'Retry using downloaded model' : 'Use downloaded model'}
-          </Button>
-          <Button
-            type="button"
-            disabled={!state || busy}
-            onClick={() => void act(() => brief().downloadSourceEmbedding())}
-          >
-            {state?.error && state.error !== 'qwen-retired' ? 'Retry download and use' : 'Download and use'}
-          </Button>
-          {busy ? (
-            <Button type="button" onClick={() => void act(() => brief().cancelSourceEmbedding())}>
-              Cancel
+        {show && (
+          <div className="settings-model__actions">
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={!state || busy}
+              onClick={() => void act(() => brief().useInstalledSourceEmbedding())}
+            >
+              {state?.error && state.error !== 'qwen-retired' ? 'Retry using downloaded model' : 'Use downloaded model'}
             </Button>
-          ) : null}
-          {state?.enabled ? (
-            <Button type="button" onClick={() => void act(() => brief().disableSourceEmbedding())}>
-              Disable semantic search
+            <Button
+              type="button"
+              disabled={!state || busy}
+              onClick={() => void act(() => brief().downloadSourceEmbedding())}
+            >
+              {state?.error && state.error !== 'qwen-retired' ? 'Retry download and use' : 'Download and use'}
             </Button>
-          ) : null}
-        </div>
+            {busy ? (
+              <Button type="button" onClick={() => void act(() => brief().cancelSourceEmbedding())}>
+                Cancel
+              </Button>
+            ) : null}
+            {state?.enabled ? (
+              <Button type="button" onClick={() => void act(() => brief().disableSourceEmbedding())}>
+                Disable semantic search
+              </Button>
+            ) : null}
+          </div>
+        )}
       </div>
-      {!setup && (
-        <dl className="settings-model__facts">
-          <div>
-            <dt>Ollama</dt>
-            <dd>Runs the search model on this device.</dd>
-          </div>
-          <div>
-            <dt>Keyword search</dt>
-            <dd>Search matches exact words without the model.</dd>
-          </div>
-        </dl>
+      {!setup && <VisionModel manage={manage} />}
+      {!setup && manage && (
+        <p className="settings-note">
+          Keyword search works without a model. Ollama runs both Nomic models on this device.
+        </p>
       )}
     </section>
   );

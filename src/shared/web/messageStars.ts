@@ -7,7 +7,7 @@ import type { StarOrigin } from './inboxConversationRef';
 import type { InspectionItem } from './sourceInspection';
 
 /** The sources whose messages take an exact-message star: Inbox's mail and chat sources. */
-export const STAR_SOURCES = ['gmail', 'apple-mail', 'outlook-mail', 'slack', 'whatsapp', 'imessage'] as const;
+export const STAR_SOURCES = ['gmail', 'apple-mail', 'outlook-mail', 'slack', 'whatsapp', 'imessage', 'teams'] as const;
 export type StarSource = (typeof STAR_SOURCES)[number];
 export const isStarSource = (source: string): source is StarSource =>
   (STAR_SOURCES as readonly string[]).includes(source);

@@ -137,19 +137,28 @@ describe('readEach', () => {
 });
 
 describe('ItemFaultTally', () => {
+  it('counts a repeated form fault for one item only once toward the widespread boundary', () => {
+    const tally = new ItemFaultTally();
+    tally.read('message', 10);
+    for (let i = 0; i < 4; i++) tally.failed('message', FORM, 'same-message');
+    expect(() => tally.check()).not.toThrow();
+    for (const key of ['b', 'c', 'd']) tally.failed('message', FORM, key);
+    expect(() => tally.check()).toThrow(BrowserNeedsUpdateError);
+  });
+
   it('throws BrowserNeedsUpdateError for 4 form failures of 12 reads of 1 kind', () => {
     const tally = new ItemFaultTally();
     tally.read('message', 12);
-    for (let i = 0; i < 3; i++) tally.failed('message', FORM);
+    for (let i = 0; i < 3; i++) tally.failed('message', FORM, String(i));
     expect(() => tally.check()).not.toThrow();
-    tally.failed('message', FORM);
+    tally.failed('message', FORM, '3');
     expect(() => tally.check()).toThrow(BrowserNeedsUpdateError);
   });
 
   it('does not throw for 3 form failures of 4 reads', () => {
     const tally = new ItemFaultTally();
     tally.read('message', 4);
-    for (let i = 0; i < 3; i++) tally.failed('message', FORM);
+    for (let i = 0; i < 3; i++) tally.failed('message', FORM, String(i));
     expect(() => tally.check()).not.toThrow();
   });
 
@@ -158,7 +167,7 @@ describe('ItemFaultTally', () => {
     let thrown: unknown;
     for (let page = 0; page < 6 && thrown === undefined; page++) {
       tally.read('message', 2);
-      if (page < 4) tally.failed('message', FORM);
+      if (page < 4) tally.failed('message', FORM, String(page));
       try {
         tally.check();
       } catch (error) {
@@ -172,16 +181,16 @@ describe('ItemFaultTally', () => {
     const tally = new ItemFaultTally();
     tally.read('message', 40);
     tally.read('thread', 4);
-    for (let i = 0; i < 10; i++) tally.failed('message', FORM);
+    for (let i = 0; i < 10; i++) tally.failed('message', FORM, String(i));
     expect(() => tally.check()).not.toThrow();
   });
 
   it('does not count transport or definitive failures as a changed page', () => {
     const tally = new ItemFaultTally();
     tally.read('file', 8);
-    for (let i = 0; i < 4; i++) tally.failed('file', 'google-drive-not-found');
+    for (let i = 0; i < 4; i++) tally.failed('file', 'google-drive-not-found', String(i));
     for (let i = 0; i < 4; i++) {
-      tally.failed('file', TRANSPORT);
+      tally.failed('file', TRANSPORT, String(i));
       tally.passed();
     }
     expect(() => tally.check()).not.toThrow();
@@ -190,18 +199,18 @@ describe('ItemFaultTally', () => {
   it('throws the source error for 5 transport failures in a row', () => {
     const tally = new ItemFaultTally();
     tally.read('thread', 100);
-    for (let i = 0; i < 4; i++) tally.failed('thread', TRANSPORT);
+    for (let i = 0; i < 4; i++) tally.failed('thread', TRANSPORT, String(i));
     expect(() => tally.check()).not.toThrow();
-    tally.failed('thread', TRANSPORT);
+    tally.failed('thread', TRANSPORT, '4');
     expect(() => tally.check()).toThrow(SourceOutageError);
   });
 
   it('resets the run of transport failures on a pass', () => {
     const tally = new ItemFaultTally();
     tally.read('thread', 100);
-    for (let i = 0; i < 4; i++) tally.failed('thread', TRANSPORT);
+    for (let i = 0; i < 4; i++) tally.failed('thread', TRANSPORT, String(i));
     tally.passed();
-    for (let i = 0; i < 4; i++) tally.failed('thread', TRANSPORT);
+    for (let i = 0; i < 4; i++) tally.failed('thread', TRANSPORT, String(i));
     expect(() => tally.check()).not.toThrow();
   });
 });

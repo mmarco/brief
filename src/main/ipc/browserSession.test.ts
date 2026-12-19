@@ -14,6 +14,7 @@ function ipc(signInProgress: BrowserSessionIpcDeps['signInProgress']) {
     dismissSignedInChoice: () => undefined,
     checkAccount: async () => 'connected',
     signInProgress,
+    cancelSignIn: () => false,
   });
 }
 

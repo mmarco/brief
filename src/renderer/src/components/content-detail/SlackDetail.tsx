@@ -29,11 +29,12 @@ import { ReaderAttachmentRow } from './ReaderAttachmentRow';
 import { attachmentFilenameAction, useAttachmentActions } from './AttachmentActions';
 import { DetailHeader, ImportDetails, OpenInSource, PartyName, type OnAttachment, type PartyRow } from './DetailParts';
 import { ReceiverParties } from './ReceiverParties';
+import { unresolvedChatParty } from './unresolvedParty';
 import { formatRecordDate } from '../../lib/listDate.js';
 import { httpsLink } from '../../lib/externalLink';
 import { useSlackFileViews } from '../../lib/useSlackFileViews';
 
-const party = (p: SlackDetailParty): PartyRow => [
+const party = (detail: SlackDetail, p: SlackDetailParty): PartyRow => [
   p.role === 'sender' ? 'From' : 'To',
   p.self
     ? { text: 'Me', hint: p.address || null }
@@ -42,6 +43,7 @@ const party = (p: SlackDetailParty): PartyRow => [
         contact: p.contact,
         shared: p.shared,
         note: p.bot ? 'App' : null,
+        unresolved: unresolvedChatParty(detail, p),
       },
 ];
 
@@ -262,7 +264,7 @@ export function SlackDetailView({
         title={place || detail.title || '(No conversation name)'}
         timestamp={detail.timestamp}
       />
-      <ReceiverParties rows={detail.participants.map(party)} />
+      <ReceiverParties rows={detail.participants.map((p) => party(detail, p))} />
       <p className="content-inspector__chat" data-testid="slack-conversation">
         {c.kind === 'im' ? (
           <PartyName text={c.name || 'Unnamed conversation'} contact={c.contact} />

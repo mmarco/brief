@@ -281,7 +281,13 @@ export function AssistantDock({
   }, [blank, chatId, key, session.setQuestion]);
   const citations = useMemo(
     // A dock citation opens the cited record beside the dock, never the Assistant page (dockCitationHref).
-    () => citationMapsByAnswer(session.chat?.messages ?? [], session.chat?.items ?? [], dockCitationHref),
+    () =>
+      citationMapsByAnswer(
+        session.chat?.messages ?? [],
+        session.chat?.items ?? [],
+        dockCitationHref,
+        session.chat?.files,
+      ),
     [session.chat],
   );
   useEffect(() => brief().onChatsChanged(() => refresh((n) => n + 1)), []);

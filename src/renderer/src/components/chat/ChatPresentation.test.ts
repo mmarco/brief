@@ -312,7 +312,7 @@ it('distinguishes actual connection, permission, import, pause, refusal, retaine
     chatCoverageLine(
       summary('whatsapp', { history: { chats: 1, reached: 0, exhausted: 0, pending: 1, unanswered: 0 } }),
     ),
-  ).toContain('waiting for your phone');
+  ).toContain('Brief will retry automatically');
   expect(chatCoverageLine(summary('imessage', { phase: 'importing' }))).toContain('incomplete');
   expect(
     chatCoverageLine(
@@ -396,7 +396,7 @@ it('gives the set-aside Slack conversations as a count, and no failure code', as
   expect(host.textContent).not.toContain('slack-conversation-unavailable');
 });
 
-it('uses exact source/account controls, keeps Teams inactive and sends no Search or Teams request', async () => {
+it('uses exact source/account controls, filters Teams in place and sends no Search or Teams request', async () => {
   state.summaries = [
     summary('slack', { accountId: 'one' }),
     summary('slack', { accountId: 'two', enabled: false }),
@@ -419,14 +419,22 @@ it('uses exact source/account controls, keeps Teams inactive and sends no Search
       .querySelector<HTMLButtonElement>('button')!
       .dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })),
   );
-  expect(document.body.querySelector('[role="menuitemcheckbox"][data-disabled]')?.textContent).toContain('MS Teams');
+  const teams = document.body.querySelector<HTMLElement>('[role=menuitemcheckbox][aria-label="MS Teams"]');
+  expect(teams).toBeTruthy();
+  await act(async () => teams!.click());
+  // MS Teams is selected by the same rule as every other source (unify-teams-shared-surfaces task 4.2).
+  expect(state.choose).toHaveBeenLastCalledWith(
+    expect.objectContaining({ sources: ['slack', 'whatsapp', 'imessage', 'teams'] }),
+  );
+  expect(state.choose.mock.lastCall?.[0]).not.toHaveProperty('teamsVisible');
+  expect(document.body.querySelector('[role=dialog]')).toBeNull();
   const all = [...document.body.querySelectorAll<HTMLElement>('[role=menuitem]')].find(
     (e) => e.textContent === 'Show all',
   )!;
   await act(async () => all.click());
   expect(state.choose).toHaveBeenLastCalledWith({
     mode: 'chat',
-    sources: ['slack', 'whatsapp', 'imessage'],
+    sources: ['slack', 'teams', 'whatsapp', 'imessage'],
     accountIds: [],
     hiddenAccountIds: [],
   });
@@ -434,7 +442,12 @@ it('uses exact source/account controls, keeps Teams inactive and sends no Search
     (e) => e.textContent === 'Show none',
   )!;
   await act(async () => none.click());
-  expect(state.choose).toHaveBeenLastCalledWith({ mode: 'chat', sources: [], accountIds: [], hiddenAccountIds: [] });
+  expect(state.choose).toHaveBeenLastCalledWith({
+    mode: 'chat',
+    sources: [],
+    accountIds: [],
+    hiddenAccountIds: [],
+  });
   // fix-chat-hidden-accounts: selecting a source shows all of its accounts, even when a stale hidden id of that
   // source is still in the state shown (a quick deselect and select before main answered).
   state.navigation = { mode: 'chat', sources: ['whatsapp'], accountIds: [], hiddenAccountIds: ['one', 'wa-other'] };

@@ -30,7 +30,7 @@ const native = process.platform === 'win32' && process.arch === 'arm64';
 // The reader-media helper (its own lock and cached archive) exercises the promotion owner: no source helper has a
 // Windows installer since add-browser-session-sources group 17. Its install target is the resource folder.
 const FFMPEG = 'ffmpeg/arm64/ffmpeg.exe';
-const ffmpeg = (installed: { executable: string }): string => join(ffmpeg(installed), FFMPEG);
+const ffmpeg = (installed: { executable: string }): string => join(installed.executable, FFMPEG);
 
 const directories: string[] = [];
 const temp = () => {

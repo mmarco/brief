@@ -135,7 +135,6 @@ function liveRecords(db: Db): number {
 sourceItemResilienceSuite({
   source: 'imessage',
   containers: true,
-  pageStop: { scope: 'source', reason: 'iMessage has no browser account: its account is the 1 Messages store' },
   optional: {
     // The row's date never reads: the due read of the chat from the row before it sets it aside again.
     'item-still-fails': {
@@ -313,7 +312,7 @@ describe('iMessage item faults (make-source-imports-resilient 15.3)', () => {
     const s = setup();
     // The 12 rows of chat 5 fail on 1 page, after 10 good rows: nothing of that page is committed.
     for (const row of s.fixture.server.corpus.history.get(5)!) (row as Record<string, unknown>).text = 42;
-    expect(await s.run()).toEqual({ state: 'failed', errorCode: 'needs-update' });
+    expect(await s.run()).toEqual({ state: 'failed', errorCode: 'source-needs-update' });
     expect(setAsideRows(s.db)).toEqual([]);
   });
 

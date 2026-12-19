@@ -16,6 +16,7 @@ import type { RetrievalMetadata } from '../../shared/web/sourceRetrieval';
 import type { RecordScope } from '../../db/recordListing';
 import type { CountGroupBy, RecordCounts } from '../../db/recordCounts';
 import type { ListThreadsPage, ListThreadsQuery } from '../../db/threadListing';
+import type { SentFile } from './files';
 
 /**
  * The record reads that walk a whole scope (count_records, list_threads), run
@@ -75,7 +76,7 @@ export interface SentRecord {
 export type { SegmentOwners } from '../../db/ask/sourceEvidence';
 
 export type ToolOutcome =
-  | { ok: true; data: Record<string, unknown>; sent: SentRecord[]; owners?: SegmentOwners[] }
+  | { ok: true; data: Record<string, unknown>; sent: SentRecord[]; files?: SentFile[]; owners?: SegmentOwners[] }
   | { ok: false; error: string };
 
 /** One record as a tool reports it to the model. */

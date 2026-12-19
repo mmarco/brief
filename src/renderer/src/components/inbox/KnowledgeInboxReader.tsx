@@ -1,3 +1,5 @@
+import { conversationHref, isChatSource } from '../../../../shared/web/chat';
+import { RootLink } from '../NavigationLink';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { HeldThreadSelection } from '../../../../shared/web/askThreadReader';
 import type { KnowledgeAttachmentKey } from '../../../../shared/web/knowledge';
@@ -17,10 +19,12 @@ export function KnowledgeInboxReader({
   row,
   onClose,
   backToFile = false,
+  contextPane = false,
 }: {
   row: KnowledgeRow & { key: KnowledgeAttachmentKey };
   onClose(): void;
   backToFile?: boolean;
+  contextPane?: boolean;
 }): JSX.Element {
   const key = row.key;
   const identity = JSON.stringify(key);
@@ -50,7 +54,19 @@ export function KnowledgeInboxReader({
     };
   }, [identity]);
   const selection = result?.identity === identity ? result.selection : null;
-  useKnowledgeAttachmentFocus(readerRef, selection ? key.attachmentId : null);
+  useKnowledgeAttachmentFocus(readerRef, selection ? key.attachmentId : null, contextPane);
+  const conversation = selection?.conversation;
+  const chat =
+    conversation && isChatSource(conversation.source) && conversation.identity.kind === 'native'
+      ? conversationHref(
+          {
+            source: conversation.source,
+            accountId: conversation.accountId,
+            nativeConversationId: conversation.identity.id,
+          },
+          key.recordId,
+        )
+      : null;
   const port = useMemo<ConversationReaderPort>(
     () => ({
       readChat: (window, lane = 'foreground') =>
@@ -64,6 +80,7 @@ export function KnowledgeInboxReader({
   );
   return (
     <ConversationReaderFrame
+      closeLabel={contextPane ? 'Close message pane' : 'Close reader'}
       attachmentSource
       heading={
         heading ?? {
@@ -79,6 +96,13 @@ export function KnowledgeInboxReader({
       timestamp={heading?.timestamp ?? row.timestamp}
       onClose={onClose}
     >
+      {contextPane && selection ? (
+        <div className="knowledge-source-return">
+          <RootLink to={chat ?? '/inbox?record=' + encodeURIComponent(key.recordId)}>
+            {chat ? 'Open in Chat' : 'Open in Inbox'}
+          </RootLink>
+        </div>
+      ) : null}
       {backToFile ? (
         <div className="knowledge-source-return">
           <Button size="compact" variant="ghost" aria-label="Back to file" onClick={onClose}>

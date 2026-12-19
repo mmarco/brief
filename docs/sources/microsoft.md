@@ -6,10 +6,7 @@ earlier path).
 
 ### Microsoft sign-in
 
-Every Microsoft source shares one sign-in. Outlook Mail is the only one today
-(`MICROSOFT_SOURCES`, `src/shared/web/microsoft.ts`); Outlook Calendar, Outlook
-Contacts, OneNote, OneDrive and Teams chats are absent until their own changes
-ship (TODOS.md).
+Outlook Mail and [Teams](teams.md) share the Microsoft browser session. Each source has its own connection state, import window and checkpoint. Teams requires a verified work membership. Outlook can continue while Teams is off or interrupted.
 
 - **The browser session is the only path** (add-browser-session-sources, task
   17.3). The user signs in to Microsoft in the visible window of the 1

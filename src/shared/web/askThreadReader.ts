@@ -51,7 +51,22 @@ export interface AskContentTarget {
         contactId: string | null;
       };
 }
+export interface TeamsCitationTarget {
+  messages: import('./teamsView').TeamsMessage[];
+  /** The conversation on the shared Chat reads, and its held window around the cited message (unify-teams-shared-surfaces). */
+  conversationRef: import('./chatRecipient').SourceConversationRef;
+  history: import('./chat').ChatMessage[];
+  /** The cited message's source record. */
+  recordId: string;
+  name: string;
+  account: string;
+  conversation: string;
+  message: string;
+  parent: string | null;
+  revision: number;
+}
 export type AskThreadTargetResult =
+  | { kind: 'teams'; target: TeamsCitationTarget }
   | { kind: 'thread'; target: HeldThreadTarget }
   | { kind: 'content'; target: AskContentTarget }
   | { kind: 'copy' }

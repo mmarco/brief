@@ -1,3 +1,4 @@
+import type { OutboxEntry } from '../../../../shared/web/inboxConversations';
 /**
  * Inbox › Drafts & Sent (consolidate-inbox-filters "Drafts & Sent lists drafts and sent messages from every
  * source"): one list of outbox rows, each the Inbox Record Row led by its recipient ("To …", the label main
@@ -39,13 +40,19 @@ export const editsDraftInBrief = (source: InboxSource): boolean =>
 export const editDraftPath = (recordId: string): string =>
   `/inbox/compose?${new URLSearchParams({ draft: recordId }).toString()}`;
 
-/** An outbox row as the Inbox Record Row draws it: the recipient leads, with no Contact card. */
+/** The mark of a Teams draft whose send is pending: Teams did not confirm it, and Brief does not send it again. */
+export const SEND_STATUS_UNKNOWN = 'Send status unknown';
+
+/**
+ * An outbox row as the Inbox Record Row draws it: the recipient leads, with no Contact card. A pending Teams draft
+ * (it has no subject) shows "Send status unknown" in the subject place after the bar.
+ */
 export function outboxItem(row: InboxOutboxRow): InspectionItem {
   return {
     id: row.id,
     source: row.source,
     accountId: row.accountId,
-    title: row.subject,
+    title: row.pending ? SEND_STATUS_UNKNOWN : row.subject,
     preview: row.excerpt,
     timestamp: row.timestamp,
     // Never shown: InboxRow draws no context, and an outbox row has none (A8).
@@ -63,11 +70,11 @@ export function InboxOutboxList({
   label = 'Drafts and sent messages',
   onScroll,
 }: {
-  rows: readonly InboxOutboxRow[];
+  rows: readonly OutboxEntry[];
   selectedId: string | null;
   /** A row's sender trigger and card (compact-inbox-density-and-controls D4); the card names the row's place. */
   senderCard?: ((row: InboxOutboxRow) => InboxSenderCardSlot | undefined) | undefined;
-  onOpen(row: InboxOutboxRow): void;
+  onOpen(row: OutboxEntry): void;
   listRef?: Ref<HTMLOListElement> | undefined;
   label?: string | undefined;
   onScroll?: ((top: number) => void) | undefined;

@@ -51,7 +51,7 @@ export const SOURCE_SYNC_LANE: Record<SourceKind, SyncLane> = descriptorMap((kin
 const PER_ACCOUNT_LANES = ['google', 'slack', 'slack-files', 'slack-emoji'] as const satisfies readonly SyncLane[];
 type PerAccountLane = (typeof PER_ACCOUNT_LANES)[number];
 /** The queue an operation waits in: its lane, or `<lane>:<accountId>` on a per-account lane. Operations of one queue run one at a time. */
-export type LaneQueue = SyncLane | `${PerAccountLane}:${string}`;
+export type LaneQueue = SyncLane | `mail-files:${string}` | `${PerAccountLane}:${string}`;
 export function laneQueue(lane: SyncLane, accountId: string | undefined): LaneQueue {
   const perAccount = (PER_ACCOUNT_LANES as readonly SyncLane[]).includes(lane);
   if (perAccount && accountId === undefined) throw new Error(`lane ${lane} needs an account`);
@@ -70,13 +70,28 @@ export interface SyncDue extends SyncKey {
   cadenceMs: number;
   blockedReason: SyncBlockedReason | null;
 }
+/**
+ * The conversations a run reads (messaging-polish D6): a hint that narrows the run. It never changes ownership: the
+ * request waits for, or joins, the account's one run. Native conversation ids, as each source names them.
+ */
+export interface SyncScope {
+  conversations: readonly string[];
+}
 export interface SyncTrigger extends SyncKey {
   priority: 'automatic' | 'manual';
+  /** Absent: the whole account. */
+  scope?: SyncScope;
 }
 export type SyncRunResult =
   | { state: 'completed'; reconciliationDueAt?: number; accountOutcomes?: readonly AccountSyncOutcome[] }
   | { state: 'yielded'; reconciliationDueAt?: number; accountOutcomes?: readonly AccountSyncOutcome[] }
-  | { state: 'failed'; retryAfterMs?: number; errorCode?: string; accountOutcomes?: readonly AccountSyncOutcome[] }
+  | {
+      state: 'failed';
+      retryAfterMs?: number;
+      errorCode?: string;
+      recoveryOperation?: string;
+      accountOutcomes?: readonly AccountSyncOutcome[];
+    }
   | { state: 'blocked'; reason: SyncBlockedReason; errorCode?: string; accountOutcomes?: readonly AccountSyncOutcome[] }
   /**
    * The source asked not to be checked before `notBefore` and checked nothing
@@ -184,11 +199,21 @@ export class SourceSyncScheduler {
     return null;
   }
 
+  /**
+   * One pending entry per execution key. A request of the same generation merges into it: a manual request raises its
+   * priority, the conversations of two scoped requests join, and a request without a scope widens it to the whole
+   * account. A request of another generation replaces it (the port's attempt drops a stale one).
+   */
   request(key: SyncTrigger): void {
     if (this.stopped) return;
     const previous = this.pending.get(key.executionKey);
-    if (!previous || previous.generation !== key.generation || key.priority === 'manual') {
+    if (!previous || previous.generation !== key.generation) {
       this.pending.set(key.executionKey, { ...key, enqueuedAt: this.now() });
+    } else {
+      const base = key.priority === 'manual' ? { ...key, enqueuedAt: this.now() } : previous;
+      const { scope: _scope, ...entry } = base;
+      const scope = mergeScope(previous.scope, key.scope);
+      this.pending.set(key.executionKey, { ...entry, ...(scope ? { scope } : {}) });
     }
     this.drain();
   }
@@ -276,8 +301,10 @@ export class SourceSyncScheduler {
     this.active.delete(item.executionKey);
     this.lanes.delete(queueOf(item));
     // A tick during this run is already satisfied by its terminal result.
-    // Explicit reimport intent, however, must survive the running operation.
+    // Explicit reimport intent, however, must survive the running operation. A scoped run read only its
+    // conversations, so it satisfies no whole-account tick.
     if (
+      !item.scope &&
       (result.state === 'completed' || result.state === 'deferred') &&
       this.pending.get(item.executionKey)?.priority === 'automatic'
     )
@@ -293,18 +320,21 @@ export class SourceSyncScheduler {
       const failures = result.state === 'failed' ? previous + 1 : result.state === 'deferred' ? previous : 0;
       this.failures.set(item.executionKey, failures);
       const random = this.clock.random();
+      const row =
+        result.state === 'completed'
+          ? this.port.due().find((due) => due.executionKey === item.executionKey)
+          : undefined;
       const next =
-        result.state === 'failed'
-          ? now + Math.max(retryDelayMs(failures, random), result.retryAfterMs ?? 0)
-          : result.state === 'yielded'
-            ? now
-            : result.state === 'deferred'
-              ? Math.max(now, result.notBefore)
-              : now +
-                Math.round(
-                  (this.port.due().find((due) => due.executionKey === item.executionKey)?.cadenceMs ?? MAX_TIMER_MS) *
-                    (0.9 + random * 0.2),
-                );
+        // A completed scoped run keeps the account's planned ordinary check.
+        item.scope && result.state === 'completed' && row
+          ? row.nextEligibleAt
+          : result.state === 'failed'
+            ? now + Math.max(retryDelayMs(failures, random), result.retryAfterMs ?? 0)
+            : result.state === 'yielded'
+              ? now
+              : result.state === 'deferred'
+                ? Math.max(now, result.notBefore)
+                : now + Math.round((row?.cadenceMs ?? MAX_TIMER_MS) * (0.9 + random * 0.2));
       this.port.settle(item, result, next, now);
     } catch (error) {
       logSchedulerFault('settle', error);
@@ -367,6 +397,12 @@ export class SourceSyncScheduler {
 /** The source kind an execution key belongs to (`${kind}:…`). */
 function sourceOfKey(executionKey: string): SourceKind | null {
   return [...SOURCE_KINDS].sort((a, b) => b.length - a.length).find((kind) => executionKey.startsWith(kind)) ?? null;
+}
+
+/** The scope of two merged requests: their conversations joined, or the whole account when either has no scope. */
+function mergeScope(a: SyncScope | undefined, b: SyncScope | undefined): SyncScope | undefined {
+  if (!a || !b) return undefined;
+  return { conversations: [...new Set([...a.conversations, ...b.conversations])] };
 }
 
 function queueOf(key: SyncKey): LaneQueue {

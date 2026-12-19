@@ -3,7 +3,7 @@ import React, { act } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
-import type { InboxOutboxRow } from '../../../../shared/web/inboxConversations';
+import type { InboxOutboxRow, OutboxEntry } from '../../../../shared/web/inboxConversations';
 import { setBriefForTests } from '../../lib/brief.js';
 import {
   InboxOutboxList,
@@ -42,7 +42,7 @@ const row = (over: Partial<InboxOutboxRow>): InboxOutboxRow => ({
   ...over,
 });
 const onOpen = vi.fn();
-const render = (rows: InboxOutboxRow[], selectedId: string | null = null) =>
+const render = (rows: OutboxEntry[], selectedId: string | null = null) =>
   act(async () =>
     root.render(
       React.createElement(
@@ -141,4 +141,47 @@ it('opens held drafts from every supported mail provider at the composer address
   expect(editDraftPath('g1')).toBe('/inbox/compose?draft=g1');
   // A record id is one parameter, whatever it holds.
   expect(new URL(editDraftPath('a&b=c d'), 'https://x').searchParams.get('draft')).toBe('a&b=c d');
+});
+
+// unify-teams-shared-surfaces 5.6: a Teams draft is an ordinary local chat draft row.
+it('shows a Teams draft as an ordinary local draft row', async () => {
+  await render(
+    [
+      {
+        id: 'draft:t',
+        kind: 'local-draft',
+        source: 'teams',
+        accountId: 'T',
+        recordId: null,
+        draftId: 't',
+        conversation: null,
+        subject: null,
+        timestamp: Date.now(),
+        to: 'Launch',
+        excerpt: 'Move it to Thursday.',
+      },
+    ],
+    'draft:t',
+  );
+  const row = host.querySelector('.brief-inbox__row');
+  expect(row?.textContent).toContain('Launch');
+  expect(row?.textContent).toContain('Move it to Thursday.');
+  expect(row?.classList.contains('teams-outbox-row')).toBe(false);
+  expect(row?.getAttribute('aria-pressed')).toBe('true');
+});
+
+// Value: protects=unify-teams-shared-surfaces (a Teams draft whose send is uncertain says so in Drafts, as the earlier
+// Teams outbox row did); fails_when=the row drops the pending mark or shows it on a draft that is not pending;
+// seam=InboxOutboxList over InboxOutboxRow.pending
+it('shows "Send status unknown" after the bar on a pending Teams draft, and nothing on the others', async () => {
+  const teams = row({ id: 'draft:t', source: 'teams', accountId: 'T', draftId: 't', to: 'Ada', excerpt: 'Ship it' });
+  await render([
+    { ...teams, pending: true },
+    { ...teams, id: 'draft:u', draftId: 'u', excerpt: 'Later' },
+  ]);
+  const rows = [...host.querySelectorAll('[data-testid="inbox-row"]')];
+  expect(rows[0]?.querySelector('.inbox-row__subject')?.textContent).toBe('Send status unknown');
+  expect(rows[0]?.textContent).toMatch(/^To Ada.*Send status unknown.*“Ship it”/);
+  expect(rows[1]?.querySelector('.inbox-row__subject')).toBeNull();
+  expect(rows[1]?.textContent).not.toContain('Send status unknown');
 });

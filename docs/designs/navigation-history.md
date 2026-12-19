@@ -4,6 +4,16 @@ The shared app bar shows compact Back and Forward chevrons directly to the left 
 destination. At a root both controls remain in place and disabled. The separate
 Destination row is absent. Page content scrolls independently of the app bar.
 
+## Contact entry from a conversation
+
+Keep the source and account ID on the Contact navigation entry. Use the hint only to select an eligible direct reply destination. Preserve the existing Back target and the draft for each destination.
+
+## Leave a composer
+
+Before a new destination replaces the current visit, Brief checks the mounted editors. A pending check owns the first destination. Another click cannot reuse that decision. Keep the original visit and its Forward branch until the approved route opens. A cancelled move keeps the current editor in place.
+
+The window uses one router blocker for direct links. The navigation controller asks the same guard before a section change, drill-down or traversal. A matching visit ID and address prevent a second prompt. Routine updates within the current screen keep the visit.
+
 ## Intent and journeys
 
 | Action | Intent | Example |
@@ -83,6 +93,9 @@ Tab controls continue to use ordinary arrows without consuming modified arrows.
 Evidence and validation status live in the validation record.
 
 ## Launch location (complete-uat-ws10-navigation-recovery)
+
+When a window reopens People from Review or Attention rules, it starts on All contacts.
+An explicit **Review matches** action still opens the selected Contact's group. Back and Forward keep their tab.
 
 The trail is still window memory, but REV-23 adds one persisted value: the main window's last location and the mode the
 run showed. Main records the route as the window navigates and loads it at the next window opening once the reader

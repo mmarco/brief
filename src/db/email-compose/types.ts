@@ -8,6 +8,11 @@ export type PrivateEmailDraft = {
   generation: number;
   kind: 'new' | 'reply' | 'reply-all' | 'forward' | 'draft';
   parentRecordId: string | null;
+  savePolicy: 'local' | 'provider';
+  originRecordId: string | null;
+  originBinding: ProviderDraftSnapshot['binding'] | null;
+  originSnapshot: PrivateProviderSnapshot | null;
+  replyParentRecordId: string | null;
   revision: number;
   fields: ComposeFields;
   state: 'active' | 'discarded' | 'sent';
@@ -39,6 +44,11 @@ export type EmailRevision = {
 };
 export type EmailAttemptState =
   'prepared' | 'cancelled' | 'dispatching' | 'accepted' | 'sent-confirmed' | 'not-sent' | 'unknown';
+/**
+ * The attempt states that end a send. Startup repair (./recovery.ts) and the draft checks treat every other state as
+ * unresolved. The live profile step of the personal test profiles reads this set.
+ */
+export const EMAIL_ATTEMPT_FINAL_STATES: readonly EmailAttemptState[] = ['cancelled', 'sent-confirmed', 'not-sent'];
 export type EmailAttempt = {
   id: string;
   accountId: string;

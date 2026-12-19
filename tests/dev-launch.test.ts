@@ -77,3 +77,11 @@ it('forwards BRIEF_PRIORITY_MATCH_FIXTURE and no provider key', () => {
   expect(args).toContain(`--brief-env=BRIEF_PRIORITY_MATCH_FIXTURE=${fixture}`);
   expect(args.some((arg) => arg.includes('not-a-real-key'))).toBe(false);
 });
+
+// Value: protects=the Ollama stub reaches the Brief-Dev.app that the macOS launch helpers start, so an Ask spec on
+// "Ollama · this Mac" talks to its loopback stub and never to a real Ollama; fails_when=BRIEF_OLLAMA_ORIGIN is missing
+// from FORWARD; why_new=simplify-ai-provider-settings task 8.1
+it('forwards BRIEF_OLLAMA_ORIGIN', () => {
+  const { args } = launchWith({ BRIEF_OLLAMA_ORIGIN: 'http://127.0.0.1:43210' });
+  expect(args).toContain('--brief-env=BRIEF_OLLAMA_ORIGIN=http://127.0.0.1:43210');
+});

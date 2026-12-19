@@ -89,18 +89,22 @@ On the first visit to the Priorities page on a local civil day, when a Today mar
 - **THEN** Inbox uses yesterday's marks and counts as they are
 
 ### Requirement: Brief matches messages to priorities
-Brief SHALL rank eligible incoming targets across the existing 14 local calendar dates independently for each active priority. Account visibility, effective Never, deletion and authorized history rules apply before outbound work and commit. Brief SHALL keep sanitized ranking and classification inputs within the approved evidence for each target. Brief SHALL use each target's best rank across active priorities to assign it to ranks 1–40 or 41–80. It SHALL dispatch the first wave before the second and publish each completed match while other work is pending. It SHALL classify only the union of these two waves. The model threshold is 0.50 inclusive.
+Brief SHALL select eligible incoming targets across the existing 14 local calendar dates. When the selected vendor offers a Shortlist model (OpenRouter), Brief SHALL rank the targets independently for each active priority and use each target's best rank across active priorities to assign it to ranks 1–40 or 41–80. When the selected vendor offers no Shortlist model (Claude, OpenAI, LLM API and Ollama), Brief SHALL order the targets unread first, then newest first, and SHALL assign positions 1–40 and 41–80 in that order for all active priorities. Account visibility, effective Never, deletion and authorized history rules apply before outbound work and commit. Brief SHALL keep sanitized ranking and classification inputs within the approved evidence for each target. It SHALL dispatch the first wave before the second and publish each completed match while other work is pending. It SHALL classify only the union of these two waves. The model threshold is 0.50 inclusive.
 
-A selected target SHALL be eligible for new matches under any active priority. A complete negative SHALL replace a previous positive only when that pair ranks within 80 for this run. An omitted, refused, failed or obsolete decision SHALL preserve stored answers. A complete structured response SHALL identify all evaluated targets and all positive pairs. Removal of a target or priority, a priority text edit, or loss of consent or evidence SHALL retain their existing invalidation behavior.
+A selected target SHALL be eligible for new matches under any active priority. A complete negative SHALL replace a previous positive only when that pair is within the 80 selected for this run. An omitted, refused, failed or obsolete decision SHALL preserve stored answers. A complete structured response SHALL identify all evaluated targets and all positive pairs. Removal of a target or priority, a priority text edit, or loss of consent or evidence SHALL retain their existing invalidation behavior.
 
 #### Scenario: Cross-priority selection
-- **WHEN** a message ranks 12th for one priority and 95th for another
+- **WHEN** OpenRouter is the vendor and a message ranks 12th for one priority and 95th for another
 - **THEN** a positive for either priority can add a match
 - **AND** a negative for the second priority preserves a confirmed match for that priority
 
 #### Scenario: Wave boundaries
 - **WHEN** best ranks are 40, 41, 80 and 81
 - **THEN** the first target belongs to the first wave, the next two belong to the second wave, and the fourth receives no new target check
+
+#### Scenario: One stage without a shortlist
+- **WHEN** OpenAI is the vendor and 120 eligible messages exist, 30 of them unread
+- **THEN** Brief sends no ranking request, the first wave holds the 30 unread messages and the 10 newest read messages, the second wave holds the next 40 newest read messages, and the 40 oldest messages receive no new target check
 
 #### Scenario: A new message
 - **WHEN** a By priority sender writes about a venue deposit, the priority "Decide my birthday party plans" is in Urgent and important, and the model answers 0.8 for it
@@ -120,7 +124,7 @@ A selected target SHALL be eligible for new matches under any active priority. A
 
 #### Scenario: A move activates a priority
 - **WHEN** the user moves a priority from Neither to Urgent and important
-- **THEN** its stored matches make their messages wait on the next Inbox read, and Brief rebuilds ranking for the changed active set
+- **THEN** its stored matches make their messages wait on the next Inbox read, and Brief rebuilds the selection for the changed active set
 
 #### Scenario: Several matches
 - **WHEN** one message has answers of 0.7 and 0.6 for two priorities
@@ -154,61 +158,34 @@ A selected target SHALL be eligible for new matches under any active priority. A
 - **WHEN** two otherwise eligible unanswered messages arrived at local midnight 13 dates ago and immediately before that midnight
 - **THEN** only the message at midnight falls inside the default Prioritized list and the matching window, including across a daylight-saving transition
 
-### Requirement: Priority matching sends text only to the AI provider and only when it is on
-Matching SHALL require the matching switch, authorized data flow and a Settings-saved key for each selected cloud route. Settings SHALL name the destinations for both stages, their inputs and gateway forwarding before background sharing starts. Brief SHALL send the active priority query and eligible message documents to the reranker, and shortlisted targets, active priorities and allowed earlier context to the classifier. Environment-only keys SHALL NOT enable matching. Turning matching off stops sends and keeps answers stored. Prioritized Inbox hides priority groups while off. The existing Settings link SHALL open the matching controls.
-
-#### Scenario: Independent destinations
-- **WHEN** Ask uses one provider and the user enables authorized matching using other configured routes
-- **THEN** each stage sends only to its selected route and an Ask provider change leaves both routes intact
-
-#### Scenario: Missing authorization
-- **WHEN** a required key or approval for the selected matching flow is missing
-- **THEN** no new matching data leaves the machine and Settings identifies the missing requirement
-
-#### Scenario: No key
-- **WHEN** either selected cloud stage has no key saved in Settings
-- **THEN** the missing credential prevents new sends and Settings identifies the route
-
-#### Scenario: A key only in the environment
-- **WHEN** only an environment key is available
-- **THEN** background matching stays inactive
-
-#### Scenario: A key is saved
-- **WHEN** both stages have valid saved keys, the matching flow has been approved and the switch is on
-- **THEN** Brief starts ranking and then classifying the two waves
-
-#### Scenario: The switch is turned off
-- **WHEN** the user turns matching off
-- **THEN** pending work stops, prior answers remain stored and Inbox hides priority groups
-
-#### Scenario: Another Ask backend is selected
-- **WHEN** the Ask provider changes during ranking
-- **THEN** the matching destinations and run remain the same
-
-#### Scenario: An old Settings link
-- **WHEN** the user opens an existing link to priority matching settings
-- **THEN** Settings opens the independent matching controls
-
 ### Requirement: Matching stays inside the provider's limits and reports its state
-Brief SHALL keep its matching requests and its Ask requests together inside the selected provider's request limit when the provider has a known limit, and SHALL wait when the provider tells it to wait. For LLM API, the known limit is the account's limit for llmapi.ai. Matching SHALL leave part of that limit free for Ask and SHALL take no new work while an Ask answer is in progress on the same provider. Matching SHALL NOT delay, block or fail an Inbox read, a source check or an Ask answer. While ranking or classification is in progress, Priorities and Prioritized Inbox SHALL report ranking status followed by completed and total shortlisted messages. Inbox SHALL use the answers that exist. A message with no answer SHALL NOT be a match.
+Brief SHALL keep its matching requests and its Ask requests together inside the selected vendor's request limit when the vendor has a known limit, and SHALL wait when the vendor tells it to wait. For LLM API, the known limit is the account's limit for llmapi.ai. Matching SHALL leave part of that limit free for Ask and SHALL take no new work while an Ask answer is in progress on the same vendor; this includes Ollama, which has no known limit. Matching SHALL NOT delay, block or fail an Inbox read, a source check or an Ask answer. While ranking is in progress on OpenRouter, Priorities and Prioritized Inbox SHALL report ranking status. While classification is in progress, they SHALL report completed and total selected messages. On a vendor without a Shortlist model, the ranking status SHALL NOT appear. Inbox SHALL use the answers that exist. A message with no answer SHALL NOT be a match.
 
-When the provider refuses the key, Brief SHALL stop matching, SHALL say on the Priorities page and in Settings that the provider refused the key, and SHALL start again when the user saves a key, changes the provider or changes the switch. When a request fails for another reason (no network, a provider error, an answer Brief cannot read, or a refusal of one question), Brief SHALL try that message again later, SHALL NOT lose the other answers, and SHALL say on the Priorities page that matching is paused while it cannot reach the provider. Brief SHALL NOT show a match that the model did not give.
+When the vendor refuses the key, Brief SHALL stop matching, SHALL say on the Priorities page and in Settings that the vendor refused the key, and SHALL start again when the user saves a key, changes the vendor or changes the switch. When a request fails for another reason (no network, Ollama not running, a vendor error, an answer Brief cannot read, or a refusal of one question), Brief SHALL try that message again later, SHALL NOT lose the other answers, and SHALL say on the Priorities page that matching is paused while it cannot reach the vendor. Brief SHALL NOT show a match that the model did not give.
 
 #### Scenario: A long edit run
-- **WHEN** the user edits a priority and the eligible corpus fits the selected reranker’s supported limits
+- **WHEN** the user edits a priority on OpenRouter and the eligible corpus fits the Shortlist model's supported limits
 - **THEN** the page shows the progress, the first wave has dispatch priority, Inbox re-sorts as answers arrive, and other reads stay responsive
+
+#### Scenario: No ranking status without a shortlist
+- **WHEN** the user edits a priority on Claude
+- **THEN** the page goes straight to the matching progress with completed and total selected messages, and never shows a ranking status
 
 #### Scenario: Ask during a run
 - **WHEN** the user sends an Ask question on LLM API while a matching run on LLM API is in progress
 - **THEN** the Ask requests go out at once, the answer does not fail because of the request limit, and matching continues after the answer
 
+#### Scenario: Ask during a local run
+- **WHEN** the user sends an Ask question on Ollama while matching on Ollama is in progress
+- **THEN** matching takes no new work until the answer ends, and continues after it
+
 #### Scenario: Rate limited
-- **WHEN** the provider answers that the limit is reached
-- **THEN** Brief waits for the time the provider gives and continues, and no answer is lost or duplicated
+- **WHEN** the vendor answers that the limit is reached
+- **THEN** Brief waits for the time the vendor gives and continues, and no answer is lost or duplicated
 
 #### Scenario: Key refused
 - **WHEN** OpenAI refuses the key
-- **THEN** matching stops, the page and Settings say that OpenAI refused the key, stored answers stay in use, and no other provider receives the text
+- **THEN** matching stops, the page and Settings say that OpenAI refused the key, stored answers stay in use, and no other vendor receives the text
 
 #### Scenario: A question is refused
 - **WHEN** OpenAI answers one priority's question with a refusal and the others with probabilities
@@ -218,9 +195,13 @@ When the provider refuses the key, Brief SHALL stop matching, SHALL say on the P
 - **WHEN** the network is unavailable while new messages are held from a local source
 - **THEN** those messages have no match, the page says that matching is paused, and they are matched when the network returns
 
+#### Scenario: Ollama stops during a run
+- **WHEN** Ollama stops answering while matching runs on Ollama
+- **THEN** the page says that matching is paused, stored answers stay, and the missing decisions resume when Ollama answers again
+
 #### Scenario: Quit during a run
 - **WHEN** the user quits Brief while messages still wait for an answer
-- **THEN** Brief retains stored answers and verified rankings, rebuilds the shortlist from currently eligible messages, and resumes the missing decisions on the next start
+- **THEN** Brief retains stored answers and verified rankings, rebuilds the selection from currently eligible messages, and resumes the missing decisions on the next start
 
 #### Scenario: Return while the matcher runs
 
@@ -323,54 +304,21 @@ While Priority matching is on, the sender card of an Inbox row (`inbox-attention
 - **THEN** the card shows both profile links and the Matched priority label with its text
 - **AND** it offers no editable attention setting
 
-### Requirement: The decision model comes from the AI provider
-Matching SHALL use independent reranker and classifier settings. The default reranker SHALL be Voyage 2.5 Lite through OpenRouter. The default classifier SHALL be Jev through OpenRouter. A classifier change SHALL start a fresh ranking and recheck current wave members even if answers exist. Existing matches SHALL remain visible pending valid replacements. Settings SHALL identify unsupported models or unavailable routes. Brief SHALL NOT substitute another provider automatically.
-
-#### Scenario: Decision classifier
-- **WHEN** Jev evaluates a wave of targets from one conversation
-- **THEN** it answers one independent Noul per active priority against the conversation and scores each target against the priorities that pass
-- **AND** a positive conversation decision alone never creates an Inbox match
-
-#### Scenario: Chat classifier
-- **WHEN** Brief dispatches targets that fit one conversation request to a chat classifier
-- **THEN** a single structured call considers all active priorities and returns individual target–priority decisions using only each target's authorized evidence
-
-#### Scenario: Classifier changes with work pending
-- **WHEN** the user changes the classifier and the previous classifier responds late
-- **THEN** Brief ignores the old response, rebuilds the rankings and progressively rechecks the union of the new top 80 per priority
-- **AND** confirmed matches outside that union remain visible
-
-#### Scenario: Only decision models are listed
-- **WHEN** the user browses classifiers in the decision category
-- **THEN** only supported decision models appear there, with supported chat models identified separately
-
-#### Scenario: OpenAI account without the model
-- **WHEN** the account has no access to a selected OpenAI classifier
-- **THEN** Settings shows that it is unavailable and does not substitute another model
-
-#### Scenario: Separate models
-- **WHEN** the user changes the Ask model
-- **THEN** the selected reranker and classifier remain the same
-
-#### Scenario: A new decision model
-- **WHEN** the selected decision model changes
-- **THEN** the matcher rebuilds the shortlist and rechecks eligible targets even if a previous model supplied their answers
-
-#### Scenario: Anthropic is the provider
-- **WHEN** direct Anthropic is selected for a supported chat classifier
-- **THEN** Brief uses the conversation classification route after the configured reranker
-
-#### Scenario: Model list unavailable
-- **WHEN** a provider catalog cannot be fetched
-- **THEN** Settings retains the saved selection or default and identifies the catalog error
-
 ### Requirement: Control Slack history for priority matching
 
-Brief SHALL offer optional Slack history and a dependent option to include the user's sent replies. Both SHALL default off. Settings SHALL identify the selected provider and the scope of history.
+Brief SHALL offer optional Slack history and a dependent option to include the user's sent replies. On a fresh profile, both SHALL start on. On the first start after an upgrade from preferences version 23 or older, both SHALL be set on once (owner decision, 2026-12-12). After that, a choice the user makes SHALL persist. A profile whose preferences file is missing or cannot be read SHALL keep its stored choices. Settings SHALL identify the selected vendor and the scope of history.
 
 #### Scenario: A new profile
-- **WHEN** the user opens AI provider settings
-- **THEN** both history choices are off and Settings explains the provider, message scope, count and time window
+- **WHEN** a new user opens AI provider settings for the first time
+- **THEN** both history choices are on and Settings explains the vendor, message scope, count and time window
+
+#### Scenario: An upgraded profile
+- **WHEN** a user who left both history choices off upgrades from preferences version 23
+- **THEN** both choices are on after the first start
+
+#### Scenario: A choice after the upgrade
+- **WHEN** the user turns both history choices off after the upgrade and Brief starts again
+- **THEN** both choices stay off
 
 ### Requirement: Select earlier Slack messages for a target
 
@@ -434,3 +382,87 @@ The matcher SHALL reuse a complete decision across syncs and launches when the a
 
 - **WHEN** Brief starts with previously completed work
 - **THEN** it verifies the inputs and resumes only the work that still needs a result
+
+### Requirement: Priority matching sends text only to the selected vendor and only when it is on
+Matching SHALL send only to the selected vendor. It SHALL require the matching switch and, for a cloud vendor, authorized data flow and a Settings-saved key for that vendor. Settings SHALL name the destination, its inputs and gateway forwarding, directly above "Allow background matching". Brief SHALL send the active priority query and eligible message documents to the Shortlist model when the vendor offers one, and selected targets, active priorities and allowed earlier context to the Matching model. Environment-only keys SHALL NOT enable matching. Ollama SHALL need no consent and no key, because nothing leaves the Mac. On a fresh profile, and on the first start after an upgrade from preferences version 23 or older, the matching switch and "Allow background matching" SHALL be on. "Allow background matching" SHALL keep its value when the user selects another vendor, and SHALL cover the newly selected vendor; the disclosure line above it SHALL name that vendor. Turning matching off stops sends and keeps answers stored. Prioritized Inbox hides priority groups while off. The existing Settings link SHALL open the matching controls.
+
+#### Scenario: One destination
+- **WHEN** OpenRouter is the vendor, matching is on, consent is given and the OpenRouter key is saved
+- **THEN** both the Shortlist model and the Matching model requests go to OpenRouter, and no matching request goes to any other vendor
+
+#### Scenario: Fresh profile
+- **WHEN** a new user opens AI provider settings for the first time
+- **THEN** OpenRouter is selected, and the matching switch and "Allow background matching" are on
+
+#### Scenario: Vendor change keeps consent
+- **WHEN** matching runs on OpenRouter with consent and the user selects OpenAI with a saved OpenAI key
+- **THEN** "Allow background matching" stays on under OpenAI's disclosure, the next matching requests go to OpenAI, no further request goes to OpenRouter, and stored answers stay
+
+#### Scenario: Ollama needs no consent
+- **WHEN** the user selects Ollama, it runs with a usable Matching model, and the switch is on
+- **THEN** matching starts without a consent checkbox or a key, and no matching text leaves the Mac
+
+#### Scenario: Missing authorization
+- **WHEN** a cloud vendor is selected and its key or the consent is missing
+- **THEN** no new matching data leaves the machine and Settings identifies the missing requirement
+
+#### Scenario: A key only in the environment
+- **WHEN** only an environment key is available for the selected cloud vendor
+- **THEN** background matching stays inactive
+
+#### Scenario: A key is saved
+- **WHEN** the selected cloud vendor has a valid saved key, consent is given and the switch is on
+- **THEN** Brief starts the run: ranking then matching on OpenRouter, or matching alone on another vendor
+
+#### Scenario: The switch is turned off
+- **WHEN** the user turns matching off
+- **THEN** pending work stops, prior answers remain stored and Inbox hides priority groups
+
+#### Scenario: An old Settings link
+- **WHEN** the user opens an existing link to priority matching settings
+- **THEN** Settings opens the AI provider tab and scrolls to the matching controls
+
+#### Scenario: Upgraded profile
+- **WHEN** a user upgrades from preferences version 23 with consent not given and the selected cloud vendor's key saved
+- **THEN** the matching switch and "Allow background matching" are on, and matching sends to that vendor without a new tick
+
+### Requirement: The Matching model comes from the selected vendor
+Matching SHALL use the selected vendor's Matching model and, on OpenRouter only, its Shortlist model. Each vendor SHALL keep its own saved Matching model; an empty choice means the vendor's default. The defaults SHALL be: OpenRouter `~typesafe/jev-latest` (decision) with Shortlist model Voyage 2.5 Lite; LLM API `jev-latest` (decision); OpenAI `gpt-6-luna` (decision); Claude `claude-sonnet-5` (structured chat); Ollama the most recently modified installed model that declares text completion. On LLM API and OpenAI, the Matching model list SHALL hold only decision models. On Claude and Ollama, it SHALL hold only models that can return structured chat answers. On OpenRouter, it SHALL hold decision models and structured chat models in one list, grouped as "Decision models" and "Chat models". A Matching model or Shortlist model change SHALL start a fresh selection and recheck current wave members even if answers exist. Existing matches SHALL remain visible pending valid replacements. Settings SHALL identify unsupported models or unavailable lists. Brief SHALL NOT substitute another vendor or model automatically.
+
+#### Scenario: Decision classifier
+- **WHEN** Jev evaluates a wave of targets from one conversation
+- **THEN** it answers one independent Noul per active priority against the conversation and scores each target against the priorities that pass
+- **AND** a positive conversation decision alone never creates an Inbox match
+
+#### Scenario: Chat classifier
+- **WHEN** Brief dispatches targets that fit one conversation request to a structured chat Matching model on Claude, OpenRouter or Ollama
+- **THEN** a single structured call considers all active priorities and returns individual target–priority decisions using only each target's authorized evidence
+
+#### Scenario: Matching model changes with work pending
+- **WHEN** the user changes the Matching model and the previous model responds late
+- **THEN** Brief ignores the old response, rebuilds the selection and progressively rechecks the union of the new 80
+- **AND** confirmed matches outside that union remain visible
+
+#### Scenario: OpenRouter list groups both kinds
+- **WHEN** the user opens the Matching model list on OpenRouter
+- **THEN** it shows decision models under "Decision models" and structured chat models under "Chat models", and no "Classifier type" control exists
+
+#### Scenario: Only decision models on OpenAI
+- **WHEN** the user opens the Matching model list on OpenAI
+- **THEN** only supported decision models appear
+
+#### Scenario: OpenAI account without the model
+- **WHEN** the account has no access to the selected OpenAI Matching model
+- **THEN** Settings shows that it is unavailable and does not substitute another model
+
+#### Scenario: Separate models
+- **WHEN** the user changes the Ask model
+- **THEN** the Matching model and the Shortlist model remain the same
+
+#### Scenario: Claude matches in one stage
+- **WHEN** Claude is the vendor and matching runs
+- **THEN** Brief sends the selected targets to Claude's Matching model with no Shortlist model request
+
+#### Scenario: Model list unavailable
+- **WHEN** a vendor catalog cannot be fetched
+- **THEN** Settings retains the saved selection or default and identifies the catalog error

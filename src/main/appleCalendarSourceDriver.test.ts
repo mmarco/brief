@@ -110,7 +110,7 @@ describe('Apple Calendar source driver', () => {
       };
       fail(new BrowserNeedsUpdateError('icloud.calendar.events'));
       await expect(t.run()).rejects.toBeInstanceOf(BrowserNeedsUpdateError);
-      expect(appleCalendarAccountState(t.db, t.account.id).last_error).toBe('needs-update');
+      expect(appleCalendarAccountState(t.db, t.account.id).last_error).toBe('source-needs-update');
       fail(new IcloudUnavailableError(503));
       await expect(t.run()).rejects.toBeInstanceOf(IcloudUnavailableError);
       expect(appleCalendarAccountState(t.db, t.account.id).last_error).toBe('icloud-unavailable');

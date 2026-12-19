@@ -132,7 +132,7 @@ See also: [Slack design](../designs/slack-source-storage.md).
   view (`threads --until-ts`) on the check whose counts show unread
   followed-thread replies in a selected conversation
   (`slackFollowedThreadsUnread`, ext 3's thread counts), so an unread one
-  arrives within 30 seconds, else every 5 minutes (durable
+  arrives within 30 seconds. Recent followed threads also qualify on quiet checks. Otherwise the cadence is 5 minutes (durable
   `threads_checked_at`), and `replies` for followed threads of selected
   conversations that moved past what Brief holds; and a per-conversation
   `is:thread` search (`sweep`, 5 conversations a check, each every 15
@@ -153,8 +153,8 @@ See also: [Slack design](../designs/slack-source-storage.md).
   unless the conversation is muted, VIP messages and replies in followed
   threads; a star outranks a mute. Unread is Slack's own `last_read` of the
   thread, else the conversation (`SLACK_PROVIDER_UNREAD_SQL`,
-  `recordReadState.ts`), not the Messages/WhatsApp unread start; Brief's read choice still
-  wins and is never written to Slack.
+  `recordReadState.ts`). Brief checks recent followed threads even if the reply time stays the same.
+  A missing point preserves the previous one. Brief never writes your local choices to Slack.
 - **Custom emoji (add-slack-custom-emoji-images):** a workspace's custom emoji
   show as saved images in message bodies and on reaction chips. The reasons are
   in the change's design.
@@ -247,7 +247,7 @@ See also: [Slack design](../designs/slack-source-storage.md).
     - Reactions are for Slack and WhatsApp only. iMessage gets no reaction
       control, only the composer's Emoji control (the change's
       proposal).
-- **Files:** Brief queues eligible attachments below 25 MB across imported messages. Larger files and files with unknown sizes wait for Download. Slack transfers files through `files-fetch` into a staging folder
+- **Files:** Brief queues eligible attachments below the size limit in **Settings → Automatic downloads** (25 MB by default) across imported messages. Larger files and files with unknown sizes wait for Download. Slack transfers files through `files-fetch` into a staging folder
   (`sweepTransferStaging`, `sourceFileStore.ts`, shared with WhatsApp) and
   `publishSourceFiles`, on the `slack-files` lane. **Free up space** (Settings,
   after confirmation, suggested at 100 MB): downloaded copies of messages
@@ -339,8 +339,16 @@ Make-source-imports-resilient group 9 (`src/connectors/slack/browser/workspaceSo
 - Slack sets aside 1 `message` in the shared table, and a `conversation` in its own columns. The container kind is `conversation`. A refused thread stays in its own columns too.
 - A history or replies page is checked message by message. A message of another form (`slack-message-unreadable`) is set aside as 1 message, and the walk goes on.
 - A conversation whose history repeats its cursor (`slack-conversation-unreadable`), or answers 5xx after the session retries (`slack-conversation-unavailable`), is a failure of that conversation. It goes into Slack's own refusal columns with its item code and its own backoff, and the walk goes on with the next conversation. Slack keeps its own threshold of 3 refusals (`SLACK_REFUSED_SET_ASIDE`).
-- 5 such failures in a row end the run as `slack-offline`. Many messages of another form stop the account as a changed page. Then nothing is set aside.
+- 5 such failures in a row end the run as `slack-offline`. Many messages of another form pause this source as a changed page. Then nothing is set aside.
 - `importWalk` saves the walk's marks and imports the conversations that it finished before it rethrows any other error.
 - Retry units: a message is read again at its own timestamp, at most 20 for each check. A message that Slack no longer gives leaves the list, and nothing is deleted. A conversation or a thread comes back by its own backoff in its own columns.
 - Settings counts and lists the refused conversations and threads with the shared set-aside items, through the Slack adapter (`slackSetAside.ts`). The reason of a refusal that Slack names is `slack-forbidden`.
 - Files: a file read with no answer in time, or with 2 server failures, fails that file only (`slack-file-read-failed`). 5 in a row stop the download pass as `slack-offline`.
+
+## Automatic body recovery
+
+Brief uses the primary Slack text once. If it is blank, Brief checks supported sections and rich text, then message attachment text or fallback. It skips actions and link previews. An unsupported structure cannot replace a reliable body.
+
+After the first import, due retries take priority. With no eligible retries, Brief checks up to five earlier empty messages in selected conversations. It checks ordinary messages without files first. It reads replies under their parent and preserves the ordinary conversation position. An absent repair target stays eligible for retry. A file can have no caption.
+
+An exact timestamp read can omit directory information. At the same edit, Brief retains the current message metadata and applies the text and mention result. If a previous empty import lost its sender during a targeted read, Brief checks the current sender and message again. It can restore sender and participant details from the immediately preceding version for the same sender, thread and edit. It never uses historical text for that correction.

@@ -30,7 +30,16 @@ const FOLDERS: Readonly<Record<SourceKind, string>> = {
   'apple-notes': 'apple-notes',
   imessage: 'imessage',
   obsidian: 'obsidian',
+  teams: 'teams',
 };
+/**
+ * Kinds whose acquisition does not run the source item pipeline, with the reason. Teams history pages go through
+ * TeamsBatch and the Teams store (unify-teams-shared-surfaces D4); import-full-teams-history owns their faults.
+ */
+const NO_ITEM_PIPELINE: Readonly<Partial<Record<SourceKind, string>>> = {
+  teams: 'Teams history pages go through TeamsBatch and the Teams store, not source items',
+};
+const ITEM_KINDS = SOURCE_KINDS.filter((kind) => NO_ITEM_PIPELINE[kind] === undefined);
 
 const CONNECTORS = fileURLToPath(new URL('../../connectors', import.meta.url));
 
@@ -41,19 +50,35 @@ function suiteFile(kind: SourceKind): string {
 const IMPORTS_SUITE =
   /import\s*\{[^}]*\bsourceItemResilienceSuite\b[^}]*\}\s*from\s*['"][^'"]*index\/testing\/sourceItemResilience['"]/;
 const CALLS_SUITE = /\bsourceItemResilienceSuite\s*\(/;
+/** Obsidian has no item form fault: its file faults are access refusal or size. */
+const NO_WIDESPREAD_FORM_FAULT: Readonly<Partial<Record<SourceKind, string>>> = {
+  obsidian: 'local disk reads have no form-fault code',
+};
 
 describe('source item resilience registry', () => {
   it('has a connector folder for every source kind', () => {
     for (const kind of SOURCE_KINDS) expect(existsSync(join(CONNECTORS, FOLDERS[kind])), kind).toBe(true);
   });
 
-  for (const kind of SOURCE_KINDS) {
+  for (const kind of ITEM_KINDS) {
     it(`${kind} runs the item resilience suite`, () => {
       const file = suiteFile(kind);
       expect(existsSync(file), `${kind}: ${file} exists`).toBe(true);
       const text = readFileSync(file, 'utf8');
       expect(IMPORTS_SUITE.test(text), `${kind}: the file imports sourceItemResilienceSuite`).toBe(true);
       expect(CALLS_SUITE.test(text), `${kind}: the file calls sourceItemResilienceSuite`).toBe(true);
+    });
+    it(`${kind} proves the widespread form boundary or names why it cannot`, () => {
+      const reason = NO_WIDESPREAD_FORM_FAULT[kind];
+      if (reason) {
+        expect(reason.length).toBeGreaterThan(0);
+        return;
+      }
+      const text = readFileSync(suiteFile(kind), 'utf8');
+      expect(
+        /it\('stops the source when most |it\('stops the source with "needs an update" when most /.test(text),
+        `${kind}: add a fixture test for widespread form failures`,
+      ).toBe(true);
     });
   }
 
@@ -62,7 +87,7 @@ describe('source item resilience registry', () => {
   for (const fault of OPTIONAL_RESILIENCE_FAULTS) {
     it(`every source names the optional fault ${fault}`, () => {
       const names = new RegExp(`['"]${fault}['"]\\s*:`);
-      const missing = SOURCE_KINDS.filter((kind) => {
+      const missing = ITEM_KINDS.filter((kind) => {
         const file = suiteFile(kind);
         return !existsSync(file) || !names.test(readFileSync(file, 'utf8'));
       });

@@ -185,9 +185,11 @@ export async function readOutlookMailCheck(page: Page, account: CheckAccount, ru
     const dir = await mkdtemp(join(tmpdir(), 'brief-outlook-check-'));
     try {
       for (const [n, { messageId, a }] of files.entries()) {
-        const bytes = await run.op('download', () =>
-          client.downloadAttachment(messageId, a.id, 'file', join(dir, String(n)), run.signal),
-        );
+        const bytes = await run.op('download', async () => {
+          const result = await client.downloadAttachment(messageId, a.id, 'file', join(dir, String(n)), run.signal);
+          if (typeof result !== 'number') throw new Error('Unexpected preview for a file attachment');
+          return result;
+        });
         if (bytes === undefined) continue;
         tally.add('downloads');
         tally.add('download_bytes', bytes);

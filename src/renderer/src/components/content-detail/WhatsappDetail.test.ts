@@ -103,6 +103,52 @@ function mount(detail: WhatsappDetail): void {
     ),
   );
 }
+
+it.each(['source-empty', 'ok'] as const)('omits the %s empty notice for a captionless attachment', (bodyStatus) => {
+  mount({
+    ...base,
+    bodyMd: null,
+    bodyStatus,
+    attachments: [
+      {
+        id: 'photo',
+        mediaType: 'image',
+        filename: 'photo.jpg',
+        mimeType: 'image/jpeg',
+        state: 'failed',
+        size: null,
+        bytes: null,
+        error: 'whatsapp-phone-no-response',
+      },
+    ] as WhatsappDetail['attachments'],
+  });
+  expect(container.querySelector('[data-testid="content-body"]')).toBeNull();
+  expect(container.textContent).toContain('photo.jpg');
+  expect(container.textContent).toContain('Your phone did not answer');
+});
+
+it('keeps captions and the genuinely empty message notice', () => {
+  mount({ ...base, bodyMd: null, bodyStatus: 'source-empty' });
+  expect(container.querySelector('[data-testid="content-body-notice-source-empty"]')).not.toBeNull();
+  mount({
+    ...base,
+    bodyMd: 'Photo caption',
+    bodyStatus: 'ok',
+    attachments: [
+      {
+        id: 'photo',
+        mediaType: 'image',
+        filename: 'photo.jpg',
+        mimeType: 'image/jpeg',
+        state: 'downloaded',
+        size: null,
+        bytes: null,
+        error: null,
+      },
+    ] as WhatsappDetail['attachments'],
+  });
+  expect(container.textContent).toContain('Photo caption');
+});
 const chips = (): HTMLButtonElement[] => [
   ...container.querySelectorAll<HTMLButtonElement>('[data-testid="whatsapp-reactions"] .message-reaction-chip'),
 ];
@@ -248,4 +294,35 @@ describe('WhatsappDetailView reaction controls', () => {
     act(() => emit!({ recordId: 'whatsapp:m1' }));
     expect(refresh).toHaveBeenCalledTimes(1);
   });
+});
+
+// Value: protects=a participant row no Contact holds previews its number, the source's name and the group
+// (messaging-polish D1); fails_when=the From row stays plain text or the card offers View profile; seam=WhatsappDetailView.
+it('opens the no-Contact card on a group participant with no Contact', async () => {
+  mount(base);
+  const trigger = container.querySelector<HTMLElement>(
+    '.content-inspector__participants [data-contact-profile-trigger]',
+  );
+  expect(trigger?.textContent).toBe('Ana · +14155552671');
+  await act(async () => trigger!.focus());
+  const card = document.querySelector('[role="dialog"]');
+  expect(card?.getAttribute('aria-label')).toBe('Profile for +14155552671');
+  expect(card?.textContent).toContain('~ Ana');
+  expect(card?.querySelector('.contact-profile-card__origin')?.textContent).toBe('WhatsApp · Family');
+  expect(card?.textContent).not.toContain('View profile');
+});
+
+// Value: protects=a quoted sender no Contact holds previews its recorded number (messaging-polish D1, Task 2 review
+// Important 1); fails_when=the quoted sender stays plain text, or the user's own quote opens a card; seam=WhatsappDetailView.
+it('opens the no-Contact card on a quoted sender with no Contact, and none on a quote of the user', async () => {
+  const quoted = { messageId: 'q1', sender: 'Ana', senderAddress: '+14155552671', senderContact: null, preview: 'Hi' };
+  mount({ ...base, quoted });
+  const trigger = container.querySelector<HTMLElement>('blockquote [data-contact-profile-trigger]');
+  expect(trigger?.textContent).toBe('Ana');
+  await act(async () => trigger!.focus());
+  const card = document.querySelector('[role="dialog"]');
+  expect(card?.getAttribute('aria-label')).toBe('Profile for +14155552671');
+  expect(card?.textContent).toContain('~ Ana');
+  mount({ ...base, quoted: { ...quoted, sender: 'Me', senderAddress: null } });
+  expect(container.querySelector('blockquote [data-contact-profile-trigger]')).toBeNull();
 });

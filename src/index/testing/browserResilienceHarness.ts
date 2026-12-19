@@ -35,6 +35,7 @@ import {
 } from '../../shared/node/browser-session/testing/fixturePageServer';
 import type { Db } from '../../db/index';
 import { browserAccountState, setBrowserAccountState } from '../../db/browser/browserAccounts';
+import { getSourceConnection } from '../../db/source/sourceAccounts';
 import { browserAccountOfRun, recordBrowserFailure } from '../../main/browser-session/repairIpc';
 import { recordBrowserRunStop } from '../../main/browser-session/runFailure';
 import type { BrowserProvider } from '../../shared/web/browserSession';
@@ -124,7 +125,13 @@ export async function resilienceRun(
  * which `browserRepair.runFailed` calls. The browser account is connected before the first run (`connectBrowserAccount`).
  */
 export function browserRunFailed(account: BrowserResilienceAccount, error: unknown): void {
-  const stop = recordBrowserRunStop(account.db, account.source, account.accountId, error);
+  const stop = recordBrowserRunStop(
+    account.db,
+    account.source,
+    account.accountId,
+    getSourceConnection(account.db, account.accountId).generation,
+    error,
+  );
   if (stop) recordBrowserFailure(account.db, stop.account, stop.category, account.now());
 }
 

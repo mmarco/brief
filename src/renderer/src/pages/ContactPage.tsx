@@ -49,6 +49,7 @@ import { ContactUpcomingEvents } from '../components/contact-conversation/Contac
 import '../styles/contact.css';
 import { searchContactsByName as searchMergeContacts } from '../lib/searchContacts.js';
 import { ContactDetailsPane } from '../components/contacts/ContactDetailsPane.js';
+import { ContactNameMatchBanner } from '../components/contacts/ContactNameMatchBanner.js';
 import { ContactAskPane } from '../components/contact-ask/ContactAskPane.js';
 import { ContactEmailPane } from '../components/contact-conversation/ContactEmailPane.js';
 import { ContactSlackPane } from '../components/contact-conversation/ContactSlackPane.js';
@@ -107,6 +108,7 @@ export function ContactPage(): JSX.Element {
   const [contactLoaded, setContactLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sourceRevision, setSourceRevision] = useState(0);
+  const [nameMatchCount, setNameMatchCount] = useState<number | null>(null);
   const [decisionRevision, setDecisionRevision] = useState(0);
   const navigate = useNavigationNavigate('update');
   const navigateRoot = useNavigationNavigate('root');
@@ -141,6 +143,26 @@ export function ContactPage(): JSX.Element {
   // While the page follows a redirect, it still shows the Contact it left (so the rail's Ask pane stays mounted) until
   // the survivor's details arrive: its writes would act on the Contact the user is no longer on, so they wait too.
   const following = contact !== null && contact.id !== contactId;
+  useEffect(() => {
+    if (!contact || contact.id !== contactId || typeof brief().peopleReviewItem !== 'function') {
+      setNameMatchCount(null);
+      return;
+    }
+    let live = true;
+    void brief()
+      .peopleReviewItem({ kind: 'name-match', id: contact.id })
+      .then(
+        (item) => {
+          if (live) setNameMatchCount(item?.kind === 'name-match' ? Math.max(0, item.candidates.length - 1) : null);
+        },
+        () => {
+          if (live) setNameMatchCount(null);
+        },
+      );
+    return () => {
+      live = false;
+    };
+  }, [contact?.id, contactId, sourceRevision, decisionRevision]);
   const held = decisionBusy || decisionPending || following;
   const awaitingRegroup = useRef(false);
   // add-contact-management: the user's groups for the rail, and the Attach and Delete states.
@@ -762,6 +784,7 @@ export function ContactPage(): JSX.Element {
               </div>
             </div>
           </header>
+          {nameMatchCount ? <ContactNameMatchBanner contactId={contact.id} otherCount={nameMatchCount} /> : null}
           {refreshFailed ? (
             <p role="status" className="brief-contact__notice" data-testid="contact-refresh-failed">
               Could not refresh this Contact. Showing what was last loaded.

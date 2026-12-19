@@ -72,7 +72,7 @@ A level change SHALL apply immediately to inheriting Contacts without altering e
 
 ### Requirement: People is ordered and narrowed by group
 
-People SHALL offer 3 tabs in this order: Review, Priority rules and All contacts. People SHALL keep New contact and Identities in its header on each tab. An address with a scope and no tab SHALL open All contacts with that scope. An address with no scope and no tab SHALL open Review when a decision waits and All contacts in all other cases, without a wait for a count and without a tab change after the first paint. Explicit tabs, Back/Forward restoration and saved launch locations SHALL preserve their tab, list, scope and position. Each earlier People, Attention rules and Groups address SHALL open the equivalent tab.
+People SHALL show All contacts, Review and Attention rules in that order. Keep New contact and Identities. Ordinary entry SHALL open All contacts regardless of pending counts or the previous tab. Review matches from a Contact SHALL open Review on that Contact’s group. In-page tab choices and explicit navigation history SHALL continue to work.
 
 All contacts SHALL have 2 lists, People and Groups.
 
@@ -84,7 +84,7 @@ This layout SHALL NOT add relationship-health scores or sorting.
 
 #### Scenario: Fresh People visit
 - **WHEN** the user opens People without a tab or scope and 15 decisions wait
-- **THEN** Review opens before any model run finishes
+- **THEN** All contacts opens and Review shows 15
 
 #### Scenario: By group
 - **WHEN** the user opens All contacts › Groups with Close family at rank 1 and Work VIPs at rank 2
@@ -100,7 +100,7 @@ This layout SHALL NOT add relationship-health scores or sorting.
 
 #### Scenario: Earlier Attention rules address
 - **WHEN** a saved location or link opens the earlier Attention rules address or the earlier Groups and priority address
-- **THEN** People opens on Priority rules, or on All contacts › Groups, and Back returns to the page before it
+- **THEN** People opens on Attention rules, or on All contacts › Groups, and Back returns to the page before it
 
 #### Scenario: A group tab
 - **WHEN** the user chooses Product team with 64 matching members in the Group picker

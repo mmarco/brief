@@ -94,3 +94,17 @@ it('can show account attempt history after the origin draft is discarded', async
   expect(host.textContent).toBe('waiting');
   expect(action).not.toHaveBeenCalled();
 });
+// Value: protects=a Slack retry that the live test send guard refused names the guard and its reason; fails_when=the
+// raw IPC message shows; why_new=add-personal-test-profiles 7.4; seam=useSlackSend perform catch
+it('names a live test guard refusal of a delivery action', async () => {
+  await act(async () => root.render(React.createElement(Harness, { draftId: attempt.draftId, accountId: 'account' })));
+  action.mockRejectedValueOnce(
+    new Error("Error invoking remote method 'slackSendAction': Error: live-test-recipient-refused"),
+  );
+  await act(async () => {
+    await current.retry(attempt.id).catch(() => undefined);
+  });
+  expect(current.error).toBe(
+    'The live test guard refused this send: a recipient is not in the allowlist. Your text stays in Brief.',
+  );
+});

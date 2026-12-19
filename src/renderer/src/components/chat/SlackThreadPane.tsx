@@ -1,12 +1,16 @@
+import { PaneMediaPreview, usePanePreview } from '../content-detail/PaneMediaPreview';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { SourceConversationRef } from '../../../../shared/web/chat';
 import { brief } from '../../lib/brief';
 import { useChatState } from '../../lib/chatState';
+import { useConversationSends, type ConversationSend } from '../../lib/useConversationSends';
+import { useSendActions, useSlackSendAgainDraft } from '../../lib/useSendActions';
 import { IconButton } from '../ui/button';
 import { Icon } from '../ui/Icon';
 import { SourceLogo } from '../ui/SourceLogo';
 import { ChatHistoryList } from './ChatHistoryList';
 import { ConversationComposer } from './ConversationComposer';
+import { SentMessageState } from './SentMessageState';
 import { ThreadFollowButton } from './ThreadFollowButton';
 import './SlackThreadPane.css';
 
@@ -44,6 +48,7 @@ export function SlackThreadPane({
   focusRequest,
   returnFocusTo,
 }: SlackThreadPaneProps): JSX.Element {
+  const parentPreview = usePanePreview();
   const ref: SourceConversationRef = {
     source: conversation.source,
     accountId: conversation.accountId,
@@ -110,65 +115,119 @@ export function SlackThreadPane({
         close();
       }}
     >
-      <header>
-        <div className="chat-thread-pane__heading">
-          {inboxBack && (
-            <IconButton
-              ref={closeButton}
-              label={'Back to ' + (conversationLabel ?? 'channel')}
-              size="compact"
-              onClick={close}
-            >
-              <Icon name="arrow_back" size={17} />
-            </IconButton>
-          )}
-          <h2>Thread</h2>
-          <p>
-            <SourceLogo source={ref.source} size={14} />
-            {conversationLabel || 'Slack conversation'}
-          </p>
-        </div>
-        <div className="chat-thread-pane__actions">
-          <ThreadFollowButton
-            discussion={{ ...ref, parentId }}
-            followed={followed}
-            onCommitted={(value) => {
-              followVersion.current++;
-              setFollowed(value);
-            }}
+      <PaneMediaPreview
+        readerKey={
+          parentPreview
+            ? JSON.stringify([conversation.accountId, conversation.nativeConversationId, parentId])
+            : undefined
+        }
+      >
+        <header>
+          <div className="chat-thread-pane__heading">
+            {inboxBack && (
+              <IconButton
+                ref={closeButton}
+                label={'Back to ' + (conversationLabel ?? 'channel')}
+                size="compact"
+                onClick={close}
+              >
+                <Icon name="arrow_back" size={17} />
+              </IconButton>
+            )}
+            <h2>Thread</h2>
+            <p>
+              <SourceLogo source={ref.source} size={14} />
+              {conversationLabel || 'Slack conversation'}
+            </p>
+          </div>
+          <div className="chat-thread-pane__actions">
+            <ThreadFollowButton
+              discussion={{ ...ref, parentId }}
+              followed={followed}
+              onCommitted={(value) => {
+                followVersion.current++;
+                setFollowed(value);
+              }}
+            />
+            {!inboxBack && (
+              <IconButton ref={closeButton} label="Close thread" size="compact" onClick={close}>
+                <Icon name="close" size={18} />
+              </IconButton>
+            )}
+          </div>
+        </header>
+        {history === undefined ? (
+          <ThreadHistory
+            key={`${visitId ?? ''}:${parentId}:${focusedRecordId ?? ''}`}
+            conversation={ref}
+            parentId={parentId}
+            focusedRecordId={focusedRecordId ?? null}
+            visitId={visitId}
+            autoFocus={autoFocus}
+            revision={revision}
           />
-          {!inboxBack && (
-            <IconButton ref={closeButton} label="Close thread" size="compact" onClick={close}>
-              <Icon name="close" size={18} />
-            </IconButton>
-          )}
-        </div>
-      </header>
-      {history === undefined ? (
-        <ChatHistoryList
-          key={`${visitId ?? ''}:${parentId}:${focusedRecordId ?? ''}`}
-          request={{ conversation: ref, parentId, ...(focusedRecordId ? { aroundId: focusedRecordId } : {}) }}
-          visitId={visitId}
-          inThread
-          autoFocus={autoFocus}
-        />
-      ) : (
-        history
-      )}
-      {composer === undefined ? (
-        <ConversationComposer
-          key={`${ref.source}:${ref.accountId}:${ref.nativeConversationId}:${parentId}`}
-          conversation={ref}
-          parent={parentId}
-          focusRequest={focusRequest}
-          replyQuote={null}
-          imessageService={null}
-          conversationLabel={conversationLabel ? { conversation: ref, label: conversationLabel } : null}
-          timeline
-        />
-      ) : (
-        composer
-      )}
+        ) : (
+          history
+        )}
+        {composer === undefined ? (
+          <ConversationComposer
+            key={`${ref.source}:${ref.accountId}:${ref.nativeConversationId}:${parentId}`}
+            conversation={ref}
+            parent={parentId}
+            focusRequest={focusRequest}
+            replyQuote={null}
+            imessageService={null}
+            conversationLabel={conversationLabel ? { conversation: ref, label: conversationLabel } : null}
+            timeline
+          />
+        ) : (
+          composer
+        )}
+      </PaneMediaPreview>
     </aside>
+  );
+}
+
+/**
+ * The thread's replies with the user's own sends to the thread. Each send shows its delivery state and recovery under
+ * the reply, as the conversation does (messaging-polish D8). Slack Send again sends the thread's saved draft.
+ */
+function ThreadHistory({
+  conversation,
+  parentId,
+  focusedRecordId,
+  visitId,
+  autoFocus,
+  revision,
+}: {
+  conversation: SourceConversationRef;
+  parentId: string;
+  focusedRecordId: string | null;
+  visitId: string | undefined;
+  autoFocus: boolean;
+  revision: number;
+}): JSX.Element {
+  const sends = useConversationSends({ ...conversation, parentId });
+  const draft = useSlackSendAgainDraft(conversation, parentId, revision);
+  const { error, actionsFor } = useSendActions(conversation.source, conversation.accountId, draft?.id ?? null);
+  const sendState = (send: ConversationSend): JSX.Element => (
+    <SentMessageState
+      send={send}
+      {...actionsFor(send)}
+      {...(send.source === 'slack' && draft ? { draftVersion: draft.revision } : {})}
+    />
+  );
+  return (
+    <>
+      <ChatHistoryList
+        request={{ conversation, parentId, ...(focusedRecordId ? { aroundId: focusedRecordId } : {}) }}
+        visitId={visitId}
+        inThread
+        autoFocus={autoFocus}
+        sends={sends}
+        renderSendState={sendState}
+      />
+      {error && <p role="alert">{error}</p>}
+    </>
   );
 }

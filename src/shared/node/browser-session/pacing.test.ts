@@ -1,7 +1,8 @@
+import { withRequestTurns } from './requestTurns';
 import { describe, expect, it } from 'vitest';
 import { BROWSER_PROVIDERS } from '../../web/browserSession';
 import type { Clock } from './clock';
-import { PACING, accountPacer, createPacer } from './pacing';
+import { pacedRequest, PACING, accountPacer, createPacer } from './pacing';
 
 /** A clock that a test moves by hand. */
 class ManualClock implements Clock {
@@ -157,4 +158,38 @@ describe('accountPacer', () => {
     same.succeeded();
     expect(await startedAt(clock, first.beforeRequest(live()))).toBe(5_000);
   });
+});
+
+it('serializes concurrent calls on one grant and releases failed requests before a retry', async () => {
+  const clock = new ManualClock();
+  const pacer = createPacer({ delayMs: 0, maxBackoffMs: 10, clock });
+  const signal = new AbortController().signal;
+  const events: string[] = [];
+  const turns = {
+    begin: async () => {
+      events.push('begin');
+    },
+    end: () => {
+      events.push('end');
+    },
+  };
+  let fail!: () => void;
+  const waiting = new Promise<void>((resolve) => {
+    fail = resolve;
+  });
+  const run = (first: boolean) =>
+    withRequestTurns(turns, async () => {
+      using _request = await pacedRequest(pacer, signal);
+      if (first) {
+        await waiting;
+        throw Error('503');
+      }
+    });
+  const first = run(true).catch(() => {});
+  const second = run(false);
+  await clock.advance(1);
+  expect(events).toEqual(['begin']);
+  fail();
+  await Promise.all([first, second]);
+  expect(events).toEqual(['begin', 'end', 'begin', 'end']);
 });

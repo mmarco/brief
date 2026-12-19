@@ -131,6 +131,8 @@ export interface SignInFixture {
   typed(): number;
   /** How many sign-in pages were served for `provider`. */
   signInPagesServed(provider: BrowserProvider): number;
+  /** How many requests for an app page the fixture served for `provider`. */
+  appPagesServed(provider: BrowserProvider): number;
 }
 
 /**
@@ -146,6 +148,7 @@ export function createSignInFixture(o: { pagesDir?: string } = {}): SignInFixtur
   /** Signed-in identities that completed without a tab: every Google page for one account goes on for them. */
   const anyTab = new Set<FixtureIdentity>();
   const served = new Map<BrowserProvider, number>();
+  const appPages = new Map<BrowserProvider, number>();
   let typed = 0;
   const sameEmail = (who: FixtureIdentity, email: string | undefined): boolean =>
     (who.email ?? '').toLowerCase() === (email ?? '').toLowerCase();
@@ -188,6 +191,7 @@ export function createSignInFixture(o: { pagesDir?: string } = {}): SignInFixtur
     }
     if (app === 'signin') return signInPage(provider);
     if (provider === 'apple' && app === 'setup') return appleValidateAnswer(current(provider), headers.origin);
+    if (pathname !== '/favicon.ico') appPages.set(provider, (appPages.get(provider) ?? 0) + 1);
     // Gmail's page for the n-th signed-in account (`/mail/u/<n>/`), in Google's own order.
     const nth = provider === 'google' ? /^\/mail\/u\/(\d+)\//.exec(pathname) : null;
     const who = nth ? (signedIn.get(provider) ?? [])[Number(nth[1])] : current(provider);
@@ -221,5 +225,6 @@ export function createSignInFixture(o: { pagesDir?: string } = {}): SignInFixtur
     identities: (provider) => [...(signedIn.get(provider) ?? [])],
     typed: () => typed,
     signInPagesServed: (provider) => served.get(provider) ?? 0,
+    appPagesServed: (provider) => appPages.get(provider) ?? 0,
   };
 }

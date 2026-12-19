@@ -4,6 +4,7 @@
  *   npx tsx scripts/browser-session-check.ts --profile <dir> --source <identity | source kind> [options]
  *   npx tsx scripts/browser-session-check.ts --profile <dir> --sign-in <provider>:<count>[,...]
  *   npx tsx scripts/browser-session-check.ts --profile <dir> --source apple [--diagnose]
+ *   npx tsx scripts/browser-session-check.ts --profile <dir> --source teams-identity [--diagnose]
  *
  * Source kinds: gmail, google-calendar, google-contacts, google-drive, outlook-mail, slack, whatsapp. The Apple source
  * kinds are added with groups 10 and 11 (`lib/browserSessionCheck/sources.ts`).
@@ -354,10 +355,79 @@ export function appleLinksCheck(): CheckSource {
 }
 
 /** Check sources that are not a source kind: they take `--diagnose` and no other option. */
-const PROBES: ReadonlySet<string> = new Set(['apple', 'apple-links']);
+const PROBES: ReadonlySet<string> = new Set(['apple', 'apple-links', 'teams-identity', 'teams-positions']);
+
+/** Compare identities without opening a conversation unless the self-chat check is explicitly enabled. */
+export const teamsIdentityCheck =
+  (verify?: import('./lib/browserSessionCheck/teams').VerifySample): CheckSource =>
+  async (context) => {
+    const session = sessionFor(context.profile, await context.launch());
+    const origins = session.origins('microsoft');
+    try {
+      if (!origins.app.teams) throw new CheckRefusedError('Teams origin unavailable');
+      const { checkTeamsSession } = await import('./lib/browserSessionCheck/teams');
+      return await checkTeamsSession(
+        session,
+        context.signal,
+        context.args.diagnose && process.env.BRIEF_TEAMS_SELF_CHECK === '1',
+        verify,
+      );
+    } finally {
+      await session.shutdown();
+    }
+  };
+
+/**
+ * The Teams history diagnosis (import-full-teams-history tasks 1.1 to 1.4, `lib/browserSessionCheck/teamsHistoryDiagnose.ts`).
+ * It runs only with an open gate (`teamsHistoryDiagnoseGate`: the test profile, `BRIEF_TEAMS_SELF_CHECK=1` and
+ * `BRIEF_TEAMS_HISTORY_DIAGNOSE`) and `--diagnose`. Otherwise it is refused before Chrome starts. It is not in
+ * `CHECK_SOURCES`: `tests/teamsSelfRead.test.ts` runs it.
+ */
+export const teamsHistoryDiagnoseCheck =
+  (
+    gate: {
+      profile: string;
+      report: string;
+      step?: 'request-census' | 'cold-census' | 'cold-census-no-chat' | 'cold-page-read' | 'cold-store-drift';
+    } | null,
+  ): CheckSource =>
+  async (context) => {
+    if (gate === null || !context.args.diagnose)
+      throw new CheckRefusedError('the Teams history diagnosis needs its opt-in gate and --diagnose');
+    if (resolve(gate.profile) !== context.profile)
+      throw new CheckRefusedError('the Teams history diagnosis runs only on the gate profile');
+    refuseRealProfile(gate.report, realBriefDataFolders());
+    // The cold censuses, the cold page read and the cold store drift clear the Teams client stores of the profile: the
+    // gate's isolated test profile only.
+    if (
+      gate.step === 'cold-census' ||
+      gate.step === 'cold-census-no-chat' ||
+      gate.step === 'cold-page-read' ||
+      gate.step === 'cold-store-drift'
+    )
+      refuseRealProfile(gate.profile, realBriefDataFolders());
+    const session = sessionFor(context.profile, await context.launch());
+    try {
+      if (!session.origins('microsoft').app.teams) throw new CheckRefusedError('Teams origin unavailable');
+      const { diagnoseTeamsSession } = await import('./lib/browserSessionCheck/teamsHistoryDiagnose');
+      return await diagnoseTeamsSession(session, context.signal, gate.report, gate.step ? { only: gate.step } : {});
+    } finally {
+      await session.shutdown();
+    }
+  };
 
 /** The check sources by name: the identity check, the read check of each source kind and the Apple probes. */
 export const CHECK_SOURCES: Readonly<Record<string, CheckSource>> = {
+  'teams-identity': teamsIdentityCheck(),
+  'teams-positions': async (context) => {
+    const session = sessionFor(context.profile, await context.launch());
+    try {
+      const { diagnoseReadPositions } = await import('./lib/browserSessionCheck/teamsHistoryDiagnose');
+      return await diagnoseReadPositions(session, context.signal);
+    } finally {
+      await session.shutdown();
+    }
+  },
   identity: identityCheck(),
   ...Object.fromEntries(CHECK_SOURCE_KINDS.map((kind) => [kind, sourceCheck(kind)])),
   apple: appleProbeCheck(),

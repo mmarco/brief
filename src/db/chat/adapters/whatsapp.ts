@@ -16,7 +16,7 @@ const whatsappDetails = {
   partiesSql: `SELECT record_id,role,is_self self,name,value,NULL handle FROM whatsapp_message_participants WHERE record_id IN ($IDS) ORDER BY record_id,ordinal`,
   reactionsSql: `SELECT record_id,emoji,is_self self,name,value,created_at timestamp FROM whatsapp_reactions WHERE record_id IN ($IDS) ORDER BY record_id,ordinal`,
   factsExtraSql:
-    'edited_at editedAt,deleted_at deletedAt,deletion_reason deletionReason,forwarded,quoted_message_id quotedId',
+    'edited_at editedAt,deleted_at deletedAt,deletion_reason deletionReason,forwarded,quoted_message_id quotedId,album_key albumKey,hd_of_key hdOfKey',
   chatSql: null,
   quotesSql: `SELECT m.record_id,q.record_id source_id,q.normalized_preview preview,(q.deleted_at IS NOT NULL) deleted,
     (SELECT CASE WHEN p.is_self=1 THEN 'Me' ELSE coalesce(p.name,p.value) END FROM whatsapp_message_participants p WHERE p.record_id=q.record_id AND p.role='sender' LIMIT 1) sender,
@@ -59,6 +59,7 @@ const whatsappDetails = {
           : {
               messageId: m.quotedId,
               sender: cleanTextOrNull(q?.sender ?? null),
+              senderAddress: cleanTextOrNull(q?.senderValue ?? null),
               senderContact: q ? (quoteContacts.get(q.source_id)?.contactOf(q.senderValue) ?? null) : null,
               preview: q && !q.deleted ? cleanText(q.preview).slice(0, 4096) : null,
             },
@@ -75,6 +76,8 @@ const whatsappDetails = {
             timestamp: r.timestamp,
           })),
       attachments: message.deleted ? [] : (sourceFiles as WhatsappAttachmentItem[]).map(normalizeInspectionFile),
+      albumKey: m.albumKey ?? null,
+      hdOfKey: m.hdOfKey ?? null,
     } satisfies WhatsappDetail;
     return withReactionRequests(detail, reactionRequests.get(message.id));
   },
@@ -137,11 +140,12 @@ export const whatsappChatAdapter: ChatSourceAdapter = {
   },
   threadCompareOrder: () => 0,
   descriptorUsesParties: true,
-  descriptorLabel: (_db, ref, row, parties) =>
+  descriptorLabel: (_db, ref, row, parties, heading) =>
     chatLabel(
       parties,
       { kind: row.kind === 'direct' ? 'direct' : 'group', name: row.kind === 'group' ? row.label || null : null },
       cleanText(row.label || ref.nativeConversationId),
+      heading,
     )!,
   descriptorMute: (row) =>
     row.mute_state === 'until' && row.mute_until !== null && row.mute_until !== undefined

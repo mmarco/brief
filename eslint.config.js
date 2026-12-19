@@ -17,6 +17,7 @@ export default defineConfig(
       'dist/**',
       'dist-dev/**',
       'release/**',
+      'storybook-static/**',
       'node_modules/**',
       'resources/**',
       'seeds/**',

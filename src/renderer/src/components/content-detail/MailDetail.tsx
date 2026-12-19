@@ -23,14 +23,21 @@ import { DetailHeader, ImportDetails, OpenInSource, type OnAttachment, type Part
 import { EmailOriginalView } from '../content/EmailOriginalView.js';
 import type { ContentBodyStatus } from '../../../../shared/web/types.js';
 import { ReceiverParties } from './ReceiverParties';
+import { unresolvedIdentity } from './unresolvedParty';
+import type { SourceKind } from '../../../../shared/web/sourceDescriptors';
 
 const ROLE: Record<MailParticipant['role'], string> = { sender: 'From', to: 'To', cc: 'Cc', bcc: 'Bcc' };
 /** Only the selected message in a live thread delegates its envelope to the shared frame. */
 export const MailEnvelopeInHeaderContext = createContext<boolean | null>(null);
-const mailParties = (participants: MailParticipant[]): PartyRow[] =>
+const mailParties = (participants: MailParticipant[], source: SourceKind | undefined): PartyRow[] =>
   participants.map((p) => [
     ROLE[p.role],
-    { text: [p.name, p.address].filter(Boolean).join(' · '), contact: p.contact, shared: p.shared },
+    {
+      text: [p.name, p.address].filter(Boolean).join(' · '),
+      contact: p.contact,
+      shared: p.shared,
+      unresolved: source ? unresolvedIdentity(source, p.address, p.name) : undefined,
+    },
   ]);
 
 /** What a file's state reads as on its chip, before the source's own explanation. */
@@ -137,9 +144,12 @@ import { httpsLink } from '../../lib/externalLink';
 export function MailEnvelope({
   participants,
   actions,
+  source,
 }: {
   participants: MailParticipant[];
   actions: JSX.Element | null;
+  /** The mail source, for the no-Contact preview of a party no Contact holds. */
+  source?: SourceKind | undefined;
 }): JSX.Element | null {
   const inHeader = useContext(MailEnvelopeInHeaderContext);
   if (inHeader) return null;
@@ -154,11 +164,11 @@ export function MailEnvelope({
             {initial}
           </span>
         )}
-        <ReceiverParties rows={mailParties(senders)} />
+        <ReceiverParties rows={mailParties(senders, source)} />
       </div>
       {recipients.length > 0 && (
         <div className="mail-reader__receivers">
-          <ReceiverParties rows={mailParties(recipients)} />
+          <ReceiverParties rows={mailParties(recipients, source)} />
         </div>
       )}
       {actions}
@@ -248,9 +258,12 @@ export function GmailDetailView({
       )}
       <MailEnvelope
         participants={detail.participants}
+        source={detail.source}
         actions={
           mailActions ? (
             <MailMessageActions
+              timestamp={detail.timestamp}
+              localDelete={{ title: detail.title }}
               recordId={detail.id}
               source="gmail"
               onReadChoice={onReadChoice}
@@ -272,6 +285,7 @@ export function GmailDetailView({
       <InlineInboxMailReply recordId={detail.id} />
       <div className="mail-reader__files">
         <ContentMedia
+          onAttachment={onAttachment}
           compact={envelopeInHeader !== null}
           recordId={detail.id}
           accountId={detail.accountId}
@@ -326,9 +340,12 @@ export function AppleMailDetailView({
       )}
       <MailEnvelope
         participants={detail.participants}
+        source={detail.source}
         actions={
           mailActions ? (
             <MailMessageActions
+              timestamp={detail.timestamp}
+              localDelete={{ title: detail.title }}
               recordId={detail.id}
               source="apple-mail"
               onReadChoice={onReadChoice}
@@ -350,6 +367,7 @@ export function AppleMailDetailView({
       <InlineInboxMailReply recordId={detail.id} />
       <div className="mail-reader__files">
         <ContentMedia
+          onAttachment={onAttachment}
           compact={envelopeInHeader !== null}
           recordId={detail.id}
           accountId={detail.accountId}
@@ -448,9 +466,12 @@ export function OutlookMailDetailView({
       ) : null}
       <MailEnvelope
         participants={detail.participants}
+        source={detail.source}
         actions={
           mailActions ? (
             <MailMessageActions
+              timestamp={detail.timestamp}
+              localDelete={{ title: detail.title }}
               recordId={detail.id}
               source="outlook-mail"
               onReadChoice={onReadChoice}
@@ -472,6 +493,7 @@ export function OutlookMailDetailView({
       <InlineInboxMailReply recordId={detail.id} />
       <div className="mail-reader__files">
         <ContentMedia
+          onAttachment={onAttachment}
           compact={envelopeInHeader !== null}
           recordId={detail.id}
           accountId={detail.accountId}

@@ -45,7 +45,8 @@ function Discussion({
         : message.replyCount;
   if (message.conversation.source === 'whatsapp' || !held || message.deleted || !renderDiscussion) return null;
   const parentId = message.parentId && message.parentId !== message.nativeId ? message.parentId : message.nativeId;
-  if (message.conversation.source === 'slack')
+  // A Slack or Teams thread opens in the thread pane beside the conversation; its reply summary routes there.
+  if (message.conversation.source === 'slack' || message.conversation.source === 'teams')
     return <SlackSummaryRoute message={message} parentId={parentId} count={held} />;
   return (
     <section className="reader-discussion">

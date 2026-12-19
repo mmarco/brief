@@ -1,6 +1,6 @@
 import { defineConfig } from '@playwright/test';
 import base from './playwright.config';
-import { REAL_SPEC, REFERENCE_SPEC } from './e2e/helpers/projects';
+import { GATE_IGNORE, REAL_SPEC } from './e2e/helpers/projects';
 import { ISOLATED_DELIVERY_SPEC } from './e2e/helpers/executionLanes';
 
 /** Opt-in phases never overlap delivery apps with foreground or real-account acceptance. */
@@ -12,7 +12,7 @@ export default defineConfig({
     { name: 'isolated-delivery', testMatch: ISOLATED_DELIVERY_SPEC, workers: 2 },
     {
       name: 'gate',
-      testIgnore: [REAL_SPEC, ISOLATED_DELIVERY_SPEC, REFERENCE_SPEC],
+      testIgnore: [...GATE_IGNORE, ISOLATED_DELIVERY_SPEC],
       workers: 1,
       dependencies: ['isolated-delivery'],
     },

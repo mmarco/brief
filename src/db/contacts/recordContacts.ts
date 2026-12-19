@@ -325,6 +325,11 @@ export function directCounterpart(parties: readonly RecordParty[]): PartyContact
   return rest.length === 1 ? (rest[0]?.contact ?? null) : null;
 }
 
+export interface DmHeadingData {
+  participants?: import('../../shared/web/chat').DmHeadingParticipant[];
+  tail?: string;
+}
+
 /**
  * What a messaging list row calls its chat. A direct chat is its other
  * person's verified Contact name (contactName); a group keeps the name its
@@ -336,17 +341,26 @@ export function chatLabel(
   contacts: RecordContacts | undefined,
   chat: { kind: 'direct' | 'group'; name: string | null },
   fallback: string | null,
+  heading?: DmHeadingData,
 ): string | null {
-  if (!contacts) return fallback;
-  if (chat.kind === 'direct') return contactName(directCounterpart(contacts.parties)) ?? fallback;
-  if (chat.name?.trim()) return fallback;
+  if (!contacts || (chat.kind === 'group' && chat.name?.trim())) return fallback;
   const rest = others(contacts.parties);
   if (!rest.length) return fallback;
-  const names = rest
-    .slice(0, GROUP_FIRST_NAMES)
-    .map((p) => firstName(contactName(p.contact) ?? p.observedName ?? p.value));
-  const more = rest.length - names.length;
-  return `${names.join(', ')}${more > 0 ? ` +${more}` : ''}`;
+  if (chat.kind === 'direct') {
+    const person = rest.length === 1 ? rest[0] : undefined;
+    const text = contactName(person?.contact ?? null) ?? fallback;
+    if (heading && person && text) heading.participants = [{ identity: person.value, text, contact: person.contact }];
+    return text;
+  }
+  const shown = rest.slice(0, GROUP_FIRST_NAMES);
+  const names = shown.map((p) => firstName(contactName(p.contact) ?? p.observedName ?? p.value));
+  const more = rest.length - shown.length;
+  const tail = more > 0 ? ` +${more}` : '';
+  if (heading) {
+    heading.participants = shown.map((p, i) => ({ identity: p.value, text: names[i]!, contact: p.contact }));
+    if (tail) heading.tail = tail;
+  }
+  return names.join(', ') + tail;
 }
 
 /** Who sent each listed mail message, in the order the message recorded its senders: the first. */

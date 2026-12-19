@@ -2,7 +2,7 @@
  * Messages and WhatsApp unread starts (complete-uat-ws02-inbox-unread-attention D1, D3): one fixed start per account,
  * recorded at its first activation as activation − 7 days, and never moved again.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { open, type Db } from '../index';
 import { activateImessage, IMESSAGE_FIXTURE_STORE } from '../imessage/imessageAccounts';
 import { activateWhatsapp } from '../whatsapp/whatsappAccounts';
@@ -23,9 +23,14 @@ const DAY = 86_400_000;
 
 let db: Db;
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(T);
   db = open(':memory:');
 });
-afterEach(() => db.close());
+afterEach(() => {
+  vi.useRealTimers();
+  db.close();
+});
 
 const startOf = (accountId: string) => chatUnreadStartsOf(db, [accountId]).get(accountId);
 const rows = () =>
@@ -134,7 +139,7 @@ describe('an account without an unread start', () => {
         },
       });
     const recent = incoming('recent', T - 60_000);
-    const older = incoming('older', T - 30 * DAY);
+    const older = incoming('older', T - 20 * DAY);
     const account = recent.account_id;
     // seedRecord gives the account a start as activation would; remove it: the race before activation commits.
     db.prepare('DELETE FROM chat_unread_starts WHERE account_id=?').run(account);

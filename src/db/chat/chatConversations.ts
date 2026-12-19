@@ -49,7 +49,7 @@ export function chatConversation(
       `SELECT count(*) count,max(m.timestamp) newest,sum(${adapter.unreadSql}) unread FROM ${adapter.table} m
     JOIN source_records r ON r.id=m.record_id AND r.state='live' WHERE m.account_id=@account AND m.${adapter.conversation}=@conversation`,
     )
-    .get({ ...readStateParams(ref.accountId), conversation: ref.nativeConversationId }) as {
+    .get({ ...readStateParams(ref.accountId, now), conversation: ref.nativeConversationId }) as {
     count: number;
     newest: number | null;
     unread: number | null;
@@ -73,8 +73,11 @@ export function chatConversation(
       ? { imessageService: nativeService === 'imessage' || nativeService === 'sms' ? nativeService : null }
       : {}),
     ...(refusal ? { refusal } : {}),
+    ...(catalog.meeting ? { meeting: true as const } : {}),
     ...ref,
     label: catalog.label,
+    ...(catalog.headingParticipants ? { headingParticipants: catalog.headingParticipants } : {}),
+    ...(catalog.headingTail ? { headingTail: catalog.headingTail } : {}),
     mute: catalog.mute,
     kind: catalog.kind === 'im' ? 'direct' : catalog.kind === 'mpim' ? 'group' : catalog.kind,
     newest: counts.newest,
@@ -286,7 +289,7 @@ export function readSelectedChatMessages(
       `SELECT ${chatMessageColumns(ref.source)} FROM ${adapter.table} m JOIN source_records r ON r.id=m.record_id AND r.state='live'
     WHERE m.account_id=@account AND m.${adapter.conversation}=@conversation AND m.record_id IN (${ids.map(() => '?').join(',')})`,
     )
-    .all({ ...readStateParams(ref.accountId), conversation: ref.nativeConversationId }, ...ids) as MessageRow[];
+    .all({ ...readStateParams(ref.accountId, now), conversation: ref.nativeConversationId }, ...ids) as MessageRow[];
   const messages = attachChatDetails(db, conversation, chatMessagesFromRows(db, ref, rows, conversation));
   if (!options.withoutSlackSummary) addSlackThreadSummaries(db, ref, messages);
   return messages;
@@ -321,7 +324,7 @@ export function readChatHistory(
     ${options.filter ? `AND (${options.filter.where})` : ''}`;
   // Bind positional discussion arguments separately from named main scope parameters.
   const params = {
-    ...readStateParams(ref.accountId),
+    ...readStateParams(ref.accountId, now),
     conversation: ref.nativeConversationId,
     ...(options.excludeOriginal && request.parentId ? { inboxParent: request.parentId } : {}),
     ...options.filter?.params,

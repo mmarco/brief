@@ -479,7 +479,13 @@ export function createOutlookBrowserWriter(page: Page, o: OutlookBrowserWriterOp
           expected: { kind: 'recipients', to: [...want.to], cc: [...want.cc], bcc: [...want.bcc] },
           // The draft as Outlook holds it just before the send.
           readBack: async () => {
-            current = (await draft(id)).message;
+            const held = await draft(id);
+            current = held.message;
+            if (
+              expected?.stillMatchesDraft &&
+              (!current.changeKey || !expected.stillMatchesDraft(current, fileAttachments(held.owa)))
+            )
+              throw new OutlookGraphError('outlook-mail-conflict', 409, null);
             const to = addresses(current.toRecipients);
             const cc = addresses(current.ccRecipients);
             const bcc = addresses(current.bccRecipients);

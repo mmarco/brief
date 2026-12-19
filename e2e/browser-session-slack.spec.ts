@@ -16,7 +16,7 @@ import Database from 'better-sqlite3';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { createTestProfile } from './helpers/profileOwnership';
-import { signInInWindow } from './helpers/browserSessionWindow';
+import { expectFeaturePages, signInInWindow } from './helpers/browserSessionWindow';
 import { openSettings } from './helpers/settings';
 import { SLACK_WEB_METHODS } from '../src/connectors/slack/browser/workspaceSource';
 import { SLACK_WRITE_METHODS } from '../src/connectors/slack/browser/writeClient';
@@ -76,9 +76,14 @@ const rowOf = async (page: Page, who: { team: string; user: string }) =>
 async function addWorkspace(app: ElectronApplication, page: Page, who: typeof ACME, profileDir: string) {
   const complete = () => app.evaluate((_electron, w) => globalThis.__briefBrowserFixture!.complete('slack', w), who);
   const connected = page.evaluate(() => window.brief.connectConnector('slack'));
+  void connected.catch(() => undefined);
+  const takeover = page.getByTestId('browser-sign-in-takeover');
+  await expect(takeover.getByRole('heading')).toHaveText('Finish signing in', { timeout: 60_000 });
+  await expect(takeover).toContainText('Sign in to Slack in Chrome.');
   // The user signs in in the visible window, then closes it.
   await signInInWindow(profileDir, complete);
   const state = await connected;
+  await expect(takeover).toHaveCount(0);
   expect(state.error).toBeUndefined();
 }
 
@@ -144,6 +149,7 @@ test('2 Slack workspaces import side by side; send and react in 1; Disconnect of
     }));
     for (const method of reads.methods) expect(SLACK_WEB_METHODS as readonly string[]).toContain(method);
     expect(reads.changes).toBe(0);
+    await expectFeaturePages(profile.profileDir, 10);
     expect(reads.providers).toEqual(['slack']);
 
     // 3. Send in Acme's DM: dispatched once and confirmed from the conversation.
@@ -217,6 +223,7 @@ test('2 Slack workspaces import side by side; send and react in 1; Disconnect of
 
     // 5. Disconnect Acme: the dialog says that Slack can still list the session and links to Slack's own page.
     await openSettings(page, 'slack');
+    await page.getByTestId(`account-slack-${acme.key}-menu`).click();
     await page.getByTestId(`disconnect-slack-${acme.key}`).click();
     const dialog = page.getByTestId('disconnect-dialog-slack');
     await expect(dialog).toContainText('Brief does not sign you out of Slack.');

@@ -20,7 +20,7 @@ import {
   navigateMail,
 } from './helpers/emailComposeFixture';
 import { connectGoogleFixture, reconnectGoogleFixture } from './helpers/googleBrowserFixture';
-test('Windows Gmail fixture: formatted attachment draft, Undo, restart and one explicit send', async () => {
+test('Windows Gmail fixture: formatted attachment draft, restart and one explicit send', async () => {
   test.skip(process.platform !== 'win32', 'Native Windows acceptance');
   test.setTimeout(180000);
   const profile = createTestProfile();
@@ -71,17 +71,13 @@ test('Windows Gmail fixture: formatted attachment draft, Undo, restart and one e
     }, picked);
     await composer.getByRole('button', { name: 'Attach files', exact: true }).click();
     await expect(composer.getByRole('list', { name: 'Attachments' })).toContainText('windows');
-    await expect.poll(() => drafts().filter((draft) => draft.body.includes(note)).length, { timeout: 30000 }).toBe(1);
-    await expect(composer.locator('.mail-composer__status [role="status"]')).toHaveText('Saved to Gmail', {
+    await expect(composer.locator('.mail-composer__status [role="status"]')).toHaveText('Saved in Brief', {
       timeout: 30000,
     });
-    const heldId = drafts().find((draft) => draft.body.includes(note))!.draftId,
-      beforeSend = sentCount();
-    await composer.getByRole('button', { name: 'Send', exact: true }).click();
-    await composer.getByRole('button', { name: 'Undo', exact: true }).click();
-    await page.waitForTimeout(6000);
+    expect(drafts().filter((draft) => draft.body.includes(note))).toHaveLength(0);
+    const beforeSend = sentCount();
     expect(sentCount()).toBe(beforeSend);
-    expect(drafts().find((draft) => draft.body.includes(note))!.draftId).toBe(heldId);
+    expect(drafts().filter((draft) => draft.body.includes(note))).toHaveLength(0);
     await composer.getByRole('button', { name: 'Close', exact: true }).click();
     await expect(composer).toHaveCount(0);
     await closeEmailFixture({ app, page });
@@ -99,8 +95,18 @@ test('Windows Gmail fixture: formatted attachment draft, Undo, restart and one e
     await expect(composer.getByRole('textbox', { name: 'editable markdown' })).toContainText(note);
     await expect(composer.getByRole('list', { name: 'Attachments' })).toContainText('windows');
     await composer.getByRole('button', { name: 'Send', exact: true }).click();
-    await expect(composer.getByRole('button', { name: 'Undo', exact: true })).toBeVisible();
-    await expect(composer).toHaveCount(0, { timeout: 30000 });
+    await expect(composer.getByRole('button', { name: 'Undo', exact: true })).toHaveCount(0);
+    try {
+      await expect(composer).toHaveCount(0, { timeout: 45000 });
+    } catch (error) {
+      const status = await composer.locator('.mail-composer__status [role="status"]').allTextContents();
+      const attempts = readonlySqlText(
+        join(profile.profileDir, 'brief.db'),
+        "SELECT group_concat(state||':'||coalesce(json_extract(outcome_json,'$.code'),'')) FROM email_compose_attempts",
+      );
+      console.error('[compose-send-diagnostic]', { status, attempts });
+      throw error;
+    }
     await expect
       .poll(
         () =>
@@ -111,7 +117,7 @@ test('Windows Gmail fixture: formatted attachment draft, Undo, restart and one e
         { timeout: 30000 },
       )
       .toBe('1');
-    expect(drafts().some((draft) => draft.draftId === heldId)).toBe(false);
+    expect(drafts().filter((draft) => draft.body.includes(note))).toHaveLength(0);
     await navigateMail(page, '/inbox/sent');
     await expect(page.getByTestId('inbox-outbox-list').getByTestId('inbox-row').filter({ hasText: note })).toHaveCount(
       1,

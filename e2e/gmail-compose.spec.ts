@@ -1,9 +1,9 @@
 /**
  * Gmail compose end to end (add-gmail-compose 7.1, 7.2) over the fixture Gmail web app and the Apple Mail fixture on
  * owned temporary profiles (add-browser-session-sources task 17.1): Reply and Send from the Inbox reader to Inbox ›
- * Sent and the thread, Undo keeping the draft for Inbox › Drafts, Forward with a picked file, Edit draft updating that
+ * Sent and the thread, saving the draft for Inbox › Drafts, Forward with a picked file, Edit draft updating that
  * same draft, Discard removing it, a draft deleted in Gmail while open, New message from the Inbox title, Apple Mail's
- * shared actions, compose before a busy first import, a quit during Undo, and a draft that Brief cannot keep whole.
+ * shared actions, compose before a busy first import, a quit after Send, and a draft that Brief cannot keep whole.
  *
  * Gmail goes through the browser session: the writer uses Gmail's own compose form in the fixture page, and each
  * Gmail check reads the same fixture mailbox, so what the composer writes reaches the Inbox at the next Gmail check; a
@@ -16,11 +16,10 @@ import { test, expect, _electron as electron, type ElectronApplication, type Pag
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { UNDO_SEND_MS } from '../src/shared/web/gmailCompose';
 import {
   closeEmailFixture,
   drawHistoryMessage,
-  expectQuitAnnounced,
+  expectSendStarted,
   gmailFixtureDrafts as fixtureDrafts,
   gmailFixtureSendCalls as fixtureSendCalls,
   gmailFixtureState as readFixtureState,
@@ -32,8 +31,7 @@ import {
   reportComposeStatusFailure,
   toolbarReply,
 } from './helpers/emailComposeFixture';
-import Database from 'better-sqlite3';
-import { APPLE_FIXTURE_EMAIL, connectAppleFixture, holdAppleCalendarBack } from './helpers/appleBrowserFixture';
+import { connectAppleFixture, waitForAppleCalendarPause } from './helpers/appleBrowserFixture';
 import { connectGoogleFixture, GOOGLE_FIXTURE_EMAIL, reconnectGoogleFixture } from './helpers/googleBrowserFixture';
 import { expectEmailText } from './helpers/inbox';
 
@@ -96,41 +94,6 @@ async function importComplete(page: Page, source: 'gmail' | 'apple-mail'): Promi
     .toBe('complete');
 }
 
-/**
- * The Apple Account usable for compose (add-browser-session-sources task 17.9). Apple Calendar has no fixture (D10): its
- * first run moves the Apple Account to needs-update, and the compose writer then refuses the account. So this holds the
- * Calendar check back with a block of its own cause (Check again runs the read of the source that stopped the account,
- * D7) and does the user's Check again on Apple Mail until the Apple Account is connected. Connect itself waits for the
- * first Calendar run with `holdAppleCalendarBack`.
- */
-async function appleAccountConnected(page: Page, profile: string): Promise<void> {
-  await expect
-    .poll(
-      async () => {
-        const db = new Database(join(profile, 'brief.db'));
-        let state: string | undefined, account: string | undefined;
-        try {
-          db.prepare(
-            "UPDATE source_sync_schedule SET blocked_reason='unavailable',error_code='held-by-test',next_eligible_at=? WHERE account_id IN (SELECT id FROM source_accounts WHERE source='apple-calendar')",
-          ).run(Date.now() + 86_400_000);
-          state = db
-            .prepare("SELECT state FROM browser_accounts WHERE provider='apple' AND account_key=?")
-            .pluck()
-            .get(APPLE_FIXTURE_EMAIL) as string | undefined;
-          account = db.prepare("SELECT id FROM source_accounts WHERE source='apple-mail'").pluck().get() as
-            string | undefined;
-        } finally {
-          db.close();
-        }
-        if (state !== 'connected' && account)
-          await page.evaluate((id) => window.brief.checkBrowserAccount('apple-mail', id), account);
-        return state;
-      },
-      { timeout: CHECK_MS, intervals: [5_000] },
-    )
-    .toBe('connected');
-}
-
 const go = (page: Page, hash: string) =>
   page.evaluate((h) => {
     location.hash = h;
@@ -168,13 +131,14 @@ const status = (region: ReturnType<typeof composer>) => region.locator('.mail-co
 /** A save through Gmail's compose form: the form, then Gmail's own reads of the saved draft, paced at 1 s. */
 const SAVE_MS = 30_000;
 
-/** Types into the rich editor and waits for autosave to reach Gmail. */
+/** Types into the rich editor and waits for the scope's durable save. */
 async function writeAndSave(
   page: Page,
   region: ReturnType<typeof composer>,
   text: string,
   profile: string,
   replaceText?: string,
+  saveInBrief = false,
 ): Promise<void> {
   const editor = region.getByRole('textbox', { name: 'editable markdown' });
   if (replaceText) {
@@ -189,6 +153,11 @@ async function writeAndSave(
   await expect(editor).toContainText(text);
   if (replaceText) await expect(editor).not.toContainText(replaceText);
   try {
+    if (saveInBrief) {
+      await expect(status(region)).toHaveText('Saved in Brief', { timeout: SAVE_MS });
+      expect(fixtureDrafts(profile).some((draft) => draft.body.includes(text))).toBe(false);
+      return;
+    }
     // The previous revision can still say "Saved to Gmail" immediately after typing. Confirm this revision's
     // actual provider draft before the test sends or changes it again.
     await expect
@@ -202,13 +171,13 @@ async function writeAndSave(
 }
 
 /**
- * Send past Undo and wait for the exact sent evidence to close the composer. A reader box composer stays (it starts
+ * Send and wait for the exact sent evidence to close the composer. A reader box composer stays (it starts
  * afresh once sent), so for one `sent` names the text that leaves its editor instead.
  */
-async function sendPastUndo(page: Page, region: ReturnType<typeof composer>, sent?: string): Promise<void> {
+async function sendAndConfirm(page: Page, region: ReturnType<typeof composer>, sent?: string): Promise<void> {
   await region.getByRole('button', { name: 'Send', exact: true }).click();
   try {
-    await expect(region.getByRole('button', { name: 'Undo', exact: true })).toBeVisible();
+    await expect(region.getByRole('button', { name: 'Undo', exact: true })).toHaveCount(0);
   } catch (error) {
     await reportComposeStatusFailure(page, 'gmail');
     console.error(
@@ -254,18 +223,13 @@ async function connectGmail(app: ElectronApplication, page: Page, profile: strin
   await importComplete(page, 'gmail');
 }
 
-/**
- * A normal Quit (Command-Q's `app.quit()`), twice: the second, during the send drain, is ignored (REV-32). It waits for
- * main's drain to announce the quit on the pending Send (an `undo` status with `quitting`), not for the quitting note,
- * which shows only while the countdown runs and so can already be gone under load; outcomes are pinned by the
- * fixture's counters after the quit.
- */
-async function quitDuringUndo(app: ElectronApplication, page: Page): Promise<{ closed: Promise<void> }> {
+/** Request quit twice after main has admitted Send. The fixture checks the dispatch count after quit. */
+async function quitAfterSend(app: ElectronApplication, page: Page): Promise<{ closed: Promise<void> }> {
+  await expectSendStarted(page);
   const closed = app.waitForEvent('close', { timeout: 90_000 }).then(() => undefined);
   await app.evaluate(({ app: electronApp }) => {
     setTimeout(() => electronApp.quit(), 0);
   });
-  await expectQuitAnnounced(page);
   await app
     .evaluate(({ app: electronApp }) => {
       setTimeout(() => electronApp.quit(), 0);
@@ -288,7 +252,7 @@ async function deleteFixtureDraft(app: ElectronApplication, profile: string, tex
   ).toBe(true);
 }
 
-test('Gmail compose: reply to Sent and the thread, Undo to Drafts, Forward with a file, Edit draft, Discard, a draft gone while open, New message; Apple Mail shares actions', async () => {
+test('Gmail compose: reply to Sent and the thread, save to Drafts, Forward with a file, Edit draft, Discard, a draft gone while open, New message; Apple Mail shares actions', async () => {
   test.setTimeout(600_000);
   const { app, page, profile, logs } = await launch('gmail-compose', {
     BRIEF_GMAIL_FIXTURE: '1',
@@ -317,12 +281,12 @@ test('Gmail compose: reply to Sent and the thread, Undo to Drafts, Forward with 
       // Apple Mail reads the fixture iCloud (add-browser-session-sources task 17.10).
       const apple = await connectAppleFixture(app, page, profile);
       expect(apple.status, apple.error).toBe('connected');
-      await holdAppleCalendarBack(page, profile);
+      await waitForAppleCalendarPause(page);
       await importComplete(page, 'apple-mail');
     }
 
     // 1. Reply from the reader's reply box (the toolbar Reply targets it): recipients and subject filled, autosave,
-    // Send past Undo. The send asks for the account's check, which brings the sent reply into Inbox › Sent; it opens
+    // Send. The send asks for the account's check, which brings the sent reply into Inbox › Sent; it opens
     // in its thread. "Weekly digest" is a read thread: a reply in a thread with unread mail marks that thread read
     // (accepted on 2026-12-08), so the newest conversation, "Friday" (unread), is not used.
     await openFirstConversation(page, 'gmail', 'Weekly digest');
@@ -344,7 +308,7 @@ test('Gmail compose: reply to Sent and the thread, Undo to Drafts, Forward with 
     // (dock-assistant-beside-search: "the scoped form inline with its To and Subject lines").
     await expect(recipientChips(reply, 'To')).not.toHaveCount(0);
     await expect(reply.getByLabel('Subject', { exact: true })).toHaveValue(/^Re: /);
-    await sendPastUndo(page, reply, T.reply);
+    await sendAndConfirm(page, reply, T.reply);
     await openOutbox(page, 'sent');
     await expect(outboxRows(page, T.reply)).toHaveCount(1, { timeout: CHECK_MS });
     await outboxRows(page, T.reply).click();
@@ -354,21 +318,17 @@ test('Gmail compose: reply to Sent and the thread, Undo to Drafts, Forward with 
     // and shares the reader with the reply box, so the original may be drawn only once it is scrolled to.
     await drawHistoryMessage(page, page.locator('[data-inbox-email]').filter({ hasNotText: T.reply }));
 
-    // 2. Undo within the 5 s window keeps the draft: the composer is back to its saved text and nothing is sent.
+    // Keep a separate reply in Drafts without selecting Send.
     await openFirstConversation(page, 'gmail', 'Weekly digest');
     await replyFromToolbar(page);
-    const undone = readerBox(page).getByRole('region', { name: 'Reply', exact: true });
-    await writeAndSave(page, undone, T.kept, profile);
-    await undone.getByRole('button', { name: 'Send', exact: true }).click();
-    await undone.getByRole('button', { name: 'Undo', exact: true }).click();
-    await expect(status(undone)).toHaveText('Saved to Gmail');
-    await expect(undone.getByRole('textbox', { name: 'editable markdown' })).toContainText(T.kept);
-    // Past the Undo window (UNDO_SEND_MS) with a second to spare: an undone send never goes out.
-    await page.waitForTimeout(UNDO_SEND_MS + 1_000);
+    const keptReply = readerBox(page).getByRole('region', { name: 'Reply', exact: true });
+    await writeAndSave(page, keptReply, T.kept, profile);
+    await expect(status(keptReply)).toHaveText('Saved to Gmail');
+    await expect(keptReply.getByRole('textbox', { name: 'editable markdown' })).toContainText(T.kept);
     expect(fixtureDrafts(profile).filter((draft) => draft.body.includes(T.kept))).toHaveLength(1);
-    await expect(status(undone)).toHaveText('Saved to Gmail');
+    await expect(status(keptReply)).toHaveText('Saved to Gmail');
     // The reader's box has no Close: its draft stays under the thread until Send or Discard.
-    await expect(undone.getByRole('button', { name: 'Close', exact: true })).toHaveCount(0);
+    await expect(keptReply.getByRole('button', { name: 'Close', exact: true })).toHaveCount(0);
 
     // 3. Forward with a picked file: main's file picker answers with a file of this profile. Its send's check also
     // brings the kept draft into Inbox › Drafts.
@@ -387,7 +347,7 @@ test('Gmail compose: reply to Sent and the thread, Undo to Drafts, Forward with 
       forward.getByRole('list', { name: 'Attachments' }).getByText('agenda.txt', { exact: true }),
     ).toBeVisible({ timeout: SAVE_MS });
     await writeAndSave(page, forward, T.forward, profile);
-    await sendPastUndo(page, forward, T.forward);
+    await sendAndConfirm(page, forward, T.forward);
     await openOutbox(page, 'drafts');
     await expect(outboxRows(page, T.kept)).toHaveCount(1, { timeout: CHECK_MS });
 
@@ -433,7 +393,7 @@ test('Gmail compose: reply to Sent and the thread, Undo to Drafts, Forward with 
     expect(recovered).toHaveLength(1);
     expect(recovered[0]?.body).toContain(T.goneMore);
     expect(recovered[0]?.draftId).not.toBe(deleted?.draftId);
-    await sendPastUndo(page, orphan, T.gone);
+    await sendAndConfirm(page, orphan, T.gone);
     await openOutbox(page, 'drafts');
     await expect(outboxRows(page, T.edited)).toHaveCount(1, { timeout: CHECK_MS });
     // The replaced revision's row leaves Drafts: the check hears Gmail's messagesDeleted for it (R69).
@@ -452,8 +412,7 @@ test('Gmail compose: reply to Sent and the thread, Undo to Drafts, Forward with 
     await expect(discarding).toHaveCount(0, { timeout: SAVE_MS });
     expect(fixtureDrafts(profile)).toEqual([]);
 
-    // 7. New message from the Inbox title: the composer fills the reader pane with To focused, and a
-    // subject is needed before it saves.
+    // 7. New message opens with To focused. The draft saves before the subject is entered.
     await page.locator('aside.sidebar').getByRole('link', { name: 'New message', exact: true }).click();
     // The address keeps the Inbox's saved source choice (Gmail, from step 1).
     await expect(page).toHaveURL(/#\/chat\/new\?compose=message$/);
@@ -461,13 +420,16 @@ test('Gmail compose: reply to Sent and the thread, Undo to Drafts, Forward with 
     await expect(fresh.getByLabel('To', { exact: true })).toBeFocused();
     await addRecipient(fresh, 'To', 'dana@example.com');
     await fresh.getByRole('textbox', { name: 'editable markdown' }).fill(T.fresh);
-    await expect(status(fresh)).toContainText('Saved locally', { timeout: SAVE_MS });
+    await expect(status(fresh)).toHaveText('Saved in Brief', { timeout: SAVE_MS });
     await fresh.getByLabel('Subject', { exact: true }).fill(T.subject);
     await page.locator('aside.sidebar').getByRole('link', { name: 'New message', exact: true }).click();
     await expect(fresh.getByLabel('Subject', { exact: true })).toHaveValue(T.subject);
     await expect(page.getByRole('region', { name: 'New message', exact: true })).toHaveCount(1);
-    await expect(status(fresh)).toHaveText('Saved to Gmail', { timeout: SAVE_MS });
-    await sendPastUndo(page, fresh);
+    await expect(status(fresh)).toHaveText('Saved in Brief', { timeout: SAVE_MS });
+    expect(fixtureDrafts(profile).some((draft) => draft.body.includes(T.fresh))).toBe(false);
+    await sendAndConfirm(page, fresh);
+    await expect(page).toHaveURL(/#\/inbox\/sent\?.*record=/, { timeout: CHECK_MS });
+    await expectEmailText(page.getByTestId('inbox-email-history'), T.fresh);
     await openOutbox(page, 'sent');
     await expect(outboxRows(page, T.subject)).toHaveCount(1, { timeout: CHECK_MS });
     // The draft step 6 discarded has left Drafts: that check heard its messagesDeleted (R69).
@@ -476,7 +438,6 @@ test('Gmail compose: reply to Sent and the thread, Undo to Drafts, Forward with 
 
     if (process.platform === 'darwin') {
       // 8. Apple Mail uses the shared composer under its own account.
-      await appleAccountConnected(page, profile);
       await openFirstConversation(page, 'apple-mail');
       await page.locator('[data-selected-email-actions]').hover();
       await expect(
@@ -567,7 +528,7 @@ test('Gmail deleted draft can become a separate owned draft', async () => {
 // D10: the composer holds the account's acquisition. The first import is busy: the fixture's Gmail holds 60 more
 // messages before the sign-in completes, and Google reads are paced at 1 s. The held import ends as yielded at its next
 // read, so the save and the send get the account's Gmail page; the import resumes once the composer ends.
-test('Compose takes precedence over acquisition: a New message saves and sends while the first import is busy', async () => {
+test('Compose takes precedence when Send needs the account page during an import', async () => {
   test.setTimeout(300_000);
   const { app, page, profile, logs } = await launch('gmail-compose-hold', { BRIEF_GMAIL_FIXTURE: '1' });
   const subject = 'Busy import, quiet compose';
@@ -595,10 +556,8 @@ test('Compose takes precedence over acquisition: a New message saves and sends w
     await expect(fresh.getByLabel('To', { exact: true })).toBeFocused();
     await addRecipient(fresh, 'To', 'dana@example.com');
     await fresh.getByLabel('Subject', { exact: true }).fill(subject);
-    await writeAndSave(page, fresh, body, profile);
-    // The import is still under way: without the hold it would keep the account's page from this save and the send.
-    expect(await gmailPhase()).not.toBe('complete');
-    await sendPastUndo(page, fresh);
+    await writeAndSave(page, fresh, body, profile, undefined, true);
+    await sendAndConfirm(page, fresh);
     // Exact acquired Sent evidence may complete the resumed import before the composer closes.
     const log = logs.join('');
     expect(log).not.toContain('[compose] save failed');
@@ -616,15 +575,10 @@ test('Compose takes precedence over acquisition: a New message saves and sends w
   }
 });
 
-// REV-32 (complete-uat-ws08-compose-sending D4): a normal Quit during the Undo countdown keeps the composer open with
-// Undo and the quitting note, lets the countdown finish, dispatches once and quits once the result is in. The fixture
-// Gmail's send count, kept in the profile's state file, proves the one dispatch; after the relaunch the user reconnects
-// (a new start has no signed-in fixture session), the import finds the message in Inbox › Sent, and nothing more is
-// sent.
-test('normal Quit during Undo sends once, then quits; relaunch shows the outcome', async () => {
+test('normal Quit after Send sends once, then quits; relaunch shows the outcome', async () => {
   test.setTimeout(300_000);
   const subject = 'Sent while quitting';
-  const body = 'Quit came during Undo; this still went out once.';
+  const body = 'Quit came after Send; this still went out once.';
   let launched: Awaited<ReturnType<typeof launch>> | null = await launch('gmail-compose-quit', {
     BRIEF_GMAIL_FIXTURE: '1',
   });
@@ -636,10 +590,10 @@ test('normal Quit during Undo sends once, then quits; relaunch shows the outcome
     const fresh = composer(page, 'New message');
     await addRecipient(fresh, 'To', 'dana@example.com');
     await fresh.getByLabel('Subject', { exact: true }).fill(subject);
-    await writeAndSave(page, fresh, body, profile);
+    await writeAndSave(page, fresh, body, profile, undefined, true);
     await fresh.getByRole('button', { name: 'Send', exact: true }).click();
-    await expect(fresh.getByRole('button', { name: 'Undo', exact: true })).toBeVisible();
-    const { closed } = await quitDuringUndo(app, page);
+    await expect(fresh.getByRole('button', { name: 'Undo', exact: true })).toHaveCount(0);
+    const { closed } = await quitAfterSend(app, page);
     await closed;
     launched = null;
     expect(fixtureSendCalls(profile)).toBe(1);
@@ -650,40 +604,6 @@ test('normal Quit during Undo sends once, then quits; relaunch shows the outcome
     await expect(outboxRows(launched.page, subject)).toHaveCount(1, { timeout: CHECK_MS });
     expect(fixtureSendCalls(profile)).toBe(1);
     expect(launched.logs.join('')).not.toContain(body);
-  } finally {
-    if (launched) await closeEmailFixture(launched);
-    rmSync(profile, { recursive: true, force: true });
-  }
-});
-
-test('Undo while quitting sends nothing and the app quits', async () => {
-  test.setTimeout(240_000);
-  const subject = 'Undone while quitting';
-  const body = 'Quit came during Undo, and Undo kept this unsent.';
-  let launched: Awaited<ReturnType<typeof launch>> | null = await launch('gmail-compose-quit-undo', {
-    BRIEF_GMAIL_FIXTURE: '1',
-  });
-  const { profile } = launched;
-  try {
-    const { app, page } = launched;
-    await connectGmail(app, page, profile);
-    await go(page, '/inbox/compose?source=gmail');
-    const fresh = composer(page, 'New message');
-    await addRecipient(fresh, 'To', 'dana@example.com');
-    await fresh.getByLabel('Subject', { exact: true }).fill(subject);
-    await writeAndSave(page, fresh, body, profile);
-    await fresh.getByRole('button', { name: 'Send', exact: true }).click();
-    // Quit as soon as the countdown shows, so the drain and this Undo both fall well inside its 5 s.
-    await expect(fresh.getByRole('button', { name: 'Undo', exact: true })).toBeVisible();
-    const { closed } = await quitDuringUndo(app, page);
-    // While the countdown runs, the composer stays open with Undo and the quitting note.
-    await expect(fresh.getByText('Brief will quit after this message is sent.')).toBeVisible();
-    await fresh.getByRole('button', { name: 'Undo', exact: true }).click();
-    await closed;
-    launched = null;
-    // Nothing reached Gmail's send, and the provider draft is still there, saved.
-    expect(fixtureSendCalls(profile)).toBe(0);
-    expect(fixtureDrafts(profile).filter((draft) => draft.body.includes(body))).toHaveLength(1);
   } finally {
     if (launched) await closeEmailFixture(launched);
     rmSync(profile, { recursive: true, force: true });
@@ -754,7 +674,7 @@ async function typeAtTop(page: Page, region: ReturnType<typeof composer>, text: 
   await expect(editor).toContainText(text);
 }
 
-test('lossy draft waits past autosave without a provider write, then Convert replaces only that draft', async () => {
+test('a lossy Gmail draft can be converted in Brief while the original stays at Gmail', async () => {
   test.setTimeout(300_000);
   const typed = 'Bring hiking boots. ';
   const { app, page, profile } = await launch('gmail-compose-lossy', { BRIEF_GMAIL_FIXTURE: '1' });
@@ -773,7 +693,7 @@ test('lossy draft waits past autosave without a provider write, then Convert rep
 
     // Typing and waiting well past the 2 s autosave: the edit is saved on this Mac only, and Gmail is unchanged.
     await typeAtTop(page, edit, typed);
-    await expect(status(edit)).toHaveText('Saved locally · Not saved to Gmail', { timeout: SAVE_MS });
+    await expect(status(edit)).toHaveText('Saved in Brief', { timeout: SAVE_MS });
     await page.waitForTimeout(6_000);
     expect(lossyFixtureDraft(profile)?.messageId).toBe(LOSSY_MESSAGE_ID);
     expect(lossyFixtureDraft(profile)?.body).not.toContain(typed.trim());
@@ -781,19 +701,20 @@ test('lossy draft waits past autosave without a provider write, then Convert rep
     await expect(panel).toBeVisible();
     await expect(edit.getByRole('button', { name: 'Send', exact: true })).toBeDisabled();
 
-    // Convert replaces exactly that Gmail draft with Brief's version; no other draft is created or changed.
+    // Accept the supported content for the local copy.
     await panel.getByRole('button', { name: 'Convert this draft', exact: true }).click();
     try {
-      await expect(status(edit)).toHaveText('Saved to Gmail', { timeout: SAVE_MS });
+      await expect(status(edit)).toHaveText('Saved in Brief', { timeout: SAVE_MS });
     } catch (error) {
       await reportComposeStatusFailure(page, 'gmail');
       throw error;
     }
     await expect(panel).toHaveCount(0);
     expect(allDraftIds(profile)).toEqual(ids);
-    const converted = lossyFixtureDraft(profile);
-    expect(converted?.messageId).not.toBe(LOSSY_MESSAGE_ID);
-    expect(converted?.body).toContain(typed.trim());
+    const original = lossyFixtureDraft(profile);
+    expect(original?.messageId).toBe(LOSSY_MESSAGE_ID);
+    expect(original?.body).not.toContain(typed.trim());
+    await expect(edit.getByRole('textbox', { name: 'editable markdown' })).toContainText(typed.trim());
     expect(fixtureSendCalls(profile)).toBe(0);
     // Autosave and Send resume.
     await expect(edit.getByRole('button', { name: 'Send', exact: true })).toBeEnabled();
@@ -803,7 +724,7 @@ test('lossy draft waits past autosave without a provider write, then Convert rep
   }
 });
 
-test('Convert after an external edit shows the conflict', async () => {
+test('accepting a local conversion preserves edits made separately at Gmail', async () => {
   test.setTimeout(300_000);
   const typed = 'Brief-side note. ';
   const { app, page, profile } = await launch('gmail-compose-lossy-changed', { BRIEF_GMAIL_FIXTURE: '1' });
@@ -828,18 +749,15 @@ test('Convert after an external edit shows the conflict', async () => {
     const external = lossyFixtureDraft(profile);
     expect(external?.body).toContain('Edited in Gmail.');
     await typeAtTop(page, edit, typed);
-    await expect(status(edit)).toHaveText('Saved locally · Not saved to Gmail', { timeout: SAVE_MS });
+    await expect(status(edit)).toHaveText('Saved in Brief', { timeout: SAVE_MS });
 
     await panel.getByRole('button', { name: 'Convert this draft', exact: true }).click();
-    const conflict = edit.getByRole('alert', { name: 'Draft changed outside Brief', exact: true });
-    await expect(conflict).toBeVisible({ timeout: SAVE_MS });
-    await expect(conflict.getByRole('button', { name: 'Load provider version', exact: true })).toBeVisible();
-    await expect(conflict.getByRole('button', { name: 'Keep Brief as separate draft', exact: true })).toBeVisible();
+    await expect(panel).toHaveCount(0);
     // Nothing was replaced: Gmail keeps the external revision, and Brief keeps its private text.
     expect(lossyFixtureDraft(profile)).toEqual(external);
     expect(allDraftIds(profile)).toEqual(ids);
     await expect(edit.getByRole('textbox', { name: 'editable markdown' })).toContainText(typed.trim());
-    await expect(edit.getByRole('button', { name: 'Send', exact: true })).toBeDisabled();
+    await expect(edit.getByRole('button', { name: 'Send', exact: true })).toBeEnabled();
   } finally {
     await closeEmailFixture({ app, page });
     rmSync(profile, { recursive: true, force: true });

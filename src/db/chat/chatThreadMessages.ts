@@ -85,7 +85,7 @@ function hydrate(
     WHERE m.account_id=@account AND m.${native}=@conversation AND m.record_id IN (SELECT value FROM json_each(@ids))`,
     )
     .all({
-      ...readStateParams(ref.accountId),
+      ...readStateParams(ref.accountId, now),
       conversation: ref.nativeConversationId,
       ids: JSON.stringify(ids),
     }) as MessageRow[];

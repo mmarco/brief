@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { attachBrowser, type AttachedBrowser, type Page } from './attach';
 import { systemClock } from './clock';
-import { createIcloudSession, IcloudUnavailableError, type IcloudSessionOptions } from './icloud';
+import { createIcloudSession, icloudContextOf, IcloudUnavailableError, type IcloudSessionOptions } from './icloud';
 import { createPacer } from './pacing';
 import { startTestChromium, type TestChromium } from './testing/chromium';
 import { startFixturePageServer, type FixturePageServer } from './testing/fixturePageServer';
@@ -130,4 +130,11 @@ describe.skipIf(process.platform === 'win32')('the time limit and the abort of a
     expect(Date.now() - aborted).toBeLessThan(1_000);
     await expect.poll(() => last()?.closed, { timeout: 5_000 }).toBe(true);
   }, 30_000);
+});
+
+it('distinguishes an incompatible shared identity response from an unreachable service', () => {
+  expect(() => icloudContextOf({ status: 200, query: '', body: {} }, ME, [])).toThrowError(
+    expect.objectContaining({ code: 'needs-update' }),
+  );
+  expect(() => icloudContextOf(null, ME, [])).toThrowError(expect.objectContaining({ code: 'icloud-unavailable' }));
 });

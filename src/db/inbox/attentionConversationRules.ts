@@ -29,6 +29,7 @@ const CATALOG = {
   imessage: { table: 'imessage_chats', native: 'chat_guid', label: "coalesce(nullif(display_name,''),identifier)" },
   whatsapp: { table: 'whatsapp_chats', native: 'chat_jid', label: 'name' },
   slack: { table: 'slack_conversations', native: 'conversation_id', label: 'name' },
+  teams: { table: 'teams_conversations', native: 'conversation', label: 'name' },
 } as const;
 
 export function conversationAttentionSql(source: ConversationAttentionInput['source']): {
@@ -37,7 +38,12 @@ export function conversationAttentionSql(source: ConversationAttentionInput['sou
 } {
   const facts = sourceAttentionSql(source),
     native = INBOX_NATIVE_COLUMN[source];
-  const override = `(SELECT ao.attention FROM attention_conversation_overrides ao JOIN source_accounts sa
+  // A Teams conversation rule has one owner, teams_conversation_attention (unify-teams-shared-surfaces D6), which the
+  // Teams conversation controls and the shared rule writes both use.
+  const override =
+    source === 'teams'
+      ? `(SELECT ta.attention FROM teams_conversation_attention ta WHERE ta.account_id=m.account_id AND ta.conversation=m.${native})`
+      : `(SELECT ao.attention FROM attention_conversation_overrides ao JOIN source_accounts sa
     ON sa.id=m.account_id AND sa.source=ao.source AND sa.account_key=ao.account_key
     WHERE ao.source='${source}' AND ao.identity_kind=CASE WHEN nullif(m.${native},'') IS NULL THEN 'record' ELSE 'native' END
     AND ao.native_conversation_id=coalesce(nullif(m.${native},''),m.record_id))`;
@@ -81,6 +87,15 @@ export function hasHeldConversationRow(db: Db, ref: InboxConversationRef): boole
 
 export function conversationAttentionOverride(db: Db, ref: InboxConversationRef): AttentionLevel | null {
   const key = accountKey(db, ref);
+  if (ref.source === 'teams')
+    return ref.identity.kind === 'native'
+      ? ((
+          stmt(db, 'SELECT attention FROM teams_conversation_attention WHERE account_id=? AND conversation=?').get(
+            ref.accountId,
+            ref.identity.id,
+          ) as { attention: AttentionLevel } | undefined
+        )?.attention ?? null)
+      : null;
   const row = stmt(
     db,
     `SELECT attention FROM attention_conversation_overrides
@@ -109,6 +124,22 @@ export function setConversationAttention(
           ).get(ref.accountId, ref.identity.id)
         : undefined;
     requireSource(held || catalog, 'attention-conversation-missing');
+    if (ref.source === 'teams') {
+      requireSource(ref.identity.kind === 'native', 'attention-conversation-missing');
+      if (level === null)
+        stmt(db, 'DELETE FROM teams_conversation_attention WHERE account_id=? AND conversation=?').run(
+          ref.accountId,
+          ref.identity.id,
+        );
+      else
+        stmt(
+          db,
+          `INSERT INTO teams_conversation_attention(account_id,conversation,attention,updated_at) VALUES(?,?,?,?)
+          ON CONFLICT(account_id,conversation) DO UPDATE SET attention=excluded.attention,updated_at=excluded.updated_at
+          WHERE teams_conversation_attention.attention<>excluded.attention`,
+        ).run(ref.accountId, ref.identity.id, level, now);
+      return;
+    }
     const parameters = [ref.source, key, ref.identity.kind, ref.identity.id];
     if (level === null) {
       stmt(

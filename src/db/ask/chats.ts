@@ -84,6 +84,8 @@ import {
   type SegmentOwners,
   type SentEvidence,
 } from './sourceEvidence.js';
+import { redactFileEvidence, saveToolFiles, listAskFileCitations } from './fileEvidence.js';
+import type { SentFile } from '../../mcp/tools/files.js';
 
 export { MAX_LIMIT, MalformedCursorError };
 
@@ -542,7 +544,7 @@ const HEAD_BRANCH_CTE = `
   )`;
 
 /** Saved copies stay; this predicate only decides whether their live source remains (active: a source deletion removes it). */
-const REMOVED_SOURCE = `NOT EXISTS(
+const REMOVED_SOURCE = `NOT EXISTS(SELECT 1 FROM teams_visible_citations tc WHERE tc.record_id=i.content_id) AND NOT EXISTS(
   SELECT 1 FROM source_records r JOIN source_connections c ON c.account_id=r.account_id
   WHERE r.id=i.source_record_id AND r.account_id=i.source_account_id AND r.kind=i.source
   AND ${sourceEligibleSql('r', 'c', 'active')})`;
@@ -701,6 +703,7 @@ export function finishToolCall(
     ok: boolean;
     resultText: string;
     sent: readonly SentEvidence[];
+    files?: readonly SentFile[];
     /** Record-derived values in the result and the records each came from (the tools' side channel). */
     owners?: readonly SegmentOwners[];
   },
@@ -746,18 +749,16 @@ export function finishToolCall(
     const sent = args.sent.map((s) => ({ ...s, entry: withPlace(s.entry) }));
     // Source-owned evidence: the purge boundary is consulted here, under the write lock, before anything is added.
     const owned = evidence && (args.ok || sent.length > 0);
+    const resultText = redactFileEvidence(args.resultText, args.files ?? []);
     if (owned)
-      recordToolEvidence(
-        db,
-        { toolCallId: args.toolCallId, resultText: args.resultText, sent, owners: args.owners ?? [] },
-        nowMs,
-      );
+      recordToolEvidence(db, { toolCallId: args.toolCallId, resultText, sent, owners: args.owners ?? [] }, nowMs);
+    saveToolFiles(db, args.toolCallId, args.files ?? [], nowMs);
     db.prepare(
       `UPDATE chat_tool_calls SET status=?,error=?,result_text=?,record_ids_json=?,finished_at=? WHERE id=?`,
     ).run(
       args.ok ? 'ok' : 'error',
       args.ok ? null : owned ? 'The tool call failed.' : args.resultText,
-      owned ? null : args.resultText,
+      owned ? null : resultText,
       JSON.stringify(sent.map((s) => s.entry.contentId)),
       nowMs,
       args.toolCallId,
@@ -1293,6 +1294,11 @@ export function getChat(db: Db, chatId: string): ChatView | null {
     },
     messages,
     items: itemRows.map(mapContextItem),
+    files: listAskFileCitations(
+      db,
+      chatId,
+      messageRows.map((row) => row.id),
+    ),
     toolCalls: toolRows.map((row) => mapToolCall(db, row)),
   };
 }

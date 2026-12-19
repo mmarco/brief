@@ -10,6 +10,40 @@ import type { SearchResults } from '../../../shared/web/types.js';
 // ─── Content result routing (closes TODOS.md P2) ─────────────────────────
 
 describe('Content result rows', () => {
+  test('shows distinct file matches with page links and bounded excerpts', () => {
+    const results: SearchResults = {
+      contacts: [],
+      contentStatus: 'ok',
+      files: [
+        {
+          id: 'file:1',
+          revision: 'r1',
+          page: 2,
+          pageCount: 4,
+          title: 'Brochure.pdf',
+          source: 'slack',
+          recordId: 'message:1',
+          accountId: 'a',
+          snippet: 'Train route',
+          matchedBy: 'both',
+          pages: [2, 4],
+        },
+      ],
+    };
+    const html = renderToStaticMarkup(
+      React.createElement(
+        MemoryRouter,
+        null,
+        React.createElement(SearchResultsPanel, { results, query: 'train', mode: 'full' }),
+      ),
+    );
+    expect(html).toContain('Files');
+    expect(html).toContain('Brochure.pdf');
+    expect(html).toContain('Page 2 of 4');
+    expect(html).toContain('Page 4');
+    expect(html).toContain('route');
+    expect(html).toContain('/knowledge?file=file%3A1&amp;revision=r1&amp;page=2');
+  });
   test('offers a known message sender profile inside a result without nesting links', () => {
     const results: SearchResults = {
       contacts: [],

@@ -6,7 +6,6 @@ import {
   CodeToggle,
   codeBlockPlugin,
   codeMirrorPlugin,
-  CreateLink,
   defaultSvgIcons,
   diffSourcePlugin,
   DiffSourceToggleWrapper,
@@ -40,6 +39,7 @@ import remarkMdx from 'remark-mdx';
 import type { Nodes as MarkdownNode } from 'mdast';
 import { Icon } from '../ui/Icon';
 import { COMPOSER_CONTROLS } from './ComposerControls';
+import { EmailLinkControl } from './EmailLinkControl';
 import { emailMarkdownIssue } from '../../../../shared/web/emailMarkdownPolicy';
 import './emailCompose.css';
 
@@ -56,7 +56,7 @@ export interface EmailBodyEditorProps {
 const parser = unified().use(remarkParse).use(remarkGfm).use(remarkMdx);
 
 /** Rich mode cannot safely round-trip these nodes; source mode keeps their exact text for correction. */
-function needsSourceMode(markdown: string): boolean {
+export function needsSourceMode(markdown: string): boolean {
   try {
     const pending: MarkdownNode[] = [parser.parse(markdown)];
     while (pending.length > 0) {
@@ -122,7 +122,7 @@ const toolbarContents = (): JSX.Element => (
     <StrikeThroughSupSubToggles options={['Strikethrough']} />
     <CodeToggle />
     <ListsToggle options={['bullet', 'number']} />
-    <CreateLink />
+    <EmailLinkControl />
     <InsertTable />
     <InsertCodeBlock />
     <InsertThematicBreak />

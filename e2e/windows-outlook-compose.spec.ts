@@ -19,7 +19,7 @@ type Hooked = typeof globalThis & {
   __briefBrowserFixture: { outlook: { calls(): string[]; sendCalls(email: string): number } };
 };
 
-test('Windows Outlook fixture: formatted attachment draft, Undo and explicit recovery after restart', async () => {
+test('Windows Outlook fixture: local formatted attachment draft, send after restart', async () => {
   test.skip(process.platform !== 'win32', 'Native Windows acceptance');
   test.setTimeout(180000);
   const profile = createTestProfile();
@@ -63,7 +63,7 @@ test('Windows Outlook fixture: formatted attachment draft, Undo and explicit rec
     expect(await page.evaluate(() => window.getSelection()?.toString())).toBe(note);
     await editor.press('Control+b');
     await expect(editor.locator('strong')).toContainText(note);
-    const picked = join(profile.root, 'outlook Ω & notes.txt');
+    const picked = join(profile.root, `outlook Ω & ${'long-name-'.repeat(10)}notes.txt`);
     writeFileSync(picked, 'owned Outlook attachment bytes');
     await app.evaluate(({ dialog }, file) => {
       dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [file] })) as typeof dialog.showOpenDialog;
@@ -71,7 +71,7 @@ test('Windows Outlook fixture: formatted attachment draft, Undo and explicit rec
     await composer.getByRole('button', { name: 'Attach files', exact: true }).click();
     await expect(composer.getByRole('list', { name: 'Attachments' })).toContainText('outlook');
     try {
-      await expect(composer.locator('.mail-composer__status [role="status"]')).toHaveText('Saved to Outlook', {
+      await expect(composer.locator('.mail-composer__status [role="status"]')).toHaveText('Saved in Brief', {
         timeout: 30000,
       });
     } catch (error) {
@@ -82,9 +82,6 @@ test('Windows Outlook fixture: formatted attachment draft, Undo and explicit rec
       );
       throw error;
     }
-    await composer.getByRole('button', { name: 'Send', exact: true }).click();
-    await composer.getByRole('button', { name: 'Undo', exact: true }).click();
-    await page.waitForTimeout(6000);
     expect(sql("SELECT count(*) FROM email_compose_attempts WHERE state='sent-confirmed'")).toBe('0');
     await composer.getByRole('button', { name: 'Close', exact: true }).click();
     await expect(composer).toHaveCount(0);
@@ -103,19 +100,9 @@ test('Windows Outlook fixture: formatted attachment draft, Undo and explicit rec
     composer = composeRegion(page, 'Edit draft');
     await expect(composer.getByRole('textbox', { name: 'editable markdown' })).toContainText(note);
     await expect(composer.getByRole('list', { name: 'Attachments' })).toContainText('outlook');
-    // The fixture Outlook web app is process-local: restart deliberately loses its remote draft.
-    // Brief must preserve private bytes and require an explicit separate draft, with no automatic send.
+    // The fixture Outlook web app is process-local. Local preparation survives restart without a remote draft.
     await composer.getByRole('button', { name: 'Send', exact: true }).click();
-    await expect(
-      composer.getByRole('alert').filter({ hasText: 'This draft is no longer at the provider.' }),
-    ).toContainText('This draft is no longer at the provider.', { timeout: 15000 });
-    expect(sql("SELECT count(*) FROM email_compose_attempts WHERE state='sent-confirmed'")).toBe('0');
-    await composer.getByRole('button', { name: 'Keep as separate draft', exact: true }).click();
-    await expect(composer.locator('.mail-composer__status [role="status"]')).toHaveText('Saved to Outlook', {
-      timeout: 30000,
-    });
-    await composer.getByRole('button', { name: 'Send', exact: true }).click();
-    await expect(composer.getByRole('button', { name: 'Undo', exact: true })).toBeVisible();
+    await expect(composer.getByRole('button', { name: 'Undo', exact: true })).toHaveCount(0);
     const sendCalls = () =>
       app!.evaluate(
         (_electron, email) => (globalThis as Hooked).__briefBrowserFixture.outlook.sendCalls(email),

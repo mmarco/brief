@@ -5,7 +5,7 @@ import type { PreviewHandlers } from '../../../preview/bridge';
 
 const navigation: Awaited<ReturnType<NonNullable<PreviewHandlers['chatNavigation']>>> = {
   mode: 'chat',
-  sources: ['slack', 'imessage'],
+  sources: ['slack', 'teams', 'imessage'],
   accountIds: ['preview-slack', 'preview-imessage'],
   hiddenAccountIds: [],
 };

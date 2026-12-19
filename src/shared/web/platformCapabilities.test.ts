@@ -4,7 +4,7 @@ import { SOURCE_DESCRIPTOR_KINDS } from './sourceDescriptors';
 import { CARD_SOURCES, INSPECTION_SOURCES } from './sourceInspection';
 
 describe('platform source capabilities', () => {
-  it('offers all eight non-Apple sources on Windows, including Google Contacts cards', () => {
+  it('offers all nine non-Apple sources on Windows, including Google Contacts cards', () => {
     expect(platformCapabilities('win32')).toEqual({
       sources: [
         'gmail',
@@ -15,15 +15,16 @@ describe('platform source capabilities', () => {
         'obsidian',
         'slack',
         'outlook-mail',
+        'teams',
       ],
       nativeApple: false,
     });
   });
-  it('retains all thirteen acquisition sources on Mac and stored readers on both platforms', () => {
+  it('retains all fourteen acquisition sources on Mac and stored readers on both platforms', () => {
     expect(platformCapabilities('darwin').nativeApple).toBe(true);
-    expect(platformCapabilities('darwin').sources).toHaveLength(13);
-    expect(SOURCE_DESCRIPTOR_KINDS).toHaveLength(13);
-    expect([...CARD_SOURCES, ...INSPECTION_SOURCES]).toHaveLength(13);
+    expect(platformCapabilities('darwin').sources).toHaveLength(14);
+    expect(SOURCE_DESCRIPTOR_KINDS).toHaveLength(14);
+    expect([...CARD_SOURCES, ...INSPECTION_SOURCES]).toHaveLength(14);
     expect(CARD_SOURCES).toContain('apple-contacts');
     expect(INSPECTION_SOURCES).toContain('apple-mail');
     expect(INSPECTION_SOURCES).toContain('imessage');

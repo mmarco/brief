@@ -44,7 +44,7 @@ export interface GmailSourceClient {
    * its messages, so the connector sets the thread aside and reads it again with `listSourceThread` (review M3).
    */
   listSourceMessages(q: string, pageToken?: string): Promise<GmailSourceListPage>;
-  getSourceMessage(id: string): Promise<GmailSourceMessage>;
+  getSourceMessage(id: string, refreshLabels?: boolean): Promise<GmailSourceMessage>;
   sourceHistory(startHistoryId: string, pageToken?: string): Promise<GmailSourceListPage & { historyId: string }>;
   /**
    * The ids of every message of 1 thread, by the thread's id. An empty list for a thread that Gmail no longer gives.

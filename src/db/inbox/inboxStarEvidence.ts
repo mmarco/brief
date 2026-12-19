@@ -48,6 +48,8 @@ export const SOURCE_STAR_ORIGIN: Record<InboxSource, StarOrigin | null> = {
   imessage: null,
   whatsapp: 'whatsapp',
   slack: 'slack',
+  // Teams stars are Brief choices only: Brief does not import Teams stars.
+  teams: null,
 };
 
 const favorites = (source: InboxSource): string =>
@@ -125,6 +127,14 @@ function starredEligibility(source: InboxSource): InboxFilter {
         accountUnindexed: true,
         where: `m.record_id IN (SELECT c.record_id FROM imessage_messages c INDEXED BY imessage_chat_history
             WHERE c.account_id=@account AND c.chat_guid IN (${favorites('imessage')})
+          UNION ALL ${messages})`,
+      };
+    case 'teams':
+      return {
+        unread: false,
+        accountUnindexed: true,
+        where: `m.record_id IN (SELECT c.record_id FROM teams_messages c INDEXED BY teams_chat_history
+            WHERE c.account_id=@account AND c.conversation IN (${favorites('teams')})
           UNION ALL ${messages})`,
       };
     case 'slack':
@@ -230,6 +240,7 @@ function conversationStarSql(source: InboxSource): { star: string; own: string; 
       };
     }
     case 'imessage':
+    case 'teams':
       return { star: '0', own: favorite, hidden: '0' };
   }
 }

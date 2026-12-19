@@ -1,4 +1,5 @@
 import type { Db } from '../index';
+import { detailsForKey, readFileEvidence } from '../fileIndex/read';
 import { count, page } from '../readerReads';
 import {
   inspectKnowledge,
@@ -26,6 +27,12 @@ export const knowledgeReads = {
   knowledgeSources: count(scoped(knowledgeSources)),
   inspectKnowledge: page(scoped(inspectKnowledge)),
   inspectKnowledgeFile: page(scoped(inspectKnowledgeFile)),
+  inspectFilePage: page(scoped(detailsForKey)),
+  resolveFileMatch: page(
+    scoped(
+      (db, id: string, revision: string, number: number) => readFileEvidence(db, id, revision, number)?.key ?? null,
+    ),
+  ),
   resolveKnowledgeAttachment: page(scoped(resolveKnowledgeAttachment)),
   knowledgeChatHistory: page(scoped(knowledgeChatHistory)),
   knowledgeEmailHistory: page(scoped(knowledgeEmailHistory)),

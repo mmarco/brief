@@ -149,7 +149,7 @@ export function listWhatsappContent(
     WHERE ${listWhere('whatsapp', inbox)} AND ${currentRecordSql('m', '@account', inbox ? 'active' : 'retrieval')} ${after(cursor, 'm.timestamp', 'm.record_id')}
     ORDER BY m.timestamp DESC,m.record_id DESC LIMIT ?`,
     )
-    .all({ ...readStateParams(accountId), ...inbox?.params }, ...afterArgs(cursor), request.limit + 1) as Row[];
+    .all({ ...readStateParams(accountId, _now), ...inbox?.params }, ...afterArgs(cursor), request.limit + 1) as Row[];
   const { items, nextCursor } = pageOf(rows, request.limit, timestampCursorOf);
   // A message deleted at source after retained versions existed lists with the text Brief kept (none before).
   const retained = retainedDeletedContent(
@@ -277,6 +277,7 @@ export function inspectWhatsapp(db: Db, id: string): WhatsappDetail | null {
           return {
             messageId: m.quotedId,
             sender: q?.sender ? clean(q.sender) : null,
+            senderAddress: q?.senderValue ? clean(q.senderValue) : null,
             senderContact,
             preview: q && q.deletedAt === null ? clean(q.preview) : null,
           };

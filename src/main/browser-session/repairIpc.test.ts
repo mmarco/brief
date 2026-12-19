@@ -10,6 +10,7 @@ import { PROVIDER_ORIGINS } from '../../shared/node/browser-session/providerOrig
 import { BrowserPageLeases } from './leases';
 import { FakeBrowsers, FakeClock, FakeRuntime } from './testing/fakes';
 import { BrowserVisibility } from './visibility';
+import { createSignInProgress } from './signInProgress';
 import {
   browserAccountOfRun,
   createBrowserRepair,
@@ -159,6 +160,31 @@ describe('createBrowserRepair', () => {
 // accounts (clarify-source-connection-settings D1); fails_when=a provider of the session gets no phase or no result;
 // why_new=task 2.5; seam=the visible session runs on fakes
 describe('repair sign-in progress', () => {
+  it.each(['opening', 'open'] as const)('cancels during %s without binding an account', async (phase) => {
+    hold(ada, 'sign-in-needed');
+    const session = fakeSession();
+    const progress = createSignInProgress({ send: () => undefined });
+    const { repair } = owner(session, { signInProgress: progress });
+    const result = repair.start();
+    try {
+      await vi.waitFor(() => expect(progress.current()[0]?.phase).toBe(phase), { interval: 5 });
+      const attemptId = progress.current()[0]?.attemptId;
+      expect(attemptId).toEqual(expect.any(Number));
+      expect(progress.cancel(attemptId!)).toBe(true);
+      expect(await result).toEqual({ kind: 'closed', progress: [{ account: ada, state: 'still-needed' }] });
+      expect(browserAccountState(db, ada)).toBe('sign-in-needed');
+      expect(progress.cancel(attemptId!)).toBe(false);
+    } finally {
+      await vi.waitFor(
+        () => {
+          if (session.runtime.mode() === 'visible') session.runtime.quit();
+          expect(progress.current()[0]?.phase).toBe('done');
+        },
+        { interval: 5 },
+      );
+    }
+  });
+
   it('reports the phase of the session to each provider, and 1 result for each account at done', async () => {
     hold(ada, 'sign-in-needed');
     hold(team, 'sign-in-needed');

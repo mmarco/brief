@@ -10,11 +10,15 @@ export interface AskBackendDeps {
   llmapi: () => ToolStreamingProvider;
   openrouter: () => ToolStreamingProvider;
   openai: () => ToolStreamingProvider;
-  llamacpp: () => ToolStreamingProvider;
+  /** The user's own Ollama at the standard loopback address (simplify-ai-provider-settings D4). */
+  ollama: () => ToolStreamingProvider;
   /** The shared llmapi.ai limiter (add-inbox-priorities D3): an LLM API answer holds priority matching while it runs. */
   llmapiLimiter?: LlmapiLimiter | undefined;
-  /** The matching gates of the other decision providers (unify-ai-provider D6): an answer holds its provider's gate. */
-  matchingGates?: Partial<Record<'openrouter' | 'openai' | 'anthropic', AskHeldGate>> | undefined;
+  /**
+   * The matching gates of the other vendors (unify-ai-provider D6, simplify-ai-provider-settings D3): an answer holds
+   * its vendor's gate, so matching on that vendor takes no new work while it runs.
+   */
+  matchingGates?: Partial<Record<'openrouter' | 'openai' | 'anthropic' | 'ollama', AskHeldGate>> | undefined;
 }
 
 /** The hook that holds a gate for one answer, or nothing when there is no gate. */
@@ -36,7 +40,8 @@ export function createAskBackend(id: unknown, deps: AskBackendDeps): AskBackend 
       });
     case 'openai':
       return createLoopBackend('openai', { provider: deps.openai(), ...holding(deps.matchingGates?.openai) });
-    case 'llamacpp':
-      return createLoopBackend('llamacpp', { provider: deps.llamacpp() });
+    // The local model serves Ask first: matching on Ollama waits while an answer runs (D3).
+    case 'ollama':
+      return createLoopBackend('ollama', { provider: deps.ollama(), ...holding(deps.matchingGates?.ollama) });
   }
 }

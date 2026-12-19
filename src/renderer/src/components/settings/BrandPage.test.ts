@@ -139,7 +139,159 @@ const q = <T extends Element = HTMLElement>(id: string): T | null =>
   container.querySelector<T>(`[data-testid="${id}"]`);
 const click = (id: string): void => act(() => q<HTMLButtonElement>(id)!.click());
 
-it('starts multiple provider accounts expanded and keeps their count and urgent state when collapsed', () => {
+describe('browser launch feedback', () => {
+  const key = 'second@example.com';
+  const statuses: ConnectorState[] = [
+    {
+      id: 'outlook-mail',
+      status: 'connected',
+      accounts: [account('first@example.com', 'sign-in-needed'), account(key, 'sign-in-needed')],
+    },
+  ];
+  const stateLine = () => q('connect-block-state')!.textContent;
+  const opening = 'Launching browser…';
+  const reconnect = (phase: BrowserSignInProgress['phase'], outcome?: BrowserSignInOutcome): BrowserSignInProgress => ({
+    ...signIn('microsoft', 'outlook-mail', phase),
+    mode: 'reconnect',
+    accountKey: key,
+    results: outcome ? [{ accountKey: key, label: null, outcome }] : null,
+  });
+
+  async function ready(rows: ConnectorState[] = [], initial?: Promise<BrowserSignInProgress[]>, brand = 'microsoft') {
+    let emit: ((progress: BrowserSignInProgress[]) => void) | undefined;
+    let current: BrowserSignInProgress[] = [];
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => (finish = resolve));
+    setBriefForTests({
+      browserSignInProgress: async () => initial ?? structuredClone(current),
+      onBrowserSignInProgress: (listener: (progress: BrowserSignInProgress[]) => void) => {
+        emit = listener;
+        return () => {
+          emit = undefined;
+        };
+      },
+    });
+    const page = show(brand, rows, { onConnect: vi.fn(() => pending) });
+    await act(async () => {});
+    return {
+      page,
+      finish: () => act(async () => finish()),
+      report: (...updates: BrowserSignInProgress[]) =>
+        act(() => {
+          for (const progress of updates) {
+            current = [progress];
+            emit?.(current);
+          }
+        }),
+    };
+  }
+
+  it('shows the launch on Connect in the click render and clears it if the request ends before a phase arrives', async () => {
+    const { page, finish } = await ready();
+    click('add-microsoft');
+    expect(page.onConnect).toHaveBeenCalledTimes(1);
+    expect(page.onConnect).toHaveBeenCalledWith('outlook-mail');
+    expect(stateLine()).toContain(opening);
+    expect(stateLine()).toContain('Imports pause until the window closes.');
+    click('cancel-outlook-mail');
+    expect(page.onCancelConnect).toHaveBeenCalledWith('outlook-mail');
+    await finish();
+    expect(stateLine()).not.toContain(opening);
+    expect(q('add-microsoft')!.textContent).toBe('Connect');
+  });
+
+  it('shows the retry before main sends progress and lets the browser-open phase take over', async () => {
+    const { report, finish } = await ready();
+    report(signIn('microsoft', 'outlook-mail', 'opening'));
+    report(signIn('microsoft', 'outlook-mail', 'done', 'nobody-signed-in'));
+    expect(q('add-microsoft')!.textContent).toBe('Try again');
+    click('add-microsoft');
+    expect(stateLine()).toContain(opening);
+    await act(async () => window.dispatchEvent(new Event('focus')));
+    expect(stateLine()).toContain(opening);
+    report(signIn('microsoft', 'outlook-mail', 'open'));
+    expect(stateLine()).toContain('Sign in to Microsoft in Chrome');
+    expect(stateLine()).not.toContain(opening);
+    await finish();
+  });
+
+  it('clears the result when the user leaves the provider and returns', async () => {
+    const { report } = await ready();
+    report(signIn('microsoft', 'outlook-mail', 'open'));
+    report(signIn('microsoft', 'outlook-mail', 'done', 'nobody-signed-in'));
+    expect(q('add-microsoft')!.textContent).toBe('Try again');
+    await act(async () => show('google', []));
+    await act(async () => show('microsoft', []));
+    expect(q('add-microsoft')!.textContent).toBe('Connect');
+  });
+
+  it('shows the result when a retry finishes with the same outcome in one render', async () => {
+    const { report, finish } = await ready();
+    const started = signIn('microsoft', 'outlook-mail', 'opening');
+    const failed = signIn('microsoft', 'outlook-mail', 'done', 'nobody-signed-in');
+    report(started, failed);
+    click('add-microsoft');
+    expect(stateLine()).toContain(opening);
+    report(started, structuredClone(failed));
+    expect(q('add-microsoft')!.textContent).toBe('Try again');
+    expect(stateLine()).not.toContain(opening);
+    await finish();
+  });
+
+  it('ignores the previous result when the initial read returns after Connect', async () => {
+    let resolveInitial!: (progress: BrowserSignInProgress[]) => void;
+    const initial = new Promise<BrowserSignInProgress[]>((resolve) => (resolveInitial = resolve));
+    const { finish } = await ready([], initial);
+    click('add-microsoft');
+    await act(async () => resolveInitial([signIn('microsoft', 'outlook-mail', 'done', 'nobody-signed-in')]));
+    expect(stateLine()).toContain(opening);
+    await finish();
+  });
+
+  it('hands off an iCloud Calendar reconnect when the shared Apple sign-in reports progress', async () => {
+    const appleKey = 'calendar@icloud.example';
+    const { page, report, finish } = await ready(
+      [{ id: 'apple-calendar', status: 'connected', accounts: [account(appleKey, 'sign-in-needed')] }],
+      undefined,
+      'apple',
+    );
+    click(`reconnect-apple-${appleKey}`);
+    expect(page.onConnect).toHaveBeenCalledWith('apple-calendar', appleKey);
+    expect(stateLine()).toContain(opening);
+    report({ ...signIn('apple', 'apple-mail', 'open'), mode: 'reconnect', accountKey: appleKey });
+    expect(stateLine()).toContain('Sign in to');
+    expect(stateLine()).not.toContain(opening);
+    await finish();
+  });
+
+  it.each(['Sign in again', 'Try again'])(
+    'shows the launch only on the account selected through %s',
+    async (action) => {
+      const { page, report, finish } = await ready(statuses);
+      const accountAction = `reconnect-outlook-mail-${key}`;
+      if (action === 'Try again') {
+        report(reconnect('opening'));
+        report(reconnect('done', 'wrong-account'));
+        expect(q('add-microsoft')!.textContent).toBe('Try again');
+      }
+      click(action === 'Try again' ? 'add-microsoft' : accountAction);
+      expect(page.onConnect).toHaveBeenCalledTimes(1);
+      expect(page.onConnect).toHaveBeenCalledWith('outlook-mail', key);
+      expect(q(`microsoft-account-${key}-status`)!.textContent).toContain(opening);
+      expect(q(`microsoft-account-${key}-status-mark`)!.getAttribute('data-status')).toBe('busy');
+      expect(q<HTMLButtonElement>(accountAction)!.disabled).toBe(true);
+      expect(q('microsoft-account-first@example.com-status')!.textContent).not.toContain(opening);
+      expect(
+        [...container.querySelectorAll('[role="status"]')].filter((el) => el.textContent?.includes(opening)),
+      ).toHaveLength(1);
+      report(reconnect('open'));
+      expect(q(`microsoft-account-${key}-status`)!.textContent).not.toContain(opening);
+      await finish();
+    },
+  );
+});
+
+it('shows both Microsoft accounts directly without a group toggle', () => {
   const statuses: ConnectorState[] = [
     {
       id: 'outlook-mail',
@@ -151,18 +303,12 @@ it('starts multiple provider accounts expanded and keeps their count and urgent 
     },
   ];
   show('microsoft', statuses);
-  const toggle = q<HTMLButtonElement>('settings-page-accounts-microsoft-toggle')!;
-  expect(toggle.getAttribute('aria-expanded')).toBe('true');
+  expect(q('settings-page-accounts-microsoft-toggle')).toBeNull();
+  expect(q('microsoft-account-one@example.com')).not.toBeNull();
   expect(q('microsoft-account-two@example.com')).not.toBeNull();
-  click('settings-page-accounts-microsoft-toggle');
-  expect(toggle.getAttribute('aria-expanded')).toBe('false');
-  expect(q('microsoft-account-two@example.com')).toBeNull();
-  expect(toggle.textContent).toContain('2 accounts');
-  expect(toggle.textContent).toContain('Sign-in needed');
-  expect(document.getElementById(toggle.getAttribute('aria-controls')!)).not.toBeNull();
 });
 
-it('keeps a sync-reported lost sign-in in the collapsed provider summary', () => {
+it('shows a sync-reported lost sign-in on the affected account', () => {
   const statuses: ConnectorState[] = [
     {
       id: 'outlook-mail',
@@ -192,11 +338,10 @@ it('keeps a sync-reported lost sign-in in the collapsed provider summary', () =>
       },
     ],
   });
-  click('settings-page-accounts-microsoft-toggle');
-  expect(q('settings-page-accounts-microsoft-toggle')?.textContent).toContain('Sign-in needed');
+  expect(q('microsoft-account-second@example.com')?.textContent).toContain('Sign-in needed');
 });
 
-it('collapses an Apple account and Messages while keeping Connect and This Mac visible', () => {
+it('orders This Mac, iCloud accounts and the connect footer without disclosures', () => {
   show('apple', [
     {
       id: 'apple-mail',
@@ -209,16 +354,10 @@ it('collapses an Apple account and Messages while keeping Connect and This Mac v
       retainedAccounts: [{ id: 'messages', label: 'Messages on this Mac', count: 3, enabled: true, cleanup: null }],
     },
   ]);
-  const toggle = q<HTMLButtonElement>('settings-page-accounts-apple-toggle')!;
-  expect(toggle.getAttribute('aria-expanded')).toBe('true');
-  expect(q('account-me@icloud.com')).not.toBeNull();
+  expect(q('settings-page-accounts-apple-toggle')).toBeNull();
   expect(q('retained-account-imessage-messages')).not.toBeNull();
-  click('settings-page-accounts-apple-toggle');
-  expect(q('account-me@icloud.com')).toBeNull();
-  expect(q('retained-account-imessage-messages')).toBeNull();
-  expect(q('connect-block-apple')).not.toBeNull();
-  expect(q('settings-apple-mac')).not.toBeNull();
-  expect(toggle.textContent).toContain('2 accounts');
+  expect(follows(q('settings-apple-mac')!, q('account-me@icloud.com')!)).toBe(true);
+  expect(follows(q('account-me@icloud.com')!, q('connect-block-apple')!)).toBe(true);
 });
 /** Opens an app row's More menu from the keyboard and picks one item (rendered in a portal on the body). */
 const choose = (menu: string, item: string): void => {
@@ -229,6 +368,15 @@ const choose = (menu: string, item: string): void => {
   });
   act(() => document.querySelector<HTMLElement>(`[data-testid="${item}"]`)!.click());
 };
+const openAccountMenu = (accountId: string): void =>
+  act(() => {
+    const trigger = q<HTMLButtonElement>(`${accountId}-menu`)!;
+    document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    trigger.focus();
+    trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  });
+const accountMenuItem = (itemId: string): HTMLElement | null =>
+  document.querySelector<HTMLElement>(`[data-testid="${itemId}"]`);
 const account = (key: string, state: Account['state'], extra: Partial<Account> = {}): Account => ({
   id: `${key}#id`,
   key,
@@ -366,14 +514,6 @@ describe('Settings foundation boundaries', () => {
   const menus = [
     ['apple', 'imessage', 'imessage', 'Messages', 'disconnect-imessage', 'Disconnect…'],
     [
-      'google',
-      'gmail',
-      'gmail-first@example.com',
-      'Gmail, first@example.com',
-      'reimport-gmail-first@example.com',
-      'Reimport',
-    ],
-    [
       'microsoft',
       'outlook-mail',
       'outlook-mail-first@example.com',
@@ -427,6 +567,24 @@ describe('Settings foundation boundaries', () => {
     ] as ConnectorState[]);
     expect(q('more-gmail-new@example.com')).toBeNull();
   });
+
+  it('puts each active Google service action in its account menu and keeps it disabled while busy', () => {
+    const services = ['gmail', 'google-calendar', 'google-contacts', 'google-drive'] as const;
+    const statuses = services.map((source) => ({
+      id: source,
+      status: 'connected' as const,
+      accounts: [account('first@example.com', 'connected')],
+    })) as ConnectorState[];
+    const a = show('google', statuses);
+    for (const source of services) {
+      expect(q(`more-${source}-first@example.com`)).toBeNull();
+      choose('google-account-first@example.com-menu', `reimport-${source}-first@example.com`);
+      expect(a.onConnect).toHaveBeenLastCalledWith(source, 'first@example.com');
+    }
+    show('google', statuses, { busy: true });
+    openAccountMenu('google-account-first@example.com');
+    expect(accountMenuItem('reimport-gmail-first@example.com')?.getAttribute('data-disabled')).not.toBeNull();
+  });
 });
 
 describe('Google', () => {
@@ -458,8 +616,9 @@ describe('Google', () => {
   it('keeps View imported data with the account, and the connect block after the account blocks', () => {
     show('google', statuses);
     const block = q('google-account-me@gmail.com')!;
-    const link = q<HTMLAnchorElement>('google-account-me@gmail.com-content')!;
-    expect(block.contains(link)).toBe(true);
+    expect(block.contains(q('google-account-me@gmail.com-menu'))).toBe(true);
+    openAccountMenu('google-account-me@gmail.com');
+    const link = accountMenuItem('google-account-me@gmail.com-content')!;
     expect(link.textContent).toBe('View imported data');
     expect(link.getAttribute('href')).toContain('scopeAccount=key%3Ame%40gmail.com');
     expect(follows(q('google-account-me@work.com')!, q('connect-block-google')!)).toBe(true);
@@ -485,20 +644,21 @@ describe('Google', () => {
   it('shows the connection on the status line and what Brief holds on each of the 4 app rows', () => {
     show('google', statuses);
     expect(q('google-account-me@gmail.com')!.classList.contains('account-block')).toBe(true);
-    expect(q('google-account-me@gmail.com-status')!.textContent).toBe('Connected.');
+    expect(q('google-account-me@gmail.com-status')!.textContent).toBe('Connected');
     expect(
       [...q('google-account-me@gmail.com-apps')!.querySelectorAll('.settings-app__name')].map((n) => n.textContent),
     ).toEqual(['Gmail', 'Calendar', 'Contacts', 'Drive']);
     expect(q('account-gmail-me@gmail.com-status')!.textContent).toBe('120 messages');
     expect(q('account-google-drive-me@gmail.com-status')!.textContent).toBe('12 files kept');
-    // Disconnect Drive stays the Drive row's own action.
+    // The account menu owns Disconnect for every Google service.
     show('google', [
       { id: 'gmail', status: 'connected', accounts: [account('me@gmail.com', 'connected', { count: 3 })] },
       { id: 'google-drive', status: 'connected', accounts: [account('me@gmail.com', 'connected', { count: 2 })] },
     ]);
-    expect(q('disconnect-google-drive-me@gmail.com')!.textContent).toBe('Disconnect Drive');
-    expect(q('google-account-me@gmail.com-apps')!.contains(q('disconnect-google-drive-me@gmail.com'))).toBe(true);
-    expect(q('disconnect-google-me@gmail.com')!.textContent).toBe('Disconnect…');
+    expect(q('disconnect-google-drive-me@gmail.com')).toBeNull();
+    expect(q('google-account-me@gmail.com-apps')!.textContent).not.toContain('Disconnect Drive');
+    openAccountMenu('google-account-me@gmail.com');
+    expect(accountMenuItem('disconnect-google-me@gmail.com')!.textContent).toBe('Disconnect…');
   });
 
   it('shows each Google account once, with an app row for each Google source', () => {
@@ -510,13 +670,39 @@ describe('Google', () => {
     expect(q('account-gmail-me@gmail.com')!.textContent).toContain('120 messages');
     expect(q('account-google-calendar-me@work.com-status')!.textContent).toBe('Importing');
     expect(q('account-google-calendar-me@work.com-detail')!.textContent).toContain('4 events so far');
-    expect(q('account-google-drive-me@gmail.com')!.textContent).toContain(
-      'While you search, what you type is also sent to Google',
+    expect(q('account-google-drive-me@gmail.com')!.querySelector('summary')).toBeNull();
+    expect(q('account-google-drive-me@gmail.com')!.textContent).not.toContain('Names and details');
+    expect(q('account-gmail-me@gmail.com')!.classList.contains('settings-app--compact')).toBe(true);
+  });
+
+  it('shows one last-check line when all 4 blocked services share a check', () => {
+    const checked = Date.now() - 86_400_000;
+    show(
+      'google',
+      (['gmail', 'google-calendar', 'google-contacts', 'google-drive'] as const).map((source) => ({
+        id: source,
+        status: 'not-connected',
+        accounts: [account('me@gmail.com', 'sign-in-needed', { count: 3, lastCheck: checked })],
+      })),
     );
-    // complete-uat-ws05-search-drive D6 (REV-17/18): Drive row names retained reads.
-    expect(q('account-google-drive-me@gmail.com')!.textContent).toContain(
-      "Ask can read a file's text when you ask about it; Brief keeps that text until the file changes or you delete it from Brief.",
+    const block = q('google-account-me@gmail.com')!;
+    expect(block.textContent).toContain('All services last checked yesterday');
+    expect(block.textContent!.match(/last checked yesterday/g)).toHaveLength(1);
+  });
+
+  it('keeps per-service check details when blocked services differ', () => {
+    const checked = Date.now() - 86_400_000;
+    show(
+      'google',
+      (['gmail', 'google-calendar', 'google-contacts', 'google-drive'] as const).map((source, index) => ({
+        id: source,
+        status: 'not-connected',
+        accounts: [account('me@gmail.com', 'sign-in-needed', { count: 3, lastCheck: checked - index * 3_600_000 })],
+      })),
     );
+    const block = q('google-account-me@gmail.com')!;
+    expect(block.textContent).not.toContain('All services last checked');
+    expect(q('account-google-calendar-me@gmail.com-detail')?.textContent).toContain('Last checked');
   });
 
   it('runs each app action for its own source and account, and offers no per-app Disconnect', () => {
@@ -527,19 +713,24 @@ describe('Google', () => {
     expect(q('google-account-me@work.com-status')!.contains(q('reconnect-google-me@work.com'))).toBe(true);
     click('cancel-google-calendar-me@work.com');
     expect(a.onCancelConnect).toHaveBeenLastCalledWith('google-calendar', 'me@work.com#id');
-    // Changing an app already on is in its More menu; turning one on stays a button.
+    // Changing an app already on is in the account menu; turning one on stays a button.
     expect(q('delete-google-drive-me@gmail.com')).toBeNull();
-    choose('more-google-drive-me@gmail.com', 'delete-google-drive-me@gmail.com');
+    expect(q('more-google-drive-me@gmail.com')).toBeNull();
+    choose('google-account-me@gmail.com-menu', 'delete-google-drive-me@gmail.com');
     expect(a.setRetention).toHaveBeenLastCalledWith(
       expect.objectContaining({ source: 'google-drive', mode: 'delete', accountId: 'me@gmail.com#id' }),
     );
+    openAccountMenu('google-account-me@gmail.com');
+    expect(accountMenuItem('reimport-google-calendar-me@gmail.com')?.textContent).toBe('Reimport Calendar');
+    expect(accountMenuItem('reimport-gmail-me@gmail.com')?.textContent).toBe('Reimport Gmail');
+    expect(accountMenuItem('delete-google-drive-me@gmail.com')?.textContent).toBe('Delete imported data for Drive');
     expect(container.querySelector('[data-testid^="disconnect-gmail-"]')).toBeNull();
     expect(q('account-note-gmail-me@work.com')).toBeNull();
   });
 
   it('disconnects a whole Google account from its block', () => {
     const a = show('google', statuses);
-    click('disconnect-google-me@gmail.com');
+    choose('google-account-me@gmail.com-menu', 'disconnect-google-me@gmail.com');
     expect(a.setRetention).toHaveBeenLastCalledWith(
       expect.objectContaining({
         source: 'gmail',
@@ -559,14 +750,14 @@ describe('Google', () => {
     ]);
     expect(container.querySelector('[data-testid^="grant-google-"]')).toBeNull();
     expect(container.textContent).not.toContain('Grant access to all');
-    expect(q('disconnect-google-me@gmail.com')).not.toBeNull();
+    expect(q('google-account-me@gmail.com-menu')).not.toBeNull();
   });
 
   it('has one Connect, and cancels the Google sign-in that main reports as opening', async () => {
     const a = await showWith('google', [], [signIn('google', 'google-calendar', 'opening')]);
     expect(q('add-google-account')).toBeNull();
     expect(q('connect-block-google')!.querySelector('[data-testid="connect-block-state"]')!.textContent).toBe(
-      'Opening Chrome. Imports pause until the window closes.',
+      'Launching browser… Imports pause until the window closes.',
     );
     click('cancel-google-calendar');
     expect(a.onCancelConnect).toHaveBeenLastCalledWith('google-calendar');
@@ -601,35 +792,11 @@ describe('Google account review', () => {
   });
 });
 
-// Value: protects=each brand page's line says what Brief reads and what it writes: Google writes only the drafts the
-// user writes and sends them when asked, Slack and WhatsApp send only on the user's choice, every other brand never
-// writes; fails_when=the Google line drifts from the spec or a read-only brand's line drops its never-writes promise;
-// why_new=add-gmail-compose 6.6 (Slack and WhatsApp sending arrived from main); seam=none
-describe('Brand lines', () => {
-  it('says Google writes only the Gmail drafts you write, Slack and WhatsApp send on your choice, and the rest never write', () => {
-    show('google', []);
-    expect(container.querySelector('.settings-dek')!.textContent).toBe(
-      'Brief reads Gmail, Calendar, Contacts and Drive. It writes only the Gmail drafts you write, sends them when you ask, and stars in Gmail the messages you star.',
-    );
-    // Review F13: the Microsoft line names drafts, sending and flags.
-    show('microsoft', []);
-    expect(container.querySelector('.settings-dek')!.textContent).toBe(
-      'Brief reads mail from your Microsoft accounts, personal and work or school. It writes only the Outlook drafts you write, sends them when you ask, and flags in Outlook the messages you star.',
-    );
-    for (const id of ['apple', 'obsidian']) {
-      show(id, []);
-      expect(container.querySelector('.settings-dek')!.textContent, id).toMatch(/never/);
-    }
-    // WhatsApp sends messages, files and reactions; Brief creates no group on the browser path.
-    show('whatsapp', []);
-    expect(container.querySelector('.settings-dek')!.textContent).toBe(
-      'Brief links 1 number as a WhatsApp linked device. It reads direct and group chats, and sends messages, files and reactions only when you explicitly choose those actions in Chat.',
-    );
-    show('slack', []);
-    expect(container.querySelector('.settings-dek')!.textContent).toBe(
-      'Brief signs in to each workspace as you and reads the DMs, group DMs and channels you choose, at a modest pace. Choose Send to post text and person mentions to an existing conversation or thread, or choose a reaction to add it. An import never reacts.',
-    );
-  });
+it('keeps the browser disclosure available through What to know', () => {
+  show('google', []);
+  expect(container.querySelector('.settings-dek')).toBeNull();
+  expect(q('connect-block-what-to-know')).not.toBeNull();
+  expect(q('connect-block-drive')).not.toBeNull();
 });
 
 // Value: protects=a Microsoft account's block names Personal or Work with its domain, and a signed-in account with no
@@ -683,11 +850,64 @@ const work = account('11111111-1111-1111-1111-111111111111:me@contoso.com', 'ava
   microsoft: { accountType: 'work', tenantDomain: 'contoso.com' },
 });
 describe('Microsoft page', () => {
-  it('lists Personal and Work blocks, one Outlook Mail row each, and no other Microsoft app', () => {
+  it('saves a Teams-only window and chat and channel choices from paged saved history', async () => {
+    const key = work.key;
+    const catalog = vi.fn(async (query: { after?: string }) => ({
+      accounts: [{ key, address: 'me@contoso.com' }],
+      conversations: query.after
+        ? [{ account: key, id: 'channel-1', name: 'Engineering', kind: 'channel' as const }]
+        : [{ account: key, id: 'chat-1', name: 'Ada', kind: 'direct' as const }],
+      more: !query.after,
+      ...(query.after ? {} : { next: 'page-2' }),
+      messages: [],
+      older: false,
+    }));
+    setBriefForTests({ browserSignInProgress: async () => [], readTeamsView: catalog as never });
+    const selected = new Set<string>();
+    const getTeamsImportSettings = vi.fn(async () => ({ windowDays: 365, selected: [...selected] }));
+    const setTeamsImportWindow = vi.fn(async () => ({ windowDays: 180, selected: [...selected] }));
+    const setTeamsImportChoice = vi.fn(async (_key: string, id: string, checked: boolean) => {
+      if (checked) selected.add(id);
+      else selected.delete(id);
+      return { windowDays: 180, selected: [...selected] };
+    });
+    const a = show('microsoft', ms([work]), {
+      getTeamsImportSettings,
+      setTeamsImportWindow,
+      setTeamsImportChoice,
+    });
+    click(`teams-choose-${key}`);
+    await act(async () => {});
+    const dialog = document.querySelector(`[data-testid="teams-choices-${key}"]`)!;
+    expect(dialog.textContent).toContain('Teams starts only after you connect it.');
+    // The search box comes before the rows, so find each choice by its conversation name.
+    const choice = (name: string) =>
+      [...dialog.querySelectorAll('label')]
+        .find((row) => row.textContent?.includes(name))!
+        .querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    await act(async () => choice('Ada').click());
+    expect(setTeamsImportChoice).toHaveBeenCalledWith(key, 'chat-1', true);
+    const button = (label: string) =>
+      [...dialog.querySelectorAll('button')].find((item) => item.textContent === label)!;
+    await act(async () => button('6 mo').click());
+    expect(setTeamsImportWindow).toHaveBeenCalledWith(key, 180);
+    await act(async () => button('Show more').click());
+    expect(catalog).toHaveBeenCalledWith({ account: key, catalog: 'all', after: 'page-2' });
+    expect(dialog.textContent).toContain('Engineering');
+    await act(async () => choice('Engineering').click());
+    expect(setTeamsImportChoice).toHaveBeenCalledWith(key, 'channel-1', true);
+    expect([...selected]).toEqual(['chat-1', 'channel-1']);
+    expect(a.onConnect).not.toHaveBeenCalled();
+  });
+  it('shows Teams as a separate source under each Microsoft account without starting an import', () => {
     show('microsoft', ms([personal, work]));
     expect(q(`microsoft-account-${personal.key}`)!.textContent).toContain('Personal');
     expect(q(`microsoft-account-${work.key}`)!.textContent).toContain('Work · contoso.com');
-    expect(container.textContent).not.toMatch(/OneDrive|OneNote|Teams|Outlook Calendar|Outlook Contacts/);
+    expect(q(`account-teams-${personal.key}-status`)!.textContent).toBe('Requires a work account');
+    expect(q(`account-teams-${work.key}-status`)!.textContent).toBe('Not connected');
+    expect(q<HTMLButtonElement>(`connect-teams-${work.key}`)!.disabled).toBe(true);
+    expect(q(`microsoft-account-${work.key}`)!.textContent).not.toContain('Open Teams');
+    expect(container.textContent).not.toMatch(/OneDrive|OneNote|Outlook Calendar|Outlook Contacts/);
   });
   it('a signed-in account with no Outlook import offers Connect', () => {
     const a = show('microsoft', ms([work]));
@@ -810,12 +1030,15 @@ describe('Microsoft connect and account blocks', () => {
     });
     const block = q(`microsoft-account-${personal.key}`)!;
     expect(block.classList.contains('account-block')).toBe(true);
-    expect(q(`microsoft-account-${personal.key}-status`)!.textContent).toBe('Connected. Checked just now.');
-    expect(q(`account-outlook-mail-${personal.key}-status`)!.textContent).toBe('12 messages');
-    expect(q(`disconnect-microsoft-${personal.key}`)!.textContent).toBe('Disconnect…');
-    expect(block.querySelector('[data-testid$="-content"]')!.textContent).toBe('View imported data');
+    expect(q(`microsoft-account-${personal.key}-status`)!.textContent).toBe('Connected');
+    expect(q(`account-outlook-mail-${personal.key}-status`)!.textContent).toMatch(
+      /^Outlook Mail · 12 messages · checked \d{2}:\d{2}$/,
+    );
+    openAccountMenu(`microsoft-account-${personal.key}`);
+    expect(accountMenuItem(`disconnect-microsoft-${personal.key}`)!.textContent).toBe('Disconnect…');
+    expect(accountMenuItem(`microsoft-account-${personal.key}-content`)!.textContent).toBe('View imported data');
     expect(q(`microsoft-account-${lost.key}-status`)!.textContent).toContain('Sign-in needed');
-    expect(q(`account-outlook-mail-${lost.key}-status`)!.textContent).toBe('2 messages kept');
+    expect(q(`account-outlook-mail-${lost.key}-status`)!.textContent).toBe('Outlook Mail · 2 messages');
     expect(q(`reconnect-outlook-mail-${lost.key}`)!.textContent).toBe('Sign in again');
     expect(q(`microsoft-account-${lost.key}`)!.querySelectorAll('[data-testid^="reconnect-"]')).toHaveLength(1);
     click(`reconnect-outlook-mail-${lost.key}`);
@@ -865,15 +1088,17 @@ describe('Microsoft page actions', () => {
     ];
     for (const [acct, offered] of cases) {
       show('microsoft', ms([acct]));
-      expect(q(`disconnect-microsoft-${key}`) !== null, `${acct.state} count ${acct.count} id ${acct.id}`).toBe(
-        offered,
-      );
+      openAccountMenu(`microsoft-account-${key}`);
+      expect(
+        accountMenuItem(`disconnect-microsoft-${key}`) !== null,
+        `${acct.state} count ${acct.count} id ${acct.id}`,
+      ).toBe(offered);
     }
   });
 
   it('Disconnect asks about that account and carries no OAuth-era access page (browser-session-sources D11)', () => {
     const a = show('microsoft', ms([one('connected')]));
-    click(`disconnect-microsoft-${key}`);
+    choose(`microsoft-account-${key}-menu`, `disconnect-microsoft-${key}`);
     expect(a.setRetention).toHaveBeenLastCalledWith(
       expect.objectContaining({ source: 'outlook-mail', mode: 'disconnect', accountId: 'o2' }),
     );
@@ -889,7 +1114,7 @@ describe('Apple', () => {
     ]);
     expect(q('account-same-id')?.querySelectorAll('.settings-app')).toHaveLength(2);
     expect(
-      q('account-same-id')!.compareDocumentPosition(q('settings-apple-permissions')!) &
+      q('settings-apple-permissions')!.compareDocumentPosition(q('account-same-id')!) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
   });
@@ -942,16 +1167,31 @@ describe('Apple', () => {
     const block = q('retained-account-imessage-i1')!;
     expect(block.classList.contains('account-block')).toBe(true);
     expect(q('settings-apple-mac')!.contains(block)).toBe(true);
-    expect(q('retained-account-imessage-i1-status')!.textContent).toBe('Connected.');
+    expect(q('retained-account-imessage-i1-status')!.textContent).toBe('Connected');
     expect(q('retained-app-imessage-i1-status')!.textContent).toBe('40 messages');
     expect(container.querySelector('[data-testid="connect-block-imessage"]')).toBeNull();
-    click('disconnect-account-i1');
+    choose('retained-account-imessage-i1-menu', 'disconnect-account-i1');
     expect(a.setRetention).toHaveBeenLastCalledWith(
       expect.objectContaining({ source: 'imessage', mode: 'disconnect', accountId: 'i1' }),
     );
     show('apple', [{ id: 'imessage', status: 'not-connected' }]);
     expect(q('settings-apple-mac')!.contains(q('imessage-backfill-days'))).toBe(true);
     expect(q('settings-apple-mac')!.contains(q('connect-imessage'))).toBe(true);
+  });
+
+  it('combines connected Messages coverage with granted Full Disk Access', () => {
+    show('apple', [
+      {
+        id: 'imessage',
+        status: 'connected',
+        accounts: [account('mac', 'connected', { count: 40, lastCheck: Date.now() })],
+      },
+    ]);
+    const block = q('account-mac')!;
+    expect(block.textContent).toContain('40 messages');
+    expect(block.textContent).toContain('Full Disk Access allowed');
+    expect(block.querySelectorAll('[data-testid="open-settings-full_disk_access"]')).toHaveLength(1);
+    expect(block.querySelector('[data-testid="permission-full_disk_access"]')).toBeNull();
   });
 
   it('connects Messages with its import window', () => {
@@ -970,7 +1210,7 @@ describe('Apple', () => {
     const a = show('apple', current);
     click('connect-account-work@icloud.com');
     expect(a.onConnect).toHaveBeenLastCalledWith('apple-calendar', 'work@icloud.com');
-    choose('more-apple-mail', 'disconnect-apple-mail-m1');
+    choose('retained-account-apple-mail-m1-menu', 'disconnect-apple-mail-m1');
     expect(a.setRetention).toHaveBeenLastCalledWith(
       expect.objectContaining({ source: 'apple-mail', mode: 'disconnect', accountId: 'm1' }),
     );
@@ -997,7 +1237,7 @@ describe('Apple', () => {
     click('add-apple-account');
     expect(a.onConnect).toHaveBeenLastCalledWith('apple-mail');
     for (const fact of browserConnectWhatToKnow('apple')) expect(container.textContent).not.toContain(fact);
-    expect(follows(q('connect-block-apple')!, q('settings-apple-mac')!)).toBe(true);
+    expect(follows(q('settings-apple-mac')!, q('connect-block-apple')!)).toBe(true);
   });
 
   it('shows 1 account block with the 4 iCloud rows, and the limit of 1 Apple Account in the connect block', () => {
@@ -1006,9 +1246,9 @@ describe('Apple', () => {
     expect(block.classList.contains('account-block')).toBe(true);
     expect(container.querySelectorAll('.account-block')).toHaveLength(1);
     expect([...block.querySelectorAll('.settings-app__name')].map((name) => name.textContent)).toEqual([
-      'iCloud Mail',
-      'Contacts',
+      'Mail',
       'Calendar',
+      'Contacts',
       'Notes',
     ]);
     expect(q('app-apple-contacts-me@icloud.com-status')!.textContent).toBe('5 cards');
@@ -1052,9 +1292,9 @@ describe('Apple', () => {
     const a = show('apple', withoutNotes());
     const block = q('account-me@icloud.com')!;
     expect([...block.querySelectorAll('.settings-app__name')].map((name) => name.textContent)).toEqual([
-      'iCloud Mail',
-      'Contacts',
+      'Mail',
       'Calendar',
+      'Contacts',
       'Notes',
     ]);
     expect(block.contains(q('connect-apple-notes'))).toBe(true);
@@ -1062,35 +1302,86 @@ describe('Apple', () => {
     click('connect-apple-notes');
     expect(a.onConnect).toHaveBeenLastCalledWith('apple-notes');
     // The block stays connected: the app that has no account does not change the status line.
-    expect(q('account-me@icloud.com-status')!.textContent).toBe('Connected.');
+    expect(q('account-me@icloud.com-status')!.textContent).toBe('Connected');
   });
 
-  it('keeps Reimport in the More menu of a connected Notes and Contacts row', () => {
+  it('keeps Reimport and scoped Disconnect in the Apple account menu', () => {
     const a = show('apple', icloud('connected'));
     for (const source of ['apple-notes', 'apple-contacts'] as const) {
-      expect(q('account-me@icloud.com')!.contains(q(`more-${source}`))).toBe(true);
-      choose(`more-${source}`, `reimport-${source}`);
+      expect(q(`more-${source}`)).toBeNull();
+      choose('account-me@icloud.com-menu', `reimport-${source}`);
       expect(a.onConnect).toHaveBeenLastCalledWith(source);
     }
     expect(q('app-apple-mail-me@icloud.com')!.querySelector('[data-testid^="disconnect-account-"]')).toBeNull();
-    expect(q('more-apple-mail')).not.toBeNull();
-    choose('more-apple-mail', 'disconnect-apple-mail-me@icloud.com');
+    expect(q('more-apple-mail')).toBeNull();
+    choose('account-me@icloud.com-menu', 'disconnect-apple-mail-me@icloud.com');
     expect(a.setRetention).toHaveBeenLastCalledWith(
       expect.objectContaining({ source: 'apple-mail', mode: 'disconnect' }),
     );
+    expect(q('app-apple-calendar-me@icloud.com')!.querySelector('[data-testid^="disconnect-account-"]')).toBeNull();
     expect(q('more-apple-calendar')).toBeNull();
+    choose('account-me@icloud.com-menu', 'disconnect-account-me@icloud.com');
+    expect(a.setRetention).toHaveBeenLastCalledWith(
+      expect.objectContaining({ source: 'apple-calendar', mode: 'disconnect' }),
+    );
   });
 
-  it('keeps Disconnect in More for an enabled retained Mail row only', () => {
+  it('moves a kept single iCloud Mail Reimport into its account menu', () => {
+    const a = show('apple', [
+      {
+        id: 'apple-mail',
+        status: 'not-connected',
+        accounts: [account('studio@example.net', 'disconnected-retained', { count: 648 })],
+      },
+    ]);
+    const row = q('app-apple-mail-studio@example.net')!;
+    expect(row.querySelector('[data-testid="connect-account-studio@example.net"]')).toBeNull();
+    choose('account-studio@example.net-menu', 'connect-account-studio@example.net');
+    expect(a.onConnect).toHaveBeenLastCalledWith('apple-mail', 'studio@example.net');
+    expect(row.textContent).toContain('Mail · 648 messages kept');
+    expect(row.textContent).toContain('Previous Apple Account');
+  });
+
+  it('keeps the Notes count noun in the set-aside sheet', async () => {
+    const states = icloud('connected').map((state) =>
+      state.id === 'apple-notes'
+        ? { ...state, accounts: state.accounts!.map((held) => ({ ...held, count: 84, setAside: { note: 2 } })) }
+        : state,
+    );
+    setBriefForTests({ sourceSetAside: async () => [] });
+    show('apple', states);
+    expect(q('app-apple-notes-me@icloud.com-status')!.textContent).toBe('84 notes · 2 set aside');
+    await act(async () => q<HTMLButtonElement>('app-apple-notes-me@icloud.com-set-aside')!.click());
+    expect(document.querySelector('[data-testid$="-set-aside-sheet"]')!.textContent).toContain(
+      'Notes: 2 notes set aside',
+    );
+  });
+
+  it('keeps scoped Disconnect in the account menu for an enabled retained Mail row only', () => {
     const retained = { id: 'm1', label: 'iCloud', count: 5, enabled: true, cleanup: null } as const;
     const a = show('apple', [{ id: 'apple-mail', status: 'connected', retainedAccounts: [retained] }]);
     expect(q('retained-app-apple-mail-m1')!.querySelector('[data-testid^="disconnect-account-"]')).toBeNull();
-    choose('more-apple-mail', 'disconnect-apple-mail-m1');
+    choose('retained-account-apple-mail-m1-menu', 'disconnect-apple-mail-m1');
     expect(a.setRetention).toHaveBeenLastCalledWith(
       expect.objectContaining({ source: 'apple-mail', mode: 'disconnect', accountId: 'm1' }),
     );
     show('apple', [{ id: 'apple-mail', status: 'not-connected', retainedAccounts: [{ ...retained, enabled: false }] }]);
     expect(q('more-apple-mail')).toBeNull();
+    expect(q('disconnect-apple-mail-m1')).toBeNull();
+  });
+
+  it('keeps each retained iCloud service delete scoped in the account menu', () => {
+    const current = icloud('connected').map((status) =>
+      status.id === 'apple-calendar'
+        ? { ...status, accounts: [account('me@icloud.com', 'disconnected-retained', { id: 'calendar-1', count: 5 })] }
+        : status,
+    );
+    const a = show('apple', current);
+    expect(q('app-apple-calendar-me@icloud.com')!.querySelector('[data-testid^="delete-account-"]')).toBeNull();
+    choose('account-me@icloud.com-menu', 'delete-account-me@icloud.com');
+    expect(a.setRetention).toHaveBeenLastCalledWith(
+      expect.objectContaining({ source: 'apple-calendar', mode: 'delete', accountId: 'calendar-1' }),
+    );
   });
 
   it('offers to delete kept iCloud data that has no account, in the block or on the page', () => {
@@ -1148,7 +1439,7 @@ describe('Apple', () => {
 });
 
 describe('WhatsApp', () => {
-  it('adds a number from the header and signs one in again from its block', () => {
+  it('adds a number from the header and signs one in again from its block', async () => {
     const statuses: ConnectorState[] = [
       {
         id: 'whatsapp',
@@ -1157,7 +1448,7 @@ describe('WhatsApp', () => {
       },
     ];
     const a = show('whatsapp', statuses);
-    click('relink-whatsapp-whatsapp:+14155551234');
+    await act(async () => click('relink-whatsapp-whatsapp:+14155551234'));
     expect(a.onConnect).toHaveBeenLastCalledWith('whatsapp', 'whatsapp:+14155551234');
     const b = show('whatsapp', []);
     click('add-whatsapp-account');
@@ -1194,7 +1485,7 @@ describe('WhatsApp', () => {
   // Value: protects=only a chat that waits for the phone reads "waiting for your phone"; a failed read and an unread
   // chat have their own counts (make-source-imports-resilient 10.5); fails_when=they count as a wait for the phone;
   // why_new=make-source-imports-resilient 10.5; seam=none
-  it('counts older history that failed, or that waits until a chat is read, apart from a wait for the phone', () => {
+  it('counts deferred history separately from failed reads and connection status', () => {
     show('whatsapp', number('connected'), {
       whatsappHistory: {
         'whatsapp:+14155551234#id': {
@@ -1208,8 +1499,9 @@ describe('WhatsApp', () => {
         },
       },
     } as never);
+    expect(q('account-whatsapp-whatsapp:+14155551234')!.textContent).toContain('Older history · 2 of 7 chats complete');
     expect(q('account-whatsapp-whatsapp:+14155551234')!.textContent).toContain(
-      'Older history: 2 of 7 chats complete, 1 waiting for your phone, 3 could not be read, 1 waits until you read it',
+      'Brief will retry 2 chats automatically. 3 could not be read.',
     );
   });
 
@@ -1221,16 +1513,38 @@ describe('WhatsApp', () => {
     } as never);
     const block = q('account-whatsapp-whatsapp:+14155551234')!;
     expect(block.classList.contains('account-block')).toBe(true);
-    expect(q('account-whatsapp-whatsapp:+14155551234-status')!.textContent).toBe('Linked.');
-    expect(block.textContent).toContain('Older history: 2 of 3 chats complete, 1 waiting for your phone');
-    expect(block.textContent).toContain('Brief downloads message attachments under 25 MB automatically.');
-    expect(q('disconnect-whatsapp-whatsapp:+14155551234')!.textContent).toBe('Disconnect…');
+    expect(q('account-whatsapp-whatsapp:+14155551234-status')!.textContent).toBe('Linked');
+    expect(block.textContent).toContain('Older history · 2 of 3 chats complete');
+    expect(block.textContent).toContain('Brief will retry 1 chat automatically.');
+    expect(block.contains(q('account-whatsapp-whatsapp:+14155551234-menu'))).toBe(true);
+    click('connect-block-what-to-know');
+    expect(document.body.textContent).toContain('Brief downloads message attachments under 25 MB automatically.');
+    openAccountMenu('account-whatsapp-whatsapp:+14155551234');
+    expect(accountMenuItem('disconnect-whatsapp-whatsapp:+14155551234')!.textContent).toBe('Disconnect…');
     // Brief links 1 number: the connect block says so and offers no second link.
     expect(follows(block, q('connect-block-whatsapp')!)).toBe(true);
     expect(q('connect-block-whatsapp')!.querySelector('[data-testid="connect-block-state"]')!.textContent).toBe(
       'Brief can link only 1 WhatsApp number. +1 415 555 1234 is in use.',
     );
     expect(q('add-whatsapp-account')).toBeNull();
+  });
+
+  it('identifies a kept WhatsApp number as a previous number', () => {
+    show('whatsapp', number('disconnected-retained'), {
+      whatsappHistory: {
+        'whatsapp:+14155551234#id': {
+          chats: 12,
+          reached: 12,
+          exhausted: 0,
+          pending: 0,
+          unanswered: 0,
+          failed: 0,
+          unread: 0,
+        },
+      },
+    } as never);
+    expect(q('account-whatsapp-whatsapp:+14155551234')!.textContent).toContain('Previous number');
+    expect(q('account-whatsapp-whatsapp:+14155551234')!.textContent).not.toContain('Older history');
   });
 
   it('says Link again on the status line of a number whose link ended', () => {
@@ -1245,6 +1559,20 @@ describe('WhatsApp', () => {
 });
 
 describe('Slack', () => {
+  it('shows an importing workspace count and key under its title', () => {
+    show('slack', [
+      {
+        id: 'slack',
+        status: 'connected',
+        accounts: [
+          account('northstar.example', 'importing', { label: 'Northstar Studio', count: 24_318, slack: slackFacts() }),
+        ],
+      },
+    ]);
+    expect(q('account-slack-northstar.example')?.querySelector('.settings-account__detail')?.textContent).toBe(
+      '24,318 messages · northstar.example',
+    );
+  });
   const key = 'slack:T1:U1',
     other = 'slack:T2:U2';
   const slackFacts = (over: Partial<NonNullable<Account['slack']>> = {}): NonNullable<Account['slack']> => ({
@@ -1271,16 +1599,17 @@ describe('Slack', () => {
     expect(q('connect-block-slack')!.contains(q('slack-backfill-days'))).toBe(true);
     for (const fact of browserConnectWhatToKnow('slack')) expect(container.textContent).not.toContain(fact);
     expect(q('settings-slack-new')).toBeNull();
-    expect(container.textContent).toContain(
-      'Choose Send to post text and person mentions to an existing conversation or thread',
+    expect(browserConnectWhatToKnow('slack')).toContain(
+      'Brief posts messages and adds reactions in Slack only when you choose them.',
     );
-    expect(q('slack-deletions-note')!.textContent).toContain('Slack does not report deletions');
+    click('connect-block-what-to-know');
+    expect(document.body.textContent).toContain('Slack does not report deletions');
     click('add-slack-workspace');
     expect(a.onConnect).toHaveBeenLastCalledWith('slack');
   });
 
   it('shows a pause by Slack as a note with its end, not a failure, and keeps the other workspace importing', () => {
-    show(
+    const actions = show(
       'slack',
       [
         {
@@ -1305,8 +1634,12 @@ describe('Slack', () => {
     expect(note.className).toBe('settings-note');
     expect(q(`app-slack-${other}-status`)!.textContent).toBe('Importing');
     expect(q(`app-slack-${other}-detail`)!.textContent).toContain('3 messages so far');
-    expect(q(`cancel-slack-${other}`)).not.toBeNull();
-    expect(q(`cancel-slack-${key}`)).toBeNull();
+    expect(q(`cancel-slack-${other}`)).toBeNull();
+    openAccountMenu(`account-slack-${other}`);
+    const cancel = accountMenuItem(`cancel-slack-${other}`);
+    expect(cancel?.textContent).toBe('Cancel import');
+    act(() => cancel!.click());
+    expect(actions.onCancelConnect).toHaveBeenCalledWith('slack', `${other}#id`);
   });
 
   it('offers Sign in again on a lost session, as a failure, and runs it for that workspace', () => {
@@ -1361,15 +1694,18 @@ describe('Slack', () => {
     // One Primary per region (docs/DESIGN.md "Buttons"): the account's next step is Secondary; its status line says it is needed.
     expect(q(`conversations-slack-${key}`)!.classList.contains('brief-ui-button--compact')).toBe(true);
     expect(q(`conversations-slack-${key}`)!.classList.contains('brief-ui-button--secondary')).toBe(true);
-    // The picker is the action of the Messages row; the window is a row of the workspace's block (CSCS 5.5).
-    expect(q(`app-slack-${key}`)!.contains(q(`conversations-slack-${key}`))).toBe(true);
+    // The picker stays in this workspace's action footer after the single-service layout unifies its row.
+    expect(q(`account-slack-${key}`)!.contains(q(`conversations-slack-${key}`))).toBe(true);
+    expect(q(`app-slack-${key}`)!.contains(q(`conversations-slack-${key}`))).toBe(false);
+    expect(q<HTMLButtonElement>(`conversations-slack-${key}`)!.tagName).toBe('BUTTON');
     expect(q(`account-slack-${key}`)!.contains(q(`slack-window-${key}`))).toBe(true);
     expect(q(`connect-block-slack`)!.contains(q(`slack-window-${key}`))).toBe(false);
+    expect(follows(q(`conversations-slack-${key}`)!, q(`slack-window-${key}`)!)).toBe(true);
     click(`conversations-slack-${key}`);
     expect(a.setSlackPicker).toHaveBeenLastCalledWith({ accountId: `${key}#id`, workspace: 'Acme' });
     click(`slack-window-${key}-730`);
     expect(a.onSlackWindow).toHaveBeenLastCalledWith(`${key}#id`, 730);
-    click(`disconnect-slack-${key}`);
+    choose(`account-slack-${key}-menu`, `disconnect-slack-${key}`);
     expect(a.setRetention).toHaveBeenLastCalledWith(
       expect.objectContaining({ source: 'slack', mode: 'disconnect', accountId: `${key}#id`, accountLabel: 'Acme' }),
     );
@@ -1388,7 +1724,8 @@ describe('Slack', () => {
       ],
       slackActions(),
     );
-    expect(q(`slack-reclaim-${key}`)!.textContent).toContain('350 MB in 120 files');
+    expect(q(`slack-reclaim-${key}`)!.textContent).toContain('120 downloaded files · 350 MB recoverable');
+    expect(follows(q(`slack-window-${key}`)!, q(`slack-reclaim-${key}`)!)).toBe(true);
     click(`free-space-slack-${key}`);
     expect(a.setSlackFreeSpace).toHaveBeenLastCalledWith({
       accountId: `${key}#id`,
@@ -1430,7 +1767,7 @@ describe('Slack', () => {
     );
     expect(q(`account-note-slack-${key}`)!.textContent).toBe(message);
     expect(q(`slack-window-${key}`)).toBeNull();
-    click(`delete-slack-${key}`);
+    choose(`account-slack-${key}-menu`, `delete-slack-${key}`);
     expect(a.setRetention).toHaveBeenLastCalledWith(
       expect.objectContaining({ source: 'slack', mode: 'delete', accountId: `${key}#id` }),
     );
@@ -1438,6 +1775,16 @@ describe('Slack', () => {
 });
 
 describe('Obsidian', () => {
+  it('keeps the last completed vault check visible while a new import runs', () => {
+    show('obsidian', [
+      {
+        id: 'obsidian',
+        status: 'connected',
+        accounts: [vault({ state: 'importing', lastCheck: Date.now() - 120_000 })],
+      },
+    ]);
+    expect(q('account-obsidian-Work Notes')?.textContent).toContain('Last check');
+  });
   const vault = (over: Partial<Account> = {}): Account =>
     account('obsidian:/v', 'connected', {
       id: 'a1',
@@ -1528,13 +1875,13 @@ describe('Obsidian', () => {
     const a = show('obsidian', [{ id: 'obsidian', status: 'connected', accounts: [vault()] }]);
     const block = q('account-obsidian-Work Notes')!;
     expect(block.classList.contains('account-block')).toBe(true);
-    expect(q('account-obsidian-Work Notes-status')!.textContent).toMatch(/^Connected\. Checked /);
+    expect(q('account-obsidian-Work Notes-status')!.textContent).toBe('Connected');
     expect(block.textContent).toContain('/v');
-    expect(q('app-obsidian-Work Notes-status')!.textContent).toBe('12 notes');
+    expect(q('app-obsidian-Work Notes-status')!.textContent).toMatch(/^12 notes · checked \d{2}:\d{2}$/);
     expect(container.querySelector('[data-testid^="connect-block-"]')).toBeNull();
     expect(follows(block, q('settings-obsidian-new')!)).toBe(true);
-    expect(follows(q('settings-obsidian-new')!, q('add-obsidian-vault')!)).toBe(true);
-    click('disconnect-obsidian-Work Notes');
+    expect(q('settings-obsidian-new')!.contains(q('add-obsidian-vault')!)).toBe(true);
+    choose('account-obsidian-Work Notes-menu', 'disconnect-obsidian-Work Notes');
     expect(a.setRetention).toHaveBeenLastCalledWith(
       expect.objectContaining({ source: 'obsidian', mode: 'disconnect', accountId: 'a1' }),
     );
@@ -1544,7 +1891,9 @@ describe('Obsidian', () => {
     const a = show('obsidian', [
       { id: 'obsidian', status: 'not-connected', accounts: [vault({ state: 'disconnected-retained' })] },
     ]);
-    click('delete-obsidian-Work Notes');
+    click('reimport-obsidian-Work Notes');
+    expect(a.onObsidian).toHaveBeenCalledOnce();
+    choose('account-obsidian-Work Notes-menu', 'delete-obsidian-Work Notes');
     expect(a.setRetention).toHaveBeenLastCalledWith(
       expect.objectContaining({ source: 'obsidian', mode: 'delete', accountId: 'a1' }),
     );
@@ -1572,6 +1921,23 @@ describe('App rows', () => {
     { id: 'gmail', status: 'connected', accounts: [account('me@gmail.com', 'connected', { count: 6 })] },
   ] as ConnectorState[];
 
+  it('checks the affected Gmail reader without checking the shared Google account', async () => {
+    const retrySourceRead = vi.fn(async () => true);
+    setBriefForTests({ retrySourceRead });
+    const id = 'me@gmail.com#id';
+    const interrupted: ConnectorState[] = [
+      { id: 'gmail', status: 'connected', accounts: [account('me@gmail.com', 'interrupted', { count: 6 })] },
+    ];
+    const a = show('google', interrupted, {
+      syncStatuses: [check(id, { status: 'waiting-to-retry', errorCode: 'source-needs-update' })] as never,
+    });
+    const row = q('freshness-' + id)!;
+    expect(row.textContent).toContain('Brief could not read the data returned by this source');
+    await act(async () => row.querySelector('button')!.click());
+    expect(retrySourceRead).toHaveBeenCalledWith(id);
+    expect(a.onCheckBrowserAccount).not.toHaveBeenCalled();
+  });
+
   it('puts the last check in the status mark, and only what still waits on the line beneath', () => {
     show('google', gmail, { syncStatuses: [check('me@gmail.com#id', { projectionPending: 4 })] as never });
     expect(q('account-gmail-me@gmail.com-status')!.textContent).toBe('6 messages');
@@ -1596,21 +1962,79 @@ describe('App rows', () => {
     { id: 'gmail', status: 'connected', accounts: [account('me@gmail.com', 'importing', { count: 6 })] },
   ] as ConnectorState[];
 
+  it('opens Slack progress facts from the current phase button', () => {
+    show(
+      'slack',
+      [{ id: 'slack', status: 'connected', accounts: [account('northstar.example', 'importing', { count: 40 })] }],
+      {
+        syncStatuses: [
+          check('northstar.example#id', {
+            source: 'slack',
+            status: 'checking',
+            progress: progress({
+              step: 'listing',
+              listed: { noun: 'conversations', total: 24 },
+              lastCommitAt: Date.now() - 11_000,
+            }),
+          }),
+        ] as never,
+      },
+    );
+    const phase = q('app-slack-northstar.example-import')!.querySelector<HTMLButtonElement>(
+      'button[aria-label="Import details: Listing conversations"]',
+    );
+    expect(phase).not.toBeNull();
+    expect(q('app-slack-northstar.example-import')!.textContent).not.toContain('Latest batch');
+    act(() => phase!.click());
+    expect(document.body.textContent).toContain('Latest batch');
+  });
+
+  it('keeps a Slack pacing warning visible beside its progress', () => {
+    show(
+      'slack',
+      [{ id: 'slack', status: 'connected', accounts: [account('northstar.example', 'importing', { count: 40 })] }],
+      {
+        syncStatuses: [
+          check('northstar.example#id', {
+            source: 'slack',
+            status: 'checking',
+            progress: progress({
+              step: 'listing',
+              listed: { noun: 'conversations', total: 24 },
+              slowReason: 'provider-pacing',
+            }),
+          }),
+        ] as never,
+      },
+    );
+    expect(q('app-slack-northstar.example-import')!.textContent).toContain('slowing Brief down');
+  });
+
   it('an importing Gmail row shows its entry and status line', () => {
     show('google', importingGmail, {
-      syncStatuses: [check('me@gmail.com#id', { status: 'checking', progress: progress() })] as never,
+      syncStatuses: [
+        check('me@gmail.com#id', {
+          status: 'checking',
+          filePending: 18,
+          progress: progress({ lastCommitAt: Date.now() - 60_000, quietForMs: 60_000 }),
+        }),
+      ] as never,
     });
-    expect(q('account-gmail-me@gmail.com-status')!.textContent).toBe('Importing');
-    expect(q('google-account-me@gmail.com-status')!.textContent).toBe('Connected.');
-    expect(q('account-gmail-me@gmail.com-detail')!.textContent).toBe(
-      '40 messages so far · last batch 2 s ago · last completed check just now',
-    );
+    expect(q('account-gmail-me@gmail.com-status')!.textContent).toBe('40 messages');
+    expect(q('google-account-me@gmail.com-status')!.textContent).toBe('Connected');
+    expect(q('account-gmail-me@gmail.com-detail')).toBeNull();
     const entry = q('account-gmail-me@gmail.com-import')!;
     expect([...entry.querySelectorAll('li')].map((li) => li.textContent)).toEqual([
       'Signed in',
       'Reading messages',
       'Preparing search',
     ]);
+    const summary = q('account-gmail-me@gmail.com-compact-progress')!.querySelector('summary')!;
+    expect(summary.textContent).toBe('Reading messagesLast batch 1 min ago · 18 files waiting to copy');
+    const disclosure = summary.closest('details')!;
+    expect(disclosure.open).toBe(false);
+    act(() => summary.click());
+    expect(disclosure.open).toBe(true);
     expect(q('cancel-gmail-me@gmail.com')).not.toBeNull();
   });
 
@@ -1627,7 +2051,7 @@ describe('App rows', () => {
       ] as never,
     });
     expect(q(`app-whatsapp-${key}-status`)!.textContent).toBe('Importing');
-    expect(q(`account-whatsapp-${key}-status`)!.textContent).toBe('Linked.');
+    expect(q(`account-whatsapp-${key}-status`)!.textContent).toBe('Linked');
     expect(q(`app-whatsapp-${key}-detail`)!.textContent).toContain('last completed check 2 min ago');
     expect(q(`app-whatsapp-${key}-import`)).toBeNull();
   });
@@ -1635,15 +2059,15 @@ describe('App rows', () => {
   it('a routine check shows one line and no entry', () => {
     show('google', gmail, { syncStatuses: [check('me@gmail.com#id', { status: 'checking' })] as never });
     expect(q('account-gmail-me@gmail.com-import')).toBeNull();
-    expect(q('google-account-me@gmail.com-status')!.textContent).toBe('Connected. Checked just now.');
+    expect(q('google-account-me@gmail.com-status')!.textContent).toBe('Connected');
   });
 
   it('uses current row progress to remove the headline time even when the account state says connected', () => {
     show('google', gmail, {
       syncStatuses: [check('me@gmail.com#id', { status: 'checking', progress: progress() })] as never,
     });
-    expect(q('account-gmail-me@gmail.com-status')!.textContent).toBe('Importing');
-    expect(q('google-account-me@gmail.com-status')!.textContent).toBe('Connected.');
+    expect(q('account-gmail-me@gmail.com-status')!.textContent).toBe('40 messages');
+    expect(q('google-account-me@gmail.com-status')!.textContent).toBe('Connected');
   });
 
   it('a stale status read hides the entry rather than show it as current', () => {
@@ -1653,7 +2077,7 @@ describe('App rows', () => {
     });
     expect(q('account-gmail-me@gmail.com-import')).toBeNull();
     expect(q('account-gmail-me@gmail.com-status')!.textContent).toBe('Importing');
-    expect(q('google-account-me@gmail.com-status')!.textContent).toBe('Connected.');
+    expect(q('google-account-me@gmail.com-status')!.textContent).toBe('Connected');
   });
 
   it('a caught-up row says what Brief holds, how far back and the last check', () => {
@@ -1758,16 +2182,16 @@ describe('App rows', () => {
         }),
       ] as never,
     });
-    expect(q('account-gmail-me@gmail.com-status')!.textContent).toMatch(/^Preparing search · 40 messages/);
-    expect(q('account-gmail-me@gmail.com-import')).not.toBeNull();
+    expect(q('account-gmail-me@gmail.com-status')!.textContent).toBe('40 messages');
+    expect(q('account-gmail-me@gmail.com-import')!.textContent).toContain('Preparing search');
     expect(q('cancel-gmail-me@gmail.com')).toBeNull();
   });
 
-  it('keeps Reimport of an app already on in its More menu, and Disconnect for an Apple app', () => {
+  it('keeps Reimport of an active Google app in its account menu, and Disconnect for an Apple app', () => {
     const a = show('google', gmail);
     expect(q('reimport-gmail-me@gmail.com')).toBeNull();
-    expect(q('more-gmail-me@gmail.com')!.getAttribute('aria-label')).toBe('More actions for Gmail, me@gmail.com');
-    choose('more-gmail-me@gmail.com', 'reimport-gmail-me@gmail.com');
+    expect(q('more-gmail-me@gmail.com')).toBeNull();
+    choose('google-account-me@gmail.com-menu', 'reimport-gmail-me@gmail.com');
     expect(a.onConnect).toHaveBeenLastCalledWith('gmail', 'me@gmail.com');
     const b = show('apple', [{ id: 'imessage', status: 'connected' }] as ConnectorState[]);
     expect(q('disconnect-imessage')).toBeNull();
@@ -1775,7 +2199,7 @@ describe('App rows', () => {
     expect(b.onDisconnect).toHaveBeenLastCalledWith('imessage');
   });
 
-  it('keeps Reimport a button for an account that is off, with its deletion in More', () => {
+  it('keeps Reimport a button for an account that is off, with its deletion in the account menu', () => {
     show('google', [
       {
         id: 'gmail',
@@ -1785,7 +2209,9 @@ describe('App rows', () => {
     ] as ConnectorState[]);
     expect(q('reimport-gmail-old@gmail.com')!.textContent).toBe('Reimport');
     expect(q('delete-gmail-old@gmail.com')).toBeNull();
-    expect(q('more-gmail-old@gmail.com')).not.toBeNull();
+    expect(q('more-gmail-old@gmail.com')).toBeNull();
+    openAccountMenu('google-account-old@gmail.com');
+    expect(accountMenuItem('delete-gmail-old@gmail.com')?.textContent).toBe('Delete imported data for Gmail');
   });
 });
 
@@ -1807,7 +2233,7 @@ describe('browser-session account states', () => {
   it('says what a stopped or signed-out account keeps', () => {
     for (const state of ['needs-update', 'sign-in-needed'] as const) {
       show('google', googleRows(state));
-      expect(q('account-gmail-ada@example.com-status')!.textContent).toBe('2 messages kept');
+      expect(q('account-gmail-ada@example.com-status')!.textContent).toBe('2 messages');
     }
   });
 
@@ -1863,7 +2289,9 @@ describe('browser-session account states', () => {
       });
       const block = q(`${accountTestId}${key}`)!;
       expect(block.textContent, brandId).toContain('Sign-in needed');
-      expect(q(`${appTestId}${key}-status`)?.textContent, brandId).toBe('4 messages kept');
+      expect(q(`${appTestId}${key}-status`)?.textContent, brandId).toBe(
+        brandId === 'microsoft' ? 'Outlook Mail · 4 messages' : '4 messages kept',
+      );
       expect(block.textContent, brandId).not.toContain('Importing');
       expect(block.querySelector('[data-testid*="-import"]'), brandId).toBeNull();
       expect(block.querySelector('[data-testid^="cancel-"]'), brandId).toBeNull();
@@ -1979,22 +2407,22 @@ describe('browser-session account states', () => {
   it('keeps a disconnected account state on its status line and shows the row count', () => {
     const key = 'm1:ada@example.com';
     show('microsoft', [browser('outlook-mail', [account(key, 'disconnected-retained', { count: 5 })])]);
-    expect(q(`microsoft-account-${key}-status`)!.textContent).toContain('Disconnected. Imported data kept.');
+    expect(q(`microsoft-account-${key}-status`)!.textContent).toContain('Disconnected');
     expect(q(`account-outlook-mail-${key}-status`)!.textContent).toBe('5 messages kept');
   });
 
-  it('Google: Reconnect for an account that needs sign-in, none for a changed web app, import when connected', () => {
+  it('Google: Reconnect for an account that needs sign-in, none for a changed web app, import when connected', async () => {
     for (const state of ['sign-in-needed', 'sign-in-again'] as const) {
       const a = show('google', googleRows(state));
       expect(q('reconnect-google-ada@example.com')).not.toBeNull();
-      expect(q('disconnect-google-ada@example.com')).not.toBeNull();
+      expect(q('google-account-ada@example.com-menu')).not.toBeNull();
       expect(container.querySelector('[data-testid^="reimport-"]')).toBeNull();
-      click('reconnect-google-ada@example.com');
+      await act(async () => click('reconnect-google-ada@example.com'));
       expect(a.onConnect).toHaveBeenCalledWith('gmail', 'ada@example.com', true);
     }
     show('google', googleRows('needs-update'));
     expect(q('reconnect-google-ada@example.com')).toBeNull();
-    expect(q('disconnect-google-ada@example.com')).not.toBeNull();
+    expect(q('google-account-ada@example.com-menu')).not.toBeNull();
     expect(container.textContent).toContain('Brief needs an update');
     show('google', googleRows('connected'));
     expect(q('reconnect-google-ada@example.com')).toBeNull();
@@ -2023,20 +2451,20 @@ describe('browser-session account states', () => {
   it('offers Check again next to Disconnect for an account that needs an update, and only then', () => {
     const a = show('google', googleRows('needs-update'));
     expect(q('check-again-google-ada@example.com')!.textContent).toBe('Check again');
-    expect(q('disconnect-google-ada@example.com')).not.toBeNull();
+    expect(q('google-account-ada@example.com-menu')).not.toBeNull();
     click('check-again-google-ada@example.com');
     expect(a.onCheckBrowserAccount).toHaveBeenCalledWith('gmail', 'gmail-1');
     show('google', googleRows('connected'));
     expect(q('check-again-google-ada@example.com')).toBeNull();
     const cases = [
-      ['microsoft', 'outlook-mail', 'a1:ada@contoso.com', 'check-again-outlook-mail-', 'disconnect-microsoft-'],
-      ['slack', 'slack', 'slack:T1:U1', 'check-again-slack-', 'disconnect-slack-'],
-      ['whatsapp', 'whatsapp', 'whatsapp:+15550001', 'check-again-whatsapp-', 'disconnect-whatsapp-'],
+      ['microsoft', 'outlook-mail', 'a1:ada@contoso.com', 'check-again-outlook-mail-', 'microsoft-account-'],
+      ['slack', 'slack', 'slack:T1:U1', 'check-again-slack-', 'account-slack-'],
+      ['whatsapp', 'whatsapp', 'whatsapp:+15550001', 'check-again-whatsapp-', 'account-whatsapp-'],
     ] as const;
-    for (const [brandId, source, key, check, disconnect] of cases) {
+    for (const [brandId, source, key, check, accountPrefix] of cases) {
       const actions = show(brandId, [browser(source, [account(key, 'needs-update', { id: `${source}-9`, count: 2 })])]);
       expect(q(`${check}${key}`)!.textContent, brandId).toBe('Check again');
-      expect(q(`${disconnect}${key}`), brandId).not.toBeNull();
+      expect(q(`${accountPrefix}${key}-menu`), brandId).not.toBeNull();
       click(`${check}${key}`);
       expect(actions.onCheckBrowserAccount).toHaveBeenCalledWith(source, `${source}-9`);
       for (const state of ['connected', 'sign-in-needed'] as const) {
@@ -2075,18 +2503,27 @@ describe('connect block and account block on every brand page', () => {
   });
 
   it.each(Object.keys(SOURCE_DESCRIPTORS) as SourceKind[])('%s shows its account in an account block', (source) => {
-    show(SOURCE_DESCRIPTORS[source].brand, [
-      {
-        id: source,
-        status: 'connected',
-        accounts: [account(`${source}-account`, 'connected', { label: `${source} account`, count: 3 })],
-      },
-    ]);
+    const held = [account(`${source}-account`, 'connected', { label: `${source} account`, count: 3 })];
+    // Teams has no account row of its own (teamsSource.module has no statusExtras): main sends its connector state
+    // without accounts, and Teams is the Teams row of the Microsoft account that Outlook Mail lists.
+    show(
+      SOURCE_DESCRIPTORS[source].brand,
+      source === 'teams'
+        ? [
+            { id: 'outlook-mail', status: 'connected', accounts: held },
+            { id: 'teams', status: 'not-connected' },
+          ]
+        : [{ id: source, status: 'connected', accounts: held }],
+    );
     const blocks = [...container.querySelectorAll('.account-block')];
     expect(blocks).toHaveLength(1);
     expect(blocks[0]!.querySelector('.settings-account__title')!.textContent).toBe(`${source} account`);
-    expect(blocks[0]!.querySelectorAll('.settings-app')).toHaveLength(1);
+    expect(blocks[0]!.querySelectorAll('.settings-app')).toHaveLength(
+      source === 'outlook-mail' || source === 'teams' ? 2 : 1,
+    );
     expect(blocks[0]!.querySelector('[data-testid$="-status"]')).not.toBeNull();
+    if (source === 'teams')
+      expect(blocks[0]!.querySelector(`[data-testid="account-teams-${held[0]!.key}-status"]`)).not.toBeNull();
   });
 });
 
@@ -2126,7 +2563,7 @@ describe('set-aside parts on the app rows', () => {
     const status = q(`account-outlook-mail-${personal.key}-status`)!;
     expect(status.textContent).toBe('5,424 messages imported. 2 conversations set aside.');
     expect(status.dataset.status).toBe('need');
-    expect(q(`microsoft-account-${personal.key}-status`)!.textContent).toBe('Connected. Checked just now.');
+    expect(q(`microsoft-account-${personal.key}-status`)!.textContent).toBe('Connected');
     expect(container.textContent!.match(/set aside/g)).toHaveLength(1);
     const action = q<HTMLButtonElement>(`account-outlook-mail-${personal.key}-set-aside`)!;
     expect(action.textContent).toBe('Show the 2');
@@ -2140,7 +2577,9 @@ describe('set-aside parts on the app rows', () => {
 
   it('leaves a row without set-aside parts unchanged', () => {
     show('microsoft', ms([personal]), { syncStatuses: [checked(personal.id, 'outlook-mail')] as never });
-    expect(q(`account-outlook-mail-${personal.key}-status`)!.textContent).toBe('12 messages');
+    expect(q(`account-outlook-mail-${personal.key}-status`)!.textContent).toMatch(
+      /^Outlook Mail · 12 messages · checked \d{2}:\d{2}$/,
+    );
     expect(q(`account-outlook-mail-${personal.key}-status`)!.dataset.status).toBe('on');
     expect(container.querySelector('[data-testid$="-set-aside"]')).toBeNull();
   });
@@ -2158,7 +2597,9 @@ describe('set-aside parts on the app rows', () => {
     const row = block.querySelector('.settings-app')!;
     const mark = row.querySelector('[data-status]') as HTMLElement;
     expect(mark.textContent).toBe(
-      `3 ${source === 'apple-contacts' || source === 'google-contacts' ? 'cards' : SOURCE_DESCRIPTORS[source].recordNoun} imported. 1 file set aside.`,
+      source === 'apple-notes'
+        ? '3 notes · 1 set aside'
+        : `3 ${source === 'apple-contacts' || source === 'google-contacts' ? 'cards' : SOURCE_DESCRIPTORS[source].recordNoun} imported. 1 file set aside.`,
     );
     expect(mark.dataset.status).toBe('need');
     expect(row.querySelector('[data-testid$="-set-aside"]')!.textContent).toBe('Show it');

@@ -22,10 +22,12 @@ export class MediaErrorBoundary extends Component<{ children: ReactNode }, { fai
   }
 }
 interface Props {
+  onAttachment?: import('./DetailParts').OnAttachment | undefined;
   recordId: string;
   accountId: string | null;
   fileState: string;
   compact?: boolean;
+  whatsapp?: boolean;
   selectedFileId?: string;
   onReveal?: ((id: string) => void) | undefined;
   /** Attachments the original email view already shows in place (native-email-rendering D12): not repeated here. */
@@ -56,7 +58,10 @@ export function TimelineMedia({ files, ...props }: Props & { files: readonly Mes
     </>
   ) : (
     <MessageMediaStrip
+      accountId={props.accountId}
+      onAttachment={props.onAttachment}
       recordId={props.recordId}
+      whatsapp={props.whatsapp ?? false}
       files={files.filter((file) => /^(image|video|audio)\//.test(file.mimeType ?? ''))}
       onPreview={setSelected}
     />
@@ -67,8 +72,10 @@ function LocalContentMedia({
   accountId,
   fileState,
   onReveal,
+  onAttachment,
   hiddenAttachmentIds,
   compact,
+  whatsapp,
   selectedFileId,
 }: Props & { accountId: string }): JSX.Element | null {
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -135,7 +142,14 @@ function LocalContentMedia({
   return (
     <section className="content-media" aria-label="Local attachment media" data-testid="content-media">
       {compact && !chosen && mediaFiles.length > 0 ? (
-        <MessageMediaStrip recordId={recordId} files={mediaFiles} onPreview={setExpandedId} />
+        <MessageMediaStrip
+          recordId={recordId}
+          accountId={accountId}
+          onAttachment={onAttachment}
+          files={mediaFiles}
+          onPreview={setExpandedId}
+          whatsapp={whatsapp ?? false}
+        />
       ) : null}
       {mediaFiles.length > 0 && (!compact || chosen) ? (
         <MediaErrorBoundary key={currentManifest.recordId}>

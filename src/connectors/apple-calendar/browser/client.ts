@@ -320,10 +320,11 @@ export function createIcloudCalendarBrowserClient(page: Page, o: IcloudCalendarC
       // quarter rule compares the bad occurrences with the whole range (review M1).
       tally.read('event', due.length + bad.length);
       const setAside: SetAsideItem[] = bad.map(({ raw, facts }) => {
-        tally.failed('event', EVENT_UNREADABLE);
+        const key = badEventKey(raw, facts);
+        tally.failed('event', EVENT_UNREADABLE, key);
         return {
           kind: 'event',
-          key: badEventKey(raw, facts),
+          key,
           ...(facts.calendar !== null ? { containerKey: facts.calendar } : {}),
           code: EVENT_UNREADABLE,
         };

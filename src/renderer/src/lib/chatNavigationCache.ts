@@ -1,5 +1,12 @@
 import { brief } from './brief.js';
-import type { ChatFavorite, ChatPage, ChatScope, ChatSource, SourceConversation } from '../../../shared/web/chat';
+import {
+  isChatSource,
+  type ChatFavorite,
+  type ChatPage,
+  type ChatScope,
+  type ChatSource,
+  type SourceConversation,
+} from '../../../shared/web/chat';
 /** The Chat rail's conversation sections; Unread, Threads and Drafts & Sent are Inbox filters (consolidate-inbox-filters). */
 export type RailSection = 'recent' | 'favorites';
 /** Channels and Direct Messages switch between recent and alphabetical; Favorites has one mode (REV-19). */
@@ -101,7 +108,7 @@ export class ChatNavigationCache {
   ): void {
     const present = new Set(accounts.flatMap((account) => (account.accountId ? [account.accountId] : [])));
     for (const id of this.lifecycle.keys())
-      if (!present.has(id) && ['slack', 'whatsapp', 'imessage'].includes(this.accountSources.get(id) ?? '')) {
+      if (!present.has(id) && isChatSource(this.accountSources.get(id))) {
         this.evictAccount(id);
         this.lifecycle.delete(id);
       }
@@ -112,7 +119,7 @@ export class ChatNavigationCache {
       this.lifecycle.set(account.accountId, signature);
       this.accountSources.set(account.accountId, account.source);
       if (previous !== undefined && previous !== signature) this.invalidateSource(account.accountId);
-      if (account.source !== 'slack' && account.source !== 'whatsapp' && account.source !== 'imessage') continue;
+      if (!isChatSource(account.source)) continue;
       if (
         account.phase === 'disconnecting' ||
         account.phase === 'removing' ||

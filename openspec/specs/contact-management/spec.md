@@ -351,12 +351,12 @@ A link to a deleted created Contact, from history, a saved chat or Back, SHALL s
 
 ### Requirement: Preview a referenced Contact and open the profile
 
-Brief SHALL offer a compact profile card on a selected Contact mention in Search or Ask, a grounded tagged Contact in an Assistant answer, and resolved senders and recipients shown by Brief. Hover or keyboard interaction SHALL expose profile navigation through the available Contact's identity row, including avatar, name and identity text. The card SHALL show no separate View profile text. Hover or keyboard focus on the row SHALL underline only the name and show visible focus. The card SHALL use stored identity details and omit conversation activity. A shared identifier SHALL offer each resolved holder separately from existing holder references, without new profile reads. A single Contact with unavailable profile detail SHALL have no link. Opening the card SHALL preserve the current record and composer.
+Brief SHALL offer the same preview for every person name in messages and conversations across sources, including Search, grounded Ask mentions, senders, recipients, quoted senders and the title of a direct conversation. A name that resolves to a Contact SHALL show that Contact. A name that resolves to no Contact SHALL show its recorded identifier, any source-suggested name labelled as the source's, its source and conversation, and a Find in People link. When the recorded identifier is an internal id that a person does not read, such as Slack's `slack:<team>:<user>`, the card SHALL show the source's profile name in its place. Find in People SHALL open People search for a value that People search matches for that identity and SHALL NOT create, recognize or name a Contact. A Slack app or bot SHALL NOT open a person preview. Only View profile and Find in People SHALL navigate inside the preview. Identity details SHALL stay plain. On hover or keyboard focus, the link SHALL be bold, blue and underlined. Brief SHALL preserve focus visibility, drafts and read state. It SHALL use stored facts, omit activity and avoid extra profile reads for shared holders. Message prose, group and channel titles SHALL NOT open a person preview.
 
 #### Scenario: View the Contact selected in Search
 
 - **WHEN** the user points to the selected mention or accesses it with the keyboard
-- **THEN** the avatar, name and identity row links to the selected Contact ID without View profile text
+- **THEN** only View profile opens the selected Contact from the card
 
 #### Scenario: Read a tagged name in an answer
 
@@ -367,7 +367,38 @@ Brief SHALL offer a compact profile card on a selected Contact mention in Search
 #### Scenario: Preview a participant
 
 - **WHEN** a message sender or recipient resolves to one Contact
-- **THEN** the card shows the Contact's name, available identifying details and a linked identity row
+- **THEN** the card shows the Contact's name, available identifying details and a separate View profile link
+
+#### Scenario: Preview a participant with no Contact
+
+- **WHEN** a WhatsApp group sender is recorded as a phone number with the suggested name "Lena" and no Contact holds that number
+- **THEN** the card shows the number, "~ Lena" as the source's suggestion, WhatsApp and the group name, and a Find in People link
+- **AND** the card shows no View profile link
+
+#### Scenario: Preview a Slack sender with no Contact
+- **WHEN** a Slack sender with the profile name "Lena Park" has no Contact
+- **THEN** the card shows "Lena Park", Slack and the channel name, and a Find in People link
+- **AND** the card does not show the stored `slack:<team>:<user>` identity
+
+#### Scenario: Slack app
+- **WHEN** a Slack message comes from an app or bot
+- **THEN** its name opens no person preview
+
+#### Scenario: Find in People
+
+- **WHEN** the user activates Find in People on a card for a number with no Contact
+- **THEN** Brief opens People with a search for that number
+- **AND** no Contact is created, recognized or renamed
+
+#### Scenario: Preview the title of a direct conversation
+
+- **WHEN** the user hovers or focuses the title of a direct conversation whose other participant resolves to one Contact
+- **THEN** the title shows the same card as a sender name in that conversation
+
+#### Scenario: Group title stays plain
+
+- **WHEN** the user hovers the title of a group conversation or channel
+- **THEN** no person card opens
 
 #### Scenario: Shared address
 
@@ -381,10 +412,15 @@ Brief SHALL offer a compact profile card on a selected Contact mention in Search
 
 #### Scenario: Hover and focus the identity row
 - **WHEN** the user hovers the avatar or name, or focuses the profile link with the keyboard
-- **THEN** only the Contact name is underlined
-- **AND** the full row remains the link target with visible keyboard focus
+- **THEN** the avatar and identity stay unlinked and the identity has no underline
+- **AND** only View profile or Find in People has link styling and a visible focus indicator on keyboard focus
 
 #### Scenario: Other actions remain separate
 - **WHEN** a Contact hover card appears beside a message or composer with another action
-- **THEN** the profile link contains only that Contact's identity row
+- **THEN** the profile link contains only View profile and its arrow, or only Find in People
 - **AND** activation of the other action does not open the Contact profile
+
+#### Scenario: Navigate from a channel participant
+- **WHEN** the user focuses a resolved name and activates View profile
+- **THEN** Brief opens that Contact with the conversation source and account hint
+- **AND** Back restores the conversation and draft

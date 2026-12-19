@@ -37,7 +37,7 @@ The People list SHALL be open on a profile with no remembered state. The same ex
 
 ### Requirement: The left navigation collapses to an icon rail
 
-At desktop width the sidebar footer row SHALL show a collapse button with the accessible name "Collapse navigation" as its first control, before the accounts mode menu, which takes the width that the button and Settings leave. The sidebar header SHALL show the Brief wordmark as a link that opens Priorities, and no button. Selecting it SHALL replace the sidebar with a rail 60 CSS pixels wide. The rail SHALL show, from the top: the B wordmark as a link that opens Priorities, New message, Priorities, Inbox, Assistant, Knowledge and People. The accounts mode menu and Settings SHALL be at the bottom, below a rule. Directly above that rule the rail SHALL show an icon button with the accessible name "Expand navigation". Each rail control SHALL be a 40 CSS pixel square with an icon and no visible label. Each control SHALL have the accessible name of its wide entry and SHALL show that name as a tooltip on pointer hover and on keyboard focus.
+At desktop width the sidebar footer row SHALL show a collapse button with the accessible name "Collapse navigation" as its first control, before the accounts mode menu, which takes the width that the button and Settings leave. The sidebar header SHALL show the Brief wordmark as a link that opens Priorities, and no button. Selecting it SHALL replace the sidebar with a rail 60 CSS pixels wide. The rail SHALL show, from the top: the B wordmark as a link that opens Priorities, New message, Priorities, Inbox, Assistant, Knowledge and People. The accounts mode menu and Settings SHALL be at the bottom, below a rule. Directly above that rule the rail SHALL show an icon button with the accessible name "Expand navigation". Each rail control SHALL be a 40 CSS pixel square with an icon and no visible label. Each control SHALL retain its accessible name. Except for the navigation toggle, each rail control SHALL show its name on hover and keyboard focus. The expand and collapse buttons SHALL show no tooltip, including after focus transfer.
 
 The rail SHALL mark the current destination. Inbox SHALL show its unread count as text below the icon, centered, in Mono at 10 CSS pixels (below the Mono role) and in Rubric Red Text, with no fill and no border. The count SHALL stay inside the 40 CSS pixel control. The People icon SHALL show no count; the People menu SHALL show the waiting count on All people. A count of 0, a pending count and an unavailable count SHALL show no count. The rail SHALL show a count above 999 as its whole thousands followed by K, without rounding up, and the Inbox control's accessible name SHALL keep the full number. The wide navigation and the People menu SHALL show the full number. Every rail destination SHALL open the same address as its wide entry. The accounts mode menu SHALL offer the same modes as its wide form.
 
@@ -83,6 +83,11 @@ Selecting "Expand navigation" SHALL restore the wide sidebar. The page content S
 #### Scenario: Count is text below the icon
 - **WHEN** the left navigation is collapsed with 8 unread conversations
 - **THEN** the count 8 shows below the Inbox icon in Rubric Red Text at 10 CSS pixels, with a transparent background, and it does not overlap the icon
+
+#### Scenario: Expand from the rail
+- **WHEN** the user activates Expand navigation
+- **THEN** focus moves to Collapse navigation without a tooltip
+- **AND** the current page and draft remain unchanged
 
 ### Requirement: The rail expands while the pointer is on it
 
@@ -169,3 +174,17 @@ The collapsed rail SHALL use the icon button above the footer rule as its expans
 
 - **WHEN** the user activates "Expand navigation"
 - **THEN** the rail expands and the current page remains open
+
+### Requirement: Preserve navigation during account changes
+
+Brief SHALL preserve the current rail state across mode changes. The collapsed People popup SHALL keep Manage sources visible and operable.
+
+#### Scenario: Switch accounts
+
+- **WHEN** the user switches between All accounts, Work and Personal in the same window
+- **THEN** navigation retains its expanded or collapsed state
+
+#### Scenario: Choose sources from the rail
+
+- **WHEN** the user opens Manage sources from the People popup
+- **THEN** the source choices appear above the popup and accept pointer and keyboard input

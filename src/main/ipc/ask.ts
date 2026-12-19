@@ -46,6 +46,13 @@ export interface AskIpcDeps {
   backend: (id: AskBackendId) => AskBackend;
   /** Ask's keys and model overrides, read on every request (the key store's resolveRouterEnv), so a saved key needs no restart. */
   env: () => RouterEnv;
+  /**
+   * The newest installed Ollama model that can use tools, from main's cached catalog (no request): the Ollama model
+   * when none is saved (simplify-ai-provider-settings D4).
+   */
+  ollamaAskDefault?: () => string | null;
+  /** Reads the Ollama catalog again before a question or Retry is accepted, so the default model is current. */
+  refreshOllama?: () => Promise<void>;
   announceChatsChanged: () => void;
   now?: () => number;
   setTimeoutFn?: typeof setTimeout;
@@ -59,13 +66,14 @@ export type AskRouteChoice =
   | { ready: true; route: LlmRoute; backend: AskBackendId }
   | { ready: false; backend: KeyedAskBackend; missingKey: AskKeyName; modelId: string };
 
-export function askRoute(settings: LlmSettings, env: RouterEnv): AskRouteChoice {
+export function askRoute(settings: LlmSettings, env: RouterEnv, ollamaDefault: string | null = null): AskRouteChoice {
   const ask = settings.ask ?? DEFAULT_LLM_SETTINGS.ask;
   const result = resolveAskRoute(
     ask.backend,
     ask.models[ask.backend],
     env,
     ask.backend === 'llmapi' ? ask.efforts.llmapi : null,
+    ollamaDefault,
   );
   if (result.ready) return { ready: true, route: result.route, backend: result.route.backend };
   const fallbackModels = {
@@ -94,8 +102,9 @@ export function createAskIpc(deps: AskIpcDeps) {
     return db;
   };
   const { env } = deps;
+  const ollamaDefault = (): string | null => deps.ollamaAskDefault?.() ?? null;
   const refuseUnconfigured = (): void => {
-    const choice = askRoute(deps.llmSettings(), env());
+    const choice = askRoute(deps.llmSettings(), env(), ollamaDefault());
     if (!choice.ready) throw new AskBackendUnconfiguredError(choice.backend);
   };
   const run = createAskRun({
@@ -107,7 +116,7 @@ export function createAskIpc(deps: AskIpcDeps) {
     settings: deps.llmSettings,
     tools: deps.tools,
     backend: deps.backend,
-    resolveRoute: (settings) => askRoute(settings, env()),
+    resolveRoute: (settings) => askRoute(settings, env(), ollamaDefault()),
     announceChatsChanged: deps.announceChatsChanged,
   });
   return { handlers: createHandlers(deps, need, now, run, refuseUnconfigured), abortChat: run.abortChat };
@@ -147,6 +156,7 @@ function createHandlers(
       // A Contact's page links only the chat its first question creates (add-contact-ask-and-reply D146).
       if (args.contactId !== undefined && args.chatId !== null)
         throw new Error('A Contact link is set only on a new chat');
+      await refreshOllama(deps);
       // Before the context read and any row: a refused question leaves no chat, link, turn or request (REV-24).
       refuseUnconfigured();
       // The context read precedes the synchronous answering check and insert.
@@ -189,6 +199,7 @@ function createHandlers(
       const db = need();
       const question = getChatMessage(db, args.userMessageId);
       if (question === null) throw new Error('That question is no longer in this chat');
+      await refreshOllama(deps);
       refuseUnconfigured();
       refuseWhileAnswering(question.chatId);
       if (question.contactMention) requireMentionContact(db, question.contactMention.contactId);
@@ -199,6 +210,12 @@ function createHandlers(
     },
     askCancel: (_e, args: { assistantMessageId: string }): void => run.cancel(args.assistantMessageId),
   } satisfies DomainHandlers;
+}
+
+/** Only while Ollama is the vendor; a failed read leaves the last catalog, and the answer then reports Ollama's state. */
+async function refreshOllama(deps: AskIpcDeps): Promise<void> {
+  if ((deps.llmSettings().ask ?? DEFAULT_LLM_SETTINGS.ask).backend !== 'ollama') return;
+  await deps.refreshOllama?.().catch(() => undefined);
 }
 
 /**

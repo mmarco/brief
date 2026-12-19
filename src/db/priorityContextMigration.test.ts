@@ -23,7 +23,7 @@ it('upgrades an existing priority state and adds nullable answer evidence', () =
     older.close();
     const db = open(path);
     try {
-      expect(LATEST_SCHEMA_VERSION).toBe(109);
+      expect(LATEST_SCHEMA_VERSION).toBe(132);
       expect(
         db
           .prepare(

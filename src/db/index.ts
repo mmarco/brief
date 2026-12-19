@@ -133,9 +133,33 @@ import migration106 from './migrations/106_priority_row_summaries.sql?raw';
 import migration107 from './migrations/107_browser_session.sql?raw';
 import migration108 from './migrations/108_browser_session_cleanup.sql?raw';
 import migration109 from './migrations/109_source_set_aside.sql?raw';
+import migration110 from './migrations/110_source_recovery_operation.sql?raw';
+import migration111 from './migrations/111_contact_name_matches.sql?raw';
+import migration112 from './migrations/112_teams.sql?raw';
+import migration113 from './migrations/113_teams_import_selection.sql?raw';
+import migration114 from './migrations/114_teams_attempts.sql?raw';
+import migration115 from './migrations/115_teams_favorites.sql?raw';
+import migration116 from './migrations/116_teams_drafts.sql?raw';
+import migration117 from './migrations/117_teams_threads.sql?raw';
+import migration118 from './migrations/118_teams_private_channels.sql?raw';
+import migration119 from './migrations/119_teams_stars.sql?raw';
+import migration120 from './migrations/120_teams_people_attention.sql?raw';
+import migration121 from './migrations/121_teams_priority_context.sql?raw';
+import migration122 from './migrations/122_teams_source_account.sql?raw';
+import migration123 from './migrations/123_teams_citations.sql?raw';
+import migration124 from './migrations/124_teams_priority_answers.sql?raw';
+import migration125 from './migrations/125_browser_signed_in_records.sql?raw';
+import migration126 from './migrations/126_local_email_drafts.sql?raw';
+import migration127 from './migrations/127_teams_shared_source.sql?raw';
+import migration128 from './migrations/128_teams_inbox_source.sql?raw';
+import migration129 from './migrations/129_file_content_indexing.sql?raw';
+import migration130 from './migrations/130_chat_read_observations.sql?raw';
+import migration131 from './migrations/131_chat_send_dismissals.sql?raw';
+import migration132 from './migrations/132_whatsapp_message_links.sql?raw';
 import { legacyDropPrecheck } from './legacyDrop';
 import { browserSessionCleanupPrecheck, browserSessionTablesPrecheck } from './browserSessionPrecheck';
 import { memoryTablesPrecheck } from './memoryPrecheck';
+import { teamsSharedSourcePrecheck } from './teams/teamsSharedSourceMigration';
 
 export type { IndexStats };
 export { LegacyProfileNotCleanedError } from './legacyDrop';
@@ -316,6 +340,40 @@ export const MIGRATIONS: readonly Migration[] = [
   // make-source-imports-resilient D5: the set-aside items of each account, the time of a failure and the time of the
   // last committed page. Additive, so no precheck and no foreignKeysOff.
   { version: 109, name: '109_source_set_aside', sql: migration109 },
+  { version: 110, name: '110_source_recovery_operation', sql: migration110 },
+  { version: 111, name: '111_contact_name_matches', sql: migration111 },
+  { version: 112, name: '112_teams', sql: migration112 },
+  { version: 113, name: '113_teams_import_selection', sql: migration113 },
+  { version: 114, name: '114_teams_attempts', sql: migration114 },
+  { version: 115, name: '115_teams_favorites', sql: migration115 },
+  { version: 116, name: '116_teams_drafts', sql: migration116 },
+  { version: 117, name: '117_teams_threads', sql: migration117 },
+  { version: 118, name: '118_teams_private_channels', sql: migration118 },
+  { version: 119, name: '119_teams_stars', sql: migration119 },
+  { version: 120, name: '120_teams_people_attention', sql: migration120 },
+  { version: 121, name: '121_teams_priority_context', sql: migration121 },
+  { version: 122, name: '122_teams_source_account', sql: migration122 },
+  { version: 123, name: '123_teams_citations', sql: migration123 },
+  { version: 124, name: '124_teams_priority_answers', sql: migration124 },
+  { version: 125, name: '125_browser_signed_in_records', sql: migration125 },
+  { version: 126, name: '126_local_email_drafts', sql: migration126 },
+  // Teams becomes a source kind (unify-teams-shared-surfaces). It rebuilds parent tables (chat_drafts,
+  // teams_conversations), so foreign keys are off. Its precheck registers the SQL function that builds each record.
+  {
+    version: 127,
+    name: '127_teams_shared_source',
+    sql: migration127,
+    foreignKeysOff: true,
+    precheck: teamsSharedSourcePrecheck,
+  },
+  // Teams becomes an Inbox source (unify-teams-shared-surfaces group 5): its Inbox indexes.
+  { version: 128, name: '128_teams_inbox_source', sql: migration128 },
+  { version: 129, name: '129_file_content_indexing', sql: migration129 },
+  { version: 130, name: '130_chat_read_observations', sql: migration130 },
+  // Only new sends show in a conversation, and the user can dismiss an unresolved part (messaging-polish D9).
+  { version: 131, name: '131_chat_send_dismissals', sql: migration131 },
+  // WhatsApp's album and HD links on each message, for the album grid (messaging-polish D2).
+  { version: 132, name: '132_whatsapp_message_links', sql: migration132 },
 ];
 
 /** A build refuses to start on a migration list with a repeated version or name. */
@@ -467,6 +525,14 @@ export interface OpenOptions {
 /** The write-ahead log is truncated to this after a checkpoint (`journal_size_limit`). */
 export const WAL_SIZE_LIMIT_BYTES = 64 * 1024 * 1024;
 
+/**
+ * Sets how long a write on `db` waits for the write lock of another connection. A worker whose thread also answers
+ * reads uses a short wait, so that a held lock does not block those reads.
+ */
+export function setBusyTimeout(db: Db, ms: number): void {
+  db.pragma(`busy_timeout = ${ms}`);
+}
+
 export function open(path: string, opts?: OpenOptions): Db {
   const profileVersion = readProfileVersion(path);
   if (profileVersion !== null && profileVersion > LATEST_SCHEMA_VERSION) {
@@ -593,7 +659,7 @@ export function applyMigrations(db: Db, migrations: readonly Migration[]): numbe
       // Only violations this migration introduced fail it: a profile that
       // already carries an unrelated one must still be able to upgrade.
       migration.precheck?.(db);
-      const before = migration.foreignKeysOff ? new Set(foreignKeyViolations(db)) : null;
+      const before = migration.foreignKeysOff ? foreignKeyViolations(db) : null;
       db.exec(migration.sql);
       // Each SQL file stamps its own version. A file that forgets would run
       // again at every launch (034 once wiped the index at every start that
@@ -602,8 +668,9 @@ export function applyMigrations(db: Db, migrations: readonly Migration[]): numbe
         throw new MigrationNotRecordedError(migration.name);
       }
       if (before) {
-        const introduced = foreignKeyViolations(db).filter((v) => !before.has(v));
-        if (introduced.length > 0) throw new Error(`${migration.name}: ${introduced.length} foreign key violation(s)`);
+        let introduced = 0;
+        for (const [key, count] of foreignKeyViolations(db)) introduced += Math.max(0, count - (before.get(key) ?? 0));
+        if (introduced > 0) throw new Error(`${migration.name}: ${introduced} foreign key violation(s)`);
       }
       return true;
     };
@@ -625,11 +692,43 @@ export function applyMigrations(db: Db, migrations: readonly Migration[]): numbe
   return justApplied;
 }
 
-/** `PRAGMA foreign_key_check` rows as comparable keys: table, row, parent, constraint. */
-function foreignKeyViolations(db: Db): string[] {
-  return (
-    db.pragma('foreign_key_check') as Array<{ table: string; rowid: number | null; parent: string; fkid: number }>
-  ).map((v) => `${v.table}\u0000${v.rowid ?? ''}\u0000${v.parent}\u0000${v.fkid}`);
+/**
+ * `PRAGMA foreign_key_check` rows, counted by a key that names what the row points at: table, parent, child columns
+ * and the row's dangling values. A rowid is not part of the key, because a table rebuild (INSERT…SELECT into a new
+ * table) gives an old violation a new rowid. A WITHOUT ROWID table reports no rowid, so its key has no values. Callers
+ * compare the counts per key, so a second row with the same key is still a new violation.
+ */
+function foreignKeyViolations(db: Db): Map<string, number> {
+  const violations = db.pragma('foreign_key_check') as Array<{
+    table: string;
+    rowid: number | null;
+    parent: string;
+    fkid: number;
+  }>;
+  const quote = (name: string): string => `"${name.replaceAll('"', '""')}"`;
+  const keys = new Map<string, { id: number; seq: number; from: string }[]>();
+  const counts = new Map<string, number>();
+  for (const v of violations) {
+    let foreignKeys = keys.get(v.table);
+    if (!foreignKeys) {
+      foreignKeys = db.pragma(`foreign_key_list(${quote(v.table)})`) as { id: number; seq: number; from: string }[];
+      keys.set(v.table, foreignKeys);
+    }
+    const columns = foreignKeys
+      .filter((key) => key.id === v.fkid)
+      .sort((a, b) => a.seq - b.seq)
+      .map((key) => key.from);
+    const values =
+      v.rowid === null || columns.length === 0
+        ? null
+        : db
+            .prepare(`SELECT ${columns.map(quote).join(',')} FROM ${quote(v.table)} WHERE rowid=?`)
+            .raw()
+            .get(v.rowid);
+    const key = JSON.stringify([v.table, v.parent, columns, values ?? null]);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return counts;
 }
 
 export function getStats(db: Db): IndexStats {

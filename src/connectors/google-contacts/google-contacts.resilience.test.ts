@@ -208,13 +208,13 @@ describe('Google Contacts item faults (make-source-imports-resilient 6.2)', () =
     }
   });
 
-  it('stops the account when most contacts of a run have another form, and sets none aside', async () => {
+  it('stops the source when most contacts of a run have another form, and sets none aside', async () => {
     const s = await contactsSetup(clock);
     // 1 page holds all 5 contacts, so the page that shows the change is the first.
     s.fixture.setPageSize(10);
     for (const n of [1, 2, 3, 4]) s.fixture.setPersonFault(`people/c${1000 + n}`, 'id-form');
     try {
-      expect(await s.run()).toEqual({ state: 'failed', errorCode: 'needs-update' });
+      expect(await s.run()).toEqual({ state: 'failed', errorCode: 'source-needs-update' });
       expect(codes(s)).toEqual([]);
     } finally {
       s.close?.();

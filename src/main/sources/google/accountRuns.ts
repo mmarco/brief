@@ -103,6 +103,7 @@ export class GoogleAccountRuns {
       return;
     }
     const started = Date.now();
+    this.shared.behavior(kind).starting?.(this.shared.self, db, account);
     const result = await this.shared.behavior(kind).run(this.shared.ctx, account, browser, abort.signal, fullReimport);
     this.finished(kind, account, abort, result, started);
   }
@@ -162,6 +163,14 @@ export class GoogleAccountRuns {
       const account = getSourceAccount(db, accountId);
       const key = account.account_key;
       const walking = accountImporting(db, source, accountId);
+      const current = getSourceConnection(db, accountId);
+      if (
+        source === 'gmail' &&
+        current.enabled &&
+        current.generation === generation &&
+        gmailBrowserState(db, key) === 'connected'
+      )
+        this.shared.behavior(source).starting?.(this.shared.self, db, { id: account.id, key, generation });
       const result = await dispatchGoogleSync(source, account, generation, this.scheduledPorts(key, accountId), signal);
       this.shared.behavior(source).scheduled?.(this.shared.self, db, { id: account.id, key, generation }, result);
       // A check that completed the first walk changed the row from Importing now… to Connected: Settings reads it again.

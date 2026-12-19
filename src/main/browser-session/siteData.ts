@@ -6,6 +6,7 @@
  */
 import type { Page } from 'playwright-core';
 import type { Db } from '../../db/index';
+import { writeSignedInRecord } from '../../db/browser/browserSignedInRecords';
 import {
   completeSiteDataRemoval,
   pendingSiteDataRemovals,
@@ -21,11 +22,17 @@ export interface SiteDataJournal {
   complete(provider: BrowserProvider): void;
 }
 
-export function dbSiteDataJournal(db: () => Db): SiteDataJournal {
+export function dbSiteDataJournal(db: () => Db, now = Date.now): SiteDataJournal {
   return {
     request: (provider, at) => requestSiteDataRemoval(db(), provider, at),
     pending: () => pendingSiteDataRemovals(db()).map((row) => row.provider),
-    complete: (provider) => completeSiteDataRemoval(db(), provider),
+    complete: (provider) => {
+      const open = db();
+      open.transaction(() => {
+        completeSiteDataRemoval(open, provider);
+        writeSignedInRecord(open, provider, [], now());
+      })();
+    },
   };
 }
 

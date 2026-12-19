@@ -129,6 +129,7 @@ export async function searchCurrentSources(
   return {
     contacts: composed.contacts,
     contentStatus: result.indexing ? 'indexing' : 'ok',
+    ...(result.files?.length ? { files: result.files.slice(0, limit) } : {}),
     sourceHits,
     ...(result.warning ? { warning: result.warning } : {}),
   };

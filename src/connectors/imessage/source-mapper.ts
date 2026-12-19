@@ -1,3 +1,5 @@
+import { SourceItemError } from '../../source/itemErrors';
+import { observeSourceRead, SourceReadIncompatibleError } from '../../shared/node/sourceReadTrace';
 /**
  * The imsg v0.8.1 row boundary for the source path. Validates exactly what the
  * helper returns (RPCPayloads.swift / OutputModels.swift at the pinned tag) and
@@ -63,6 +65,7 @@ export interface ImsgSourceMessage {
   guid: string;
   sender: string;
   isFromMe: boolean;
+  read?: boolean;
   text: string;
   createdAt: number;
   attachments: ImsgSourceAttachment[];
@@ -155,13 +158,18 @@ export type ImsgRowRead<T> =
    */
   | { ok: false; key: string | null; code: string; digest: string };
 
-/** The list of an answer, or `imessage-invalid-response` (a failure of the source) for an answer of another form. */
-function answerList(result: unknown, field: 'chats' | 'messages'): unknown[] {
+/** Validate the helper list and record which operation can prove a later recovery. */
+function answerList(result: unknown, field: 'chats' | 'messages', chatId?: number): unknown[] {
   const list =
     result !== null && typeof result === 'object' && !Array.isArray(result)
       ? (result as Record<string, unknown>)[field]
       : undefined;
-  requireSource(Array.isArray(list), 'imessage-invalid-response');
+  const operation = `imessage.${field}`;
+  if (!Array.isArray(list)) {
+    if (chatId !== undefined) throw new SourceItemError('imessage-chat-unreadable', 'chat', String(chatId));
+    throw new SourceReadIncompatibleError(operation);
+  }
+  observeSourceRead(operation);
   return list;
 }
 
@@ -202,7 +210,7 @@ export function readImsgChats(result: unknown): Array<ImsgRowRead<ImsgSourceChat
  * row gives one. The page itself of another form fails the source.
  */
 export function readImsgMessages(result: unknown, chatId: number): Array<ImsgRowRead<ImsgSourceMessage>> {
-  return answerList(result, 'messages').map((raw) =>
+  return answerList(result, 'messages', chatId).map((raw) =>
     readRow(
       raw,
       (m) => messageRow(m, chatId),
@@ -224,6 +232,7 @@ function messageRow(m: unknown, chatId: number): ImsgSourceMessage {
     guid: key(m.guid),
     sender: str(m.sender),
     isFromMe: bool(m.is_from_me),
+    ...(typeof m.is_read === 'boolean' ? { read: m.is_read } : {}),
     text: str(m.text),
     createdAt: imsgDate(m.created_at),
     attachments: m.attachments.map((a: unknown): ImsgSourceAttachment => {

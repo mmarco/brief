@@ -77,7 +77,7 @@ their attention preference is local. Validation.
   - A calendar that Google refuses (403 or 404), answers 400 for its first read, or does not answer is set aside as 1
     calendar. The store keeps its `unavailable` mark, the walk goes to the next calendar, and a set-aside calendar
     counts as visited, so the first walk completes.
-  - Many bad events in 1 run still stop the account as a changed page. 5 dead series in a row end the run as
+  - Many bad events in 1 run pause this source as a changed page. 5 dead series in a row end the run as
     `google-calendar-unavailable`.
   - Retry units: a series by its id, then its occurrences in its calendar's window; an event by a read of its day; a
     calendar by its next page. Each run first reads up to 20 due items again. A set-aside calendar that is not due is
@@ -95,7 +95,7 @@ their attention preference is local. Validation.
   - 1 contact of another form (for example an id of another form) is set aside, and the other contacts of its page
     are stored (make-source-imports-resilient 6.2). The next full read is its retry: the contact is stored when the
     read gives it in its normal form, and it leaves the list when a read of the whole list no longer gives it. Many
-    contacts of another form in 1 run still stop the account as a changed page.
+    contacts of another form in 1 run pause this source as a changed page.
   - 1 label with an empty name is skipped; nothing is set aside, because no contact depends on the label's name.
   - A list page that fails for ever stays a failure of the source. The pages before it stay committed, and the next
     run goes on from the committed page.

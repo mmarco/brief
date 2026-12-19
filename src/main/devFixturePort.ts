@@ -7,7 +7,6 @@ import type { RowSummaryWording } from '../shared/web/types/priorities';
  * one implementation, src/main/devFixtures.ts. Nothing installed means no
  * fixture is active, which is what a packaged main process sees.
  */
-import type { LocalAskModelFixture } from './localAskModel.js';
 import type { DecisionRequest, DecisionResult } from '../llm/decisions/types.js';
 import type { BrowserProvider } from '../shared/web/browserSession';
 import type { ProviderOriginSet } from '../shared/node/browser-session/providerOrigins';
@@ -19,6 +18,15 @@ export type GmailFixtureComposeOutcome = 'check-fail';
 export type MessagesHandoffKind = 'reply' | 'group' | 'batch';
 
 export interface DevFixtures {
+  teamsHistory?(
+    profile: string,
+  ):
+    | ((
+        page: import('../shared/node/browser-session/attach').Page,
+        work: import('./workers/backfill-protocol').TeamsHistoryWork,
+      ) => Promise<import('../connectors/teams/connector').TeamsReadPort>)
+    | undefined;
+  teamsActions?(profile: string): import('./sources/microsoft/teamsCapability').TeamsActionCapability | undefined;
   /**
    * BRIEF_GMAIL_FIXTURE_COMPOSE, a comma list read only while the Gmail fixture is on (complete-uat-ws08-compose-sending
    * D8): `check-fail` for Check again (emailComposeBindings). Unknown values are ignored; empty when off.
@@ -36,12 +44,6 @@ export interface DevFixtures {
    * nothing. Undefined when the fixture is off, so the real launcher runs.
    */
   messagesLauncher(userData: string, kind: MessagesHandoffKind): (() => Promise<void>) | undefined;
-  /**
-   * BRIEF_LOCAL_ASK_MODEL_FIXTURE, the absolute path of a JSON LocalAskModelFixture (self-contained-mac-install 5.3):
-   * the local model downloads a loopback fixture file and runs a stub server in place of Bonsai and llama-server.
-   * Null when it is off or unreadable.
-   */
-  localAskModelFixture?(): LocalAskModelFixture | null;
   /**
    * BRIEF_PRIORITY_MATCH_FIXTURE, the absolute path of a JSON list of `{ contains, answers }` (add-inbox-priorities
    * D13): the priority matcher's scripted `decide`, in place of the provider's decisions call. Null when the variable is unset.

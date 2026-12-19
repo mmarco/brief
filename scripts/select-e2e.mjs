@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { basename, join, posix } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { REAL_SPEC, REFERENCE_SPEC } from './e2e-execution.mjs';
+import { LIVE_SPEC, PERSONAL_SPEC, REAL_SPEC, REFERENCE_SPEC } from './e2e-execution.mjs';
 
 const SOURCE_FLAGS = {
   gmail: 'BRIEF_GMAIL_FIXTURE',
@@ -180,7 +180,7 @@ function visitsRoute(content, route) {
 /** Select gate specs from text prepared by the CLI; reasons remain deterministic for review. */
 export function selectE2e(changedFiles, diffText, specIndex) {
   const specs = specIndex.specs
-    .filter((spec) => !REAL_SPEC.test(spec.path) && !REFERENCE_SPEC.test(spec.path))
+    .filter((spec) => ![REAL_SPEC, REFERENCE_SPEC, PERSONAL_SPEC, LIVE_SPEC].some((pattern) => pattern.test(spec.path)))
     .map((spec) => withHelpers(spec, specIndex.helpers ?? {}))
     .sort((a, b) => a.path.localeCompare(b.path));
   const reasons = {};

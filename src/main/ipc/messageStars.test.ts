@@ -69,6 +69,7 @@ describe('setMessageStar', () => {
       slack: 'local',
       whatsapp: 'local',
       imessage: 'local',
+      teams: 'local',
     });
   });
 

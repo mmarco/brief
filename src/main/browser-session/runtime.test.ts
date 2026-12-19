@@ -515,9 +515,9 @@ describe.skipIf(process.platform === 'win32')('BrowserRuntime on the test Chromi
   it('reports a Chrome that exits before it listens', async () => {
     userData = mkdtempSync(join(tmpdir(), 'brief-runtime-'));
     runtime = new BrowserRuntime({
-      executablePath: '/usr/bin/false',
+      executablePath: process.execPath,
       userData,
-      spawn: (command, args, options) => spawn(command, args, options),
+      spawn: (command, _args, options) => spawn(command, ['-e', 'process.exit(1)'], options),
       clock: systemClock,
     });
     await expect(runtime.start('hidden')).rejects.toThrow(/exited/);

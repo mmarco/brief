@@ -1,5 +1,5 @@
 import type { Db } from '../index';
-import type { SourceConversationRef } from '../../shared/web/chat';
+import type { DmHeadingParticipant, SourceConversationRef } from '../../shared/web/chat';
 import type { SlackParty, SlackParticipant } from '../../source/contract';
 import { chatLabel, contactBySlackIdentity, recordContacts } from '../contacts/recordContacts';
 import { contactName } from '../../shared/web/sourceInspection';
@@ -8,7 +8,12 @@ import { slackCatalogMembers } from '../../shared/node/slackCatalogMembers';
 import { parseSlackAccountKey } from '../slack/slackAccounts';
 import { firstName, GROUP_FIRST_NAMES } from '../searchPlace';
 /** Provider Chat labels only: current verified Contacts, then the exact account's held Slack names. */
-export function slackChatLabel(db: Db, ref: SourceConversationRef, catalog: { label: string; kind: string }): string {
+export function slackChatLabel(
+  db: Db,
+  ref: SourceConversationRef,
+  catalog: { label: string; kind: string },
+  heading?: { participants?: DmHeadingParticipant[]; tail?: string },
+): string {
   const fallback = cleanText(catalog.label || ref.nativeConversationId);
   if (catalog.kind !== 'im' && catalog.kind !== 'mpim') return fallback;
   const identityLabel = (text: string): boolean => text.toLowerCase() === ref.nativeConversationId.toLowerCase();
@@ -77,10 +82,13 @@ export function slackChatLabel(db: Db, ref: SourceConversationRef, catalog: { la
     !labelIds.every((id) => id === selfId || members.has(id))
   )
     return fallback;
+  const resolvedContacts = new Map<string, DmHeadingParticipant['contact']>();
   const name = (id: string): string => {
     const party = members.get(id),
       value = party?.value ?? `slack:${teamId}:${id}`;
-    const verified = contactName(contactBySlackIdentity(db, value)) ?? contactName(contacts?.contactOf(value));
+    const contact = contactBySlackIdentity(db, value) ?? contacts?.contactOf(value) ?? null;
+    resolvedContacts.set(id, contact);
+    const verified = contactName(contact);
     if (verified) return verified;
     const profile = db
       .prepare(
@@ -118,15 +126,32 @@ export function slackChatLabel(db: Db, ref: SourceConversationRef, catalog: { la
       identityLabel(fallback) ||
       fallback.toLowerCase() === id.toLowerCase() ||
       fallback.toLowerCase() === (members.get(id)?.value ?? `slack:${teamId}:${id}`).toLowerCase();
-    return (
+    const label =
       chatLabel(exact, { kind: 'direct', name: null }, localName === id && !fallbackIdentity ? fallback : localName) ??
-      fallback
-    );
+      fallback;
+    if (heading)
+      heading.participants = [
+        {
+          identity: members.get(id)?.value ?? `slack:${teamId}:${id}`,
+          text: label,
+          contact: resolvedContacts.get(id) ?? null,
+        },
+      ];
+    return label;
   }
   const ids = [...members.keys()];
   if (!ids.length) return generatedGroup ? ref.nativeConversationId : fallback;
   const labels = ids.slice(0, GROUP_FIRST_NAMES).map((id) => firstName(name(id)));
-  return `${labels.join(', ')}${ids.length > labels.length ? ` +${ids.length - labels.length}` : ''}`;
+  const tail = ids.length > labels.length ? ` +${ids.length - labels.length}` : '';
+  if (heading) {
+    heading.participants = ids.slice(0, GROUP_FIRST_NAMES).map((id, index) => ({
+      identity: members.get(id)?.value ?? `slack:${teamId}:${id}`,
+      text: labels[index] ?? id,
+      contact: resolvedContacts.get(id) ?? null,
+    }));
+    if (tail) heading.tail = tail;
+  }
+  return `${labels.join(', ')}${tail}`;
 }
 export function slackDiscussion(
   db: Db,

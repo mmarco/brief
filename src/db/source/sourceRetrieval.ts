@@ -36,6 +36,7 @@ import { whatsappRepository } from '../whatsapp/whatsapp';
 import { obsidianRepository, obsidianVaultName } from '../obsidian/obsidian';
 import { slackRepository } from '../slack/slack';
 import { outlookMailRepository } from '../outlook-mail/outlookMail';
+import { teamsMessageParties, teamsRepository } from '../teams/teamsRepository';
 
 export const RETRIEVAL_REPOSITORIES = {
   gmail: gmailRepository,
@@ -51,6 +52,7 @@ export const RETRIEVAL_REPOSITORIES = {
   obsidian: obsidianRepository,
   slack: slackRepository,
   'outlook-mail': outlookMailRepository,
+  teams: teamsRepository,
 } satisfies Record<SourcePayload['source'], SourceRepository>;
 
 /** Historical migration fixtures run current Contact projection before schema 041.
@@ -83,6 +85,15 @@ function hasOutlookMailSchema(db: Db): boolean {
 
 export type { EligibilityPurpose };
 
+/** The same guard for Teams on the shared source model (schema 127). */
+const teamsSchemas = new WeakSet<Db>();
+function hasTeamsSchema(db: Db): boolean {
+  if (teamsSchemas.has(db)) return true;
+  if (!db.prepare('SELECT 1 FROM schema_migrations WHERE version=127').get()) return false;
+  teamsSchemas.add(db);
+  return true;
+}
+
 /** Migration fixtures held below 079 have no lifecycle table: nothing is retained there. */
 const lifecycleSchemas = new WeakSet<Db>();
 function hasLifecycleSchema(db: Db): boolean {
@@ -112,9 +123,16 @@ export function sourceEligibleSql(record: string, connection: string, purpose: E
     !db || hasOutlookMailSchema(db)
       ? ` AND NOT (${record}.kind='outlook-mail' AND EXISTS(SELECT 1 FROM outlook_mail_messages om WHERE om.record_id=${record}.id AND om.held=0))`
       : '';
+  // A Teams message in a conversation the account no longer reaches (access lost, unify-teams-shared-surfaces): kept,
+  // never live for Search or Ask until a verified page restores the conversation.
+  const teamsReachable =
+    !db || hasTeamsSchema(db)
+      ? ` AND NOT (${record}.kind='teams' AND EXISTS(SELECT 1 FROM teams_messages tmr JOIN teams_conversations tcr
+   ON tcr.account_id=tmr.account_id AND tcr.conversation=tmr.conversation WHERE tmr.record_id=${record}.id AND tcr.accessible=0))`
+      : '';
   const account = `${connection}.phase NOT IN ${HIDDEN_PHASES_SQL}
  AND NOT (${record}.kind='apple-contacts' AND EXISTS(SELECT 1 FROM apple_contacts_account_state ac WHERE ac.account_id=${record}.account_id AND ac.cleanup_phase<>'idle'))`;
-  const current = `${record}.state='live'${provider}${removedNote}${outlookHeld}`;
+  const current = `${record}.state='live'${provider}${removedNote}${outlookHeld}${teamsReachable}`;
   if (purpose === 'active' || (db && !hasLifecycleSchema(db))) return `${current} AND ${account}`;
   // A WhatsApp tombstone and a missing Obsidian note keep a live registry row (their marks are typed); every other
   // verified deletion tombstones the registry. Either way the lifecycle says Deleted at source, and only then.
@@ -160,12 +178,16 @@ function strings(value: JsonValue): string[] {
   if (Array.isArray(value)) return value.flatMap(strings);
   return [];
 }
-/** `vault` is an Obsidian note's vault name (obsidian_vaults), which its payload does not carry. */
+/**
+ * `vault` is an Obsidian note's vault name (obsidian_vaults), and `parties` a Teams message's parties
+ * (teamsMessageParties: its sender by verified email), which their payloads do not carry.
+ */
 export function retrievalMetadata(
   r: SourceRecord,
   p: SourcePayload,
   removed = false,
   vault: string | null = null,
+  parties: readonly RetrievalIdentifier[] = [],
 ): RetrievalMetadata {
   requireSource(r.kind === p.source, 'source-mismatch');
   const mailParties = (parties: Extract<SourcePayload, { source: 'gmail' }>['participants']): RetrievalIdentifier[] =>
@@ -355,6 +377,18 @@ export function retrievalMetadata(
         })),
       };
     }
+    case 'teams':
+      return {
+        source: p.source,
+        chatKey: scope(r, p.conversationId),
+        chatName: clean(p.conversation.name),
+        chatKind: p.conversation.kind,
+        replyThreadKey: p.parent === null ? null : scope(r, p.conversationId, p.parent),
+        threadRole: p.parent === null ? 'none' : 'reply',
+        direction: p.direction,
+        mentionsSelf: p.mentionsSelf,
+        participants: parties.map((x) => ({ ...x, value: clean(x.value), name: nullable(x.name) })),
+      };
     case 'google-contacts':
       return {
         source: p.source,
@@ -378,6 +412,7 @@ export function toRetrievalRead(
   stored: StoredSource,
   removed = false,
   vault: string | null = null,
+  parties: readonly RetrievalIdentifier[] = [],
 ): RetrievalRead {
   // Body only: per-recipient tracking targets are stripped on the way OUT, so
   // the stored record keeps the provider's real links (retrieval-link-trimming).
@@ -392,8 +427,12 @@ export function toRetrievalRead(
     revision: record.revision,
     context: stored.payload.context,
     timestamp: stored.payload.timestamp,
-    metadata: retrievalMetadata(record, stored.payload, removed, vault),
+    metadata: retrievalMetadata(record, stored.payload, removed, vault, parties),
   };
+}
+/** A Teams message's parties, read beside its payload (teamsMessageParties); none for any other source. */
+function sourceParties(db: Db, record: SourceRecord, stored: StoredSource): RetrievalIdentifier[] {
+  return stored.payload.source === 'teams' ? teamsMessageParties(db, record.account_id, stored.payload) : [];
 }
 export function readRetrievalSource(db: Db, record: SourceRecord): RetrievalRead | undefined {
   if (record.state !== 'live') return;
@@ -412,6 +451,7 @@ export function readRetrievalSource(db: Db, record: SourceRecord): RetrievalRead
     stored,
     removed,
     record.kind === 'obsidian' ? obsidianVaultName(db, record.account_id) : null,
+    sourceParties(db, record, stored),
   );
 }
 
@@ -445,6 +485,7 @@ export function readProvenancedRetrievalSource(db: Db, record: SourceRecord): Pr
       version.value,
       false,
       record.kind === 'obsidian' ? obsidianVaultName(db, record.account_id) : null,
+      sourceParties(db, record, version.value),
     );
     // The privacy context is the record's current label (an Obsidian vault relabel, a work-domain change), which the
     // source's own rows keep; the acquired text is the version's.

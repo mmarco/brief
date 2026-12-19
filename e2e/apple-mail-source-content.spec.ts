@@ -18,6 +18,8 @@ import Database from 'better-sqlite3';
 
 const CHECK_MS = 120_000;
 
+test.skip(process.platform !== 'darwin', 'Apple Mail acquisition requires macOS');
+
 for (const fallback of [false, true])
   test(`Apple Mail source Content (${fallback ? 'in-process' : 'utility process'})`, async () => {
     test.setTimeout(300_000);

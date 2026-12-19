@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
+import { withAuthenticatedRead } from '../../shared/node/authenticatedRead.js';
 import { GmailSourceConnector, type GmailSourcePorts } from './source-connector';
-import { GmailHistoryExpiredError } from './errors';
+import { GmailApiError, GmailHistoryExpiredError } from './errors';
 import { GmailSourceAbsentError } from './source-client';
 import type { JsonValue, SourceEnvelope } from '../../source/contract';
 import { SourceItemError } from '../../source/itemErrors';
@@ -57,7 +58,111 @@ function setup() {
   };
   return { client, connector, accept, accepted, retained, ports };
 }
+
+it('reports a live profile only when it matches the requested mailbox', async () => {
+  const f = setup();
+  const reads: number[] = [];
+  await withAuthenticatedRead(
+    (at) => reads.push(at),
+    () => f.connector().initialize({ stateDir: '/unused' }),
+  );
+  expect(reads).toHaveLength(1);
+  f.client.getProfile = async () => ({ emailAddress: 'other@example.test', historyId: '100' });
+  await expect(
+    withAuthenticatedRead(
+      (at) => reads.push(at),
+      () => f.connector().initialize({ stateDir: '/unused' }),
+    ),
+  ).rejects.toThrow('gmail-account-mismatch');
+  expect(reads).toHaveLength(1);
+});
 describe('typed Gmail checkpoints', () => {
+  it('sets aside one failed raw fetch only when a sibling succeeds, and preserves an outage checkpoint', async () => {
+    const f = setup();
+    const original = f.client.getSourceMessage;
+    const failed = Object.assign(new GmailApiError(0, null, 'source-read'), { failureClass: 'fetch' });
+    f.client.listSourceMessages = async () => ({ ids: ['blocked', 'ok'] });
+    f.client.getSourceMessage = async (id) => {
+      if (id === 'blocked') throw failed;
+      return original(id);
+    };
+    const run = async () => {
+      const c = f.connector();
+      await c.initialize({ stateDir: '/unused' });
+      for await (const e of c.backfill()) f.accept(e);
+    };
+    await run();
+    expect(f.retained.has('ok')).toBe(true);
+    expect(f.accepted).toContainEqual(
+      expect.objectContaining({ setAside: [{ kind: 'message', key: 'blocked', code: 'gmail-message-unavailable' }] }),
+    );
+    f.client.sourceHistory = async () => ({ ids: ['blocked', 'other'], historyId: '200' });
+    f.client.getSourceMessage = async () => {
+      throw failed;
+    };
+    await expect(run()).rejects.toBe(failed);
+    expect(f.accepted.at(-1)?.checkpoint).toMatchObject({ pending: ['blocked', 'other'] });
+  });
+  it('queues an isolated bad retained message and continues to the next Inbox page', async () => {
+    const f = setup();
+    f.client.listSourceMessages = async () => ({ ids: [] });
+    f.ports.retainedPage = (after) =>
+      after === ''
+        ? [
+            { id: 'row-1', nativeKey: 'broken' },
+            { id: 'row-2', nativeKey: 'valid' },
+          ]
+        : [{ id: 'row-3', nativeKey: 'older' }];
+    const original = f.client.getSourceMessage;
+    f.client.getSourceMessage = async (id) => {
+      if (id === 'broken') throw new SourceItemError('gmail-message-unavailable', 'message', id);
+      return original(id);
+    };
+    const run = async () => {
+      const c = f.connector();
+      await c.initialize({ stateDir: '/unused' });
+      for await (const e of c.backfill()) f.accept(e);
+    };
+    await run();
+    expect(f.accepted.at(-1)).toMatchObject({
+      checkpoint: { reconcileAfter: 'row-2' },
+      setAside: [{ kind: 'message', key: 'broken' }],
+    });
+    await run();
+    expect(f.accepted.at(-1)).toMatchObject({ checkpoint: { reconcileAfter: 'row-3' } });
+    expect(f.retained.has('older')).toBe(true);
+  });
+  it('rechecks retained ids outside the arrival window and resumes after a failed batch', async () => {
+    const f = setup();
+    f.retained.add('old');
+    f.client.listSourceMessages = async () => ({ ids: [] });
+    f.ports.retainedPage = (after) => (after === '' ? [{ id: 'row-1', nativeKey: 'old' }] : []);
+    let fail = true;
+    const original = f.client.getSourceMessage;
+    f.client.getSourceMessage = async (id) => {
+      if (id === 'old' && fail) throw new Error('transport failed');
+      return { ...(await original(id)), labelIds: ['INBOX', 'UNREAD'] };
+    };
+    const c = f.connector();
+    await c.initialize({ stateDir: '/unused' });
+    await expect(
+      (async () => {
+        for await (const e of c.backfill()) f.accept(e);
+      })(),
+    ).rejects.toThrow('transport failed');
+    expect(f.accepted.at(-1)?.checkpoint).toMatchObject({ reconcileAfter: '' });
+    fail = false;
+    const resumed = f.connector();
+    await resumed.initialize({ stateDir: '/unused' });
+    for await (const e of resumed.backfill()) f.accept(e);
+    expect(f.accepted.at(-1)).toMatchObject({ terminal: true, checkpoint: { reconcileAfter: 'row-1' } });
+    const last = f.accepted.at(-1);
+    expect(last?.type).toBe('batch');
+    if (last?.type === 'batch')
+      expect(last.mutations).toMatchObject([
+        { type: 'upsert', payload: { nativeKey: 'old', labels: ['INBOX', 'UNREAD'] } },
+      ]);
+  });
   it('commits the anchor first, enforces exact boundary, and finishes explicitly after history', async () => {
     const f = setup(),
       c = f.connector();
@@ -103,7 +208,8 @@ describe('typed Gmail checkpoints', () => {
     const batches = f.accepted.filter((e) => e.type === 'batch' && e.mutations.length > 1);
     expect(batches.map((e) => (e.type === 'batch' ? e.mutations.length : 0))).toEqual([25, 25, 10]);
     expect(batches[0]).toMatchObject({ checkpoint: { anchor: '100' }, terminal: false });
-    expect(batches.at(-1)).toMatchObject({ checkpoint: { anchor: '200' }, terminal: true });
+    expect(batches.at(-1)).toMatchObject({ checkpoint: { anchor: '200' }, terminal: false });
+    expect(f.accepted.at(-1)).toMatchObject({ checkpoint: { anchor: '200' }, terminal: true });
   });
   it('recovers expired history with exact retained-ID verification and keeps an absent held record', async () => {
     const f = setup();

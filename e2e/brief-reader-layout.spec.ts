@@ -67,8 +67,9 @@ test('source reader wraps long imported text and keeps safe controls at compact 
     const row = page.locator('.record-row').filter({ hasText: longTitle });
     await expect(row).toBeVisible();
     await expect(row.locator('.search-row__excerpt')).toContainText(longPreview);
-    // The current source is a scope tab (tighten-manuscript-design): Ink text and a
-    // 2px Ink underline on the page, never a Rubric-filled pill; label and count stay readable.
+    // The current source is the selected segment of the general Content source control
+    // (reorganize-settings-and-account-navigation): Surface text on an Ink fill, never a Rubric fill. The label stays
+    // readable on its fill, and the segment hides its count.
     const assertSourceContrast = async (): Promise<void> => {
       const colors = await page.evaluate(() => {
         const tab = document.querySelector<HTMLElement>(
@@ -96,25 +97,21 @@ test('source reader wraps long imported text and keeps safe controls at compact 
           const second = luminance(background);
           return (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05);
         };
-        let host: HTMLElement | null = tab;
-        while (host && getComputedStyle(host).backgroundColor.match(/rgba\(.*,\s*0\)$|transparent/))
-          host = host.parentElement;
-        const background = rgb(getComputedStyle(host ?? document.body).backgroundColor);
         const tabStyle = getComputedStyle(tab);
+        const tokens = getComputedStyle(document.body);
         return {
           foreground: rgb(tabStyle.color),
-          underline: rgb(tabStyle.borderBottomColor),
-          ink: rgb(getComputedStyle(document.body).getPropertyValue('--brief-ink')),
-          filled: tabStyle.backgroundColor,
-          labelContrast: contrast(rgb(tabStyle.color), background),
-          countContrast: contrast(rgb(getComputedStyle(count).color), background),
+          fill: rgb(tabStyle.backgroundColor),
+          ink: rgb(tokens.getPropertyValue('--brief-ink')),
+          surface: rgb(tokens.getPropertyValue('--brief-surface')),
+          labelContrast: contrast(rgb(tabStyle.color), rgb(tabStyle.backgroundColor)),
+          countShown: getComputedStyle(count).display !== 'none',
         };
       });
-      expect(colors.foreground).toEqual(colors.ink);
-      expect(colors.underline).toEqual(colors.ink);
-      expect(colors.filled).toMatch(/rgba\(0, 0, 0, 0\)|transparent/);
+      expect(colors.fill).toEqual(colors.ink);
+      expect(colors.foreground).toEqual(colors.surface);
       expect(colors.labelContrast).toBeGreaterThanOrEqual(4.5);
-      expect(colors.countContrast).toBeGreaterThanOrEqual(4.5);
+      expect(colors.countShown).toBe(false);
     };
     const assertListFits = async (): Promise<void> => {
       const widths = await row.evaluate((element) => {

@@ -85,6 +85,9 @@ export function SearchPage(): JSX.Element {
             sourceHits: (scopedResults.sourceHits ?? []).filter(
               (hit) => !purgeReaches(purged, hit.recordId, hit.accountId),
             ),
+            files: (scopedResults.files ?? []).filter(
+              (file) => !file.recordId || !purgeReaches(purged, file.recordId, file.accountId),
+            ),
           }
         : scopedResults,
     [scopedResults, purged],
@@ -158,7 +161,7 @@ export function SearchPage(): JSX.Element {
       : 0;
   const rowsShown =
     shownResults !== null && resultsQuery === query && resultsGroup === group
-      ? (shownResults.sourceHits ?? []).length
+      ? (shownResults.sourceHits ?? []).length + (shownResults.files ?? []).length
       : 0;
   // Rows on screen for an older tab stay until the newest reply lands, without People when the tab is not All.
   const showPeople = (shownResults === null ? group : resultsGroup) === 'all';

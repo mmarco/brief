@@ -1,5 +1,7 @@
 import { brief } from '../../lib/brief.js';
 import { useMemo } from 'react';
+import { Button } from '../ui/button';
+import { Dialog, DialogTrigger, DialogContent, DialogTitle, DialogDescription, DialogClose } from '../ui/dialog';
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown';
 import type { Root } from 'hast';
 import { TOAST_EVENT, type ToastDetail } from '../../lib/openInSource.js';
@@ -38,7 +40,7 @@ function externalLink(href: string | undefined): boolean {
 const documentIndependentComponents = {
   a: ({ href, children }) =>
     externalLink(href) ? (
-      <button className="markdown-link" type="button" onClick={() => void openMarkdownLink(href!)}>
+      <button className="markdown-link" type="button" title={href} onClick={() => void openMarkdownLink(href!)}>
         {children}
       </button>
     ) : (
@@ -55,6 +57,56 @@ const documentIndependentComponents = {
     </div>
   ),
 } satisfies Components;
+
+/** Messages and answers can contain HTTP addresses. Keep the original visible and never send it to the shell. */
+export function httpsAlternative(href: string | undefined): string | null {
+  if (!href || !/^http:\/\//i.test(href) || defaultUrlTransform(href) !== href) return null;
+  try {
+    const url = new URL(href);
+    if (url.username || url.password) return null;
+    url.protocol = 'https:';
+    return url.href;
+  } catch {
+    return null;
+  }
+}
+
+export function HttpLinkReview({ address, alternative }: { address: string; alternative: string }) {
+  return (
+    <DialogContent>
+      <DialogTitle>Open the HTTPS version?</DialogTitle>
+      <DialogDescription>Brief can only open secure web links. The original address uses HTTP.</DialogDescription>
+      <p style={{ overflowWrap: 'anywhere', userSelect: 'text' }}>{address}</p>
+      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+        <DialogClose asChild>
+          <Button variant="secondary" type="button">
+            Cancel
+          </Button>
+        </DialogClose>
+        <DialogClose asChild>
+          <Button type="button" onClick={() => void openMarkdownLink(alternative)}>
+            Open HTTPS version
+          </Button>
+        </DialogClose>
+      </div>
+    </DialogContent>
+  );
+}
+
+const SourceLink: NonNullable<Components['a']> = (props) => {
+  const alternative = httpsAlternative(props.href);
+  if (!alternative) return documentIndependentComponents.a(props);
+  return (
+    <Dialog>
+      <DialogTrigger asChild>
+        <button className="markdown-link" type="button" title={props.href}>
+          {props.children}
+        </button>
+      </DialogTrigger>
+      <HttpLinkReview address={props.href!} alternative={alternative} />
+    </Dialog>
+  );
+};
 
 /**
  * A live Obsidian note's resolved wikilinks (D97, D103): the body link number
@@ -101,6 +153,7 @@ export function renderMarkdownDocument(
     disallowedElements: ['img'],
     components: {
       ...documentIndependentComponents,
+      a: SourceLink,
       span: ({ node, children }) => {
         const contactId = node?.properties.briefContact;
         const contact = typeof contactId === 'string' ? contacts?.find(({ id }) => id === contactId) : undefined;

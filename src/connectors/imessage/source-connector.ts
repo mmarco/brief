@@ -1,3 +1,4 @@
+import { observeSourceRead, SourceReadIncompatibleError } from '../../shared/node/sourceReadTrace';
 /**
  * Typed iMessage acquisition. SQLite and acknowledgment ownership live in the
  * injected driver (src/main/imessageSourceDriver.ts); this class never opens
@@ -43,7 +44,7 @@ import {
   type ImsgSourceChat,
   type ImsgSourceMessage,
 } from './source-mapper';
-import { ImsgTimeoutError, type ImsgClient } from './imsg-client';
+import { ImsgRpcError, ImsgTimeoutError, type ImsgClient } from './imsg-client';
 
 export const IMESSAGE_SOURCE_STREAM = 'imessage-v1';
 export const IMESSAGE_RECONCILE_STREAM = 'imessage-reconcile-v1';
@@ -67,6 +68,7 @@ const NO_PACE: Pacer = { beforeRequest: async () => {}, throttled: () => {}, suc
 
 export interface ImessageCheckpoint {
   version: 1 | 2;
+  readBefore?: number;
   days: number;
   /** Walk lower bound, frozen when the walk started. */
   lower: number;
@@ -83,6 +85,8 @@ export interface ImessageCheckpoint {
 }
 export interface ImessageSourcePorts {
   progress(): { checkpoint: JsonValue; sequence: number };
+  /** Highest retained incoming row ID strictly below the cursor. */
+  readTop?(before: number): number | null;
   /** Newest committed message time per chat GUID. */
   tips(chatGuids: readonly string[]): Map<string, number>;
   /**
@@ -112,7 +116,9 @@ export interface ImessageSourceOptions {
 }
 
 /** The set-aside entries and restored items that travel with a batch. */
+type ReadObservation = { nativeKey: string; read: boolean; observedAt: number };
 interface BatchParts {
+  chatReads?: ReadObservation[];
   setAside?: SetAsideItem[];
   restored?: Array<{ kind: SetAsideKind; key: string }>;
 }
@@ -157,6 +163,7 @@ function parseCheckpoint(value: JsonValue): ImessageCheckpoint | null {
   if (
     (v.version !== 1 && v.version !== 2) ||
     (v.version === 2 && !num(v.upper)) ||
+    (v.readBefore !== undefined && !num(v.readBefore)) ||
     !num(v.days) ||
     !num(v.lower) ||
     !num(v.chatAfter) ||
@@ -168,6 +175,25 @@ function parseCheckpoint(value: JsonValue): ImessageCheckpoint | null {
     return null;
   return value as unknown as ImessageCheckpoint;
 }
+/** Parse only the row cursor and evidence. Ignore optional message content, outgoing rows and absent flags. */
+function observedRows(value: unknown, since: number, top: number, observedAt: number): ReadObservation[] {
+  requireSource(!!value && typeof value === 'object', 'imessage-invalid-row');
+  const page = value as Record<string, unknown>;
+  requireSource(
+    Array.isArray(page.messages) && Number.isSafeInteger(page.next_rowid) && typeof page.has_more === 'boolean',
+    'imessage-invalid-row',
+  );
+  const reads: ReadObservation[] = [];
+  for (const raw of page.messages as unknown[]) {
+    if (!raw || typeof raw !== 'object') continue;
+    const { id, guid, is_read, is_from_me } = raw as Record<string, unknown>;
+    if (typeof id !== 'number' || !Number.isSafeInteger(id) || id <= since || id > top) continue;
+    if (is_from_me !== false || typeof guid !== 'string' || !guid.trim() || typeof is_read !== 'boolean') continue;
+    reads.push({ nativeKey: guid, read: is_read, observedAt });
+  }
+  return reads;
+}
+
 const iso = (ms: number): string => new Date(ms).toISOString();
 
 /**
@@ -225,6 +251,7 @@ export class ImessageSourceConnector implements Connector<SourceEnvelope> {
       type: 'batch',
       terminal,
       mutations,
+      ...(parts.chatReads?.length ? { chatReads: parts.chatReads } : {}),
       ...(parts.setAside?.length ? { setAside: parts.setAside } : {}),
       ...(parts.restored?.length ? { restored: parts.restored } : {}),
     };
@@ -330,10 +357,16 @@ export class ImessageSourceConnector implements Connector<SourceEnvelope> {
     lo: number,
     hi: number | null,
     run: RunState,
-  ): { mutations: SourceMutation[]; setAside: SetAsideItem[]; restored: Array<{ kind: SetAsideKind; key: string }> } {
+  ): {
+    mutations: SourceMutation[];
+    chatReads: ReadObservation[];
+    setAside: SetAsideItem[];
+    restored: Array<{ kind: SetAsideKind; key: string }>;
+  } {
     run.tally.read('message', page.entries.length);
     const seen = new Set<string>();
     const mutations: SourceMutation[] = [];
+    const chatReads: ReadObservation[] = [];
     const setAside: SetAsideItem[] = [];
     const restored: Array<{ kind: SetAsideKind; key: string }> = [];
     let before = hi;
@@ -343,6 +376,8 @@ export class ImessageSourceConnector implements Connector<SourceEnvelope> {
         before = m.createdAt + 1;
         if (seen.has(m.guid)) return;
         seen.add(m.guid);
+        if (!m.isFromMe && m.read !== undefined)
+          chatReads.push({ nativeKey: m.guid, read: m.read, observedAt: this.now() });
         mutations.push({ type: 'upsert', payload: mapImessageSource(m, chat, { region: this.options.region }) });
         if (run.asideMessages.has(m.guid) && !run.done.has(m.guid)) {
           run.done.add(m.guid);
@@ -351,25 +386,27 @@ export class ImessageSourceConnector implements Connector<SourceEnvelope> {
         return;
       }
       const { key, code } = entry.bad;
-      run.tally.failed('message', code);
+      const itemKey = key ?? `page:imessage:${chat.id}:${entry.bad.digest ?? `${lo}:${hi ?? ''}:${index}`}`;
+      run.tally.failed('message', code, itemKey);
       if (key !== null && (run.asideMessages.has(key) || run.done.has(key))) return;
       if (key !== null) run.done.add(key);
       setAside.push({
         kind: 'message',
         // A row with no guid: its chat and a digest of the raw row, the same at each read (review S5).
-        key: key ?? `page:imessage:${chat.id}:${entry.bad.digest ?? `${lo}:${hi ?? ''}:${index}`}`,
+        key: itemKey,
         containerKey: messagePlace(chat.id, before),
         code,
       });
     });
     run.tally.check();
-    return { mutations, setAside, restored };
+    return { mutations, chatReads, setAside, restored };
   }
 
   /** The top of the next page of a full page, or a failure when it cannot move down. */
   private nextTop(page: HistoryPage, hi: number | null): number {
     const next = page.oldest === null ? null : page.oldest + 1;
-    requireSource(next !== null && (hi === null || next < hi), 'imessage-page-stalled');
+    if (next === null || (hi !== null && next >= hi)) throw new SourceReadIncompatibleError('imessage.historyPaging');
+    observeSourceRead('imessage.historyPaging');
     return next;
   }
 
@@ -394,6 +431,41 @@ export class ImessageSourceConnector implements Connector<SourceEnvelope> {
         throw new SourceItemError(entry.bad.code, 'message', item.key, item.containerKey);
     }
     return null;
+  }
+
+  /** Revisit four ranges per check, skipping gaps between held messages. Only a matching GUID can commit. */
+  private async refreshReads(
+    cp: ImessageCheckpoint,
+  ): Promise<{ checkpoint: ImessageCheckpoint; chatReads: ReadObservation[] }> {
+    const signal = this.options.signal;
+    const chatReads: ReadObservation[] = [];
+    const readTop = this.options.ports.readTop;
+    if (cp.phase === 'catchup' && readTop) {
+      let before = cp.readBefore ?? Number.MAX_SAFE_INTEGER;
+      for (let batch = 0; batch < 4; batch++) {
+        const top = readTop(batch === 0 ? Number.MAX_SAFE_INTEGER : before);
+        if (top === null) {
+          before = Number.MAX_SAFE_INTEGER;
+          break;
+        }
+        const since = Math.max(0, top - 125);
+        const observedAt = this.now();
+        let result: unknown;
+        try {
+          result = await this.options.client.request('messages.after', { since_rowid: since, limit: top - since });
+        } catch (error) {
+          signal?.throwIfAborted();
+          // A shared development bundle can still embed the earlier helper. Keep the read cursor intact.
+          if (error instanceof ImsgRpcError && error.rpcCode === -32601) return { checkpoint: cp, chatReads: [] };
+          throw error;
+        }
+        signal?.throwIfAborted();
+        chatReads.push(...observedRows(result, since, top, observedAt));
+        before = batch === 0 ? Math.min(before, since + 1) : since + 1;
+      }
+      cp = { ...cp, readBefore: before };
+    }
+    return { checkpoint: cp, chatReads };
   }
 
   async *backfill(): AsyncIterable<SourceEnvelope> {
@@ -457,7 +529,7 @@ export class ImessageSourceConnector implements Connector<SourceEnvelope> {
     run.tally.read('chat', listed.length);
     listed.forEach((read) => {
       if (read.ok) return;
-      run.tally.failed('chat', read.code);
+      run.tally.failed('chat', read.code, read.key ?? `page:imessage-chats:${read.digest}`);
       if (read.key !== null) badChats.add(read.key);
       if (read.key !== null && asideChats.has(read.key)) return;
       // An entry with no id: a digest of the raw entry, the same wherever the list puts it (review S5).
@@ -510,6 +582,7 @@ export class ImessageSourceConnector implements Connector<SourceEnvelope> {
         if (page.entries.length < this.pageSize) {
           cp = { ...cp, retry: null };
           yield send(cp, parts.mutations, {
+            chatReads: parts.chatReads,
             setAside: parts.setAside,
             restored: [...parts.restored, { kind: 'chat', key: item.key }],
           });
@@ -517,7 +590,7 @@ export class ImessageSourceConnector implements Connector<SourceEnvelope> {
         }
         hi = this.nextTop(page, hi);
         cp = { ...cp, retry: { id: chat.id, hi } };
-        yield send(cp, parts.mutations, { setAside: parts.setAside, restored: parts.restored });
+        yield send(cp, parts.mutations, parts);
       }
     }
     cp = { ...cp, retry: null };
@@ -559,18 +632,20 @@ export class ImessageSourceConnector implements Connector<SourceEnvelope> {
         const parts = this.pageParts(chat, page, lo, hi, run);
         if (page.entries.length < this.pageSize) {
           cp = { ...cp, chatAfter: chat.id, chat: null };
-          yield send(cp, parts.mutations, { setAside: parts.setAside, restored: parts.restored });
+          yield send(cp, parts.mutations, parts);
           break;
         }
         // A full page: move the top down to the oldest readable millisecond returned and re-read it, since more
         // messages may share that millisecond, and a row after it that could not be read is read again.
         hi = this.nextTop(page, hi);
         cp = { ...cp, chat: { id: chat.id, lo, hi } };
-        yield send(cp, parts.mutations, { setAside: parts.setAside, restored: parts.restored });
+        yield send(cp, parts.mutations, parts);
       }
     }
     signal?.throwIfAborted();
     committed();
+    const { checkpoint, chatReads } = await this.refreshReads(cp);
+    cp = checkpoint;
     cp = {
       ...cp,
       phase: 'done',
@@ -579,7 +654,7 @@ export class ImessageSourceConnector implements Connector<SourceEnvelope> {
       retry: null,
       walkCompletedAt: cp.phase === 'walk' ? now : cp.walkCompletedAt,
     };
-    yield send(cp, [], {}, true);
+    yield send(cp, [], { chatReads }, true);
   }
 
   /** Deliberately an explicit one-shot catch-up; scheduling belongs to increment 11. */

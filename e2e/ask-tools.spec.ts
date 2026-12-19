@@ -8,8 +8,12 @@ import { test, expect } from '@playwright/test';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { launchServices } from './helpers/launchServices';
+import { launchStockElectron } from './helpers/stockElectronLaunch';
+import { connectGmailDefaultSix } from './helpers/fixtureMailSources';
+import { defaultSixWithQ3Files } from './helpers/gmailFixtureMail';
 
-const ENV = { BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1' };
+// Nothing answers at this Ollama address, so no local model runs; no cloud vendor has a key.
+const ENV = { BRIEF_OLLAMA_ORIGIN: 'http://127.0.0.1:1' };
 
 test('the Ask backend persists across a relaunch, and a saved chat renders its tool step and chips', async () => {
   test.setTimeout(120_000);
@@ -23,13 +27,14 @@ test('the Ask backend persists across a relaunch, and a saved chat renders its t
     await page.evaluate(() => {
       location.hash = '/settings/ask';
     });
-    const backend = page.getByTestId('ai-ask-backend');
-    await expect(backend).toHaveValue('anthropic');
+    const vendor = (id: string) => page.getByTestId(`ai-ask-backend-${id}`);
+    await expect(vendor('openrouter')).toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByTestId('ai-ask-sources')).toHaveCount(0);
-    await backend.selectOption('llamacpp');
-    await expect(backend).toHaveValue('llamacpp');
-    // llama-server is unreachable here, so Settings says it is not running.
-    await expect(page.getByTestId('ai-ask-local-status')).toHaveAttribute('data-status', 'not-running');
+    await vendor('ollama').click();
+    await page.getByTestId('ai-activate-vendor').click();
+    await expect(vendor('ollama')).toHaveAttribute('aria-pressed', 'true');
+    // Nothing answers at this spec's Ollama address, so Settings says it is not running.
+    await expect(page.getByTestId('ai-ollama-status')).toHaveAttribute('data-status', 'not-running');
     await app.close();
     app = undefined;
 
@@ -108,7 +113,7 @@ test('the Ask backend persists across a relaunch, and a saved chat renders its t
     await page.evaluate(() => {
       location.hash = '/settings/ask';
     });
-    await expect(page.getByTestId('ai-ask-backend')).toHaveValue('llamacpp');
+    await expect(page.getByTestId('ai-ask-backend-ollama')).toHaveAttribute('aria-pressed', 'true');
 
     await page.evaluate(() => {
       location.hash = '/ask/saved-chat';
@@ -141,17 +146,16 @@ test('the Ask backend persists across a relaunch, and a saved chat renders its t
       'Attachment information was not saved',
     );
 
-    // A follow-up with llama-server unreachable fails plainly and runs no tool.
+    // A follow-up while Ollama is not running is held before Send (D10): nothing is stored and no tool runs.
     await page.getByRole('button', { name: /^Back to / }).click();
     await page.getByTestId('inbox-close-reader').click();
     await page.getByTestId('ask-question').fill('And the venue?');
-    await page.getByTestId('ask-send').click();
-    await expect(page.getByTestId('ask-answer-error')).toContainText(
-      /llama-server is not running on this computer|Could not reach llama-server/,
-    );
+    await expect(page.getByTestId('ask-caption')).toContainText('Ollama is not running on this Mac');
+    await expect(page.getByTestId('ask-send')).toBeDisabled();
+    await page.getByTestId('ask-question').press('Enter');
     const view = await page.evaluate(() => window.brief.getChat('saved-chat'));
     expect(view?.toolCalls.map((c) => c.id)).toEqual(['call-1', 'call-2', 'call-3', 'call-4']);
-    expect(view?.messages.map((m) => m.role)).toEqual(['user', 'assistant', 'user', 'assistant']);
+    expect(view?.messages.map((m) => m.role)).toEqual(['user', 'assistant']);
   } finally {
     await app?.close();
     profile.cleanup();
@@ -162,21 +166,13 @@ test('Ask shows actual tool outcomes and a frozen media copy, then Deleted from 
   test.setTimeout(120_000);
   const profile = createTestProfile();
   const dir = profile.profileDir;
-  let app: Awaited<ReturnType<typeof launchServices>> | undefined;
+  let app: Awaited<ReturnType<typeof launchStockElectron>> | undefined;
   try {
-    app = await launchServices(dir, { BRIEF_GMAIL_FIXTURE: '1' });
+    app = await launchStockElectron(dir, { BRIEF_GMAIL_FIXTURE: '1' });
     let page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief);
-    await page.evaluate(() => window.brief.connectConnector('gmail'));
-    await expect
-      .poll(
-        () =>
-          page.evaluate(
-            async () => (await window.brief.inspectionSummaries()).find((s) => s.source === 'gmail')?.phase,
-          ),
-        { timeout: 60_000 },
-      )
-      .toBe('complete');
+    // The default six with report.pdf on "Q3 launch sync", as the removed in-process Gmail fixture held it.
+    await connectGmailDefaultSix(app, page, dir, defaultSixWithQ3Files());
     await app.close();
     app = undefined;
 
@@ -275,7 +271,7 @@ test('Ask shows actual tool outcomes and a frozen media copy, then Deleted from 
       db.close();
     }
 
-    app = await launchServices(dir, { BRIEF_GMAIL_FIXTURE: '1' });
+    app = await launchStockElectron(dir, { BRIEF_GMAIL_FIXTURE: '1' });
     page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief);
     const mediaRequests: string[] = [];
@@ -312,7 +308,7 @@ test('Ask shows actual tool outcomes and a frozen media copy, then Deleted from 
     expect(removed.status).toBe('not-connected');
     await app.close();
     app = undefined;
-    app = await launchServices(dir, { BRIEF_GMAIL_FIXTURE: '1' });
+    app = await launchStockElectron(dir, { BRIEF_GMAIL_FIXTURE: '1' });
     page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief);
     await page.evaluate(() => {

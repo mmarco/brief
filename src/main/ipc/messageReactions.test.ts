@@ -21,6 +21,8 @@ import { IpcSenderError, registerAll, type Handlers } from './registry';
 import { TEST_RENDERER } from './testing/registered';
 import { createMessageReactionsIpc } from './messageReactions';
 import { createReactionWriterRegistry, type ReactionWriter } from '../reactions/reactionWriters';
+import { installOrdinaryLiveGuard, installTestLiveGuard } from '../testing/liveTestGuard';
+import { liveTestGuardState } from '../liveTestGuard';
 
 let db: Db;
 beforeEach(() => {
@@ -425,5 +427,125 @@ describe('messageReactionAction', () => {
     const { registry, announce } = harness();
     registry.announce('slack:a');
     expect(announce).toHaveBeenCalledWith('slack:a');
+  });
+});
+
+// Value: protects=add-personal-test-profiles D12 for reactions, which the members of a conversation see; fails_when=a
+// live profile reacts in a conversation outside the allowlist, or a reaction counts against the send limit, or the
+// ordinary profile changes; why_new=task 7.3 follow-up; seam=createMessageReactionsIpc request
+describe('the live test send guard', () => {
+  let remove = (): void => {};
+  afterEach(() => remove());
+  /** A Slack record in a direct message with UFRIEND. */
+  function slackDirectRecord(): { id: string } {
+    const record = slackRecord('guarded');
+    const conversation = db
+      .prepare('SELECT conversation_id FROM slack_messages WHERE record_id=?')
+      .pluck()
+      .get(record.id) as string;
+    db.prepare(
+      `INSERT INTO slack_conversations(account_id,conversation_id,kind,name,dm_user_id,updated_at) VALUES(?,?,'im','Friend','UFRIEND',1)
+       ON CONFLICT(account_id,conversation_id) DO UPDATE SET kind='im',dm_user_id='UFRIEND'`,
+    ).run(record.account, conversation);
+    return record;
+  }
+  const react = (ipc: ReturnType<typeof harness>['ipc'], recordId: string) =>
+    ipc.messageReactionAction(e, { requestId: uuid(), recordId, emoji: { char: '👍' }, action: 'add' });
+
+  it('refuses a Slack reaction in a conversation outside the allowlist and accepts nothing', async () => {
+    remove = installTestLiveGuard([{ role: 'slack-friend', sourceKind: 'slack', value: 'Friend' }]);
+    const record = slackDirectRecord();
+    const { ipc, registry } = harness();
+    await expect(react(ipc, record.id)).resolves.toEqual({ ok: false, reason: 'live-test-recipient-refused' });
+    expect((registry.writer('slack') as ReturnType<typeof writer>).dispatch).not.toHaveBeenCalled();
+    expect(rows()).toEqual([]);
+  });
+
+  it('accepts a Slack reaction in an allowlisted conversation without counting it as a send', async () => {
+    remove = installTestLiveGuard(
+      [{ role: 'slack-friend', sourceKind: 'slack', value: 'Friend', providerId: 'UFRIEND' }],
+      { sendLimit: 1 },
+    );
+    const record = slackDirectRecord();
+    const { ipc, registry } = harness();
+    await expect(react(ipc, record.id)).resolves.toEqual({ ok: true });
+    expect((registry.writer('slack') as ReturnType<typeof writer>).dispatch).toHaveBeenCalledOnce();
+    expect(liveTestGuardState().dispatched).toBe(0);
+  });
+
+  const FRIEND_JID = '12025550143@s.whatsapp.net';
+  const GROUP_JID = '120363000000000143@g.us';
+  /**
+   * A WhatsApp record in the chat `chatJid` (a direct chat with +1 202 555 0143, or a group with that member) of a
+   * linked account, so the guard reads the real chat of the message.
+   */
+  function whatsappRecord(chatJid: string): { id: string } {
+    const friend = { jid: FRIEND_JID, kind: 'phone' as const, value: '+12025550143', name: 'Friend' };
+    const record = seedRecord(db, 'whatsapp', chatJid === GROUP_JID ? 'group' : 'direct', {
+      edit: (p) => {
+        if (p.source !== 'whatsapp') return;
+        p.chatKey = chatJid;
+        p.nativeKey = JSON.stringify([chatJid, p.messageId]);
+        p.chat = { kind: chatJid === GROUP_JID ? 'group' : 'direct', name: 'Friend', members: [friend] };
+        p.participants = p.participants.map((row) => (row.self ? row : { ...row, party: friend }));
+      },
+    });
+    db.prepare(
+      "INSERT INTO whatsapp_stores(account_id,epoch,own_jid,link_state,created_at) VALUES(?,'e1','12025550199@s.whatsapp.net','linked',1)",
+    ).run(record.account_id);
+    db.prepare('UPDATE source_connections SET enabled=1 WHERE account_id=?').run(record.account_id);
+    return record;
+  }
+
+  it('refuses a WhatsApp reaction in a direct chat whose number the allowlist holds only for iMessage', async () => {
+    remove = installTestLiveGuard([{ role: 'phone', sourceKind: 'imessage', value: '+1 202 555 0143' }]);
+    const record = whatsappRecord(FRIEND_JID);
+    const { ipc, registry } = harness();
+    await expect(react(ipc, record.id)).resolves.toEqual({ ok: false, reason: 'live-test-recipient-refused' });
+    expect((registry.writer('whatsapp') as ReturnType<typeof writer>).dispatch).not.toHaveBeenCalled();
+    expect(rows()).toEqual([]);
+  });
+
+  it('accepts a WhatsApp reaction in a direct chat with an allowlisted number, without counting it', async () => {
+    remove = installTestLiveGuard([{ role: 'chat-phone', sourceKind: 'whatsapp', value: '(202) 555-0143' }], {
+      sendLimit: 1,
+    });
+    const record = whatsappRecord(FRIEND_JID);
+    const { ipc, registry } = harness();
+    await expect(react(ipc, record.id)).resolves.toEqual({ ok: true });
+    expect((registry.writer('whatsapp') as ReturnType<typeof writer>).dispatch).toHaveBeenCalledOnce();
+    expect(liveTestGuardState().dispatched).toBe(0);
+  });
+
+  it('refuses a WhatsApp reaction in a group, also when its stored member is allowlisted', async () => {
+    remove = installTestLiveGuard([{ role: 'chat-phone', sourceKind: 'whatsapp', value: '+1 202 555 0143' }]);
+    const record = whatsappRecord(GROUP_JID);
+    const { ipc, registry } = harness();
+    await expect(react(ipc, record.id)).resolves.toEqual({ ok: false, reason: 'live-test-recipient-refused' });
+    expect((registry.writer('whatsapp') as ReturnType<typeof writer>).dispatch).not.toHaveBeenCalled();
+  });
+
+  it('refuses a Slack reaction in a channel, also when its stored members are allowlisted', async () => {
+    remove = installTestLiveGuard([
+      { role: 'slack-friend', sourceKind: 'slack', value: 'Friend', providerId: 'UFRIEND' },
+    ]);
+    const record = slackDirectRecord();
+    db.prepare(
+      `UPDATE slack_conversations SET kind='channel',dm_user_id=NULL,member_ids_json='["U0ME","UFRIEND"]'`,
+    ).run();
+    const { ipc, registry } = harness();
+    await expect(react(ipc, record.id)).resolves.toEqual({ ok: false, reason: 'live-test-recipient-refused' });
+    expect((registry.writer('slack') as ReturnType<typeof writer>).dispatch).not.toHaveBeenCalled();
+  });
+
+  it('accepts reactions as before under the guard of an ordinary profile', async () => {
+    const ordinary = installOrdinaryLiveGuard();
+    remove = ordinary.remove;
+    const slack = slackDirectRecord();
+    const whatsapp = seedRecord(db, 'whatsapp', 'a');
+    const { ipc } = harness();
+    await expect(react(ipc, slack.id)).resolves.toEqual({ ok: true });
+    await expect(react(ipc, whatsapp.id)).resolves.toEqual({ ok: true });
+    expect(ordinary.lines).toEqual([]);
   });
 });

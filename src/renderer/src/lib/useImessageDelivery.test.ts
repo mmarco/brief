@@ -147,3 +147,20 @@ it('only the confirmed repeat of uncertain work carries the duplicate-risk ackno
   expect(action.mock.calls[1]?.[0]).not.toHaveProperty('duplicateRiskApproved');
   act(() => root.unmount());
 });
+// Value: protects=a Messages action that the live test send guard refused names the guard and its reason, not an
+// unconfirmed Messages action; why_new=add-personal-test-profiles 7.4; seam=useImessageDelivery perform catch
+it('names a live test guard refusal of a delivery action', async () => {
+  const host = document.createElement('div'),
+    root = createRoot(host);
+  await act(async () => root.render(React.createElement(Test, { value: draft })));
+  action.mockRejectedValue(
+    new Error("Error invoking remote method 'imessageSendAction': Error: live-test-recipient-refused"),
+  );
+  await act(async () => {
+    await state.send(draft, 'imessage').catch(() => undefined);
+  });
+  expect(state.error).toBe(
+    'The live test guard refused this send: a recipient is not in the allowlist. Your text stays in Brief.',
+  );
+  act(() => root.unmount());
+});

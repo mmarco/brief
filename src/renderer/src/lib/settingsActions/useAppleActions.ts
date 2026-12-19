@@ -69,10 +69,10 @@ export function useAppleActions(state: SettingsState) {
       // Mail, Notes, Calendar and Contacts sign in the 1 Apple Account in Chrome (add-browser-session-sources D12).
       await runConnect(state, id, () =>
         id === 'apple-calendar' && accountKey !== undefined
-          ? brief().connectConnector(id, { accountKey })
+          ? state.connectBrowserSource(id, { accountKey })
           : id === 'apple-mail'
-            ? brief().connectConnector(id, { backfillDays: mailBackfillDays })
-            : brief().connectConnector(id),
+            ? state.connectBrowserSource(id, { backfillDays: mailBackfillDays })
+            : state.connectBrowserSource(id),
       );
     },
     [state, imessageBackfillDays, mailBackfillDays],

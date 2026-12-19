@@ -46,6 +46,16 @@ function handoffs(profile: string): Array<{ kind: string; at: number }> {
         .map((line) => JSON.parse(line) as { kind: string; at: number })
     : [];
 }
+/** A staged attachment chip shows its short size once its private copy is ready (messaging-polish D8). */
+const READY_SIZE = /\d (?:B|KB|MB|GB)/;
+/** The state of each sent part, on New message or a reopened draft while the conversation is unknown (D4, D5). */
+const SENT_STATE = { name: 'Sent message state' } as const;
+async function filesReady(page: Page, names: string[]): Promise<void> {
+  for (const name of names)
+    await expect(page.locator('.chat-draft-file').filter({ hasText: name })).toContainText(READY_SIZE, {
+      timeout: 30_000,
+    });
+}
 function sends(path: string): number {
   return existsSync(path) ? (JSON.parse(readFileSync(path, 'utf8')) as { sends: unknown[] }).sends.length : 0;
 }
@@ -109,7 +119,7 @@ for (const scenario of ['send-before-dispatch-fail', 'send-post-native-exit', 's
       await page.evaluate((id) => {
         location.hash = `/chat/draft/${id}`;
       }, draft);
-      await expect(page.getByRole('region', { name: 'Messages delivery status' })).toBeVisible();
+      await expect(page.getByRole('region', SENT_STATE)).toBeVisible();
       expect(sends(state)).toBe(scenario === 'send-before-dispatch-fail' ? 0 : 1);
       if (scenario === 'send-before-dispatch-fail') {
         await page.getByRole('button', { name: 'Send again…' }).click();
@@ -167,7 +177,7 @@ for (const retention of ['keep', 'delete'] as const)
         dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] });
       }, file);
       await page.getByRole('button', { name: 'Attach files', exact: true }).click();
-      await expect(page.locator('.chat-draft-files')).toContainText('Ready', { timeout: 30_000 });
+      await expect(page.locator('.chat-draft-files')).toContainText(READY_SIZE, { timeout: 30_000 });
       await page.getByRole('textbox', { name: 'Message', exact: true }).fill(`Held fixture ${Date.now()}`);
       await page.getByRole('button', { name: 'Send', exact: true }).click();
       // This state file is written by the stub only after the native operation ran.
@@ -246,9 +256,7 @@ test('mixed batch: Send remaining dispatches only the untouched photo', async ()
       [notes, photo],
     );
     await page.getByRole('button', { name: 'Attach files', exact: true }).click();
-    const preview = page.getByRole('region', { name: 'Messages send preview' });
-    await expect(preview).toContainText('notes.txt · separate message', { timeout: 30_000 });
-    await expect(preview).toContainText('photo.jpg · separate message');
+    await filesReady(page, ['notes.txt', 'photo.jpg']);
     await page.getByRole('textbox', { name: 'Message', exact: true }).fill(`Mixed fixture ${Date.now()}`);
     await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeEnabled({ timeout: 30_000 });
     await page.getByRole('button', { name: 'Send', exact: true }).click();
@@ -272,16 +280,17 @@ test('mixed batch: Send remaining dispatches only the untouched photo', async ()
     await page.evaluate((id) => {
       location.hash = `/chat/draft/${id}`;
     }, draft);
-    const status = page.getByRole('region', { name: 'Messages delivery status' });
-    await expect(status).toContainText('photo.jpg · Waiting');
-    await expect(status).toContainText('notes.txt · Delivery uncertain');
+    const status = page.getByRole('region', SENT_STATE);
+    // The photo never left Brief: it waits behind Send remaining, under the last part that did.
+    await expect(status).toContainText('notes.txt · Not confirmed by Messages');
+    await expect(status).not.toContainText('photo.jpg');
     await status.getByRole('button', { name: 'Send remaining', exact: true }).click();
     await expect.poll(() => sends(state), { timeout: 30_000 }).toBe(3);
     // The sequence's last outcome repeats, so the photo ends uncertain too; only it was sent.
     await expect
       .poll(parts, { timeout: 30_000 })
       .toEqual([expect.stringMatching(/^text:(accepted|observed)$/), 'file:uncertain', 'file:uncertain']);
-    await expect(status).toContainText('photo.jpg · Delivery uncertain');
+    await expect(status).toContainText('photo.jpg · Not confirmed by Messages');
     const params = sentParams(state);
     expect(params.map((sent) => ('text' in sent ? 'text' : 'file'))).toEqual(['text', 'file', 'file']);
     expect(params[2]!.file).not.toBe(params[1]!.file);
@@ -315,10 +324,7 @@ test('send-automation-denied: Not sent with recovery; granting nothing sends unt
       dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] });
     }, notes);
     await page.getByRole('button', { name: 'Attach files', exact: true }).click();
-    await expect(page.getByRole('region', { name: 'Messages send preview' })).toContainText(
-      'notes.txt · separate message',
-      { timeout: 30_000 },
-    );
+    await filesReady(page, ['notes.txt']);
     await page.getByRole('textbox', { name: 'Message', exact: true }).fill(`Denied fixture ${Date.now()}`);
     await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeEnabled({ timeout: 30_000 });
     await page.getByRole('button', { name: 'Send', exact: true }).click();
@@ -338,8 +344,8 @@ test('send-automation-denied: Not sent with recovery; granting nothing sends unt
       await page.evaluate((id) => {
         location.hash = `/chat/draft/${id}`;
       }, draft);
-      const status = page.getByRole('region', { name: 'Messages delivery status' });
-      await expect(status).toContainText('1. Text · Not sent', { timeout: 30_000 });
+      const status = page.getByRole('region', SENT_STATE);
+      await expect(status).toContainText('Text · Not sent', { timeout: 30_000 });
       return status;
     };
     let status = await openStatus();
@@ -349,8 +355,10 @@ test('send-automation-denied: Not sent with recovery; granting nothing sends unt
     await expect(status).toContainText(
       `Messages didn't allow Brief to send. Allow ${appName} under System Settings › Privacy & Security › Automation › Messages, then choose Send remaining.`,
     );
-    await expect(status).toContainText('notes.txt · Waiting');
-    await expect(status).not.toContainText('Delivery uncertain');
+    // The file never left Brief: it waits behind Send remaining.
+    await expect(status).not.toContainText('notes.txt');
+    await expect(status.getByRole('button', { name: 'Send remaining', exact: true })).toBeEnabled();
+    await expect(status).not.toContainText('Not confirmed');
     await expect(status.getByRole('button', { name: 'Send again…' })).toHaveCount(0);
     await expect(status.getByRole('button', { name: 'Retry', exact: true })).toHaveCount(0);
     await expect(page.getByRole('alertdialog', { name: 'Confirm duplicate risk' })).toHaveCount(0);
@@ -372,7 +380,7 @@ test('send-automation-denied: Not sent with recovery; granting nothing sends unt
     page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief);
     status = await openStatus();
-    await expect(status).toContainText('notes.txt · Waiting');
+    await expect(status).not.toContainText('notes.txt');
     // A wrong startup repair or replay would land shortly after launch: give it a bounded window before asserting.
     await page.waitForTimeout(3_000);
     expect(sends(state)).toBe(0);
@@ -495,8 +503,8 @@ test('normal Quit during a held send relaunches uncertain without resend', async
     await page.evaluate((id) => {
       location.hash = `/chat/draft/${id}`;
     }, draft);
-    const status = page.getByRole('region', { name: 'Messages delivery status' });
-    await expect(status).toContainText('Text · Delivery uncertain');
+    const status = page.getByRole('region', SENT_STATE);
+    await expect(status).toContainText('Text · Not confirmed by Messages');
     await expect(status).toContainText('The send result is unknown. Check Messages before trying again.');
     await expect(status.getByRole('button', { name: 'Send again…' })).toBeVisible();
     await expect(status.getByRole('button', { name: 'Send remaining', exact: true })).toHaveCount(0);
@@ -536,9 +544,7 @@ test('discard after acceptance keeps the file lease', async () => {
       [notes, photo],
     );
     await page.getByRole('button', { name: 'Attach files', exact: true }).click();
-    const preview = page.getByRole('region', { name: 'Messages send preview' });
-    await expect(preview).toContainText('notes.txt · separate message', { timeout: 30_000 });
-    await expect(preview).toContainText('photo.jpg · separate message');
+    await filesReady(page, ['notes.txt', 'photo.jpg']);
     await page.getByRole('textbox', { name: 'Message', exact: true }).fill(`Discard fixture ${Date.now()}`);
     await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeEnabled({ timeout: 30_000 });
     await page.getByRole('button', { name: 'Send', exact: true }).click();
@@ -597,13 +603,23 @@ test('discard after acceptance keeps the file lease', async () => {
     heldBytes();
     expect(one<{ n: number }>(profile, 'SELECT COUNT(*) n FROM imessage_send_batches')!.n).toBe(1);
 
-    // Its recovery controls stay with the batch after the draft is gone.
-    const status = page.getByRole('region', { name: 'Messages delivery status' });
-    await expect(status).toContainText('notes.txt · Accepted by Messages · awaiting history');
-    await expect(status).toContainText('photo.jpg · Delivery uncertain');
-    const item = (filename: string) => status.getByRole('listitem').filter({ hasText: filename });
-    await expect(item('notes.txt').getByRole('button', { name: 'Check', exact: true })).toBeVisible();
-    await expect(item('photo.jpg').getByRole('button', { name: 'Check', exact: true })).toBeVisible();
+    // Its recovery controls stay with the batch after the draft is gone: the conversation that Messages made for the
+    // address shows the uncertain photo under the sent message (messaging-polish D4).
+    const directChat = (): string | undefined =>
+      one<{ chat_guid: string }>(profile, "SELECT chat_guid FROM imessage_chats WHERE chat_guid LIKE '%;+14155550198'")
+        ?.chat_guid;
+    await expect.poll(directChat, { timeout: 30_000 }).toBeTruthy();
+    const accountId = one<{ id: string }>(profile, "SELECT id FROM source_accounts WHERE source='imessage'")!.id;
+    await page.evaluate(
+      (href) => {
+        location.hash = href;
+      },
+      conversationHref({ source: 'imessage', accountId, nativeConversationId: directChat()! }),
+    );
+    const status = page.getByTestId('chat-history');
+    const item = (filename: string) => status.locator('[data-chat-send]').filter({ hasText: filename });
+    await expect(item('photo.jpg')).toContainText('Not confirmed by Messages', { timeout: 30_000 });
+    await expect(item('photo.jpg').getByRole('button', { name: 'Check delivery', exact: true })).toBeVisible();
     await expect(item('notes.txt').getByRole('button', { name: 'Send again…' })).toHaveCount(0);
     await expect(status.getByRole('button', { name: 'Send again…' })).toHaveCount(1);
     expect(sends(state)).toBe(3);

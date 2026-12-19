@@ -1,7 +1,5 @@
 /**
- * The cost of durable Messages/WhatsApp unread (complete-uat-ws02-inbox-unread-attention D5,
- * `gstack-shortcut(dec-chat-unread-walk)`): the unread walks now read every incoming chat message since the account's
- * start, minus those with a Brief read choice, instead of the last seven days. The corpus is a WhatsApp account
+ * Unread coverage and latency for individually verified WhatsApp messages. The account
  * connected 90 days ago with 20,000 incoming messages over those 90 days in 300 chats, 98% opened in Brief (a read
  * choice) and 2% unread. The counts and the first Unread page must be exact, and, under BRIEF_LATENCY=1 (wall-clock
  * bounds fail under full-suite load; vitest.config.ts), stay under the existing 500 ms default (best of ten). Logs
@@ -19,7 +17,7 @@ const BOUND_MS = 500;
 const NOW = Date.UTC(2026, 9, 19, 12);
 const DAY = 86_400_000;
 const MESSAGES = 20_000;
-const UNREAD = MESSAGES / 50;
+let UNREAD = 0;
 let db: Db;
 let account: string;
 
@@ -35,6 +33,7 @@ beforeAll(() => {
     db.prepare(`INSERT INTO whatsapp_messages(record_id,account_id,chat_jid,message_id,timestamp,direction,forwarded,context,body,body_format,body_status,normalized_body,normalized_preview,normalized_status)
     VALUES(?,?,?,?,?,'incoming',0,'personal','b','text','ok','b','b','ok')`);
   const opened = db.prepare('INSERT INTO record_read_state(record_id,read,updated_at,choice_revision) VALUES(?,1,?,1)');
+  const verified = db.prepare('INSERT INTO chat_read_observations VALUES(?,?,0,?)');
   const step = Math.floor((90 * DAY) / MESSAGES);
   db.transaction(() => {
     for (let i = 0; i < MESSAGES; i++) {
@@ -42,6 +41,10 @@ beforeAll(() => {
       record.run(id, account, `w${i}`, 'whatsapp');
       message.run(id, account, `chat-${i % 300}@s.whatsapp.net`, `w${i}`, NOW - i * step);
       if (i % 50 !== 7) opened.run(id, NOW);
+      else {
+        verified.run(id, account, NOW);
+        if (NOW - i * step >= new Date(2026, 8, 20).getTime()) UNREAD++;
+      }
     }
   })();
 });
@@ -60,10 +63,10 @@ const best = (run: () => void): { best: number; median: number } => {
 const latency = process.env.BRIEF_LATENCY === '1';
 
 it(`Unread counts over 20,000 incoming WhatsApp messages in 90 days stay under the existing ${BOUND_MS} ms latency default`, () => {
-  const counts = () => inboxAccountCounts(db, { unread: true }).find((c) => c.accountId === account)?.count;
+  const counts = () => inboxAccountCounts(db, { unread: true }, NOW).find((c) => c.accountId === account)?.count;
   const filters = () => inboxFilterCounts(db, NOW).find((c) => c.accountId === account);
   const page = () => listInboxConversations(db, { source: 'whatsapp', unread: true, limit: 25 }, NOW);
-  // Exact first: every unopened message since the start, however old (not only the last 7 days).
+  // Exact first: only verified unread messages in the active window.
   expect(counts()).toBe(UNREAD);
   expect(filters()).toMatchObject({ all: MESSAGES, unread: UNREAD });
   expect(page().messageCount).toBe(UNREAD);

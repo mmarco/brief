@@ -5,6 +5,9 @@ import { inboxAccountCounts, isInboxRecord } from './inboxMembership';
 import { listInboxSource } from '../source/sourceInspection';
 import { INBOX_GROUP_SOURCES } from '../../shared/web/inboxConversations';
 import type { OutlookMailFolderRef } from '../../source/payloads/outlook-mail';
+import { commitTeamsPage, teamsRecordId, teamsTestMessage } from '../testing/teams';
+import { inboxListGeneration } from './inboxAttention';
+import { listInboxConversations } from './inboxConversations';
 
 const OUTLOOK_FOLDERS: Record<string, OutlookMailFolderRef> = {
   inbox: { id: 'f-inbox', role: 'inbox', name: 'Inbox', held: true },
@@ -210,7 +213,163 @@ describe('Inbox membership from committed source facts', () => {
       counts.filter((c) => INBOX_GROUP_SOURCES[group].includes(c.source)).reduce((n, c) => n + c.count, 0);
     expect(counts.find((c) => c.source === 'outlook-mail')?.count).toBe(2);
     expect(INBOX_GROUP_SOURCES.email).toEqual(['gmail', 'apple-mail', 'outlook-mail']);
-    expect(INBOX_GROUP_SOURCES.messaging).toEqual(['imessage', 'whatsapp', 'slack']);
+    expect(INBOX_GROUP_SOURCES.messaging).toEqual(['imessage', 'whatsapp', 'slack', 'teams']);
     expect([sum('email'), sum('messaging')]).toEqual([3, 1]);
+  });
+
+  // Value: protects=the inbox-membership delta for Teams: chats are in, a channel message only by verified mention,
+  // participation or a Brief follow, an unfollowed discussion stays out and an own message is never received;
+  // fails_when=INBOX_WHERE.teams admits every channel post, ignores the follow overrides, admits own messages, or differs
+  // from Slack's rule (a reply in a followed discussion, whatever its time);
+  // why_new=unify-teams-shared-surfaces 5.1; seam=none
+  it('admits Teams chats and only eligible channel discussions', () => {
+    const key = 'tenant:alex@example.org';
+    const at = 1_800_000_000_000;
+    const own = { own: true };
+    const account = commitTeamsPage(db, key, {
+      conversations: [
+        { kind: 'direct', id: 'dm', name: 'Mina Torres' },
+        { kind: 'channel', id: 'general', teamId: 'team', name: 'General' },
+      ],
+      messages: [
+        teamsTestMessage('dm', 'chat-in', at),
+        teamsTestMessage('dm', 'chat-own', at + 1, own),
+        // An ordinary channel post: nobody mentions the user and the user takes no part.
+        teamsTestMessage('general', 'plain', at + 2),
+        teamsTestMessage('general', 'mention', at + 3, { mentionsSelf: true }),
+        // A discussion the user started, and one the user replied in.
+        teamsTestMessage('general', 'started', at + 4, own),
+        teamsTestMessage('general', 'started-reply', at + 5, { parent: 'started' }),
+        teamsTestMessage('general', 'joined', at + 6),
+        teamsTestMessage('general', 'joined-own', at + 7, { ...own, parent: 'joined' }),
+        teamsTestMessage('general', 'joined-reply', at + 8, { parent: 'joined' }),
+        // A mention, then an unfollow in Brief, then a reply without a mention.
+        teamsTestMessage('general', 'unfollowed', at + 9, { mentionsSelf: true }),
+        teamsTestMessage('general', 'unfollowed-reply', at + 10, { parent: 'unfollowed' }),
+        // A discussion the user follows in Brief only.
+        teamsTestMessage('general', 'followed', at + 11),
+        teamsTestMessage('general', 'followed-reply', at + 12, { parent: 'followed' }),
+        // A reply that arrived before the user replied: the user follows the discussion now, as Slack's subscription
+        // is read from the latest facts.
+        teamsTestMessage('general', 'late-joined', at + 13),
+        teamsTestMessage('general', 'late-joined-early', at + 14, { parent: 'late-joined' }),
+        teamsTestMessage('general', 'late-joined-own', at + 15, { ...own, parent: 'late-joined' }),
+        // A reply that mentions the user, and a later reply of that discussion without a mention.
+        teamsTestMessage('general', 'mention-root', at + 16),
+        teamsTestMessage('general', 'mention-reply', at + 17, { parent: 'mention-root', mentionsSelf: true }),
+        teamsTestMessage('general', 'after-mention', at + 18, { parent: 'mention-root' }),
+      ],
+    });
+    const follow = db.prepare("INSERT INTO chat_follow_overrides VALUES(?,'teams','general',?,?,1)");
+    follow.run(account, 'unfollowed', 0);
+    follow.run(account, 'followed', 1);
+    const member = (message: string) =>
+      isInboxRecord(db, teamsRecordId(db, key, message.startsWith('chat') ? 'dm' : 'general', message));
+    expect(
+      Object.fromEntries(
+        [
+          'chat-in',
+          'chat-own',
+          'plain',
+          'mention',
+          'started',
+          'started-reply',
+          'joined',
+          'joined-own',
+          'joined-reply',
+          'unfollowed',
+          'unfollowed-reply',
+          'followed',
+          'followed-reply',
+          'late-joined',
+          'late-joined-early',
+          'mention-root',
+          'mention-reply',
+          'after-mention',
+        ].map((message) => [message, member(message)]),
+      ),
+    ).toEqual({
+      'chat-in': true,
+      'chat-own': false,
+      plain: false,
+      mention: true,
+      started: false,
+      'started-reply': true,
+      joined: false,
+      'joined-own': false,
+      'joined-reply': true,
+      // A message that mentions the user stays in, as a Slack mention does. Only the later reply loses the
+      // discussion's reason.
+      unfollowed: true,
+      'unfollowed-reply': false,
+      // Slack's rule: a reply in a followed discussion, never the root post that was not a reason itself.
+      followed: false,
+      'followed-reply': true,
+      'late-joined': false,
+      'late-joined-early': true,
+      'mention-root': false,
+      'mention-reply': true,
+      'after-mention': true,
+    });
+    expect(inboxAccountCounts(db)).toEqual([{ source: 'teams', accountId: account, count: 9 }]);
+    expect(listInboxSource(db, { source: 'teams', accountId: account, limit: 50 }).rows).toHaveLength(9);
+  });
+
+  // Review D3: three Teams inputs change Inbox membership or attention without a record change. Each one moves the
+  // account's Inbox generation and refuses a cursor issued before it, as the Slack conversation triggers do.
+  it.each([
+    [
+      'a Teams follow override is written',
+      "INSERT INTO chat_follow_overrides VALUES(@account,'teams','general','plain',1,1)",
+    ],
+    [
+      'a Teams follow override is deleted',
+      "DELETE FROM chat_follow_overrides WHERE account_id=@account AND source='teams'",
+    ],
+    [
+      'a Teams follow override changes',
+      "UPDATE chat_follow_overrides SET followed=0 WHERE account_id=@account AND source='teams'",
+    ],
+    [
+      'a Teams conversation rule is written',
+      "INSERT INTO teams_conversation_attention VALUES(@account,'general','always',1)",
+    ],
+    [
+      'a Teams conversation rule changes',
+      "UPDATE teams_conversation_attention SET attention='never' WHERE account_id=@account",
+    ],
+    ['a Teams conversation rule is deleted', 'DELETE FROM teams_conversation_attention WHERE account_id=@account'],
+    [
+      'a Teams conversation loses access',
+      "UPDATE teams_conversations SET accessible=0 WHERE account_id=@account AND conversation='general'",
+    ],
+  ])('moves the Teams Inbox generation and refuses an older cursor when %s', (_name, change) => {
+    const key = 'tenant:alex@example.org';
+    const at = 1_800_000_000_000;
+    const now = at + 60_000;
+    const account = commitTeamsPage(db, key, {
+      conversations: [
+        { kind: 'direct', id: 'dm', name: 'Mina Torres' },
+        { kind: 'group', id: 'team-chat', name: 'Team chat' },
+        { kind: 'channel', id: 'general', teamId: 'team', name: 'General' },
+      ],
+      messages: [
+        teamsTestMessage('dm', 'chat-in', at),
+        teamsTestMessage('team-chat', 'group-in', at + 1),
+        teamsTestMessage('general', 'plain', at + 2),
+      ],
+    });
+    // The rows that the update and delete cases change.
+    db.prepare("INSERT INTO chat_follow_overrides VALUES(?,'teams','general','other',1,1)").run(account);
+    db.prepare("INSERT INTO teams_conversation_attention VALUES(?,'dm','priorities',1)").run(account);
+    const generation = () => inboxListGeneration(db, { source: 'teams', accountId: account }, now);
+    const before = generation();
+    const page = listInboxConversations(db, { limit: 1 }, now);
+    expect(page.nextCursor).not.toBeNull();
+    db.prepare(change).run({ account });
+    expect(generation()).not.toBe(before);
+    expect(() => listInboxConversations(db, { limit: 1, cursor: page.nextCursor! }, now)).toThrow(
+      'inbox-conversations-changed',
+    );
   });
 });

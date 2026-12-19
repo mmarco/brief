@@ -34,6 +34,8 @@
   --brief-type-list-title: 400 24px/30px var(--brief-font-display);
   --brief-type-reader-heading: 400 28px/1.2 var(--brief-font-display);
   --brief-type-body: 400 15px/1.55 var(--brief-font-body);
+  --brief-type-account-title: 600 19px/24px var(--brief-font-body);
+  --brief-type-source-heading: 400 27px/1.25 var(--brief-font-display);
   --brief-type-body-line: 400 15px/1.35 var(--brief-font-body);
   --brief-type-small: 400 10pt/1.45 var(--brief-font-body);
   --brief-type-label: 700 10pt/1.2 var(--brief-font-body);

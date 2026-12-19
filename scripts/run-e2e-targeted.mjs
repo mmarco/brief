@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
-import { ISOLATED_DELIVERY_SPEC, REAL_SPEC, REFERENCE_SPEC } from './e2e-execution.mjs';
+import { ISOLATED_DELIVERY_SPEC, LIVE_SPEC, PERSONAL_SPEC, REAL_SPEC, REFERENCE_SPEC } from './e2e-execution.mjs';
 
 function spawn(command, args, options = {}) {
   const result = spawnSync(command, args, { encoding: 'utf8', windowsHide: true, ...options });
@@ -18,6 +18,10 @@ export function planTargetedRuns(selection, workers = 2) {
   if (files.some((file) => REAL_SPEC.test(file))) throw Error('Real acceptance runs separately from branch iteration');
   if (files.some((file) => REFERENCE_SPEC.test(file)))
     throw Error('Reference captures run only with BRIEF_REFERENCE_CAPTURE=1 and --project=references');
+  if (files.some((file) => PERSONAL_SPEC.test(file)))
+    throw Error('Personal specs run only with BRIEF_PERSONAL_TESTS=1 and --project=personal');
+  if (files.some((file) => LIVE_SPEC.test(file)))
+    throw Error('Live specs run only with BRIEF_LIVE_TESTS=1 and --project=live');
   return [
     { project: 'isolated-delivery', files: files.filter((file) => ISOLATED_DELIVERY_SPEC.test(file)), workers },
     { project: 'gate', files: files.filter((file) => !ISOLATED_DELIVERY_SPEC.test(file)), workers: 1 },

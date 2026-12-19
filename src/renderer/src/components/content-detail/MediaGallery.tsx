@@ -16,13 +16,29 @@ import { useMediaPreparation } from '../../lib/useContentMedia';
 import AudioPreview from './AudioPreview';
 declare module 'yet-another-react-lightbox' {
   interface SlideTypes {
+    waiting: { type: 'waiting' };
     audio: { type: 'audio'; attachment: ContentMediaDescriptor; title: string };
     preview: { type: 'preview'; attachment: ContentMediaDescriptor; title: string };
   }
 }
 const versionKey = (a: ContentMediaDescriptor): string => a.id + ':' + (a.version ?? a.mimeType);
 const plugins = [Inline, Video, Zoom, Fullscreen, Captions, Counter];
-export default function MediaGallery({ manifest }: { manifest: ContentMediaManifest }): JSX.Element {
+const panePlugins = [Inline, Video, Zoom, Captions];
+const albumPlugins = [...panePlugins, Counter];
+export interface GalleryPane {
+  index: number;
+  count: number;
+  onIndexChange(index: number): void;
+  loading?: boolean;
+  controller?: React.RefObject<import('yet-another-react-lightbox').ControllerRef>;
+}
+export default function MediaGallery({
+  manifest,
+  pane,
+}: {
+  manifest: ContentMediaManifest | null;
+  pane?: GalleryPane;
+}): JSX.Element {
   const active = useRef<string | null>(null),
     fullscreen = useRef<FullscreenRef>(null);
   const [, selectionChanged] = useState(0);
@@ -31,7 +47,7 @@ export default function MediaGallery({ manifest }: { manifest: ContentMediaManif
   const [failure, setFailure] = useState<string | null>(null);
   const files = useMemo(
     () =>
-      manifest.attachments
+      (manifest?.attachments ?? [])
         .filter(
           (a) =>
             a.kind !== 'pdf' &&
@@ -45,7 +61,7 @@ export default function MediaGallery({ manifest }: { manifest: ContentMediaManif
             key: a.id + ':' + page,
           })),
         ),
-    [manifest.attachments, pages],
+    [manifest?.attachments, pages],
   );
   const index = Math.max(
     0,
@@ -53,7 +69,7 @@ export default function MediaGallery({ manifest }: { manifest: ContentMediaManif
   );
   const selected = files[index],
     normalize = !!selected && fallbacks.has(selected.key + versionKey(selected.attachment));
-  const prepared = useMediaPreparation(manifest.grantId, selected?.attachment, selected?.page ?? 0, normalize);
+  const prepared = useMediaPreparation(manifest?.grantId ?? '', selected?.attachment, selected?.page ?? 0, normalize);
   useEffect(() => {
     if (prepared.descriptor?.pages && selected) {
       const id = versionKey(selected.attachment),
@@ -83,6 +99,13 @@ export default function MediaGallery({ manifest }: { manifest: ContentMediaManif
       }),
     [files, index, prepared.descriptor, pages],
   );
+  const album = pane && pane.count > 1 ? pane : null;
+  const presented = useMemo<Slide[]>(() => {
+    if (!album) return slides.length || !pane ? slides : [{ type: 'waiting' }];
+    return Array.from({ length: album.count }, (_, i) =>
+      i === album.index && slides[index] ? slides[index]! : { type: 'waiting' },
+    );
+  }, [slides, index, album?.index, album?.count, !!pane]);
   const failed = () => {
     if (!selected) return;
     const a = prepared.descriptor ?? selected.attachment;
@@ -96,15 +119,24 @@ export default function MediaGallery({ manifest }: { manifest: ContentMediaManif
     } else setFailure(a.filename);
   };
   return (
-    <div className="content-media__viewer" onErrorCapture={failed}>
+    <div
+      className="content-media__viewer"
+      onErrorCapture={failed}
+      onDoubleClickCapture={(event) => {
+        if (pane && event.target instanceof HTMLVideoElement) event.preventDefault();
+      }}
+    >
       <Lightbox
-        plugins={plugins}
-        slides={slides}
-        index={index}
-        carousel={{ finite: true, preload: 0 }}
+        plugins={!pane ? plugins : presented.length > 1 ? albumPlugins : panePlugins}
+        slides={presented}
+        index={album?.index ?? index}
+        counter={{ separator: pane ? 'of' : '/' }}
+        carousel={{ finite: true, preload: 0, ...(pane ? { padding: 0 } : {}) }}
         render={{
           slide: ({ slide, offset }) =>
-            slide.type === 'audio' ? (
+            slide.type === 'waiting' ? (
+              <p role="status">{pane?.loading ? 'Preparing local media…' : 'Media preview unavailable.'}</p>
+            ) : slide.type === 'audio' ? (
               offset === 0 ? (
                 <AudioPreview
                   url={slide.attachment.url!}
@@ -121,7 +153,7 @@ export default function MediaGallery({ manifest }: { manifest: ContentMediaManif
             ) : undefined,
         }}
         zoom={{ maxZoomPixelRatio: 4 }}
-        controller={{ aria: true, focus: false }}
+        controller={{ aria: true, focus: false, ...(pane?.controller ? { ref: pane.controller } : {}) }}
         fullscreen={{ ref: fullscreen }}
         inline={{
           className: 'content-media__gallery',
@@ -131,15 +163,27 @@ export default function MediaGallery({ manifest }: { manifest: ContentMediaManif
         }}
         video={{
           autoPlay: false,
+          ...(pane ? { controlsList: 'nofullscreen nodownload' } : {}),
           preload: 'metadata',
           controls: true,
           playsInline: true,
           disableRemotePlayback: true,
           disablePictureInPicture: true,
         }}
-        labels={{ Lightbox: 'Local attachment media', 'Photo gallery': 'Attachment gallery' }}
+        labels={{
+          ...(album ? { Next: 'Next item', Previous: 'Previous item' } : {}),
+          Lightbox: 'Local attachment media',
+          'Photo gallery': 'Attachment gallery',
+        }}
         on={{
           view: ({ index: current }) => {
+            if (album) {
+              if (current !== album.index) {
+                setFailure(null);
+                album.onIndexChange(current);
+              }
+              return;
+            }
             const next = files[current]?.key ?? null;
             if (next !== active.current) {
               active.current = next;

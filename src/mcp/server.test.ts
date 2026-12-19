@@ -99,7 +99,7 @@ describe('Brief MCP server through the in-process client', () => {
         expect(JSON.stringify(properties[key]), `${name}.${key}`).toMatch(/"boolean"/);
       expect(JSON.stringify(properties.unread)).toMatch(/implies inbox.*Nothing is marked read/);
       expect(JSON.stringify(properties.unread)).toMatch(
-        /defaults to the last 30 days; tell the user the default was used; when the user names a period, pass from\/to/,
+        /unread covers only the last 30 days\. Tell the user about this limit/,
       );
       expect(JSON.stringify(properties.mentionsMe)).toMatch(/@here, @channel and @everyone do not count/);
       expect(JSON.stringify(properties.replyThreadId)).toMatch(/replyThreadId of a Slack record/);
@@ -118,7 +118,7 @@ describe('Brief MCP server through the in-process client', () => {
     expect(tools.find((t) => t.name === 'count_records')!.description).toMatch(/inbox, unread and mentionsMe/);
     for (const name of ['list_records', 'count_records'])
       expect(tools.find((t) => t.name === name)!.description, name).toMatch(
-        /unread defaults to the last 30 days; tell the user the default was used/,
+        /unread covers only the last 30 days\. Tell the user about this limit/,
       );
     expect(tools.find((t) => t.name === 'get_record')!.description).toMatch(/replyThreadId/);
     expect(tools.find((t) => t.name === 'search')!.description).toMatch(/replyThreadId/);

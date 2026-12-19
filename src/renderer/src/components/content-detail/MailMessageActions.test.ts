@@ -24,7 +24,14 @@ it('sets only the exact mail unread and settles failed saves before retry', asyn
   vi.stubGlobal('brief', undefined);
   Object.assign(window, { brief: { setRecordRead: save } });
   await act(async () =>
-    root.render(React.createElement(MailMessageActions, { recordId: 'mail-b', source: 'gmail', onReadChoice: choice })),
+    root.render(
+      React.createElement(MailMessageActions, {
+        timestamp: Date.now(),
+        recordId: 'mail-b',
+        source: 'gmail',
+        onReadChoice: choice,
+      }),
+    ),
   );
   const click = async (name: string) =>
     act(async () =>
@@ -55,7 +62,7 @@ it('Reply calls onReply for Gmail', async () => {
         React.createElement(
           'div',
           { onClick: row },
-          React.createElement(MailMessageActions, { recordId: `m-${source}`, source, onReply }),
+          React.createElement(MailMessageActions, { timestamp: Date.now(), recordId: `m-${source}`, source, onReply }),
         ),
       ),
     );
@@ -77,7 +84,9 @@ it('Apple Mail Reply stays disabled with its reason', async () => {
   const save = vi.fn();
   Object.assign(window, { brief: { setRecordRead: save } });
   await act(async () =>
-    root.render(React.createElement(MailMessageActions, { recordId: 'mail-a', source: 'apple-mail' })),
+    root.render(
+      React.createElement(MailMessageActions, { timestamp: Date.now(), recordId: 'mail-a', source: 'apple-mail' }),
+    ),
   );
   const reply = host.querySelector<HTMLButtonElement>('[aria-label="Reply"]')!;
   expect(reply.getAttribute('aria-disabled')).toBe('true');
@@ -108,7 +117,9 @@ it('exposes a functional Star; reveal only reads the star', async () => {
   resetMessageStarsForTests();
   Object.assign(window, { brief: { setRecordRead: save, messageStarStates: states, setMessageStar: star } });
   await act(async () =>
-    root.render(React.createElement(MailMessageActions, { recordId: 'mail-a', source: 'apple-mail' })),
+    root.render(
+      React.createElement(MailMessageActions, { timestamp: Date.now(), recordId: 'mail-a', source: 'apple-mail' }),
+    ),
   );
   await act(async () => new Promise((resolve) => setTimeout(resolve, 30)));
   expect(states).toHaveBeenCalledWith(['mail-a']);
@@ -132,7 +143,9 @@ it('offers the More menu of placeholders for Gmail and Apple Mail, and none for 
     ['apple-mail', true],
     ['outlook-mail', false],
   ] as const) {
-    await act(async () => root.render(React.createElement(MailMessageActions, { recordId: `m-${source}`, source })));
+    await act(async () =>
+      root.render(React.createElement(MailMessageActions, { timestamp: Date.now(), recordId: `m-${source}`, source })),
+    );
     expect(host.querySelector('[aria-label="Show more"]') !== null, source).toBe(shown);
   }
 });
@@ -150,7 +163,11 @@ it('a Gmail permission gap links to shared Google Settings without asking or ret
     retryMessageStar = vi.fn(async () => ({ ...notSynced, sync: 'saving', failure: null }));
   resetMessageStarsForTests();
   Object.assign(window, { brief: { messageStarStates: states, allowStarSync, retryMessageStar } });
-  await act(async () => root.render(React.createElement(MailMessageActions, { recordId: 'mail-g', source: 'gmail' })));
+  await act(async () =>
+    root.render(
+      React.createElement(MailMessageActions, { timestamp: Date.now(), recordId: 'mail-g', source: 'gmail' }),
+    ),
+  );
   await act(async () => new Promise((resolve) => setTimeout(resolve, 30)));
   const review = host.querySelector<HTMLAnchorElement>('a[aria-label="Review Google permissions"]');
   expect(review?.getAttribute('href')).toBe('#/settings/google?account=owner%2Bstars%40example.com');
@@ -175,7 +192,9 @@ it("an Outlook star's Allow star sync opens the consent dialog for Outlook, and 
   resetMessageStarsForTests();
   Object.assign(window, { brief: { messageStarStates: states, allowStarSync, retryMessageStar } });
   await act(async () =>
-    root.render(React.createElement(MailMessageActions, { recordId: 'mail-o', source: 'outlook-mail' })),
+    root.render(
+      React.createElement(MailMessageActions, { timestamp: Date.now(), recordId: 'mail-o', source: 'outlook-mail' }),
+    ),
   );
   await act(async () => new Promise((resolve) => setTimeout(resolve, 30)));
   await act(async () =>
@@ -218,8 +237,13 @@ it('with shortcut, S toggles this message star once; without it, S does nothing'
       React.createElement(
         'div',
         null,
-        React.createElement(MailMessageActions, { recordId: 'selected', source: 'gmail', shortcut: true }),
-        React.createElement(MailMessageActions, { recordId: 'other', source: 'gmail' }),
+        React.createElement(MailMessageActions, {
+          timestamp: Date.now(),
+          recordId: 'selected',
+          source: 'gmail',
+          shortcut: true,
+        }),
+        React.createElement(MailMessageActions, { timestamp: Date.now(), recordId: 'other', source: 'gmail' }),
         React.createElement('input', { id: 'field' }),
       ),
     ),
@@ -233,4 +257,72 @@ it('with shortcut, S toggles this message star once; without it, S does nothing'
   expect(star).not.toHaveBeenCalled();
   await press(document.body);
   expect(star.mock.calls).toEqual([['selected', true]]);
+});
+
+it.each(['gmail', 'apple-mail', 'outlook-mail'] as const)(
+  'previews only the second %s message and cancels to its own menu',
+  async (source) => {
+    const preview = vi.fn(async () => null);
+    const remove = vi.fn();
+    Object.assign(window, { brief: { sourceRecordDeletePreview: preview, sourceRecordDelete: remove } });
+    await act(async () =>
+      root.render(
+        ['a', 'b'].map((recordId) =>
+          React.createElement(MailMessageActions, {
+            key: recordId,
+            recordId,
+            source,
+            localDelete: { title: recordId },
+          }),
+        ),
+      ),
+    );
+    const more = host.querySelectorAll<HTMLButtonElement>('[aria-label="Show more"]')[1]!;
+    await act(async () => {
+      more.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    const actions = document.querySelectorAll<HTMLElement>('[role=menuitem]');
+    expect(actions[actions.length - 1]?.textContent).toContain('Delete from Brief');
+    await act(async () => actions[actions.length - 1]!.click());
+    expect(preview).toHaveBeenCalledTimes(1);
+    expect(preview).toHaveBeenCalledWith({ recordId: 'b' });
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    expect(remove).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(more);
+  },
+);
+
+it('releases the unread control if availability changes during a save', async () => {
+  let finish!: () => void;
+  const save = vi.fn(
+    () =>
+      new Promise<void>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  Object.assign(window, { brief: { setRecordRead: save } });
+  const render = (unavailable: boolean) =>
+    act(() =>
+      root.render(
+        React.createElement(MailMessageActions, {
+          timestamp: Date.now(),
+          recordId: 'mail-b',
+          source: 'gmail',
+          unavailable,
+        }),
+      ),
+    );
+  const button = () => host.querySelector<HTMLButtonElement>('[aria-label="Mark unread"]')!;
+  render(false);
+  act(() => button().click());
+  render(true);
+  render(false);
+  expect(button().disabled).toBe(true);
+  await act(async () => finish());
+  expect(button().disabled).toBe(false);
 });

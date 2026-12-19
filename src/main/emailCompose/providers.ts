@@ -28,6 +28,19 @@ const semantic = (html: string, text: string): string =>
     .update(JSON.stringify([html, text]))
     .digest('hex');
 const escapeHtml = (value: string): string => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+/** iCloud wraps the saved fragment. Ignore one exact pair only for the message fingerprint. */
+function icloudDraftBody(html: string): string {
+  const start = '<html><body>';
+  const end = '</body></html>';
+  return html.startsWith(start) && html.endsWith(end) ? html.slice(start.length, -end.length) : html;
+}
+
+/** Exchange adds this inert document around the saved body. Compare the inner markup without changing it. */
+const outlookDraftBody = (html: string): string =>
+  /^<html><head>\s*<meta http-equiv="Content-Type" content="text\/html; charset=utf-8"><\/head><body>([\s\S]*)<\/body><\/html>\s*$/i.exec(
+    html,
+  )?.[1] ?? html;
+
 const graphAddresses = (recipients: GraphMessage['toRecipients']): string[] =>
   recipients.map((recipient) => {
     const value = recipient.emailAddress?.address;
@@ -115,7 +128,7 @@ export interface EmailComposeProvidersDeps {
   stagingRoot: string;
   /** Rechecks the account and exact draft generation/revision before private file changes. */
   authorize(owner: ComposeFileOwner): void;
-  markup: Pick<EmailMarkupService, 'import' | 'render'>;
+  markup: Pick<EmailMarkupService, 'import' | 'render' | 'shape'>;
   gmailWriterFor(owner: ComposeAccountFence, signal: AbortSignal): GmailDraftWriter | Promise<GmailDraftWriter>;
   gmailDownload(
     owner: ComposeAccountFence,
@@ -177,12 +190,32 @@ export function createEmailComposeProviders(deps: EmailComposeProvidersDeps) {
     if (rendered.kind !== 'ok') throw new Error('email-compose-provider-body-unavailable');
     return rendered.text;
   };
+  /**
+   * Gmail's compose form does not keep the HTML that Brief pasted (see `emailHtmlShape`). An exact comparison then
+   * refused every send (`email-compose-stage-conflict`). The body is the draft's own when both have the same shape:
+   * the result is then the draft's rendered HTML and text. Any other body stays as Gmail gave it, and is a conflict as
+   * before.
+   */
+  const ownGmailBody = async (
+    html: string,
+    draft: PrivateEmailDraft,
+  ): Promise<{ html: string; text: string } | null> => {
+    const prepared = await deps.markup.render(draft.id, draft.revision, draft.fields.markdown);
+    if (prepared.kind !== 'ok' || prepared.html === html) return null;
+    const [observed, own] = await Promise.all([deps.markup.shape(html), deps.markup.shape(prepared.html)]);
+    return observed === own ? { html: prepared.html, text: prepared.text } : null;
+  };
   const threadFor = (
     draft: PrivateEmailDraft,
     binding: ProviderDraftBinding,
     evidence: ThreadEvidence,
   ): EmailThread | null => {
-    if (!draft.parentRecordId) return null;
+    const replyParentRecordId =
+      draft.savePolicy === 'local' && draft.kind === 'draft' ? draft.replyParentRecordId : null;
+    if (!draft.parentRecordId && !replyParentRecordId) return null;
+    const effectiveDraft = replyParentRecordId
+      ? { ...draft, kind: 'reply' as const, parentRecordId: replyParentRecordId }
+      : draft;
     const db = deps.db();
     const operation = heldEmailOperation(db, draft.id);
     const committed = readEmailRevision(db, draft.id, draft.providerRevisionId);
@@ -193,7 +226,7 @@ export function createEmailComposeProviders(deps: EmailComposeProvidersDeps) {
     for (const thread of candidates) {
       const parent = emailComposeTarget(db, thread.parentRecordId);
       const proven = proveProviderThread(
-        draft,
+        effectiveDraft,
         thread,
         parent,
         evidence.provider === 'gmail' && binding.provider === 'gmail'
@@ -247,7 +280,8 @@ export function createEmailComposeProviders(deps: EmailComposeProvidersDeps) {
         return createGmailComposeProvider({
           writerFor: deps.gmailWriterFor,
           ...(deps.now ? { now: deps.now } : {}),
-          recordObserved: (snapshot) => deps.recordObserved(draft, `observation-${randomUUID()}`, snapshot),
+          recordObserved: (snapshot, operationId) =>
+            deps.recordObserved(draft, operationId ?? `observation-${randomUUID()}`, snapshot),
           readSentEvidence: async (attempt, checkSignal) => {
             if (checkSignal.aborted || attempt.logicalDraftId !== draft.id || attempt.accountId !== account.accountId)
               return null;
@@ -270,12 +304,14 @@ export function createEmailComposeProviders(deps: EmailComposeProvidersDeps) {
               })),
               signal,
             );
-            const html = remote.bodyHtml || escapeHtml(remote.bodyText).replace(/\n/g, '<br>');
-            // Gmail's compose form keeps the HTML that Brief pasted and makes the text form itself, without the "> "
-            // marks of a quotation. As for Outlook, the exact HTML proves Brief's readable text.
-            const text = remote.bodyHtml
-              ? await canonicalText(html, draft)
-              : remote.bodyText || (await canonicalText(html));
+            const observed = remote.bodyHtml || escapeHtml(remote.bodyText).replace(/\n/g, '<br>');
+            const own = remote.bodyHtml ? await ownGmailBody(observed, draft) : null;
+            const html = own?.html ?? observed;
+            // Gmail's compose form makes the text form itself, without the "> " marks of a quotation. As for Outlook,
+            // the draft's own HTML proves Brief's readable text.
+            const text =
+              own?.text ??
+              (remote.bodyHtml ? await canonicalText(html, draft) : remote.bodyText || (await canonicalText(html)));
             return {
               from: remote.from,
               to: remote.to,
@@ -311,20 +347,22 @@ export function createEmailComposeProviders(deps: EmailComposeProvidersDeps) {
               remoteFiles.map((part) => ({
                 name: part.name,
                 mimeType: part.contentType || 'application/octet-stream',
-                size: part.size,
+                // Exchange attachment metadata can include storage overhead. The materializer checks the bytes.
                 download: (path, downloadSignal) =>
                   deps.outlookDownload(account, remote.id, part, path, downloadSignal),
               })),
               signal,
             );
-            const text =
-              remote.body.contentType === 'text'
-                ? remote.body.content
-                : await canonicalText(remote.body.content, draft);
-            const html =
-              remote.body.contentType === 'html' ? remote.body.content : escapeHtml(text).replace(/\n/g, '<br>');
+            const body = outlookDraftBody(remote.body.content);
+            const text = remote.body.contentType === 'text' ? remote.body.content : await canonicalText(body, draft);
+            const html = remote.body.contentType === 'html' ? body : escapeHtml(text).replace(/\n/g, '<br>');
+            const from =
+              remote.from?.emailAddress?.address ||
+              remote.sender?.emailAddress?.address ||
+              (await writer.verifyAccount()).mail ||
+              '';
             return {
-              from: remote.from?.emailAddress?.address ?? '',
+              from,
               to: graphAddresses(remote.toRecipients),
               cc: graphAddresses(remote.ccRecipients),
               bcc: graphAddresses(remote.bccRecipients),
@@ -387,7 +425,7 @@ export function createEmailComposeProviders(deps: EmailComposeProvidersDeps) {
               subject: stored.subject,
               html,
               text,
-              semanticFingerprint: semantic(html, text),
+              semanticFingerprint: semantic(icloudDraftBody(html), text),
               files,
               thread: threadFor(draft, binding, { provider: 'apple-mail', headers }),
               inReplyTo: stored.inReplyTo,

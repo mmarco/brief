@@ -111,6 +111,15 @@ describe('setLaunchLocation', () => {
 });
 
 describe('resolveLaunchLocation', () => {
+  it.each([
+    '/contacts?view=review&item=name-match%3Ac1',
+    '/contacts?view=attention&rules=messages',
+    '/attention-rules',
+  ])('opens All contacts on relaunch from %s', (href) => {
+    setLaunchLocation(db, href, 1);
+    expect(resolveLaunchLocation(db)).toEqual({ href: '/contacts' });
+  });
+
   it('no row resolves to null', () => {
     expect(resolveLaunchLocation(db)).toEqual({ href: null, reason: 'none' });
   });

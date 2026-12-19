@@ -3,7 +3,8 @@ import { test, expect, type Page } from '@playwright/test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { launchServices } from './helpers/launchServices';
+import { launchStockElectron } from './helpers/stockElectronLaunch';
+import { connectGmailDefaultSix } from './helpers/fixtureMailSources';
 import { expectTopBarLead } from './helpers/topBarGeometry';
 
 const query = 'Q3 launch sync';
@@ -43,15 +44,15 @@ async function fieldStyle(
 test('Search keeps the shell field at regular, compact and native zoom sizes', async () => {
   test.setTimeout(120_000);
   const profile = mkdtempSync(join(tmpdir(), 'brief-search-field-style-'));
-  let app: Awaited<ReturnType<typeof launchServices>> | undefined;
+  let app: Awaited<ReturnType<typeof launchStockElectron>> | undefined;
   try {
-    app = await launchServices(profile, {
+    app = await launchStockElectron(profile, {
       BRIEF_GMAIL_FIXTURE: '1',
     });
     const page = await app.firstWindow();
     await page.waitForFunction(() => Boolean(window.brief));
-    const connected = await page.evaluate(() => window.brief.connectConnector('gmail'));
-    expect(connected.status).toBe('connected');
+    // Gmail signs in through the browser-session fixture with the removed gog fixture's default six.
+    await connectGmailDefaultSix(app, page, profile);
     await expect
       .poll(async () => (await page.evaluate((q) => window.brief.search(q), query)).sourceHits.length, {
         timeout: 45_000,

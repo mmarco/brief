@@ -2,6 +2,31 @@
 
 Inbox uses the same foreground/background readonly lanes as Content, Contacts, provider Chat and saved Ask. Initial loads, selection, expansion, explicit paging/Refresh/Retry and Back use foreground; warm refills and quiet event/timer revalidation with usable data held use background. First-result automatic retries stay foreground. Main retains qualification, generation fences, file verification and actions. See foreground reader acceptance.
 
+## Read and manage a message
+
+The detail pane scrolls vertically through the entire email. The original email frame adjusts to the body after layout and image changes. Keep horizontal scrolling for wide tables.
+
+To remove a held record, select **Show more** on that record. Select **Delete from Brief**. Review the record and the scope before you confirm. Cancel returns focus to the menu button. Provider actions remain separate.
+
+In the account content view, use **Import issues** to inspect records with known gaps. Check the saved parts and the suggested action. An account or conversation gap can lack individual records. Do not infer missing message counts.
+
+## Saved Teams conversations
+
+Microsoft Teams is an Inbox source (unify-teams-shared-surfaces, migrations 127 and 128). The Inbox source menu lists Microsoft Teams under Messaging, with its counts and one entry for each account. Teams rows interleave by date with the rows of the other sources in the one Inbox list. The list has one sort, one cursor and one pager. Teams has no separate Inbox section. The shared counts, filters and reader apply to Teams as to Slack.
+
+A received message of a direct, group or meeting chat enters Inbox. A channel message enters Inbox only for one of these reasons (`INBOX_WHERE.teams`, `src/db/chat/adapters/teamsInbox.ts`). This is the Slack rule on Teams facts:
+
+- It mentions you. Only a verified mention counts.
+- It is a reply in a discussion that you follow.
+
+You follow a discussion when you follow it in Brief, or when you sent or were mentioned in a message of the discussion, and you did not unfollow it in Brief. This is the follow of the Threads view. It applies to every reply, also to a reply from before you took part. The root post of a discussion enters Inbox only when it mentions you.
+
+An ordinary channel post does not enter Inbox. Open the channel from People. Your own messages are never received messages.
+
+Provider unread is the read fact of a verified Teams observation. A message without that fact is read. A read choice in Brief overrides it (`record_read_state`). Stars, Favorites, drafts and follows use the shared stores of every chat source: `message_stars`, `chat_favorites`, `chat_drafts` and `chat_follow_overrides`. A Teams conversation star is its Chat favorite, as for Slack. Teams has no provider star. Done, Mark unread and priority answers use the shared owners.
+
+Threads includes Teams discussions in the shared feed. Drafts and Sent list Teams rows as ordinary outbox rows. Sent requires held evidence that the message is yours. Pending attempts never appear as sent messages. See [Teams](sources/teams.md) for the remaining limits and [Teams validation](validation/teams.md) for live checks and restrictions.
+
 ## Source attention inheritance
 
 Prioritized includes Standard candidates plus the existing Slack sender/type
@@ -19,11 +44,11 @@ fifty. Capabilities and validation.
 See also: [Inbox conversations](designs/inbox-conversations.md).
 
 The Inbox (`/inbox`) groups qualifying held messages before paging. All sources
-merges Gmail, Apple Mail, Outlook Mail, Messages, WhatsApp and Slack by the latest held message
+merges Gmail, Apple Mail, Outlook Mail, Messages, WhatsApp, Slack and Microsoft Teams by the latest held message
 in either direction; Email only, Messaging only or one source/account can be
 chosen instead (see "Views, addresses and the source choice"). `src/db/inbox/inboxConversations.ts`
 owns source/account/native conversation identity (mail thread IDs, iMessage chat
-GUIDs, WhatsApp JIDs and Slack conversation IDs). Missing mail thread IDs are
+GUIDs, WhatsApp JIDs, Slack conversation IDs and Teams conversation IDs). Missing mail thread IDs are
 singletons, never grouped by sender or subject. Standard previews the latest held message. Prioritized previews and opens the newest qualifying waiting message from the assigned group. Each waiting conversation appears once, under its first matching active priority or under Always. The All and
 Unread list heads, coverage and the sidebar's Inbox/Unread counts remain
 **message** counts; page controls and bucket headings explicitly name
@@ -93,7 +118,7 @@ not wait leaves it in For your information. A featured message whose settings
 are all By priority and that matches no active priority is in For your
 information: By priority adds no wait of its own. With matching off, only the
 Always path decides. The time is
-`m.timestamp` (integer ms) for all six sources, Slack included, whose list order
+`m.timestamp` (integer ms) for all seven sources, Slack included, whose list order
 stays on `ts`. A message with no time sorts at `-8640000000000001`: any sent
 message with a time answers it, and it waits while nothing does. The
 conversation is the one that the list groups by: the account plus the native
@@ -109,7 +134,7 @@ last-sent lookup matches the bare native column, so each source's
 holds the rule for each source: Gmail `provider_sent=1`; Outlook Mail
 `provider_sent=1 AND held=1`; Apple Mail a message in a Sent role mailbox
 (`@attentionMailSent`, from `appleMailRoleMailboxKeys(db, 'sent', …)`); iMessage,
-WhatsApp and Slack the adapter's `outgoingWhere`. `inboxOutbox.ts` re-exports it,
+WhatsApp, Slack and Teams the adapter's `outgoingWhere`. `inboxOutbox.ts` re-exports it,
 and `recordStreams` takes its Gmail, Outlook Mail and chat Sent streams from it.
 Apple Mail's Sent tab keeps one stream per Sent mailbox key. The rule lives in its
 own leaf module because `inboxAttention.ts` cannot import `inboxOutbox.ts`
@@ -189,7 +214,7 @@ holder Contacts and a name) to each row of the bounded page. The Inbox shows no
 reason (compact-inbox-density-and-controls D3): the Why control, the Why panel,
 the deciding sentence (`decidingSentence`, now deleted), the provenance line and
 "<Name> wrote last" are removed, with no replacement. The facts stay on the row
-data: the sender card leads with the displayed person's profile, puts muted source and account details at the bottom right, and uses `sender`. The available Contact's avatar, name and identity form one profile link. A known unavailable profile has no link. The source details and actions remain outside it. A divider starts Attention rules for one editable Contact. Reset sits beside that heading only for an explicit override. Matched priority appears only when the target matches a priority while matching is on. The sections, counts and quick actions
+data: the sender card leads with the displayed person's profile, shows the source and account together below the identity, and uses `sender`. Only **View profile** opens the Contact. A known unavailable profile has no link. The source details and actions remain outside it. A divider starts Attention rules for one editable Contact. Reset sits beside that heading only for an explicit override. Matched priority appears only when the target matches a priority while matching is on. The sections, counts and quick actions
 use the rest. Standard has no attention facts: there the card uses the Contact
 that the row's own Contact pass found for the name the trigger shows (`who.contact`
 or `who.shared`; on a channel or group row, the writer's `who.senderContact` or
@@ -312,29 +337,23 @@ user.
 
 ## Unread state
 
-A record is unread by one rule (`UNREAD_SQL`, `src/db/inbox/recordReadState.ts`): the user's read or unread choice
-in Brief (`record_read_state`) wins; otherwise the provider says, Gmail by its UNREAD label, Apple Mail and Outlook by
-their read flags, Slack by its read points. Messages and WhatsApp report no read state, so each iMessage and WhatsApp
-account has one fixed **unread start** (`chat_unread_starts`, migration 081; `src/db/inbox/chatUnreadStarts.ts`,
-complete-uat-ws02-inbox-unread-attention): an incoming message with no Brief choice is unread when its source
-timestamp is at or after the start, and read when it is earlier. The first activation records the start at that
-moment minus seven days (`CHAT_UNREAD_SEED_MS`), so first connection seeds the previous week as unread; an account
-already connected at the upgrade got the upgrade moment minus seven days, so nothing changed visibly at that launch.
+Brief shows read status for today and the previous 29 local calendar dates. Older messages stay in history
+and search. A wider view shows them without unread badges or read actions. The list and counts refresh
+when the local day changes, even without a new import.
 
-The start never moves: no read uses the clock, so an unopened message stays unread however old it gets, and Refresh,
-Retry, Reimport, a keep-Disconnect and reconnect, a same-number WhatsApp relink, a wider window, an older-history
-request and a clock change all keep it. Account **Delete keeps the start** too (it is deliberately not in
-`ACCOUNT_STATE_TABLES`; the row holds only the account id, two instants and an origin code), so a reconnect never
-reseeds and restored messages read as they would have. Older history imported later, dated before the start, reads
-read. An account without a row (a test, or a race before activation commits) binds `Number.MAX_SAFE_INTEGER` and has
-no default-unread message, never a rolling window. Applying the rule writes no Brief choice, choice revision, receipt
-or provider state. The same rule serves Inbox, Inbox Unread and its counts, the sidebar, the Chat rail, conversation
-histories, Threads, Content, Contact conversations, the Ask thread pane and Ask's `unread` filter (whose own 30-day
-default is unchanged). The reads seek each account's time index from its start
-(`*_messages_account_time (account_id=? AND timestamp>?)`), so Unread costs grow with the history since connect,
-minus the messages with a Brief choice: `gstack-shortcut(dec-chat-unread-walk)`, measured by
-`inboxUnread.scale.test.ts` (20,000 incoming WhatsApp messages over 90 days). The memo and cursor generation key on
-the starts (`chatUnreadBoundaries`), not on the time.
+Inside this window, the user's choice in Brief takes priority. Otherwise `UNREAD_SQL` checks Gmail labels,
+iCloud Mail and Outlook flags, Slack thread or conversation read points, and verified observations for
+Teams, Messages and WhatsApp. [Teams chat positions](sources/teams.md#read-status-in-teams-chats) cover
+saved messages even when the cache omits their content. Individual Teams flags remain available as a fallback.
+Missing evidence preserves the previous verified observation.
+Only Messages uses the original unread start as a fallback.
+
+A WhatsApp unread count cannot identify a message. Brief shows only individually verified unread messages
+and explicit local choices. A stable zero can confirm a read only for incoming IDs that both snapshots cover.
+The check opens no chat and sends no read receipt.
+
+The same rule applies to Inbox, the sidebar, Chat, Threads, Content, Contact conversations and Ask.
+Expiry preserves original content and saved choices. Brief removes expired chat observations in batches.
 
 **A chosen group stays on Unread page 1** (fix-unread-held-row-and-approval-card): choosing a conversation under
 Unread holds it (`hold`, `hooks/useInboxConversationPages.ts`), so the re-reads the user did not ask for (a committed
@@ -542,8 +561,8 @@ returns one row per visible account: `{accountId, source, all, unread,
 threadsWithNewReplies, starred, drafts, sent}`. `all` and `unread` come from
 `inboxAccountCounts` (the single owner of the unread rule, now also limited to
 held records, so a count agrees with its list); `threadsWithNewReplies` from
-`countChatThreads` with `unreadReplies`, issued only for Slack and iMessage
-accounts; `starred` counts conversations, `drafts` and `sent` messages. Main's
+`countChatThreads` with `unreadReplies`, issued only for Slack, iMessage and
+Teams accounts; `starred` counts conversations, `drafts` and `sent` messages. Main's
 handler drops any account that is not visible when the reply lands, so a
 removing account never counts. The renderer's one store
 (`lib/useInboxFilterCounts.ts`; `useInboxFilterCountsOwner` mounted once in
@@ -650,8 +669,8 @@ status ("Flagged in Apple Mail"); removing it writes a Brief-local "not starred"
 
 Threads (`components/inbox/InboxThreadsView.tsx`) is Chat's relevant-discussion
 feed (`chatThreads`, `chatThreadExcerpts`, `chatThreadReplies`, unchanged; see
-docs/chat.md) under a `ChatScope` mapped from the choice: its Slack and iMessage
-sources and accounts. Email only, a mail source or WhatsApp issues no feed read
+docs/chat.md) under a `ChatScope` mapped from the choice: its Slack, iMessage
+and Teams sources and accounts. Email only, a mail source or WhatsApp issues no feed read
 and shows a truthful empty state. The list head shows threads with new replies;
 cards open once their excerpt loads, and replies are disclosed on open. The
 reader opens only thread-feed messages (a root or reply of an eligible
@@ -673,8 +692,9 @@ and Sent scope tabs with their counts. `listInboxDrafts` / `listInboxSent`
 cursor: Drafts holds Brief's local chat drafts (`chat_drafts`), private
 Markdown email drafts (`email_compose_drafts`), Gmail `DRAFT`-labelled
 messages (`provider_draft`), Apple Mail Drafts-mailbox messages and Outlook
-drafts in a held folder. A private draft suppresses an imported twin only by
-exact committed account/generation/native binding, never subject. Sent holds imported outgoing chat
+drafts in a held folder. A private draft suppresses an imported twin when
+Brief verifies its exact provider binding or import origin in the same
+account and generation. Sent holds imported outgoing chat
 messages (each adapter's `outgoingWhere`), Gmail `SENT` (`provider_sent`), Apple
 Mail Sent-mailbox messages (mailbox roles: docs/sources/apple-mail.md) and
 Outlook Sent Items messages (`provider_sent`, held). Rows use `InboxRow` through
@@ -684,8 +704,12 @@ header names the account, then the place: "Saved in Brief", "Draft in Gmail" /
 A local chat draft opens its editor embedded in the reader pane (save, Discard;
 no Send). A private mail draft opens the shared composer at
 `/inbox/compose?resume=<logicalId>`; an acquired Gmail, Apple Mail or Outlook
-draft opens by its held record after exact provider validation. Legacy New message
-opens the shared composer at `/inbox/compose` for an eligible mail account
+draft opens by its held record after exact provider validation. Choose
+**Edit draft** to copy a supported provider draft once. Reopen its **Saved
+in Brief** row to continue editing the copy. New emails start blank and save
+in Brief. Send immediately verifies the saved revision and keeps the
+imported original at the provider. New message opens the shared composer
+at `/inbox/compose` for an eligible mail account
 ([email compose](validation/email-compose.md)). Opening a Drafts or Sent row marks nothing read, and those views
 hide the reader's read toggle. Mail outside the import window or in unimported
 mailboxes is not shown.
@@ -781,6 +805,10 @@ windows and coarse pointers keep the inline bar (above an outgoing bubble, below
 an incoming body). Outgoing Messages and WhatsApp bubbles keep their timestamp
 below. Expanded replies
 use the [compact reply layout](DESIGN.md#inbox-reader).
+
+Select an image attachment thumbnail to open the [image preview](designs/reader-media.md#image-previews-in-inbox-and-chat)
+inside the reader. **Full screen** hides the controls in that pane. The Inbox list stays available.
+Select **Close preview** to return to the same place in the conversation.
 Hover or focus reveals the actions without moving the message.
 An open menu keeps the bar visible. Compact and coarse-pointer layouts
 show the actions directly. Explicit unread fences automatic/retry
@@ -858,6 +886,8 @@ own key handling. Collapse returns focus to the opener.
 The following source rules also apply inside the disclosed tray.
 
 ## Reader reply box
+
+If Brief warns that your changes are unsaved, choose **Keep editing** to stay in the reader. **Leave anyway** continues to the requested destination. A private copy can remain in Brief even when the provider did not confirm the save. See [navigation history](designs/navigation-history.md#leave-a-composer).
 
 The Inbox reader places the mail composer below its selected message. The live Ask reader and Inbox chats use a reply box below the scrolling history (`components/inbox/ReaderReplyBox.tsx`, mail part
 `MailReplyBox.tsx`; improve-inbox-reply-composers). It serves every live email

@@ -47,6 +47,18 @@ export function heldEmailOperation(db: Db, draftId: string): EmailOperation | nu
     .get(draftId) as Row | undefined;
   return row ? fromRow(row) : null;
 }
+export function emailStageOperationForAttempt(
+  db: Db,
+  attempt: { draftId: string; localRevision: number; createdAt: number },
+): EmailOperation | null {
+  const row = db
+    .prepare(
+      `SELECT * FROM email_compose_operations WHERE draft_id=? AND local_revision=? AND kind='save'
+    AND created_at>=? ORDER BY created_at DESC,id DESC LIMIT 1`,
+    )
+    .get(attempt.draftId, attempt.localRevision, attempt.createdAt) as Row | undefined;
+  return row ? fromRow(row) : null;
+}
 export function beginEmailOperation(
   db: Db,
   draftId: string,

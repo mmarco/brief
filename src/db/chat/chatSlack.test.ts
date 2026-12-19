@@ -270,6 +270,7 @@ it('names catalog-only groups with all/some/no profiles; confirmed membership re
       catalogEntry('G3', 'mpim', { name: 'mpdm-test-1', memberIds: ['UMISSING'] }),
       catalogEntry('G4', 'mpim', { name: 'mpdm-test-1', memberIds: [ME.userId] }),
       catalogEntry('G5', 'mpim', { name: 'Team Dinner', memberIds: ['U1'] }),
+      catalogEntry('G6', 'mpim', { name: 'mpdm-test-2', memberIds: [ME.userId, 'U1', 'U2', 'UMISSING', 'UOLD'] }),
     ],
     db,
   );
@@ -283,6 +284,16 @@ it('names catalog-only groups with all/some/no profiles; confirmed membership re
     'G4',
     'Team Dinner',
   ]);
+  const heading = (id: string) =>
+    chatConversation(db, { source: 'slack', accountId: h.account, nativeConversationId: id }, now);
+  expect(heading('G1').headingParticipants?.map((part) => [part.identity, part.text])).toEqual([
+    ['slack:T0FIXTURE:U1', 'Anna'],
+    ['slack:T0FIXTURE:U2', 'Dev'],
+  ]);
+  expect(heading('G5').headingParticipants).toBeUndefined();
+  expect(heading('G6').label).toBe('Anna, Dev, UMISSING +1');
+  expect(heading('G6').headingParticipants?.map((part) => part.text)).toEqual(['Anna', 'Dev', 'UMISSING']);
+  expect(heading('G6').headingTail).toBe(' +1');
   h.send([
     slackMessage({
       conversation: 'G1',

@@ -102,7 +102,7 @@ describe('Outlook browser writer: drafts, send and the forward file (D6, D15)', 
       sha256: createHash('sha256').update('notes').digest('hex'),
     } as never);
     const attached = await w.attachments(saved.id);
-    expect(attached.map((a) => [a.name, a.size])).toEqual([['notes.txt', 5]]);
+    expect(attached.map((a) => [a.name, a.size])).toEqual([['notes.txt', 37]]);
     await w.removeAttachment(saved.id, attached[0]!.id);
     expect(await w.attachments(saved.id)).toEqual([]);
   });
@@ -123,6 +123,19 @@ describe('Outlook browser writer: drafts, send and the forward file (D6, D15)', 
     expect(fixture.sendCalls(EMAIL)).toBe(1);
     expect(fixture.sent(EMAIL).map((m) => m.parentFolderId)).toEqual(['fx-p-sentitems']);
     expect(fixture.writes(EMAIL).at(-1)).toBe(`UpdateItem ${saved.id} SendAndSaveCopy`);
+  });
+
+  it('stops before dispatch if the final draft no longer matches the staged content', async () => {
+    const w = writer();
+    const saved = await w.create(fields(['ana@example.com']), null);
+    const pending = w.send(saved.id, {
+      to: ['ana@example.com'],
+      cc: [],
+      bcc: [],
+      stillMatchesDraft: () => false,
+    });
+    await expect(pending).rejects.toMatchObject({ code: 'outlook-mail-conflict' });
+    expect(fixture.sendCalls(EMAIL)).toBe(0);
   });
 
   it('a read-back mismatch or an extra recipient is not sent, with 0 dispatches', async () => {

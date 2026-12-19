@@ -18,40 +18,14 @@ import { createEmbeddingsIpc } from './embeddings';
 import { createDebugIpc } from './debug';
 import { identityCipher } from '../tokenCipher';
 import { createAskKeyStore } from '../askKeys';
-import type { LocalAskModelStatus } from '../../shared/web/localAskModels';
 import { DEFAULT_LLM_SETTINGS, type LlmSettings } from '../../shared/web/types';
 import { priorityState } from '../../db/inbox/priorities';
 import { createLlmapiLimiter } from '../../llm/llmapiLimiter';
 import { readPrefs, updatePrefs } from '../prefs-store';
 import { ASK_KEY_ENV_NAMES } from '../../llm/askRoute';
 import { decisionModelOf } from '../../shared/web/decisionProviders';
-import { createPriorityRuntime } from '../priorities/priorityRuntime';
+import { createPriorityRuntime, rankedRoutesOf } from '../priorities/priorityRuntime';
 import { createPrioritiesIpc } from './priorities';
-
-/** The local model manager's calls, recorded; each action resolves only when the test says so. */
-function fakeLocalAskModel(state: LocalAskModelStatus['state'] = 'not-downloaded') {
-  const calls: string[] = [];
-  const pending: (() => void)[] = [];
-  const action = (name: string) => () => {
-    calls.push(name);
-    return new Promise<void>((resolve) => pending.push(resolve));
-  };
-  return {
-    calls,
-    finish: () => pending.splice(0).forEach((resolve) => resolve()),
-    refresh: async (): Promise<LocalAskModelStatus> => {
-      calls.push('refresh');
-      return { state, managed: true, progress: null, foundPath: null, error: null };
-    },
-    download: action('download'),
-    useFound: action('useFound'),
-    start: action('start'),
-    stop: action('stop'),
-    cancel: () => {
-      calls.push('cancel');
-    },
-  };
-}
 
 /** A key store over the test directory with the identity cipher and the given environment. */
 function askKeys(env: NodeJS.ProcessEnv = {}, encryptionAvailable = true) {
@@ -89,7 +63,6 @@ it('settings: refuses a disallowed external URL without opening it, and saves on
   const invoke = registered(
     createSettingsIpc({
       prefsPath: () => join(dir, 'preferences.json'),
-      localAskModel: fakeLocalAskModel(),
       llmapiModels: async () => ({ status: 'unavailable' }),
       openRouterModels: async () => ({ status: 'unavailable' }),
       openRouterStructuredModels: async () => ({ status: 'unavailable' }),
@@ -111,12 +84,11 @@ it('settings: refuses a disallowed external URL without opening it, and saves on
   );
   expect(() => invoke('setPreferences', { llm: {} })).toThrow(IpcArgumentError);
   expect(() => invoke('setLlmSettings', { ask: { backend: 'codex' } })).toThrow(IpcArgumentError);
-  // Nothing answers and no model: Settings says not downloaded, and a saved Ollama choice is refused as an unknown backend.
-  expect(await invoke('getLocalAskStatus')).toMatchObject({ state: 'not-downloaded', managed: true });
-  expect(() => invoke('setLlmSettings', { ask: { backend: 'ollama' } })).toThrow(IpcArgumentError);
-  expect(invoke<{ ask: { backend: string } }>('setLlmSettings', { ask: { backend: 'llamacpp' } }).ask.backend).toBe(
-    'llamacpp',
+  // simplify-ai-provider-settings D5: Ollama saves as the vendor, and Bonsai's id is refused as an unknown backend.
+  expect(invoke<{ ask: { backend: string } }>('setLlmSettings', { ask: { backend: 'ollama' } }).ask.backend).toBe(
+    'ollama',
   );
+  expect(() => invoke('setLlmSettings', { ask: { backend: 'llamacpp' } })).toThrow(IpcArgumentError);
   // LLM API (add-llmapi-ask-backend): its model slot saves, an unknown model key is refused, and the list takes no arguments.
   expect(
     invoke<{ ask: { backend: string; models: { llmapi: string | null } } }>('setLlmSettings', {
@@ -140,19 +112,29 @@ it('settings: refuses a disallowed external URL without opening it, and saves on
     decisionModels: { openrouter: 'google/gemini-decision-1' },
   });
   expect(() => invoke('setLlmSettings', { decisionModels: { anthropic: 'x' } })).toThrow(IpcArgumentError);
+  // Preferences version 24 (D1): one Matching model per vendor and OpenRouter's Shortlist model replace the routes.
   expect(() => invoke('setLlmSettings', { priorityReranker: { provider: 'llmapi', model: 'rerank' } })).toThrow(
     IpcArgumentError,
   );
   expect(() =>
-    invoke('setLlmSettings', {
-      priorityClassifier: { provider: 'anthropic', kind: 'decision', model: 'claude-sonnet-5' },
-    }),
+    invoke('setLlmSettings', { priorityClassifier: { provider: 'anthropic', kind: 'chat', model: 'claude-sonnet-5' } }),
   ).toThrow(IpcArgumentError);
+  expect(() => invoke('setLlmSettings', { matchingModels: { openrouter: 'google/gemini-decision-1' } })).toThrow(
+    IpcArgumentError,
+  );
+  expect(() => invoke('setLlmSettings', { shortlistModel: 'acme/not-a-reranker' })).toThrow(IpcArgumentError);
   expect(
     invoke<LlmSettings>('setLlmSettings', {
-      priorityClassifier: { provider: 'anthropic', kind: 'chat', model: 'claude-sonnet-5' },
-    }).priorityClassifier,
-  ).toEqual({ provider: 'anthropic', kind: 'chat', model: 'claude-sonnet-5' });
+      matchingModels: {
+        openrouter: { id: 'google/gemini-decision-1', kind: 'decision' },
+        anthropic: 'claude-sonnet-5',
+      },
+      shortlistModel: 'mongodb/rerank-3',
+    }),
+  ).toMatchObject({
+    matchingModels: { openrouter: { id: 'google/gemini-decision-1', kind: 'decision' }, anthropic: 'claude-sonnet-5' },
+    shortlistModel: 'mongodb/rerank-3',
+  });
   expect(await invoke('getDecisionModels', 'openrouter')).toEqual({ status: 'unavailable' });
   expect(() => invoke('getDecisionModels', 'anthropic')).toThrow(IpcArgumentError);
   expect(await invoke('getOpenAiModels')).toEqual({ status: 'unavailable' });
@@ -186,6 +168,11 @@ it('settings: the Priority matching switch is validated, saved, read back and mi
     decisionModel: (provider) => decisionModelOf(provider, llm().decisionModels),
     decisionModelList: async () => ({ status: 'unavailable' }),
     gateFor: () => limiter,
+    // Main's composition (src/main/runtime.ts): matching follows the saved vendor and reads only its Settings-saved key.
+    rankedRoutes: () => rankedRoutesOf(llm(), () => null),
+    rankedKey: (provider) =>
+      keys.keyStatus()[provider] === 'saved' ? keys.resolveRouterEnv()[ASK_KEY_ENV_NAMES[provider]] : undefined,
+    rankedGate: () => limiter,
     clock: { now: () => 0, setTimeout: () => 0, clearTimeout: () => undefined },
     fetchImpl: fetchImpl as unknown as typeof fetch,
     log: () => undefined,
@@ -195,7 +182,6 @@ it('settings: the Priority matching switch is validated, saved, read back and mi
   const invoke = registered(
     createSettingsIpc({
       prefsPath: () => prefsPath,
-      localAskModel: fakeLocalAskModel(),
       llmapiModels: async () => ({ status: 'unavailable' }),
       openRouterModels: async () => ({ status: 'unavailable' }),
       openRouterStructuredModels: async () => ({ status: 'unavailable' }),
@@ -224,10 +210,17 @@ it('settings: the Priority matching switch is validated, saved, read back and mi
   expect(() => invoke('setLlmSettings', { priorityMatching: 'off' })).toThrow(IpcArgumentError);
   expect(settingsChanged).toHaveBeenCalledTimes(2);
 
-  // Ask's provider is independent of both matching routes; an Ask edit does not restart the matcher.
-  invoke('setLlmSettings', { ask: { backend: 'anthropic' } });
+  // An Ask-only edit leaves matching alone.
+  invoke('setLlmSettings', { ask: { systemPrompt: 'Be brief.' } });
   expect(settingsChanged).toHaveBeenCalledTimes(2);
-  expect(priorityState(db).matchingOn).toBe(true);
+
+  // Matching follows the vendor (simplify-ai-provider-settings D1): a vendor change rechecks it, and a vendor without
+  // its own saved key stops it with no-key. Nothing goes to the old vendor or to any other one.
+  invoke('setLlmSettings', { ask: { backend: 'anthropic' } });
+  expect(settingsChanged).toHaveBeenCalledTimes(3);
+  await settingsChanged.mock.results[2]!.value;
+  expect(priorityState(db).matchingOn).toBe(false);
+  expect(runtime.status()).toEqual({ state: 'no-key' });
   expect(invoke<LlmSettings>('getLlmSettings').priorityMatching).toBe(true);
   expect(fetchImpl).not.toHaveBeenCalled();
   await runtime.stop();
@@ -346,6 +339,8 @@ it('sources: delegates each operation with its validated arguments', async () =>
   const invoke = registered(
     createSourcesIpc({
       statuses: async () => [state],
+      checkConnections: () => undefined,
+      retryRead: () => false,
       syncStatus: async () => [],
       whatsappHistory: async () => ({}),
       setAside: () => [],
@@ -470,7 +465,6 @@ it('getAskBackendReadiness reports key presence only, never a key (complete-uat-
   const invoke = registered(
     createSettingsIpc({
       prefsPath: () => join(dir, 'preferences.json'),
-      localAskModel: fakeLocalAskModel(),
       llmapiModels: async () => ({ status: 'unavailable' }),
       openRouterModels: async () => ({ status: 'unavailable' }),
       openRouterStructuredModels: async () => ({ status: 'unavailable' }),
@@ -502,7 +496,6 @@ it('saveAskKey and removeAskKey return statuses only, and readiness follows them
   const invoke = registered(
     createSettingsIpc({
       prefsPath: () => join(dir, 'preferences.json'),
-      localAskModel: fakeLocalAskModel(),
       llmapiModels: async () => ({ status: 'unavailable' }),
       openRouterModels: async () => ({ status: 'unavailable' }),
       openRouterStructuredModels: async () => ({ status: 'unavailable' }),
@@ -529,6 +522,7 @@ it('saveAskKey and removeAskKey return statuses only, and readiness follows them
     llmapi: false,
     openrouter: false,
     openai: false,
+    keyRevision: { anthropic: 1 },
     keyStatus: { anthropic: 'saved', llmapi: 'missing', openrouter: 'missing', openai: 'missing' },
   });
   expect(call('saveAskKey', { backend: 'openrouter', key: secret })).toEqual({
@@ -572,7 +566,6 @@ it('saveAskKey is refused with its reason when this Mac cannot encrypt, and noth
   const invoke = registered(
     createSettingsIpc({
       prefsPath: () => join(dir, 'preferences.json'),
-      localAskModel: fakeLocalAskModel(),
       llmapiModels: async () => ({ status: 'unavailable' }),
       openRouterModels: async () => ({ status: 'unavailable' }),
       openRouterStructuredModels: async () => ({ status: 'unavailable' }),
@@ -593,7 +586,6 @@ it('refuses no free text by length: a long link, search and title reach their ha
   const settings = registered(
     createSettingsIpc({
       prefsPath: () => join(dir, 'preferences.json'),
-      localAskModel: fakeLocalAskModel(),
       llmapiModels: async () => ({ status: 'unavailable' }),
       openRouterModels: async () => ({ status: 'unavailable' }),
       openRouterStructuredModels: async () => ({ status: 'unavailable' }),
@@ -734,42 +726,4 @@ it('every contract-declared reader forward reaches its read with its arguments, 
     }
     asked.length = 0;
   }
-});
-
-// Value: protects=ask-backends "Brief manages the local model" (5.3): Settings drives Download, Cancel, Use found file and
-// Start through main, which answers at once while the work runs, and choosing another backend stops Brief's server;
-// fails_when=an action blocks the window until a 7 GB download ends, takes arguments, or a backend change leaves the
-// server running; seam=the settings domain through the real registry
-it('local model: actions return at once, take no arguments, and the selected backend starts or stops the server', async () => {
-  const model = fakeLocalAskModel();
-  const invoke = registered(
-    createSettingsIpc({
-      prefsPath: () => join(dir, 'preferences.json'),
-      localAskModel: model,
-      llmapiModels: async () => ({ status: 'unavailable' }),
-      openRouterModels: async () => ({ status: 'unavailable' }),
-      openRouterStructuredModels: async () => ({ status: 'unavailable' }),
-      decisionModels: async () => ({ status: 'unavailable' }),
-      openAiModels: { askModels: async () => ({ status: 'unavailable' }), reset: () => {} },
-      askKeys: askKeys(),
-      openExternal: async () => undefined,
-    }),
-  );
-  for (const name of [
-    'downloadLocalAskModel',
-    'useFoundLocalAskModel',
-    'startLocalAskModel',
-    'cancelLocalAskModel',
-  ] as const) {
-    expect(await invoke(name)).toBeUndefined();
-    expect(() => invoke(name, 'https://evil.example/model.gguf')).toThrow(IpcArgumentError);
-  }
-  expect(model.calls).toEqual(['download', 'useFound', 'start', 'cancel']);
-  model.calls.length = 0;
-  invoke('setLlmSettings', { ask: { models: { llamacpp: 'bonsai' } } });
-  expect(model.calls).toEqual([]);
-  invoke('setLlmSettings', { ask: { backend: 'anthropic' } });
-  invoke('setLlmSettings', { ask: { backend: 'llamacpp' } });
-  expect(model.calls).toEqual(['stop', 'start']);
-  model.finish();
 });

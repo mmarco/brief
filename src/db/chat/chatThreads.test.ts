@@ -150,7 +150,7 @@ function oracleThreads(db: Db, request: ChatPageRequest, now = Date.now()): Chat
         : `SELECT m.record_id,m.account_id,m.guid,m.timestamp,m.direction FROM imessage_messages m JOIN source_records live ON live.id=m.record_id AND live.state='live' WHERE m.account_id=@account AND m.chat_guid=@conversation AND (m.record_id IN (SELECT value FROM json_each(@members)) OR m.guid=@parent)`;
     const detail = db
       .prepare(
-        `SELECT count(CASE WHEN m.${id}<>@parent THEN 1 END) replies,coalesce(sum(${UNREAD_SQL[r.source]}),0) unread FROM (${members}) m`,
+        `SELECT count(CASE WHEN m.${id}<>@parent THEN 1 END) replies,coalesce(sum(${UNREAD_SQL[r.source as 'slack' | 'imessage']}),0) unread FROM (${members}) m`,
       )
       .get(r.source === 'slack' ? args : { ...args, members: JSON.stringify(r.members) }) as {
       replies: number;
@@ -283,13 +283,14 @@ it('Follow includes and Unfollow hides, overriding relevance; subscriptions alon
   ]);
   setChatFollow(db, ref(quiet), true, 1);
   setChatFollow(db, ref(mentioned), false, 1);
-  const page = listChatThreads(db, { scope: slackScope });
+  const now = 1_700_001_000_000;
+  const page = listChatThreads(db, { scope: slackScope }, now);
   expect(page.items.map((t) => [t.parentId, t.reasons, t.followState])).toEqual([[quiet, ['followed'], 'followed']]);
   expect(countChatThreads(db, { scope: slackScope })).toBe(page.total);
   expect(page.total).toBe(1);
   // The badge counts the same discussions: the unfollowed mention's unread reply is not counted.
   expect(page.items.map((t) => t.unread)).toEqual([2]);
-  expect(countChatThreads(db, { scope: slackScope, unreadReplies: true })).toBe(1);
+  expect(countChatThreads(db, { scope: slackScope, unreadReplies: true }, now)).toBe(1);
   // Brief's choices never write Slack's subscriptions.
   expect(db.prepare('SELECT subscribed FROM slack_threads ORDER BY thread_ts').pluck().all()).toEqual([1, 1]);
   setChatFollow(db, ref(mentioned), true, 2);
@@ -297,7 +298,7 @@ it('Follow includes and Unfollow hides, overriding relevance; subscriptions alon
     [quiet, ['followed']],
     [mentioned, ['followed', 'mention']],
   ]);
-  expect(countChatThreads(db, { scope: slackScope, unreadReplies: true })).toBe(2);
+  expect(countChatThreads(db, { scope: slackScope, unreadReplies: true }, now)).toBe(2);
 });
 it('groups nested iMessage replies by their actual root, exposes missing parents and excludes WhatsApp quotes', () => {
   const r = seedRecord(db, 'imessage', 'root');
@@ -821,7 +822,7 @@ it('counts only Threads destinations with an unread held reply, agreeing with th
   const slackScope = { sources: ['slack' as const], accountIds: [h.account] };
   const now = 1_700_001_000_000;
   expect(countChatThreads(db, { scope: slackScope })).toBe(2);
-  expect(countChatThreads(db, { scope: slackScope, unreadReplies: true })).toBe(1);
+  expect(countChatThreads(db, { scope: slackScope, unreadReplies: true }, now)).toBe(1);
   const feed = listChatThreads(db, { scope: slackScope }, now).items.filter((t) => t.unread > 0);
   expect(feed).toHaveLength(1);
   expect(feed[0]?.parentId).toBe(root1);
@@ -843,7 +844,7 @@ it('counts unread-reply destinations over the feed rule without reading parents 
   );
   // Every third thread read only through its parent: its replies are unread; the rest have no read point (read).
   db.prepare('UPDATE slack_threads SET last_read=thread_ts WHERE rowid % 3 = 0').run();
-  const now = 1791306000000;
+  const now = 1_700_025_000_000;
   // The feed's own verdict, every page.
   let feedUnread = 0,
     cursor: string | undefined;
@@ -859,10 +860,69 @@ it('counts unread-reply destinations over the feed rule without reading parents 
     sql.push(text);
     return prepare(text);
   });
-  expect(countChatThreads(db, { scope, unreadReplies: true })).toBe(feedUnread);
+  expect(countChatThreads(db, { scope, unreadReplies: true }, now)).toBe(feedUnread);
   spy.mockRestore();
   // Count-only: no parent preview, no conversation label or coverage, no WhatsApp statement.
   expect(sql.join('\n')).not.toMatch(/normalized_preview|whatsapp_|slack_accounts|imessage_chats/);
   // Bounded: one count statement per 200 roots of an account (two Slack accounts of 500, one iMessage), never one per root.
   expect(sql.filter((s) => s.includes('FROM json_each(@roots) j'))).toHaveLength(2 * Math.ceil(500 / 200) + 1);
 }, 60000);
+
+// unify-teams-shared-surfaces task 4.4: Teams channel discussions on the shared history, discussion and thread reads.
+it('reads a Teams channel post, its reply count, its thread and its follow rules through the shared owners', async () => {
+  const { readChatHistory } = await import('./chatConversations');
+  const { commitTeamsPage, teamsTestMessage } = await import('../testing/teams');
+  const account = commitTeamsPage(db, 'tenant:alex@example.org', {
+    conversations: [{ id: 'design', kind: 'channel', teamId: 't', name: 'Design' }],
+    messages: [
+      teamsTestMessage('design', 'post', 10, { body: 'How should we group the notes?' }),
+      teamsTestMessage('design', 'r1', 20, { parent: 'post' }),
+      teamsTestMessage('design', 'r2', 30, { parent: 'post', own: true }),
+      teamsTestMessage('design', 'quiet', 40),
+      teamsTestMessage('design', 'orphan', 50, { parent: 'gone' }),
+      ...Array.from({ length: 60 }, (_, i) => teamsTestMessage('design', `p${i}`, 100 + i)),
+    ],
+  });
+  const conversation = { source: 'teams' as const, accountId: account, nativeConversationId: 'design' };
+  // The channel history lists posts only, newest window first, and pages older by the shared cursor.
+  const newest = readChatHistory(db, { conversation });
+  expect(newest.total).toBe(62);
+  expect(newest.messages).toHaveLength(50);
+  const older = readChatHistory(db, { conversation, cursor: newest.olderCursor! });
+  expect(older.messages.map((m) => m.nativeId)).toEqual([
+    'post',
+    'quiet',
+    ...Array.from({ length: 10 }, (_, i) => `p${i}`),
+  ]);
+  expect(older.messages[0]).toMatchObject({ replyCount: 2, parentId: null });
+  expect(older.messages[1]).toMatchObject({ replyCount: null });
+  expect(older.messages[0]!.detail).toMatchObject({ source: 'teams', conversation: { kind: 'channel' } });
+  // The thread read returns the root and its replies; a reply names its root as parent.
+  const thread = readChatHistory(db, { conversation, parentId: 'post' });
+  expect(thread.messages.map((m) => [m.nativeId, m.parentId])).toEqual([
+    ['post', null],
+    ['r1', 'post'],
+    ['r2', 'post'],
+  ]);
+  expect(thread).toMatchObject({ parentImported: true, incompleteContext: false });
+  // A reply whose root Brief does not hold reports the root unavailable.
+  expect(readChatHistory(db, { conversation, parentId: 'gone' })).toMatchObject({
+    parentImported: false,
+    incompleteContext: true,
+  });
+  // Threads: the user's own reply makes the discussion relevant; a Brief Unfollow hides it and Follow adds another.
+  const scope = { sources: ['teams' as const], accountIds: [] };
+  expect(listChatThreads(db, { scope }).items.map((t) => [t.parentId, t.reasons])).toEqual([['post', ['replied']]]);
+  setChatFollow(db, { ...conversation, parentId: 'post' }, false, 1);
+  setChatFollow(db, { ...conversation, parentId: 'quiet' }, true, 1);
+  expect(chatFollowOverride(db, { ...conversation, parentId: 'post' })).toBe(false);
+  expect(
+    db.prepare("SELECT parent_id,followed FROM chat_follow_overrides WHERE source='teams' ORDER BY parent_id").all(),
+  ).toEqual([
+    { parent_id: 'post', followed: 0 },
+    { parent_id: 'quiet', followed: 1 },
+  ]);
+  expect(listChatThreads(db, { scope }).items.map((t) => [t.parentId, t.followState])).toEqual([['quiet', 'followed']]);
+  expect(countChatThreads(db, { scope })).toBe(1);
+  expect(() => setChatFollow(db, { ...conversation, parentId: 'never' }, true, 1)).toThrow('chat-discussion-missing');
+});

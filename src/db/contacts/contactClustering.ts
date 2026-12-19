@@ -15,8 +15,7 @@
  *   shared-email    this card holds an address another card holds
  *   shared-phone    ... a phone number, when nothing else would keep the
  *                   cards apart (below)
- *   same-name       both carry the same folded name, two tokens or more,
- *                   not generic, neither a service
+ *   same-name       a historical name edge saved by migration 111
  *
  * Shared identities (add-contact-management, D125) are left out of union-find
  * and are never evidence:
@@ -51,8 +50,9 @@ import type { Db } from '../index';
 import { stmt } from '../statements';
 import { refreshEntityKinds } from './contactEntityKind';
 import { sourceEligibleSql } from '../source/sourceRetrieval';
-import { fallbackTitle, foldTokens, isPlaceholderName, nameKeyFor, type IdentityKey } from './contactIdentityNames';
+import { fallbackTitle, foldTokens, isPlaceholderName, type IdentityKey } from './contactIdentityNames';
 import { hasContactManagement, liveIdentitySql } from './contactIdentities';
+import { refreshContactNameMatchKeys } from './contactNameMatchKeys';
 
 /** Above this the pass refuses rather than hold a long write transaction. */
 export const CLUSTER_MAX_NODES = 200_000;
@@ -240,12 +240,7 @@ function loadSharing(db: Db, nodes: ReadonlySet<Node>, byNode: ReadonlyMap<Node,
   return { placed, cardPhones, sameFirstName };
 }
 
-function loadEdges(
-  db: Db,
-  nodes: ReadonlySet<Node>,
-  rows: readonly IdentityRow[],
-  held: ReadonlySet<Node> = new Set(),
-): Edge[] {
+function loadEdges(db: Db, nodes: ReadonlySet<Node>, held: ReadonlySet<Node> = new Set()): Edge[] {
   const edges: Edge[] = [];
   // A shared or placed identity is no evidence: none of its edges count.
   const has = (node: Node): boolean => nodes.has(node) && !held.has(node);
@@ -262,41 +257,24 @@ function loadEdges(
   WHERE i.source_revision=r.revision AND a.source_revision=r.revision AND ${sourceEligibleSql('r', 'c', 'active', db)}
   ORDER BY i.card_record_id,i.ordinal`,
   ).all() as { record_id: string; kind: string; normalized_value: string }[];
-  const cardIdentifiers = new Map<string, string[]>();
   for (const link of cardLinks) {
-    const values = cardIdentifiers.get(link.record_id) ?? [];
-    values.push(link.normalized_value);
-    cardIdentifiers.set(link.record_id, values);
     const card = key({ kind: 'card', value: link.record_id });
     const identifier = key({ kind: link.kind as IdentityKey['kind'], value: link.normalized_value });
     if (has(card) && has(identifier)) edges.push({ a: card, b: identifier, rule: 'same-card' });
   }
 
-  // A participant label is only a suggestion. Only current eligible cards
-  // may join otherwise independent identities by name.
-  const named = new Map<string, Node[]>();
-  const cardNames = stmt(
-    db,
-    `SELECT a.record_id,a.projected_name FROM contact_source_cards a
-     JOIN source_records r ON r.id=a.record_id JOIN source_connections c ON c.account_id=r.account_id
-     WHERE a.source_revision=r.revision AND ${sourceEligibleSql('r', 'c', 'active', db)}
-     ORDER BY a.record_id`,
-  ).all() as Array<{ record_id: string; projected_name: string }>;
-  const byCard = new Map(
-    rows.map((row) => [key({ kind: row.identity_kind as IdentityKey['kind'], value: row.identity_value }), row]),
-  );
-  for (const card of cardNames) {
-    const node = key({ kind: 'card', value: card.record_id });
-    if (!has(node) || byCard.get(node)?.entity_kind !== 'person') continue;
-    const nameKey = nameKeyFor(card.projected_name, cardIdentifiers.get(card.record_id) ?? []);
-    if (!nameKey) continue;
-    const bucket = named.get(nameKey) ?? [];
-    bucket.push(node);
-    named.set(nameKey, bucket);
-  }
-  for (const [, bucket] of [...named].sort(([a], [b]) => byKey(a, b))) {
-    const sorted = [...bucket].sort(byKey);
-    for (let i = 1; i < sorted.length; i++) edges.push({ a: sorted[0]!, b: sorted[i]!, rule: 'same-name' });
+  // Migration 111 freezes only the name edges that already joined Contacts.
+  // Identity keys keep the link across a reimport, while split decisions in
+  // clusterOnce still forbid a historical edge that conflicts with a cut.
+  if (stmt(db, "SELECT 1 FROM sqlite_master WHERE type='table' AND name='contact_historical_name_links'").get()) {
+    for (const link of stmt(
+      db,
+      'SELECT a_kind,a_value,b_kind,b_value FROM contact_historical_name_links ORDER BY a_kind,a_value,b_kind,b_value',
+    ).all() as Array<{ a_kind: IdentityKey['kind']; a_value: string; b_kind: IdentityKey['kind']; b_value: string }>) {
+      const a = key({ kind: link.a_kind, value: link.a_value });
+      const b = key({ kind: link.b_kind, value: link.b_value });
+      if (has(a) && has(b)) edges.push({ a, b, rule: 'same-name' });
+    }
   }
 
   // user-merge: the user's own edge, which needs no supporting evidence.
@@ -438,7 +416,7 @@ function clusterOnce(db: Db, now: number, opts?: ClusterOptions): ClusterResult 
   );
   const sharing = loadSharing(db, nodes, byNode);
   const held = new Set<Node>([...sharing.placed.keys(), ...sharing.cardPhones.keys()]);
-  const edges = [...loadEdges(db, nodes, rows, held), ...sharing.sameFirstName].sort(
+  const edges = [...loadEdges(db, nodes, held), ...sharing.sameFirstName].sort(
     (x, y) => RULE_ORDER[x.rule] - RULE_ORDER[y.rule] || byKey(x.a, y.a) || byKey(x.b, y.b),
   );
   // Identities shared before this pass, so one that stops being shared gets its single holder back.
@@ -773,6 +751,7 @@ function clusterOnce(db: Db, now: number, opts?: ClusterOptions): ClusterResult 
       retireContact(db, previous, target, now);
       merged++;
     }
+    refreshContactNameMatchKeys(db);
     stmt(db, 'UPDATE contact_cluster_state SET dirty=0,refused=0,node_count=?,last_run_at=?,last_ms=? WHERE id=1').run(
       rows.length,
       now,
@@ -990,7 +969,7 @@ export function contactEvidenceEdges(
     new Map(rows.map((r) => [key({ kind: r.identity_kind as IdentityKey['kind'], value: r.identity_value }), r])),
   );
   return [
-    ...loadEdges(db, nodes, rows, new Set([...sharing.placed.keys(), ...sharing.cardPhones.keys()])),
+    ...loadEdges(db, nodes, new Set([...sharing.placed.keys(), ...sharing.cardPhones.keys()])),
     ...sharing.sameFirstName,
   ].map((edge) => ({ a: parse(edge.a), b: parse(edge.b), rule: edge.rule }));
 }

@@ -232,6 +232,7 @@ export function createIcloudMailComposeProvider(deps: IcloudMailComposeProviderD
         candidate = icloudBinding(input, deps.accountAddress, saved.uid);
         const after = await snapshot(candidate);
         if (!after) return { kind: 'unknown', operationId: input.operationId, candidate };
+        if (input.stageForAttempt) await deps.recordObserved(input.operationId, after);
         if (!verified(after, input.message)) return { kind: 'unavailable', code: 'icloud-mail-fidelity' };
         return { kind: 'saved', snapshot: after };
       } catch (error) {

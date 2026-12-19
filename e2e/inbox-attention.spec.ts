@@ -4,7 +4,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
-import { launchServices } from './helpers/launchServices';
+import { launchStockElectron } from './helpers/stockElectronLaunch';
+import { connectGmailDefaultSix } from './helpers/fixtureMailSources';
 import { openContactDetails } from './helpers/contactDetails';
 import { chooseInboxSource, openInboxFilter, openPeopleFilter } from './helpers/inbox';
 
@@ -12,17 +13,25 @@ const go = (page: Page, hash: string) =>
   page.evaluate((h) => {
     location.hash = h;
   }, hash);
+/** For your information and Muted by rule follow Needs your attention, both collapsed (#331). */
+const expectSecondarySectionsCollapsed = async (page: Page) => {
+  for (const bucket of ['inbox-caught-up-bucket', 'inbox-muted-bucket'])
+    await expect(page.getByTestId(bucket).locator('.brief-inbox__bucket-toggle')).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    );
+};
 test('attention inheritance, source exceptions, bounded People and Inbox views persist and fail honestly', async () => {
   test.setTimeout(240_000);
   const dir = mkdtempSync(join(tmpdir(), 'brief-attention-e2e-'));
   const env = {
     BRIEF_GMAIL_FIXTURE: '1',
     BRIEF_SLACK_FIXTURE: '1',
-    BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
+    BRIEF_OLLAMA_ORIGIN: 'http://127.0.0.1:1',
   };
-  let app: Awaited<ReturnType<typeof launchServices>> | undefined;
+  let app: Awaited<ReturnType<typeof launchStockElectron>> | undefined;
   const launch = async () => {
-    app = await launchServices(dir, env);
+    app = await launchStockElectron(dir, env);
     const p = await app.firstWindow();
     await p.waitForFunction(() => !!window.brief);
     await p.setViewportSize({ width: 1440, height: 900 });
@@ -48,22 +57,18 @@ test('attention inheritance, source exceptions, bounded People and Inbox views p
       page.getByTestId('inbox-attention-bucket').getByRole('button', { name: /^Needs your attention/ }),
     ).toHaveAttribute('aria-expanded', 'true');
     await expect(page.getByText('Loading attention items…')).not.toBeVisible();
-    await expect(page.getByTestId('inbox-caught-up-bucket')).toHaveCount(0);
-    await expect(page.getByTestId('inbox-muted-bucket')).toHaveCount(0);
+    await expectSecondarySectionsCollapsed(page);
     // Inbox's one Attention rules entry is Attention settings… at the top of the People popup; the toolbar and the
     // intro line have none (inbox-attention "The People filter popup opens Attention settings").
     await expect(page.locator('.brief-inbox__priority-intro a')).toHaveCount(0);
     await expect(page.getByTestId('inbox-toolbar').getByRole('link')).toHaveCount(0);
     await (await openPeopleFilter(page)).getByRole('link', { name: 'Attention settings…' }).click();
     await expect(page.getByTestId('attention-board')).toBeVisible();
-    await page.evaluate(() => window.brief.connectConnector('gmail'));
-    await expect
-      .poll(() =>
-        page.evaluate(async () => (await window.brief.inspectionSummaries()).find((a) => a.source === 'gmail')?.count),
-      )
-      .toBe(6);
+    // Gmail signs in through the browser-session fixture with the removed gog fixture's default six.
+    await connectGmailDefaultSix(app!, page, dir);
     // Fixture senders have message observations, not verified cards. Choose how Unknown is handled for this positive view.
-    await page.evaluate(() => window.brief.setContactLevelDefaults({ unknown: 'usual' }));
+    // Based on priorities alone no longer makes a message wait (#330): only Always does.
+    await page.evaluate(() => window.brief.setContactLevelDefaults({ unknown: 'forward' }));
     const setup = await page.evaluate(async () => {
       const person = (
         await window.brief.createContact({
@@ -146,7 +151,7 @@ test('attention inheritance, source exceptions, bounded People and Inbox views p
     sql('DROP TRIGGER attention_test_refusal');
     await go(page, '/inbox?mode=prioritized');
     await expect(page.getByTestId('inbox-attention-list')).toBeVisible();
-    await expect(page.getByTestId('inbox-muted-bucket')).toHaveCount(0);
+    await expectSecondarySectionsCollapsed(page);
     await openInboxFilter(page, 'Unread');
     await expect(page).toHaveURL(/#\/inbox\/unread/);
     await chooseInboxSource(page, /^Gmail/);
@@ -187,9 +192,9 @@ test('Prioritized counts and pages render while checks commit during the reads',
   const env = {
     BRIEF_GMAIL_FIXTURE: '1',
     BRIEF_SLACK_FIXTURE: '1',
-    BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
+    BRIEF_OLLAMA_ORIGIN: 'http://127.0.0.1:1',
   };
-  let app: Awaited<ReturnType<typeof launchServices>> | undefined;
+  let app: Awaited<ReturnType<typeof launchStockElectron>> | undefined;
   const heading = /^Needs your attention ([\d,]+) waiting for you · ([\d,]+) messages?$/;
   const changed =
     /Inbox changed while loading|Attention counts are unavailable|Conversation counts in For your information are unavailable|Muted conversation counts are unavailable|inbox-(?:scope|conversations)-changed/;
@@ -214,7 +219,7 @@ test('Prioritized counts and pages render while checks commit during the reads',
       tick();
     });
   try {
-    app = await launchServices(dir, env);
+    app = await launchStockElectron(dir, env);
     const page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief);
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -223,14 +228,11 @@ test('Prioritized counts and pages render while checks commit during the reads',
       'Needs your attention 0 waiting for you · 0 messages',
     );
     // A real check while Prioritized is open: the first import commits page by page; each change event re-reads the counts.
-    await page.evaluate(() => window.brief.connectConnector('gmail'));
-    await expect
-      .poll(() =>
-        page.evaluate(async () => (await window.brief.inspectionSummaries()).find((a) => a.source === 'gmail')?.count),
-      )
-      .toBe(6);
+    // Gmail signs in through the browser-session fixture with the removed gog fixture's default six.
+    await connectGmailDefaultSix(app, page, dir);
     // The imported messages carry observed senders only; an explicit Unknown choice makes this a positive-count fixture.
-    await page.evaluate(() => window.brief.setContactLevelDefaults({ unknown: 'usual' }));
+    // Based on priorities alone no longer makes a message wait (#330): only Always does.
+    await page.evaluate(() => window.brief.setContactLevelDefaults({ unknown: 'forward' }));
     await expect(
       page.getByTestId('inbox-attention-bucket').getByRole('heading', { level: 2 }),
     ).not.toHaveAccessibleName('Needs your attention 0 waiting for you · 0 messages');

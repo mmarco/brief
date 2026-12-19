@@ -154,6 +154,7 @@
       "quoted": {
         "messageId": "parent",
         "sender": "Ana",
+        "senderAddress": "+14155552671",
         "senderContact": null,
         "preview": "Hello world"
       },
@@ -161,7 +162,9 @@
       "editedAt": 123,
       "deleted": null,
       "reactions": [],
-      "attachments": []
+      "attachments": [],
+      "albumKey": null,
+      "hdOfKey": null
     }
   },
   "tombstone": {
@@ -237,7 +240,9 @@
         "reason": "sender-deleted"
       },
       "reactions": [],
-      "attachments": []
+      "attachments": [],
+      "albumKey": null,
+      "hdOfKey": null
     }
   },
   "imessage": {

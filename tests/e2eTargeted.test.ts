@@ -41,6 +41,11 @@ describe('focused Electron execution', () => {
     expect(() => planTargetedRuns({ full: false, specs: ['e2e/inbox-density-references.spec.ts'] })).toThrow(
       /BRIEF_REFERENCE_CAPTURE/,
     );
+    // add-personal-test-profiles task 1.3: no gate lane runs a personal or live spec.
+    expect(() => planTargetedRuns({ full: false, specs: ['e2e/personal-smoke.spec.ts'] })).toThrow(
+      /BRIEF_PERSONAL_TESTS/,
+    );
+    expect(() => planTargetedRuns({ full: false, specs: ['e2e/live-send.spec.ts'] })).toThrow(/BRIEF_LIVE_TESTS/);
   });
 
   it('caps delivery concurrency and permits serial diagnostics without widening foreground', () => {

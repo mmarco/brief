@@ -186,6 +186,25 @@ afterAll(() => {
 });
 
 describe('backfill-worker — a source spec, end to end', () => {
+  it('keeps a finished WhatsApp batch distinct from an interrupted page on an open walk', async () => {
+    const { doneMessage } = await import('./backfill-worker.js');
+    const result = {
+      batchesProcessed: 1,
+      contactsSeen: 0,
+      contentSeen: 0,
+      durationMs: 1,
+      walkComplete: false,
+      moreDue: true,
+    };
+    for (const step of ['messages', 'history'] as const) {
+      const spec = { kind: 'whatsapp', step, sourceAccount: { id: 'account', generation: 1 } } as BackfillSpec;
+      const reply = doneMessage(1, spec, result);
+      expect(reply.result.accountOutcomes?.[0]?.state).toBe('yielded');
+      expect(reply.result.yielded).toBeFalsy();
+      expect(doneMessage(2, spec, { ...result, yielded: true }).result.yielded).toBe(true);
+    }
+  });
+
   it('runs the source driver from the spec and reports a done result', async () => {
     const reply = await backfill(1, contactsSpec());
     // Assert on the whole message when it is not `done`, so a regression

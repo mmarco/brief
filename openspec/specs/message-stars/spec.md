@@ -203,3 +203,11 @@ A message's effective star SHALL count as its exact-message star for Prioritized
 #### Scenario: Starred message from a Never sender
 - **WHEN** the user stars an incoming message whose sender's effective attention is Never
 - **THEN** the message appears in Starred, stays Muted by rule, and does not enter Needs your attention
+
+### Requirement: Consistent message toolbar icons
+
+In every host and source that offers a message star, the star SHALL match the size, alignment and target of adjacent actions in both states.
+
+#### Scenario: Focus a starred message
+- **WHEN** hover or keyboard focus reveals the message toolbar
+- **THEN** the filled or outline star uses the same 16 CSS pixel icon box and 32 CSS pixel target as its neighbors

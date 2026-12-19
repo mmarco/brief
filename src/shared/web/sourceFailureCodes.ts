@@ -11,8 +11,10 @@ export type SyncErrorCategory =
   | 'invalid-source'
   /** Browser session (add-browser-session-sources D7): the provider ended the session. Never retried. */
   | 'sign-in-needed'
-  /** Browser session: the web app changed its form. The source stops; held records stay. */
-  | 'needs-update';
+  /** The shared browser identity page changed form; all of that account's sources wait. */
+  | 'needs-update'
+  /** One source reader changed form; its sibling sources remain eligible. */
+  | 'source-needs-update';
 
 /**
  * What a failure concerns (make-source-imports-resilient D1). `account`: no source of the account can be read.
@@ -396,12 +398,17 @@ const CODES = {
   'invalid-outlook-mail-cursor': { category: 'invalid-source', scope: 'source' },
   'invalid-outlook-mail-id': { category: 'invalid-source', scope: 'source' },
   'invalid-outlook-mail-attachment': { category: 'invalid-source', scope: 'item', fault: 'form' },
+  'outlook-mail-attachment-http-rejected': { category: 'unavailable', scope: 'item' },
+  'outlook-mail-attachment-item-refused': { category: 'unavailable', scope: 'item' },
+  'outlook-mail-attachment-shape-changed': { category: 'invalid-source', scope: 'item', fault: 'form' },
+  'outlook-mail-attachment-missing-bytes': { category: 'unavailable', scope: 'item' },
   'outlook-call-not-allowed': { category: 'transient', scope: 'source' },
   'microsoft-sign-in-in-progress': { category: 'transient', scope: 'account' },
   'microsoft-consent-required': { category: 'transient', scope: 'account' },
   // Browser-session sources (add-browser-session-sources D7): the two failure kinds.
   'sign-in-needed': { category: 'sign-in-needed', scope: 'account' },
   'needs-update': { category: 'needs-update', scope: 'account' },
+  'source-needs-update': { category: 'source-needs-update', scope: 'source' },
   // WhatsApp Web (add-browser-session-sources tasks 9.3 to 9.6).
   'whatsapp-operation-refused': { category: 'transient', scope: 'source' },
   'whatsapp-history-unavailable': { category: 'unavailable', scope: 'source' },
@@ -452,6 +459,13 @@ export function isFailureCode(code: unknown): code is string {
 /** The scope of a code. An unknown code is `source`. */
 export function failureScope(code: string): FailureScope {
   return isFailureCode(code) ? SOURCE_FAILURE_CODES[code]!.scope : 'source';
+}
+
+/** An exact live browser identity read can resolve these account-level sync failures. */
+export function isAccountAuthenticationFailure(code: string | null | undefined): boolean {
+  if (!code) return false;
+  const category = failureCategory(code);
+  return category === 'credential' || category === 'sign-in-needed';
 }
 
 /** The category of a code. An unknown code is `transient`. */

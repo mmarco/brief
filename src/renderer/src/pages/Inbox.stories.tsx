@@ -1,3 +1,4 @@
+import { photoHandlers } from '../../preview/data/readerPhoto';
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { AppContent } from '../App';
 import { previewRoute } from '../../preview/routes';
@@ -32,3 +33,7 @@ export const MailReader: Story = { parameters: { briefRoute: previewRoute('Inbox
 export const ChatReader: Story = { parameters: { briefRoute: previewRoute('Inbox, a chat open') } };
 export const Drafts: Story = { parameters: { briefRoute: '/inbox/drafts' } };
 export const Sent: Story = { parameters: { briefRoute: '/inbox/sent' } };
+
+export const ImageAttachment: Story = {
+  parameters: { briefRoute: previewRoute('Inbox, a chat open'), briefHandlers: photoHandlers },
+};

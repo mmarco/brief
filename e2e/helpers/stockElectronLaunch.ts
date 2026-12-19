@@ -8,12 +8,18 @@ import { _electron as electron, type ElectronApplication, type Page } from '@pla
 import { realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve, sep } from 'node:path';
+import { assertLaunchableProfile, isPersonalProfile, type LaunchProfileOptions } from './personalProfiles';
 
-/** Only a temporary test profile: never the real Brief profile or the shared bundle's. */
-function assertTemporaryProfile(profileDir: string): void {
+/**
+ * Only a temporary test profile, or a profile below the owned personal test profile root (add-personal-test-profiles
+ * D1): never the real Brief profile or the shared bundle's. A live test profile (design D12) starts only when the
+ * caller names it with `liveProfile`, which only `openLiveProfile` and the sign-in step of the setup routine set.
+ */
+function assertTemporaryProfile(profileDir: string, options: LaunchProfileOptions = {}): void {
   const roots = [resolve(tmpdir()), realpathSync(tmpdir())];
-  if (!roots.some((root) => resolve(profileDir).startsWith(root + sep)))
+  if (!roots.some((root) => resolve(profileDir).startsWith(root + sep)) && !isPersonalProfile(profileDir))
     throw Error('A temporary test profile is required');
+  assertLaunchableProfile(profileDir, options);
 }
 
 /** What the specs use of an app from either launcher. */
@@ -30,13 +36,15 @@ export interface LaunchedBrief {
 export async function launchStockElectron(
   profileDir: string,
   env: Record<string, string | undefined> = {},
-  options: { onOutput?: (chunk: string) => void } = {},
+  options: { onOutput?: (chunk: string) => void } & LaunchProfileOptions = {},
 ): Promise<LaunchedBrief & { electronApp?: ElectronApplication }> {
   if (process.platform === 'win32') {
+    // The Windows launcher adopts only an owned profile, and its adoption (profileOwnership.ts) refuses a live
+    // profile: the live tests and the sign-in run on macOS and Linux only.
     const { launchServices } = await import('./launchServices');
     return launchServices(profileDir, env, options.onOutput ? { onOutput: options.onOutput } : {});
   }
-  assertTemporaryProfile(profileDir);
+  assertTemporaryProfile(profileDir, options);
   const app = await electron.launch({
     args: ['.', `--user-data-dir=${profileDir}`],
     timeout: 30_000,

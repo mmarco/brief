@@ -10,7 +10,7 @@
  * iMessage stub. The removed gog fixture also slowed each read; the browser path reads through Gmail's page, which is
  * slower than the gog fake was. Later launches run over the imported records: a new start has no signed-in fixture
  * session, which the navigation rows do not need. Ask uses the UAT scripted model (scripts/uat/scripted-model.ts) as
- * the selected Bonsai backend's llama-server: `slow-stream` for F01-e, `tool-scope` (count_records, then list_threads) for F01-f.
+ * the selected Ollama (BRIEF_OLLAMA_ORIGIN): `slow-stream` for F01-e, `tool-scope` (count_records, then list_threads) for F01-f.
  * Nothing reaches a provider.
  *
  * Each timing starts in the renderer when the address changes (or a button is clicked) and ends when a
@@ -118,7 +118,7 @@ test('navigation timings over the fixture corpus (F01-a to F01-f)', async ({}, t
         BRIEF_GMAIL_FIXTURE: '1',
         BRIEF_IMESSAGE_FIXTURE: '1',
         BRIEF_IMSG_BINARY: resolve('seeds/imsg-fixture/imsg-stub.sh'),
-        BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
+        BRIEF_OLLAMA_ORIGIN: 'http://127.0.0.1:1',
         ...env,
       },
     });
@@ -221,10 +221,10 @@ test('navigation timings over the fixture corpus (F01-a to F01-f)', async ({}, t
     const slow = await startModel('slow-stream');
     for (let run = 1; run <= RUNS; run++) {
       await test.step(`run ${run}: launch, warm switches, paging, quiet refresh, during an Ask stream`, async () => {
-        const { page, launchedMs } = await launch({ BRIEF_LLM_LLAMACPP_URL: slow.url });
+        const { page, launchedMs } = await launch({ BRIEF_OLLAMA_ORIGIN: slow.url });
         record('F01-b launch to Priorities', launchedMs);
         record('F01-b Priorities to first Inbox row', await timeTo(page, INBOX, ROWS.inbox));
-        await page.evaluate(() => window.brief.setLlmSettings({ ask: { backend: 'llamacpp' } }));
+        await page.evaluate(() => window.brief.setLlmSettings({ ask: { backend: 'ollama' } }));
 
         // F01-e: an Ask answer streams (4 chunks, 1.5 s apart) while the window navigates.
         const before = modelRequests;
@@ -277,8 +277,8 @@ test('navigation timings over the fixture corpus (F01-a to F01-f)', async ({}, t
 
     const scoped = await startModel('tool-scope');
     await test.step('F01-f: Ask scope reads (count_records, then list_threads) during navigation', async () => {
-      const { page } = await launch({ BRIEF_LLM_LLAMACPP_URL: scoped.url });
-      await page.evaluate(() => window.brief.setLlmSettings({ ask: { backend: 'llamacpp' } }));
+      const { page } = await launch({ BRIEF_OLLAMA_ORIGIN: scoped.url });
+      await page.evaluate(() => window.brief.setLlmSettings({ ask: { backend: 'ollama' } }));
       await timeTo(page, INBOX, ROWS.inbox);
       for (let i = 0; i < RUNS; i++) {
         const before = modelRequests;

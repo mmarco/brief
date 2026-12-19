@@ -15,6 +15,8 @@ export interface WhatsappMessageRow {
   ts: number;
   from_me: number;
   text: string | null;
+  /** Page-only observation, never part of the stored message. */
+  evidence?: 'field' | 'rendered' | 'empty-caption' | 'absent' | 'incomplete';
   quoted_msg_id: string | null;
   is_forwarded: number;
   reaction_to_id: string | null;
@@ -36,6 +38,10 @@ export interface WhatsappMessageRow {
   edited_ts: number;
   /** 1 when the row is a poll or a poll vote (not imported). */
   is_poll: number;
+  /** WhatsApp's album link: the album message's bare id, on each photo or video of the album (messaging-polish D2). */
+  album_key?: string | null;
+  /** WhatsApp's HD link: the first copy's bare id, on the HD copy of a photo or video. */
+  hd_of_key?: string | null;
 }
 
 export interface WhatsappTombstone {

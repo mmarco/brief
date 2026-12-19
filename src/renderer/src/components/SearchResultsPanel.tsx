@@ -1,3 +1,5 @@
+import { conversationHref } from '../../../shared/web/chat';
+import { fileLink, type FileMatch } from '../../../shared/web/fileIndex';
 import { Button } from './ui/button';
 /**
  * SearchResultsPanel — the People and Content groups of Search.
@@ -78,7 +80,11 @@ export interface PanelDrive {
 }
 
 /** One row of the panel, in keyboard order: People first, then the dropdown's "+N", then Content. */
-export type ResultRow = { kind: 'contact'; contact: ContactSummary } | { kind: 'more'; count: number } | ContentRow;
+export type ResultRow =
+  | { kind: 'contact'; contact: ContactSummary }
+  | { kind: 'more'; count: number }
+  | { kind: 'file'; file: FileMatch }
+  | ContentRow;
 
 /** The most People chips the dropdown shows before its "+N" chip. */
 export const DROPDOWN_PEOPLE = 3;
@@ -106,6 +112,7 @@ export function resultRows(
 ): ResultRow[] {
   return [
     ...peopleRows(results.contacts, opts),
+    ...(results.files ?? []).map((file) => ({ kind: 'file' as const, file })),
     // A Slack profile card is listed through its Contact or not at all, as main folds it (D117).
     ...mergeDriveMatches(
       (results.sourceHits ?? []).filter((hit) => !isSlackCard(hit)),
@@ -118,8 +125,15 @@ export function resultRows(
 /** Where a People or local Content row opens; null for an online match, which resolves first, and for "+N", which opens /search. */
 export function rowHref(row: ResultRow): string | null {
   if (row.kind === 'contact') return `/contact/${encodeURIComponent(row.contact.id)}`;
+  if (row.kind === 'file') return fileLink(row.file);
   if (row.kind === 'online' || row.kind === 'more') return null;
   const hit = row.hit;
+  if (hit.source === 'teams' && hit.chatTarget)
+    return conversationHref(
+      { source: 'teams', accountId: hit.accountId, nativeConversationId: hit.chatTarget.nativeConversationId },
+      hit.recordId,
+      hit.chatTarget.parentId ?? undefined,
+    );
   // A card reaches here only before its Contact is projected (main folds the rest).
   return sourceRecordHref(hit.source, hit.recordId, hit.accountId);
 }
@@ -183,6 +197,7 @@ export function SearchResultsPanel({
     (r): r is Extract<ResultRow, { kind: 'contact' | 'more' }> => r.kind === 'contact' || r.kind === 'more',
   );
   const contentRows = rows.filter((r): r is ContentRow => r.kind === 'local' || r.kind === 'online');
+  const fileRows = rows.filter((r): r is Extract<ResultRow, { kind: 'file' }> => r.kind === 'file');
   const line = driveLine(drive?.status, drive?.pending);
   const props = (index: number) => ({
     id: optionId?.(index),
@@ -233,6 +248,20 @@ export function SearchResultsPanel({
         </Group>
       ) : null}
 
+      {fileRows.length ? (
+        <Group title="Files" count={fileRows.length}>
+          {fileRows.map((row, i) => (
+            <FileResultRow
+              key={`${row.file.id}:${row.file.revision}`}
+              file={row.file}
+              query={query}
+              dense={isDropdown}
+              onClick={onResultClick}
+              {...props(people.length + i)}
+            />
+          ))}
+        </Group>
+      ) : null}
       <Group title="Content" count={contentRows.length} note={!isDropdown ? line : null}>
         {results.warning ? (
           <div className="search-row search-row--notice" role="note" data-testid="search-keyword-only">
@@ -257,7 +286,7 @@ export function SearchResultsPanel({
           </div>
         ) : null}
         {contentRows.map((row, i) => {
-          const index = people.length + i;
+          const index = people.length + fileRows.length + i;
           return row.kind === 'local' ? (
             <LocalResultRow
               key={`${row.hit.accountId}:${row.hit.recordId}`}
@@ -360,6 +389,61 @@ function SearchPeople({
       ))}
       {rest > 0 ? ` +${rest}` : ''}
     </>
+  );
+}
+
+function FileResultRow({
+  file,
+  query,
+  dense,
+  onClick,
+  id,
+  highlighted,
+}: {
+  file: FileMatch;
+  query: string;
+  dense: boolean;
+  onClick?: (() => void) | undefined;
+  id?: string | undefined;
+  highlighted: boolean;
+}): JSX.Element {
+  const otherPages = [...new Set(file.pages)].filter(
+    (page) => page !== file.page && page > 0 && page <= file.pageCount,
+  );
+  return (
+    <div className="search-file-result" data-testid="search-file-result">
+      <Link
+        to={fileLink(file)}
+        id={id}
+        role="option"
+        aria-selected={highlighted}
+        className={recordRowClass({ dense, highlighted })}
+        data-source={file.source}
+        onClick={onClick}
+      >
+        <RecordRowContent
+          source={file.source}
+          dense={dense}
+          lead={file.title}
+          separator=""
+          excerpt={markTerms(file.snippet, query).map((run, i) =>
+            run.marked ? <mark key={i}>{run.text}</mark> : <span key={i}>{run.text}</span>,
+          )}
+          label={file.source}
+          date=""
+          where={`Page ${file.page} of ${file.pageCount} · ${file.matchedBy === 'visual' ? 'Visual match' : file.matchedBy === 'both' ? 'Text and visual match' : 'Text match'}`}
+        />
+      </Link>
+      {otherPages.length ? (
+        <nav aria-label={`Other matching pages in ${file.title}`} className="search-file-result__pages">
+          {otherPages.map((page) => (
+            <Link key={page} to={fileLink({ ...file, page })} onClick={onClick}>
+              Page {page}
+            </Link>
+          ))}
+        </nav>
+      ) : null}
+    </div>
   );
 }
 

@@ -12,13 +12,13 @@ Live held Gmail and Outlook Mail messages SHALL offer Reply, Reply all and Forwa
 - **Shared Inbox and Ask live reader:** the actions SHALL come from the reader's reply box (inbox-conversations, "The conversation reader ends with a reply box"). A Reply / Reply all / Forward choice in the box SHALL address the box's target message, which is the newest held message of the thread unless the user chose another. The per-message toolbar Reply SHALL make its message the box's target with Reply chosen and SHALL focus the box. No Reply, Reply all or Forward buttons SHALL appear below an expanded body in this reader.
 - **Standalone live mail details:** Reply, Reply all and Forward SHALL stay below the expanded body and open the shared composer inline. The per-message toolbar Reply SHALL open that message's Reply composer inline and focus it, exactly as Reply below the body does; when that composer is already open, it SHALL focus it and open no second one.
 
-Apple Mail's Reply, Reply all and Forward, its toolbar Reply and its reply box SHALL stay visible and disabled with their unavailable reason ("Apple Mail composition is unavailable until formatting and attachment validation passes.") until Apple Mail composition passes its validation, which remains pending in unify-email-compose. New message SHALL open at its own Inbox address. Standalone live details and Ask's live thread pane SHALL use the same actions; frozen Ask copies SHALL remain inert. Opening or focusing a composer SHALL NOT send. One logical draft SHALL have at most one active composer, surviving row collapse, virtualization, refresh and ordinary navigation through the existing leave guard.
+Apple Mail's Reply, Reply all and Forward, its toolbar Reply and its reply box SHALL stay visible and disabled with their unavailable reason ("Apple Mail composition is unavailable until formatting and attachment validation passes.") until Apple Mail composition passes its validation, which remains pending in unify-email-compose. New message SHALL open a blank email at its own Inbox address. Standalone live details and Ask's live thread pane SHALL use the same actions; frozen Ask copies SHALL remain inert. Opening or focusing a composer SHALL NOT send. One logical draft SHALL have at most one active composer, surviving row collapse, virtualization, refresh and ordinary navigation through the existing leave guard.
 
 The composer SHALL expose From, To, Cc, Bcc, Subject, formatted body, attachments, save state, Close, Discard and Send. Cc and Bcc SHALL disclose when used. Send SHALL be the only primary action. Command-Return SHALL invoke Send except during input-method composition; Escape SHALL close with the save/leave rules and retain the draft. Invalid addresses SHALL be marked and block Send; at least one valid To, Cc or Bcc recipient SHALL be required for Send, but a recipient-free draft SHALL be saveable.
 
 Reply SHALL honor Reply-To, otherwise sender; replying to the From account's own message SHALL address its recipients, falling back to that account for self-only mail. Reply all SHALL also include other To and Cc recipients, removing duplicates and known own addresses without inventing recipients. Forward SHALL start with no To recipient and retain the original content and attachments unless explicitly removed. Reply/Reply all SHALL preserve native threading; Forward SHALL preserve its native forward semantics. Actual received/sent parents SHALL be distinguished from drafts.
 
-From SHALL be fixed to the holding account for Reply, Reply all, Forward and Edit draft. New message SHALL prefer the selected eligible Inbox account, otherwise the first eligible account in stable displayed order, and list eligible accounts with provider labels. Changing From after preparation begins SHALL explicitly create a separate draft on the selected account, retaining the former provider draft until the user discards it. Only verified account-owned sender addresses SHALL be used; send-as aliases remain outside this change.
+From SHALL be fixed to the holding account for Reply, Reply all, Forward and Edit draft. New message SHALL prefer the selected eligible Inbox account, otherwise the first eligible account in stable displayed order, and list eligible accounts with provider labels. Changing From after preparation begins SHALL explicitly create a separate draft on the selected account, retaining the former draft under its existing account and save policy. Only verified account-owned sender addresses SHALL be used; send-as aliases remain outside this change.
 
 #### Scenario: Equivalent replies across providers
 - **WHEN** the user chooses Reply all on a held Gmail message and a held Outlook message, each addressed to the holding account and another recipient
@@ -57,7 +57,7 @@ The body SHALL default to formatted editing as the user types and offer an optio
 
 Provider saves SHALL contain ordinary formatted email HTML and readable text where the provider interface supports it, never raw Markdown source, MDX, JSX or private editor metadata. Content conversion SHALL escape text, restrict links to safe email/web schemes and omit executable markup, remote images/resources, imports and expressions. Editing or previewing SHALL fetch no body-authored resource. Native serialization that changes markup SHALL be checked for equivalent visible content and formatting; byte-identical HTML is not required.
 
-Imported formatted provider drafts SHALL open using their latest provider body, converted through the shared safe import policy, unless an unchanged provider revision matches Brief's private Markdown. Unsupported formatting, inline content or attachments SHALL be identified before any lossy replacement, and the original SHALL remain untouched at the provider until the user makes an explicit choice. The composer SHALL name, in plain words, what a conversion would lose and SHALL offer exactly three choices:
+If the user opens a provider draft for a local copy, Brief SHALL apply the safe import and loss rules in the local-draft requirements. When the existing flow edits a formatted draft at the provider, Brief SHALL open it using its latest provider body, converted through the shared safe import policy, unless an unchanged provider revision matches Brief's private Markdown. Unsupported formatting, inline content or attachments SHALL be identified before any lossy replacement, and the original SHALL remain untouched at the provider until the user makes an explicit choice. The composer SHALL name, in plain words, what a conversion would lose and SHALL offer exactly three choices:
 
 - **Convert this draft**: save Brief's converted version over the same provider draft, after a fresh check that the provider revision is still the one inspected.
 - **Edit a separate copy**: leave the original draft untouched and continue in a new private draft on the same account. The copy keeps the original's reply target and threading when the draft's own In-Reply-To header names exactly one message Brief holds in that account and the draft's own thread. Otherwise the copy is a new message, and the composer says it will not be threaded.
@@ -102,9 +102,9 @@ Until the user chooses, edits SHALL be saved only privately and autosave and Sen
 - **THEN** Gmail opens the draft, Brief writes nothing to it, and the choice remains available when the composer is reopened
 
 ### Requirement: Private durable preparation and truthful autosave
-Brief SHALL durably retain account-owned, revisioned Markdown and preparation privately on this Mac, separately from imported source records. The local save status SHALL distinguish a locally saved revision from a provider-confirmed revision. After two seconds without typing, an eligible draft SHALL autosave the whole current message through its provider, with one save in flight per logical draft and only the newest queued revision following it. Empty body and blank New-message subject SHALL retain the existing validation: preparation remains local and provider save/Send waits for those fields. Provider-specific size or capability limits SHALL be shown truthfully.
+Brief SHALL durably retain account-owned, revisioned Markdown and preparation privately on this Mac, separately from imported source records. The local save status SHALL distinguish a locally saved revision from a provider-confirmed revision. For drafts that Brief edits at the provider, after two seconds without typing, an eligible draft SHALL autosave the whole current message through its provider, with one save in flight per logical draft and only the newest queued revision following it. Empty body and blank New-message subject SHALL retain the existing validation: preparation remains local and provider save/Send waits for those fields. Provider-specific size or capability limits SHALL be shown truthfully.
 
-Close, navigation, Back/Forward and quit SHALL first flush preparation and eligible provider changes. A failure SHALL keep private text and offer Keep editing or Leave with the explicitly stated local/provider save state. Close SHALL retain the provider draft. Discard SHALL identify whether it removes private preparation and/or a provider draft, follow that provider's deletion semantics, and revalidate the exact draft before mutation. A changed or ambiguous provider draft SHALL not be discarded implicitly. Offline editing SHALL remain durable locally, show Not saved to the provider with Retry, and never imply cloud sync. Relaunch SHALL recover private preparation without replaying a Send.
+Close, navigation, Back/Forward and quit SHALL first flush private preparation. For drafts that Brief edits at the provider, these actions SHALL also flush eligible provider changes. A failure SHALL keep private text and offer Keep editing or Leave with the explicitly stated local/provider save state. Close SHALL retain the provider draft. For drafts that Brief edits at the provider, Discard SHALL identify whether it removes private preparation and/or a provider draft, follow that provider's deletion semantics, and revalidate the exact draft before mutation. A changed or ambiguous provider draft SHALL not be discarded implicitly. Offline editing SHALL remain durable locally. If an eligible provider save fails, show Not saved to the provider with Retry. Relaunch SHALL recover private preparation without replaying a Send.
 
 #### Scenario: Latest revision wins within Brief
 - **WHEN** revision 2 is saving while revisions 3 and 4 are typed
@@ -191,32 +191,44 @@ Outlook Mail composition SHALL use the existing Microsoft sign-in account and Gr
 - **WHEN** the tenant requires administrator approval for Outlook writing
 - **THEN** writing shows Needs admin approval with its scoped approval/retry actions, read acquisition keeps its prior grant, and Brief performs no automatic consent retries
 
-### Requirement: Explicit send has Undo and durable outcomes
-Send SHALL bind an immutable, durably recorded draft revision, account, recipients, rendered content and attachment set. It SHALL flush/verify that revision, show Undo for five seconds, and revalidate provider state before one dispatch. Edits during Undo SHALL cancel the pending dispatch and require a fresh explicit Send. Undo during the delay SHALL leave the draft unsent. A renderer reload SHALL not duplicate dispatch. Startup recovery SHALL never resume a pending Send automatically.
+### Requirement: Explicit send starts immediately and records durable outcomes
+Send SHALL immediately save and verify the exact revision without a countdown or Undo Send. Brief SHALL bind the immutable revision, account, recipients, rendered content and attachments durably. It SHALL revalidate provider state before one authorized dispatch. Reload SHALL NOT duplicate dispatch. Startup recovery SHALL NOT resume a send automatically.
 
-An ordinary Quit (the app menu, Command-Q, or the Dock's Quit) while a Send is pending SHALL NOT cancel it. Brief SHALL keep that composer open with Undo available and say that it will quit after sending. It SHALL let the countdown finish, revalidate and dispatch exactly once, and wait for the dispatch result for a bounded time before quitting. Choosing Undo during that wait SHALL cancel the dispatch, leave the draft unsent and continue the quit. A result not received within the bound SHALL be recorded as Outcome unknown before quitting, and SHALL never be retried. This SHALL apply to every account whose provider has Send enabled.
+An ordinary Quit (app menu, Command-Q or Dock) SHALL preserve pending sends on every enabled account. Brief SHALL keep the composer open and explain that it will quit after sending. It SHALL finish verification, dispatch eligible sends once and wait a bounded time for the result. An uncertain dispatch at timeout SHALL be recorded as Outcome unknown before quitting and never retried automatically.
 
-A crash, a force quit, a lost process or an account Disconnect during the delay SHALL leave the draft unsent: recovery SHALL NOT dispatch it later.
+A crash, a force quit, a lost process or an account Disconnect before dispatch SHALL leave the draft unsent. Recovery SHALL NOT dispatch it later.
 
 Outcomes SHALL distinguish Not sent, Accepted by provider, Sent confirmed and Outcome unknown. Mail or HTTP request acceptance SHALL never be represented as recipient delivery. Confirmed Sent SHALL require exact provider evidence; a vanished draft alone SHALL not prove send success. Unknown dispatch SHALL never retry automatically, including on authentication refresh, throttling, restart or reconnect. Check again SHALL perform reads only. An explicit retry after an unresolved outcome SHALL explain duplicate risk and record a new authorization. A partial failure SHALL retain its evidence and files until resolved or explicitly removed by account lifecycle.
 
 Only acquisition of a verified provider message SHALL create ordinary Sent/Content evidence. Private attempts or optimistic copies SHALL not enter Inbox, Search, Contacts or Ask. For an accepted Gmail send, the outcome check SHALL first look for the acquired exact Sent message. If acquisition has none yet, the check SHALL read that one message directly from Gmail by the message ID that the send returned. That read SHALL confirm the send only when Gmail returns the same message ID, and its labels include `SENT` and do not include `DRAFT`. The read SHALL NOT compare the `Message-ID` header, because a sent message can carry another header than its draft. Any other result, including a failed read, SHALL keep the accepted status. The direct read SHALL confirm the status only: it SHALL store no Sent/Content record. An attempt with an unknown outcome SHALL get no direct read.
 
 #### Scenario: Undo or edit before dispatch
-- **WHEN** the user chooses Undo three seconds after Send, or edits during the delay
-- **THEN** no provider dispatch occurs and the draft remains editable
+- **WHEN** the user selects Send and provider verification is still in progress
+- **THEN** Brief offers no Undo Send and later edits cannot change the bound revision
+
+#### Scenario: Immediate preparation in every composer
+- **WHEN** the user selects Send for new mail, a reply, Reply All, a forward or a resumed draft
+- **THEN** preparation starts immediately and dispatch proceeds once verification succeeds
 
 #### Scenario: Normal Quit during the countdown
-- **WHEN** the user quits Brief normally two seconds after Send
-- **THEN** the window stays open with Undo until the countdown ends, exactly one dispatch is made, its outcome is recorded, and Brief then quits
+- **WHEN** the user quits normally within the former three-second window
+- **THEN** Brief waits only for pending work and never waits for a countdown to expire
+
+#### Scenario: Normal Quit during preparation
+- **WHEN** the user quits normally while Brief verifies an eligible send
+- **THEN** Brief waits for one dispatch and records its outcome within the quit bound
 
 #### Scenario: Undo while quitting
-- **WHEN** the user quits during the countdown and then chooses Undo before it ends
-- **THEN** no dispatch occurs, the draft remains unsent and saved, and the quit continues
+- **WHEN** Brief shows pending-send progress while quitting
+- **THEN** no Undo Send action is available and quitting cannot authorize a second send
+
+#### Scenario: Restart with an old countdown
+- **WHEN** recovery finds a previous version’s pending countdown before dispatch
+- **THEN** the draft remains unsent until a fresh explicit Send
 
 #### Scenario: Send clicked as quit begins
 - **WHEN** the user's Send reaches Brief before a normal Quit starts draining pending sends
-- **THEN** it is treated as a pending send, keeps its Undo, and is dispatched once before Brief quits
+- **THEN** it is treated as a pending send, and is dispatched once before Brief quits
 
 #### Scenario: Send after the drain began
 - **WHEN** a Send reaches Brief after the quit drain has begun
@@ -227,7 +239,11 @@ Only acquisition of a verified provider message SHALL create ordinary Sent/Conte
 - **THEN** the attempt is recorded as Outcome unknown, Brief quits, and the next launch shows Outcome unknown with Check again and no automatic send
 
 #### Scenario: Crash or Disconnect during the countdown
-- **WHEN** Brief is force-quit or crashes, or the account is disconnected, while Undo is showing
+- **WHEN** Brief recovers a legacy countdown interrupted by a crash or account disconnect
+- **THEN** recovery does not dispatch the attempt even if the account reconnects
+
+#### Scenario: Crash or disconnect before dispatch
+- **WHEN** Brief is force-quit or crashes, or the account is disconnected before dispatch starts
 - **THEN** no dispatch is made then or on the next launch, and the draft remains unsent
 
 #### Scenario: Lost send response
@@ -384,7 +400,7 @@ Placeholders SHALL be readable, editable text in both editor views and outgoing 
 
 - **WHEN** the user explicitly sends an eligible reply with placeholders
 - **THEN** its HTML and readable text contain the reviewed placeholder text and surrounding content
-- **AND** it sends once under the existing authorization and Undo rules
+- **AND** it sends once under the existing authorization and immediate send rules
 
 #### Scenario: User edits a placeholder
 
@@ -420,7 +436,7 @@ If formatted parsing fails, the composer SHALL expose an editable source view wi
 
 ### Requirement: Accepted sends are checked soon after the send
 
-After a provider accepts an email send, Brief SHALL check for the sent confirmation without a user action at about 1, 3, 8, 20 and 60 seconds after the acceptance. Brief SHALL stop the checks when the attempt is no longer in the accepted state (an accepted attempt can only become sent confirmed), when the account is disabled or disconnected, and at quit. A check that finds no proof yet SHALL NOT end the schedule. Each check SHALL use the provider's existing outcome check and SHALL perform reads only. For Gmail, each check SHALL first request acquisition for that account. The confirmation SHALL then come from the acquired exact Sent message or, when acquisition has none yet, from the direct read of that message that "Explicit send has Undo and durable outcomes" defines. The direct read SHALL NOT wait for or start acquisition, so a compose session that holds the account's acquisition SHALL NOT delay the confirmation. The composer SHALL show the accepted status until a check confirms the send, and SHALL keep Check again available. A scheduled check SHALL NOT send, save or discard anything.
+After a provider accepts an email send, Brief SHALL check for the sent confirmation without a user action at about 1, 3, 8, 20 and 60 seconds after the acceptance. Brief SHALL stop the checks when the attempt is no longer in the accepted state (an accepted attempt can only become sent confirmed), when the account is disabled or disconnected, and at quit. A check that finds no proof yet SHALL NOT end the schedule. Each check SHALL use the provider's existing outcome check and SHALL perform reads only. For Gmail, each check SHALL first request acquisition for that account. The confirmation SHALL then come from the acquired exact Sent message or, when acquisition has none yet, from the direct read of that message that "Explicit send starts immediately and records durable outcomes" defines. The direct read SHALL NOT wait for or start acquisition, so a compose session that holds the account's acquisition SHALL NOT delay the confirmation. The composer SHALL show the accepted status until a check confirms the send, and SHALL keep Check again available. A scheduled check SHALL NOT send, save or discard anything.
 
 #### Scenario: Outlook send confirmed without a user action
 - **WHEN** Outlook Mail accepts a send and the message is in Sent Items a few seconds later
@@ -441,3 +457,149 @@ After a provider accepts an email send, Brief SHALL check for the sent confirmat
 #### Scenario: Account disconnected during the schedule
 - **WHEN** the user disconnects the account before the schedule ends
 - **THEN** Brief makes no more scheduled checks for that account
+
+### Requirement: New emails and imported copies save in Brief
+Brief SHALL open New message with blank recipients, subject and body. Brief SHALL save new emails and imported provider copies in private preparation. It SHALL show Saved in Brief after a successful local save. The save, leave and discard actions for these drafts SHALL leave provider drafts untouched.
+
+#### Scenario: New message opens with provider drafts present
+- **WHEN** the user selects New message and the account already has provider drafts
+- **THEN** Brief opens a blank email and leaves the provider drafts untouched
+- **AND** editing, closing, reopening and discarding that email affect only its local draft
+
+#### Scenario: Local copy survives loss of connection
+- **WHEN** the user edits an imported copy offline and restarts Brief after the local save
+- **THEN** Brief shows the saved fields, body and files, and displays Saved in Brief
+
+### Requirement: Opening a provider draft in Inbox makes one local copy
+Brief SHALL copy a supported provider draft only when the user opens it for editing from Inbox Drafts. The import SHALL read the exact draft for the selected account. It SHALL copy the supported fields, body and attachments. Reopening SHALL resume the same active copy. The provider original SHALL remain untouched.
+
+#### Scenario: The original changes after import
+- **WHEN** the user edits the copy and later changes or removes the original in the provider
+- **THEN** Brief reopens the saved local revision and leaves the provider state as it found it
+
+#### Scenario: Import cannot read the exact draft
+- **WHEN** the provider draft cannot be verified or read
+- **THEN** Brief explains the failure and leaves the import available to retry if the draft is still available
+- **AND** the failed import does not appear as a completed local copy
+
+#### Scenario: An imported copy would lose content
+- **WHEN** safe import would lose formatting, inline content or attachments
+- **THEN** Brief identifies the loss before letting the user accept the copy, and offers to open the original at the provider
+
+#### Scenario: An imported reply lacks verified threading
+- **WHEN** Brief cannot verify the thread target of a provider reply draft
+- **THEN** Brief explains the limitation and offers to open the original at the provider
+
+### Requirement: Explicit Send submits the local revision
+Send SHALL bind the saved local revision, account, recipients and attachments immediately. If the provider needs a draft for Send, Brief SHALL prepare and verify a separate draft after binding. The original provider draft SHALL stay untouched.
+
+#### Scenario: Undo for a local draft
+- **WHEN** the user sends a local draft
+- **THEN** Brief starts verification without an Undo Send window and preserves the original provider draft
+
+#### Scenario: Local verification fails
+- **WHEN** Brief cannot verify the local revision before provider preparation
+- **THEN** the copy remains in Brief, and no provider draft or message is created or changed
+
+#### Scenario: Send an edited provider copy
+- **WHEN** the user chooses Send
+- **THEN** Brief sends the saved copy once through its account, leaves the original untouched and reports the observed outcome
+
+#### Scenario: New email opens its conversation after Send
+- **WHEN** the user sends from New message and Brief has the confirmed message in the account's conversation
+- **THEN** Brief opens the ordinary mail conversation detail at the sent message under the shared New message navigation rules
+
+#### Scenario: Send preparation or dispatch cannot be confirmed
+- **WHEN** the account is unavailable or the provider fails to confirm preparation or dispatch
+- **THEN** Brief keeps the saved revision and reports the appropriate unavailable, Not sent or Outcome unknown state
+- **AND** an uncertain send follows the existing explicit recovery rules
+
+### Requirement: Outlook draft read-back verifies the authorized message
+
+Before dispatch, Brief SHALL verify the selected Outlook mailbox, recipients, subject, exact formatting and attachment bytes. For a draft staged for a local Send, Brief SHALL verify the content, thread evidence and attachment identities on the page immediately before the conditional send.
+
+#### Scenario: Outlook wraps a local draft before sending
+
+- **WHEN** Outlook returns the authorized body with only its generated wrapper and omits the sender in the verified mailbox
+- **THEN** Brief can complete the explicit send and its usual conversation handoff
+
+#### Scenario: Outlook includes storage overhead in attachment metadata
+
+- **WHEN** the metadata size includes storage overhead and the downloaded attachment bytes match the authorized file
+- **THEN** Brief uses the downloaded bytes to verify the size
+
+#### Scenario: Outlook changes the authorized content
+
+- **WHEN** Outlook returns a different explicit sender, changed body formatting or different attachment bytes
+- **THEN** Brief stops before dispatch and keeps the local draft
+
+#### Scenario: Outlook changes only the staged revision token
+
+- **WHEN** the final read returns a new revision token and the verified staged content still matches
+- **THEN** Brief uses that token to dispatch once
+
+### Requirement: Compose keeps and verifies private attachments
+
+Brief SHALL preserve the save policy after an attachment edit. Brief SHALL verify eligible attachments from its Windows private file store when the path exceeds the legacy path limit. The existing containment and file identity checks SHALL apply.
+
+#### Scenario: The user changes attachments on a local draft
+
+- **WHEN** the user adds or removes a file from a draft saved in Brief
+- **THEN** Brief keeps the change locally and does not schedule a provider save
+
+#### Scenario: A valid attachment is stored at a long path
+
+- **WHEN** the user sends a draft with a selected file whose intact private copy is at a Windows path longer than 260 characters
+- **THEN** Brief verifies the copy and includes it in the authorized send
+
+### Requirement: iCloud draft verification preserves the approved message
+
+Brief SHALL treat a single exact outer `<html><body>` and `</body></html>` pair added by iCloud as equivalent to the approved HTML it encloses. Brief SHALL preserve the checks for the account, sender, recipients, subject, inner HTML, plain text, files, thread and provider revision.
+
+#### Scenario: iCloud adds only the known wrapper
+
+- **WHEN** the user sends a new plain or formatted email and iCloud adds only the known wrapper
+- **THEN** Brief dispatches the approved message once if all other checks pass
+- **AND** any attachments retain their approved names, types and bytes
+
+#### Scenario: The draft differs from the approved message
+
+- **WHEN** the saved copy differs in an approved field or contains additional markup, wrapper attributes or a second wrapper
+- **THEN** Brief stops before dispatch and retains the local draft
+
+#### Scenario: The final check cannot verify the draft
+
+- **WHEN** account access is denied, the draft is unavailable or its revision changes before dispatch
+- **THEN** Brief does not dispatch the message
+
+#### Scenario: The provider confirms the send
+
+- **WHEN** iCloud Sent contains the exact Message-ID of the dispatched draft
+- **THEN** Brief can report the send as confirmed
+
+#### Scenario: Confirmation is missing
+
+- **WHEN** Brief cannot match the exact Message-ID after dispatch
+- **THEN** Brief leaves the outcome unconfirmed even if the subject and recipients match
+- **AND** Brief never automatically sends the message again, including after restart
+
+### Requirement: Mail stays available during the leave decision
+
+Brief SHALL keep the active mail editor available through the save and leave decision in every editable placement. This includes Inbox, New message, Contacts, standalone details and live Ask readers. Brief SHALL retain the draft's existing local or provider save policy. Navigation SHALL NOT initiate or repeat a send.
+
+#### Scenario: A failed reply save precedes New message
+
+- **WHEN** Gmail refuses a reply save and the user opens New message
+- **THEN** Brief shows the unsaved changes warning before it replaces the reader
+- **AND** Keep editing retains the reply, recipients, subject, attachments and save status for further edits
+
+#### Scenario: Leave with a private copy
+
+- **WHEN** the user chooses Leave anyway after a provider save failure with a successful private save
+- **THEN** Brief opens the requested destination once and retains the local copy for recovery
+- **AND** Brief makes no claim that the provider saved the draft
+
+#### Scenario: Local mail and uncertain delivery
+
+- **WHEN** the user leaves a locally saved new email or a message with an uncertain send outcome
+- **THEN** Brief preserves the existing local draft or recovery state without creating a provider draft or retrying delivery

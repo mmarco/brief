@@ -16,6 +16,14 @@ Inbox suggestions put an editable question in the composer. The **+** opens a lo
 
 Saved source links and direct Ask routes continue to open the routed workspace. Its list includes each opening question and a preview of the latest completed answer on the active branch.
 
+## Image and PDF evidence in Ask
+
+Ask can search indexed images and PDF pages. A file match is separate from its source record. It reports the file revision, page number, match type and a bounded excerpt. A visual match comes from the image embedding. It does not guarantee that a description includes every visible detail.
+
+Use `get_record` with the file ID and revision to read a page. Set `page` and `limit` to read adjacent pages, up to five at a time. Use `nextPage` to continue. For a cover match, read the page list and then the interior page that supports the answer. Ask cites the exact page it read. File reads never start indexing. The `read_files` argument still applies only to an explicit Google Drive text read.
+
+Brief stores the exact bounded file evidence sent to Ask with its file revision and page. A citation opens that live revision in Knowledge while it remains available. If a replacement makes the live revision unavailable, the citation opens its saved excerpt. If the user removes a managed file or deletes source evidence from Brief, the excerpt becomes unavailable. File and page coverage is separate from record counts; incomplete coverage limits claims that a file contains nothing relevant.
+
 ## Calendar evidence in Ask
 
 A past question uses the elapsed part of the requested period in the question’s local time zone. Upcoming results include each matching one-off and the next eligible occurrence per Apple or Google series. Ask for every occurrence or a full schedule to read all scheduled matches in start order. Ask can narrow a schedule by meeting title or Contact. Canceled or removed instances cannot represent an upcoming series.
@@ -24,7 +32,9 @@ The rule applies to calendar tool reads and meeting evidence replayed for a foll
 
 ## Ask: tool-driven, with the Brief MCP server (migrations 031–032)
 
-Ask sends the question to the AI provider chosen in Settings › Search and Assistant › AI provider. Group suggestions use that provider. Inbox priority matching selects a separate reranker and classifier ([Priorities](priorities.md)). A selected Contact supplies its ID and readable display name. The model can gather more sources through Brief's read-only MCP tools.
+Use **Save** or Ctrl+S (⌘S on macOS) to apply changes to the open provider tab. Save applies the key, models, instructions and priority options together. Instructions, matching consent and history choices apply across providers. On an inactive tab you can save a key. To change that provider's models, activate it first. If you leave with pending edits, choose **Keep editing** or **Discard changes**. If a save fails, check which changes Brief confirmed. Enter an unsaved key again before you retry.
+
+Ask sends the question to the active AI vendor in Settings › Search and Assistant › AI provider. Open a vendor tab to preview its settings. Select **Activate vendor** to switch. The active provider stays the same until the change succeeds. Priority matching, Inbox row summaries and group suggestions use the same vendor ([Priorities](priorities.md); decisions in simplify-ai-provider-settings). A selected Contact supplies its ID and readable display name. The model can gather more sources through Brief's read-only MCP tools.
 - **Ask is always on.** No switch, no `features.ask`, no `ask-disabled` refusal.
   Don't reintroduce a gate.
 - **The Brief MCP server** (`src/mcp/server.ts`, official TypeScript SDK 1.x,
@@ -117,13 +127,10 @@ Ask sends the question to the AI provider chosen in Settings › Search and Assi
   feed (`listUnreadByAccount`, `recordListing.ts`); `count_records` unions
   every account's walks in one statement (`countSource`, `recordCounts.ts`);
   under a sparser filter it is tested per row (`unreadMemberSql`). A date
-  bound seeks each walk to its range (`unreadWalkBounds`). **Without `from`
-  or `to`, Ask's `unread` covers the last 30 days** (owner's decision
-  2026-10-04; `ASK_UNREAD_DEFAULT_DAYS` in `resolveToolScope`,
-  `src/mcp/tools/scope.ts`, the one owner): the result reports
-  `scope.window` and a `windowNote` telling the model to say so, a named
-  period (either bound) replaces it, the cursor binds it, and `inbox` alone,
-  `mentionsMe` and the Inbox page get no default. `mentionsMe` reads
+  bound seeks each walk to its range (`unreadWalkBounds`). Ask limits `unread` to today and the
+  previous 29 local dates. Explicit dates can narrow this window. The result reports the effective
+  range. Restart paging when the local day changes. Other searches keep their requested scope.
+  `mentionsMe` reads
   `src/db/inbox/recordMentions.ts`, the one owner of "the source reports a direct
   mention" (Slack `mentions_self` only; `@here`/`@channel` never count; other
   sources match nothing). `replyThreadId` is one Slack reply chain: an opaque
@@ -157,16 +164,16 @@ Ask sends the question to the AI provider chosen in Settings › Search and Assi
   JOIN`), never scanning every record and sorting; `src/db/hotReadPlans.test.ts`
   pins that plan (walk-indexes-for-today-and-list-records).
 - **Backends** (`src/ask/backends/`, ids in `src/shared/web/askBackends.ts`):
-  `kind: 'loop'` (Brief runs `src/ask/runner.ts`: `anthropic`, `llmapi`, `openrouter`, `openai` and `llamacpp`) or
+  `kind: 'loop'` (Brief runs `src/ask/runner.ts`: `openrouter`, `anthropic`, `openai`, `ollama` and `llmapi`) or
   `'agent'` (a CLI runs its own loop; later). Every backend emits one `AskEvent`
   stream, so storage, the page and citations never branch on provider.
   Providers implement `streamTools` (`ToolStreamingProvider`) with plain
-  `fetch`, native tools only (the prompt-based fallback was removed with
-  Ollama Ask, replace-ollama-ask-with-bonsai).
+  `fetch`, native tools only (the prompt-based fallback was removed in
+  replace-ollama-ask-with-bonsai and does not come back with the Ollama vendor).
 - **One owner for the OpenAI chat-completions wire format:**
   `src/llm/providers/openaiChat.ts` (messages, SSE chunks read with `readLines`,
   tool-call accumulation, usage with `prompt_tokens_details.cached_tokens`).
-  llama.cpp, LLM API, OpenRouter and OpenAI use it. Each adapter keeps its URL rule,
+  Ollama, LLM API, OpenRouter and OpenAI use it. Each adapter keeps its URL rule,
   auth, extra body fields and error text. `ToolCall.replay` carries opaque
   per-call provider data (a thinking model's signature) back within ONE answer,
   captured when the adapter opts in (`captureReplay` for LLM API and OpenRouter) and
@@ -218,22 +225,17 @@ Ask sends the question to the AI provider chosen in Settings › Search and Assi
   another model is sent with no effort, and Settings offers no effort control for OpenAI. The model dropdown comes from
   the account's `GET /v1/models`, which main reads with the key (`src/llm/openAiModels.ts`, `brief:getOpenAiModels`),
   filtered to GPT and o-family chat models. OpenAI requests do not count against the llmapi.ai limiter.
-- **The local backend is Bonsai on llama.cpp** (`src/llm/providers/llamacpp.ts`):
-  Ternary Bonsai 2 27B runs only on PrismML's llama.cpp fork (Ollama and stock
-  llama.cpp cannot load its `PQ2_0`/`PTQ1_0` types). A server already answering
-  at `http://127.0.0.1:8080` (`BRIEF_LLM_LLAMACPP_URL`) is used as is; otherwise,
-  on macOS, `src/main/localAskModel.ts` downloads or finds the verified GGUF and
-  runs the bundled Prism `llama-server` on a free loopback port while Bonsai is
-  selected (docs/BUILD.md, self-contained-mac-install D5). Loopback hosts only:
-  anything else is refused before a request. It is OpenAI chat-completions
-  over SSE. The request follows the fork's KNOWN_ISSUES: ONE system
-  message, first; `"{}"` for a call without arguments; `reasoning_effort:
-  'medium'` (`high` is an HTTP 500); reasoning is dropped and never replayed.
-  Settings reads `/health` and the manager's state (`brief:getLocalAskStatus`:
-  external, not-downloaded, downloading, verifying, verify-failed, starting,
-  loading, ready, not-running). Ollama remains ONLY for Nomic embeddings. Expect minutes per
-  local answer on an M1 Pro (prefill about 50–60 tok/s; benchmark in
-  `scripts/bench-ask-local.ts`).
+- **Minimum Ollama version: 0.8.0** (`OLLAMA_MIN_VERSION` in `src/llm/ollamaModels.ts`). Source: v0.6.4 added `capabilities` to `/api/show` (https://github.com/ollama/ollama/releases/tag/v0.6.4), and v0.8.0 streams responses with tool calls (https://github.com/ollama/ollama/releases/tag/v0.8.0).
+- **The local vendor is the user's own Ollama** (`src/llm/providers/ollama.ts`, `src/llm/ollamaModels.ts`;
+  simplify-ai-provider-settings D4, D5, D10, D12).
+  Brief uses only the standard address `http://127.0.0.1:11434` (`OLLAMA_ORIGIN`, `src/main/localOllama.ts`). Brief
+  never installs, starts, stops or pulls Ollama or its models. Ask posts to `/v1/chat/completions` through
+  `openaiChat.ts`, with no auth, no `reasoning_effort` and the model's own sampling. Any other host is refused before
+  a request, and a redirect fails the request. If Ollama does not answer, the answer fails with "Ollama is not running
+  on this Mac" and Retry. Nothing goes to another vendor. The catalog reads `/api/version`, `/api/tags` and
+  `/api/show` (2 s deadline each, `brief:getOllamaCatalog`): the Ask list holds models with `tools`, and the Matching
+  list holds models with `completion`. With no saved model, Brief uses the most recently modified listed model.
+  Brief's own bundled Ollama serves only the Search embeddings, on a private port, and never answers Ask.
 - **The loop:** at most `MAX_TOOL_CALLS` (100) per answer, then one request with
   `toolChoice: 'none'` and `notice: 'tool-limit'`. Calls run one at a time; Stop
   never starts a call requested after it. A call identical to one that already
@@ -270,20 +272,18 @@ Ask sends the question to the AI provider chosen in Settings › Search and Assi
 - **Routing:** `askRoute` (`src/main/ipc/ask.ts`) → `resolveAskRoute`
   (`src/llm/askRoute.ts`, which routes on the backend id); see core rule 5.
   A message records provider `anthropic`, `llmapi`, `openrouter` or `openai` (tier 1), or `local`
-  (tier 0). A cloud backend without its key is refused before any row or
+  (tier 0: Ollama; earlier answers from Bonsai keep reading as `local`). A cloud backend without its key is refused before any row or
   request (REV-24); answers an earlier version downgraded keep their "no API
   key" label. Default models:
   `claude-sonnet-5`, `DEFAULT_LLMAPI_MODEL` (`gpt-6-sol`, with `DEFAULT_LLMAPI_EFFORT`
   `none`; benchmark-fast-ask-models replaced `gemini-3.8-flash`), `nvidia/nemotron-3.5-lightning:free`, `DEFAULT_OPENAI_MODEL` (`gpt-6-sol`) and
-  `DEFAULT_LOCAL_MODEL` (`Ternary-Bonsai-2-27B`, both in `src/shared/web/types/settings.ts`;
-  llama-server serves whatever model it loaded, so the name is a label). `BRIEF_LLM_MODEL_T0`/`_T1`/`_LLMAPI` and `BRIEF_LLM_EFFORT_LLMAPI` override the defaults in any build
+  on Ollama the most recently modified installed model that can use tools (`src/shared/web/types/settings.ts`).
+  `BRIEF_LLM_MODEL_T0` (the Ollama model)/`_T1`/`_LLMAPI` and `BRIEF_LLM_EFFORT_LLMAPI` override the defaults in any build
   (`resolveAskRoute` reads `process.env`); they are not in `FORWARD` in
   `scripts/dev-launch.cjs`, so they reach the dev bundle only through `.env`
   (shell exports do not survive `open`). A setting of
   `null` means "the default", so a default change reaches saved profiles; a
-  saved name is a deliberate choice. Measure any new on-device model with
-  `scripts/bench-ask-local.ts` (run with `npx vite-node`, not tsx: migrations
-  are `?raw` imports) before defaulting to it.
+  saved name is a deliberate choice.
 - **`max_tokens` is the model's own maximum** (Anthropic), read at runtime from
   `GET /v1/models/{id}` (`resolveMaxOutputTokens`, `src/llm/providers/types.ts`)
   and cached per process, failures included; `DEFAULT_MAX_OUTPUT_TOKENS`
@@ -366,7 +366,7 @@ Ask sends the question to the AI provider chosen in Settings › Search and Assi
   cannot lose an answer; boot's
   `sweepInterruptedChats` turns a crashed `streaming` row into `interrupted`.
   The surface is `brief:askSend` / `askRegenerate` / `askCancel` /
-  `getLocalAskStatus` / `getLlmapiModels` / `switchBranch`, the `brief:chat-tool` event and the chat
+  `getOllamaCatalog` / `getLlmapiModels` / `switchBranch`, the `brief:chat-tool` event and the chat
   handlers in `src/main/ipc/chats.ts`. There is no one-shot answer IPC (D53).
 - **Ask on a Contact's page** (add-contact-ask-and-reply, D145–D146): the
   page's Ask pane runs the same `useAskSession` controller with its own visit
@@ -406,9 +406,9 @@ Ask sends the question to the AI provider chosen in Settings › Search and Assi
 - **Ask's e2e runs on real models** (D57): there is no stub provider in the
   app. One gate spec, `e2e/source-record-lifecycle.spec.ts`, drives the real
   Ask pipeline against a scripted OpenAI-compatible server it starts on loopback
-  in the test process, reached through the existing llama-server address
-  (`BRIEF_LLM_LLAMACPP_URL`); it checks evidence and dispatch, never model text.
-  The Bonsai, Claude, and LLM API tests in `e2e/qa-real-llm.spec.ts` skip without a ready llama-server,
+  in the test process, reached as the user's Ollama through the test-only
+  `BRIEF_OLLAMA_ORIGIN`; it checks evidence and dispatch, never model text.
+  The Ollama, Claude, and LLM API tests in `e2e/qa-real-llm.spec.ts` skip without a running Ollama with a model that can use tools,
   `ANTHROPIC_API_KEY` or (opt-in `BRIEF_LLMAPI_QA=1`) `LLMAPI_API_KEY`, and
   check shape only, never the text (D58). `e2e/ask-llmapi-settings.spec.ts`
   covers the LLM API choice and its missing-key refusal without a model.
@@ -417,11 +417,16 @@ Ask sends the question to the AI provider chosen in Settings › Search and Assi
   `e2e/qa-real-llm.spec.ts` asks a synthetic question in an isolated profile with no connected accounts. It verifies
   the `brief_context` tool call, the answer in the chat, and the stored route.
   `e2e/ask-backend-required.spec.ts` covers the refusal across Ask, Search,
-  the dropdown and Settings. `e2e/helpers/scriptedModel.ts` is the shared
+  the dropdown and Settings. `e2e/ai-provider-vendor.spec.ts` covers the one-vendor
+  AI provider tab and Ask on the loopback Ollama stub (`e2e/helpers/ollamaStub.cjs`,
+  smoke `e2e/ollama-stub.spec.ts`). `e2e/helpers/scriptedModel.ts` is the shared
   scripted loopback model (`e2e/helpers/askLab.ts` launches an owned Ask lab
   on it), and `scripts/uat/scripted-model.ts` serves its named scenarios for
   computer UAT.
-- **Preferences** (`src/main/prefs-store.ts`) are PREFS_VERSION 22 (v22 adds
+- **Preferences** (`src/main/prefs-store.ts`, version in `PREFS_VERSION`; v24 replaces the matching routes with
+  `llm.matchingModels` and `llm.shortlistModel`, and reads a saved `llamacpp`, `ollama` or `local` backend as `ollama`
+  with no model saved (simplify-ai-provider-settings D5,
+  D9); v22 adds
   `llm.decisionModels` and `models.openai`, read as null from older files, and keeps `backend` as the AI provider;
   v21 adds `llm.priorityMatching`; v17 adds
   `efforts.llmapi`, the LLM API reasoning effort, read as null from older
@@ -429,8 +434,8 @@ Ask sends the question to the AI provider chosen in Settings › Search and Assi
   `models.llmapi`, read as null from older files; v15 maps a
   saved `ollama` backend, or a pre-v11 `local` provider, to `llamacpp` with its
   default model and drops the Ollama tag; v14 added no field): `llm.ask` is
-  `{backend, models: {anthropic, llmapi, openrouter, openai, llamacpp}, efforts: {llmapi}, systemPrompt}` (null model = the
-  backend's default; an unknown saved backend reads as Claude with
+  `{backend, models: {openrouter, anthropic, openai, ollama, llmapi}, efforts: {llmapi}, systemPrompt}` (null model = the
+  backend's default; an unknown saved backend reads as OpenRouter with
   `unavailableBackend`), plus
   `permissions` (per TCC category), `fda_check_pending` and `sourceEmbeddings`.
   v13 dropped `llm.briefs`; older files read as defaults. `brief:setPreferences`
@@ -445,3 +450,7 @@ instructions and do not change `ASK_TOOL_RULES`. They create no Ask chat. The re
 pending suggestions and drafts are not Contact Groups, `brief_context` lists committed Groups with the same fields, and a
 pinned or archived Group stays visible to Ask. An accepted suggestion is an ordinary local Group.
 
+
+## Teams citations
+
+Ask finds saved Teams messages through the shared search index, as it finds other messages. All search filters apply. Ask cites a Teams message by its Teams citation ID (`teams:…`), the form that saved answers use. A citation opens the matching revision in its conversation or reply thread. Brief checks the account, access and revision again before it displays the text. Edits and deletion invalidate the original citation. Ask has no Teams write tool.

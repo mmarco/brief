@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -73,6 +73,10 @@ function client(o: { observeTimeoutMs?: number; pageSize?: number } = {}) {
 }
 
 describe('Gmail browser client: profile, list and raw message (D5, D5a)', () => {
+  it('keeps an idle page without a sync request eligible for retry', async () => {
+    dispatch = () => ({ status: 200, type: 'text/html', body: '<html>Starting</html>' });
+    await expect(client({ observeTimeoutMs: 500 }).getProfile()).rejects.toMatchObject({ code: 'source-check-failed' });
+  });
   it('reads the profile from the signed-in page', async () => {
     const profile = await client().getProfile();
     expect(profile.emailAddress).toBe(EMAIL);
@@ -143,7 +147,7 @@ describe('Gmail browser client: profile, list and raw message (D5, D5a)', () => 
     await expect(c.listSourceMessages('in:inbox')).rejects.toBeInstanceOf(BrowserSignInNeededError);
   });
 
-  it('throws BrowserNeedsUpdateError for a malformed list, detail or page, and an item error for 1 raw message', async () => {
+  it('isolates malformed details for the requested message or thread and rejects a changed list or page', async () => {
     fixture.setMalformed('list');
     await expect(client().listSourceMessages('in:inbox')).rejects.toBeInstanceOf(BrowserNeedsUpdateError);
     // The detail call reads the facts of a message without a Message-ID; a search finds the others.
@@ -154,7 +158,16 @@ describe('Gmail browser client: profile, list and raw message (D5, D5a)', () => 
       raw: 'Subject: no id\r\n\r\nbody',
     });
     fixture.setMalformed('detail');
-    await expect(client().getSourceMessage('18c00000000000a1')).rejects.toBeInstanceOf(BrowserNeedsUpdateError);
+    for (const [read, itemKind] of [
+      [client().getSourceMessage, 'message'],
+      [client().listSourceThread, 'thread'],
+    ] as const) {
+      await expect(read!('18c00000000000a1')).rejects.toMatchObject({
+        code: 'gmail-message-unreadable',
+        itemKind,
+        itemKey: '18c00000000000a1',
+      });
+    }
     fixture.setMalformed('list');
     await expect(client().getSourceMessage('18c0000000000001')).rejects.toBeInstanceOf(BrowserNeedsUpdateError);
     // A raw message that is not a message is a fault of that 1 message (make-source-imports-resilient 4.2).
@@ -172,6 +185,61 @@ describe('Gmail browser client: profile, list and raw message (D5, D5a)', () => 
 
 describe('Gmail browser client: faults of 1 message (make-source-imports-resilient 4.2)', () => {
   const FRIDAY = '18c0000000000001';
+
+  it('refreshes labels for a retained message after its cached metadata becomes stale', async () => {
+    const c = client();
+    const before = await c.getSourceMessage(FRIDAY);
+    const message = fixture.message(FRIDAY)!;
+    fixture.add({ ...message, labelIds: ['INBOX'] });
+    const after = await c.getSourceMessage(FRIDAY, true);
+    expect(after.labelIds).toEqual(['INBOX']);
+    expect(before.labelIds).not.toEqual(after.labelIds);
+  });
+
+  it('classifies a null raw fetch as transport failure with no HTTP status', async () => {
+    const c = client();
+    await c.getProfile();
+    const evaluate = page.evaluate.bind(page);
+    const spy = vi
+      .spyOn(page, 'evaluate')
+      .mockImplementation(((fn: Parameters<Page['evaluate']>[0], arg: unknown) =>
+        typeof arg === 'string' && arg.includes('view=att')
+          ? Promise.resolve({ failureClass: 'fetch' })
+          : evaluate(fn, arg)) as Page['evaluate']);
+    try {
+      await expect(c.getSourceMessage(FRIDAY)).rejects.toMatchObject({
+        name: 'GmailApiError',
+        status: 0,
+        failureClass: 'fetch',
+      });
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('keeps a cancelled raw page distinct from a transport failure', async () => {
+    const controller = new AbortController();
+    const c = createGmailBrowserClient(page, {
+      origins: server.origins('google'),
+      pacer: createPacer({ delayMs: 0, maxBackoffMs: 0, clock: systemClock }),
+      signal: controller.signal,
+      account: EMAIL,
+    });
+    await c.getProfile();
+    const evaluate = page.evaluate.bind(page);
+    const spy = vi.spyOn(page, 'evaluate').mockImplementation(((fn: Parameters<Page['evaluate']>[0], arg: unknown) => {
+      if (typeof arg === 'string' && arg.includes('view=att')) {
+        controller.abort();
+        return Promise.resolve({ failureClass: 'page' });
+      }
+      return evaluate(fn, arg);
+    }) as Page['evaluate']);
+    try {
+      await expect(c.getSourceMessage(FRIDAY)).rejects.toMatchObject({ name: 'AbortError' });
+    } finally {
+      spy.mockRestore();
+    }
+  });
 
   it('gives an item error for a raw download of HTML, of 503 for ever, or of a MIME tree that is too deep', async () => {
     fixture.setMessageFault(FRIDAY, 'html');
@@ -492,4 +560,27 @@ describe('Gmail browser client: 2 Google accounts of 1 profile (real web app, 20
     // A thread list at `[2]` after a cursor: the form changed in the walk.
     expect(() => parseSyncListPage([0, null, []], { cursorSent: true })).toThrow(BrowserNeedsUpdateError);
   });
+});
+
+it('reuses the verified download document between clients and reloads after navigation', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'brief-file-session-'));
+  try {
+    const read = (file: string) =>
+      client().downloadSourceAttachment('18c0000000000002', 'bp-1', join(dir, file), new AbortController().signal);
+    await read('a');
+    await page.evaluate(() => Reflect.set(globalThis, 'testDownloadMarker', true));
+    await read('b');
+    expect(await page.evaluate(() => Reflect.get(globalThis, 'testDownloadMarker'))).toBe(true);
+    await page.goto('about:blank');
+    await read('c');
+    expect(await page.evaluate(() => Reflect.has(globalThis, 'testDownloadMarker'))).toBe(false);
+    await page.evaluate(() => {
+      const globals = Reflect.get(globalThis, 'GLOBALS') as unknown[];
+      globals[10] = 'other@example.org';
+    });
+    await expect(read('wrong-account')).rejects.toBeInstanceOf(BrowserSignInNeededError);
+    expect(fixture.stateChanges()).toBe(0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

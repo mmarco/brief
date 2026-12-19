@@ -251,6 +251,7 @@ export async function* runToolLoop(
         ok: result.ok,
         text: result.text,
         sent: result.sent,
+        ...(result.files ? { files: result.files } : {}),
         ...('owners' in result && result.owners ? { owners: result.owners } : {}),
       };
       transcript.push({

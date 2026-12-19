@@ -8,9 +8,9 @@ import { useKnowledgeAttachmentFocus } from './useKnowledgeAttachmentFocus';
 let host: HTMLDivElement;
 let root: Root;
 
-function Harness({ attachmentId }: { attachmentId: string }): JSX.Element {
+function Harness({ attachmentId, passive }: { attachmentId: string; passive?: boolean }): JSX.Element {
   const ref = useRef<HTMLDivElement>(null);
-  useKnowledgeAttachmentFocus(ref, attachmentId);
+  useKnowledgeAttachmentFocus(ref, attachmentId, passive);
   return React.createElement('div', { ref });
 }
 
@@ -47,4 +47,17 @@ it('scrolls and focuses only the stored attachment row once it mounts', async ()
     await Promise.resolve();
   });
   expect(scroll).toHaveBeenCalledTimes(1);
+});
+it('highlights the attachment in the message pane without stealing keyboard focus', async () => {
+  await act(async () => root.render(React.createElement(Harness, { attachmentId: 'file', passive: true })));
+  const li = document.createElement('li');
+  li.dataset.attachmentId = 'file';
+  li.tabIndex = -1;
+  li.scrollIntoView = vi.fn();
+  host.firstElementChild!.append(li);
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(li.dataset.knowledgeOrigin).toBe('true');
+  expect(document.activeElement).not.toBe(li);
 });

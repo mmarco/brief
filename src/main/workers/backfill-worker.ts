@@ -57,9 +57,11 @@ import type { RunBackfillResult } from './backfill-protocol.js';
 import type { AccountSyncOutcome, DoneMessage } from './backfill-protocol.js';
 import type { SourceEnvelope } from '../../source/contract.js';
 import { createDevFixtures } from '../devFixtures.js';
-import { installDevFixtures } from '../devFixturePort.js';
+import { devFixtures, installDevFixtures } from '../devFixturePort.js';
 import { noteRunActivity, throttledReporter, withRunActivity } from '../../shared/node/runActivity.js';
+import { withAuthenticatedRead } from '../../shared/node/authenticatedRead.js';
 import { holdGmailReads } from '../../shared/node/gmailReadHold.js';
+import { setAutomaticDownloadPolicy } from '../../shared/web/messageAttachmentSize.js';
 
 // A spec asks for a fixture only when main runs its dev fixtures (src/main/devFixturePort.ts).
 installDevFixtures(createDevFixtures());
@@ -161,12 +163,15 @@ function safeAccountOutcomes(value: unknown): AccountSyncOutcome[] {
           ? { checkedAt: item.checkedAt }
           : {}),
         ...(item.state === 'failed' ? { errorCode: safeSyncError({ code: item.errorCode }).code } : {}),
+        ...(typeof item.recoveryOperation === 'string' && /^[A-Za-z][\w.-]{0,63}$/.test(item.recoveryOperation)
+          ? { recoveryOperation: item.recoveryOperation }
+          : {}),
       },
     ];
   });
 }
 
-function doneMessage(
+export function doneMessage(
   id: number,
   spec: BackfillSpec,
   result: RunBackfillResult & { walkComplete?: boolean },
@@ -182,6 +187,9 @@ function doneMessage(
     result.walkComplete === false ||
     (spec.kind === 'imessage' && spec.step === 'files') ||
     ((spec.kind === 'gmail' || spec.kind === 'outlook-mail') && spec.step === 'files');
+  // A WhatsApp walk can remain open after the current batch has fully committed.
+  // Keep the account incomplete, but only replay a page if the driver actually yielded.
+  const pageYielded = spec.kind === 'whatsapp' && spec.step !== 'files' ? result.yielded === true : yielded;
   const fallback: AccountSyncOutcome[] =
     account && 'id' in account && 'generation' in account
       ? [
@@ -196,7 +204,11 @@ function doneMessage(
   return {
     id,
     type: 'done',
-    result: { ...result, accountOutcomes: safeAccountOutcomes(result.accountOutcomes ?? fallback) },
+    result: {
+      ...result,
+      ...(pageYielded ? { yielded: true } : {}),
+      accountOutcomes: safeAccountOutcomes(result.accountOutcomes ?? fallback),
+    },
   };
 }
 
@@ -240,12 +252,16 @@ function runBackfill(
             accountOutcome: { accountId: envelope.accountId, generation: envelope.generation, state: 'committed' },
           });
       };
-      const outcome = await runTrackedSourceSpec(database(paths.dbPath), paths.dbPath, spec, {
-        signal,
-        phoneRegion,
-        afterAccept,
-        ...(maxCommittedPages ? { maxCommittedPages } : {}),
-      });
+      const outcome = await withAuthenticatedRead(
+        (authenticatedReadAt) => send({ id, type: 'progress', source: spec.kind, contentSeen: 0, authenticatedReadAt }),
+        () =>
+          runTrackedSourceSpec(database(paths.dbPath), paths.dbPath, spec, {
+            signal,
+            phoneRegion,
+            afterAccept,
+            ...(maxCommittedPages ? { maxCommittedPages } : {}),
+          }),
+      );
       return doneMessage(id, spec, outcome.result);
     },
     flushProgress,
@@ -407,7 +423,7 @@ process.parentPort.on('message', (e) => {
         const result = await runWhatsappSendWorker(database(msg.paths.dbPath), msg.work, msg.context, {
           signal,
           // The browser path (add-browser-session-sources task 9.5): the account's page under its lease.
-          withPage: (spec, run, abort) => withWorkerAccountPage(spec, run, abort),
+          withPage: (spec, run, abort) => withWorkerAccountPage({ ...spec, feature: 'whatsapp.send' }, run, abort),
           publish: (own, operation, context) =>
             publishWhatsappSend(
               own,
@@ -450,7 +466,7 @@ process.parentPort.on('message', (e) => {
           check: (operationId) =>
             runWhatsappSendWorker(db, { action: 'check', operationId }, msg.context, {
               ...options,
-              withPage: (spec, run, abort) => withWorkerAccountPage(spec, run, abort),
+              withPage: (spec, run, abort) => withWorkerAccountPage({ ...spec, feature: 'whatsapp.send' }, run, abort),
             }),
         });
         return { id: msg.id, type: 'whatsapp-send-recovered', result };
@@ -466,7 +482,7 @@ process.parentPort.on('message', (e) => {
         const browser = msg.context.browser;
         if (!browser) throw new Error('whatsapp-send-browser-unavailable');
         const result = await withWorkerAccountPage(
-          browser,
+          { ...browser, feature: 'whatsapp.recipients' },
           (page) =>
             createWhatsappBrowserPort(page, {
               origins: browser.origins,
@@ -556,6 +572,22 @@ process.parentPort.on('message', (e) => {
         return { id: msg.id, type: 'chat-files-done', result: {} };
       });
       break;
+    case 'teams-history':
+      void withAbort(msg.id, async (signal) => {
+        const { runTeamsHistoryWorker } = await import('./teamsHistoryWorker.js');
+        const db = database(msg.paths.dbPath);
+        const read = devFixtures()?.teamsHistory?.(dirname(msg.paths.dbPath));
+        const { withWorkerAccountPage } = await import('./browserLeaseClient.js');
+        const result = read
+          ? await withWorkerAccountPage(
+              { ...msg.work.browser, feature: 'teams.history' },
+              async (page) => runTeamsHistoryWorker(db, msg.work, signal, await read(page, msg.work)),
+              signal,
+            )
+          : await (await import('./teamsBrowserHistory.js')).runTeamsBrowserHistory(db, msg.work, signal);
+        return { id: msg.id, type: 'teams-history-done', result };
+      });
+      break;
     case 'knowledge-files':
       void withAbort(msg.id, async (signal) => {
         const files = await import('./knowledgeFileWorker.js');
@@ -596,7 +628,11 @@ process.parentPort.on('message', (e) => {
       }));
       break;
     case 'backfill':
+      setAutomaticDownloadPolicy(msg.automaticDownloads ?? {});
       void handleBackfill(msg.id, msg.spec, msg.paths, msg.phoneRegion, msg.maxCommittedPages);
+      break;
+    case 'automatic-download-policy':
+      setAutomaticDownloadPolicy(msg.automaticDownloads);
       break;
     case 'delete-source-data':
       void handleDeleteSourceData(msg.id, msg.source, msg.accountId, msg.paths);
@@ -627,6 +663,7 @@ process.parentPort.on('message', (e) => {
       break;
     case 'browser-lease-grant':
     case 'browser-lease-denied':
+    case 'browser-turn-ready':
     case 'browser-lease-yield':
       browserLeases.receive(msg);
       break;

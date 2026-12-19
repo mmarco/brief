@@ -1,7 +1,7 @@
 /**
  * A launch that restores a mail composer (complete-uat-ws10-navigation-recovery, REV-23, user decision 2026-10-24):
  * an Edit draft address reopens the composer with its private preparation, makes no provider save until the user
- * edits, and never sends again; a Send that Quit finished during Undo (REV-32) shows its recorded outcome. Gmail goes
+ * edits, and never sends again; a Send that Quit finished after Send (REV-32) shows its recorded outcome. Gmail goes
  * through the browser session and the fixture Gmail web app (add-browser-session-sources task 17.1): the fixture
  * Gmail's kept state (`BRIEF_GMAIL_FIXTURE_STATE`) is the counter of its state-changing calls and sends. A new start
  * has no signed-in fixture session, so after each relaunch the user reconnects Google before the spec counts.
@@ -14,7 +14,7 @@ import { connectGoogleFixture, GOOGLE_FIXTURE_EMAIL, reconnectGoogleFixture } fr
 import {
   composeRegion,
   closeEmailFixture,
-  expectQuitAnnounced,
+  expectSendStarted,
   fillComposeBody,
   fixtureProfile,
   gmailFixtureState,
@@ -83,7 +83,7 @@ async function connectGmail(
   return gmail;
 }
 
-/** A Gmail message saved to Gmail's fake, closed, then reopened from Inbox › Drafts: an Edit draft address. */
+/** A Gmail message saved in Brief, closed, then reopened from Inbox › Drafts: an Edit draft address. */
 async function editDraft(page: Page, account: ComposeAccount, body: string) {
   await navigateMail(page, `/inbox/compose?source=gmail&account=${encodeURIComponent(account.accountId)}`);
   const composer = composeRegion(page);
@@ -91,7 +91,7 @@ async function editDraft(page: Page, account: ComposeAccount, body: string) {
   await addRecipient(composer, 'To', 'ana@example.test');
   await composer.getByLabel('Subject', { exact: true }).fill('Restored at launch');
   await fillComposeBody(page, body);
-  await expect(composer.locator('.mail-composer__status [role="status"]')).toHaveText('Saved to Gmail', {
+  await expect(composer.locator('.mail-composer__status [role="status"]')).toHaveText('Saved in Brief', {
     timeout: 20_000,
   });
   await composer.getByRole('button', { name: 'Close', exact: true }).click();
@@ -119,8 +119,8 @@ test('restored Gmail Edit draft makes no provider save without edits', async () 
     await closeEmailFixture(launched);
     launched = null;
     const before = fixtureSeq(profile);
-    // The draft save reached Gmail before the quit.
-    expect(before?.writes).toContain('draft.save');
+    // The private draft stays in Brief across the quit.
+    expect(before?.writes ?? []).not.toContain('draft.save');
     launched = await launchEmailFixture(profile);
     await requireTimelyRestoration(launched);
     await expect.poll(() => launched!.page.evaluate(() => location.hash)).toBe(`#${route}`);
@@ -147,8 +147,7 @@ test('Gmail Send drained at quit shows its outcome after relaunch with one dispa
     const account = await connectGmail(launched, profile);
     const edit = await editDraft(launched.page, account, body);
     await edit.getByRole('button', { name: 'Send', exact: true }).click();
-    await expect(edit.getByRole('button', { name: 'Undo', exact: true })).toBeVisible();
-    // A normal Quit during Undo: the quit sequence finishes the Send once (REV-32).
+    await expectSendStarted(launched.page);
     const app = launched.app;
     const electronApp = app as Partial<ElectronApplication>;
     const closed = (
@@ -161,7 +160,6 @@ test('Gmail Send drained at quit shows its outcome after relaunch with one dispa
     await app.evaluate(({ app: electronApp }) => {
       setTimeout(() => electronApp.quit(), 0);
     });
-    await expectQuitAnnounced(launched.page);
     await closed;
     launched = null;
     expect(fixtureSeq(profile)?.sendCalls ?? 0).toBe(1);

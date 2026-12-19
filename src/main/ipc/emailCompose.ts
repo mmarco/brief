@@ -20,8 +20,7 @@ export interface EmailComposeIpcDeps {
   previewReply(target: ComposeReplyTarget): Promise<ComposeReplyPreview>;
   save(id: string, expectedRevision: number, fields: ComposeFields): Promise<ComposeSession>;
   flush(id: string): Promise<ComposeSession>;
-  send(id: string, expectedRevision: number): Promise<ComposeSession>;
-  undo(id: string): Promise<ComposeSession>;
+  send(id: string, expectedRevision: number): Promise<ComposeSession & { sendAttemptId: string }>;
   /** Reads exact held outcome evidence; never dispatches. */
   checkSent(id: string): Promise<ComposeSession>;
   resolveConflict(
@@ -99,7 +98,6 @@ export function createEmailComposeIpc(deps: EmailComposeIpcDeps) {
     composeSave: (_e, id, revision, fields) => guarded('save', () => deps.save(id, revision, fields)),
     composeFlush: (_e, id) => guarded('flush', () => deps.flush(id)),
     composeSend: (_e, id, revision) => guarded('send', () => deps.send(id, revision)),
-    composeUndo: (_e, id) => guarded('undo', () => deps.undo(id)),
     composeCheckSent: (_e, id) => guarded('check sent', () => deps.checkSent(id)),
     composeResolveConflict: (_e, id, choice, revision) =>
       guarded('resolve conflict', () => deps.resolveConflict(id, choice, revision)),

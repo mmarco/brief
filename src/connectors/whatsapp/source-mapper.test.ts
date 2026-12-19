@@ -195,6 +195,31 @@ describe('mapWhatsappMessage', () => {
     expect(media.attachments[0]?.size).toBeNull();
   });
 
+  it('mapper writes payload.album', () => {
+    const member = map(row({ media_type: 'image', album_key: '3A00000000000000AAAA' }));
+    expect(member.album).toEqual({ key: '3A00000000000000AAAA' });
+    expect(member).not.toHaveProperty('hdOf');
+    const hd = map(row({ media_type: 'image', hd_of_key: '3A00000000000000BBB1' }));
+    expect(hd.hdOf).toEqual({ key: '3A00000000000000BBB1' });
+    expect(hd).not.toHaveProperty('album');
+    // No link: no field at all, so the payload of an earlier import keeps its fingerprint.
+    for (const r of [row({ media_type: 'image' }), row({ media_type: 'image', album_key: null, hd_of_key: null })]) {
+      const single = map(r);
+      expect(single).not.toHaveProperty('album');
+      expect(single).not.toHaveProperty('hdOf');
+    }
+    // A deleted message carries no content, and no link either (D89).
+    const gone = map(
+      row({
+        media_type: 'image',
+        album_key: '3A00000000000000AAAA',
+        deleted_at: 5,
+        deletion_reason: 'whatsapp-revoke',
+      }),
+    );
+    expect(gone).not.toHaveProperty('album');
+  });
+
   it('a row with no payload is kept with a failed body', () => {
     expect(map(row({ text: null })).bodyStatus).toBe('failed');
   });

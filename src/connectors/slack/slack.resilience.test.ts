@@ -235,10 +235,10 @@ describe('Slack conversation faults (make-source-imports-resilient 9.2)', () => 
     }
   });
 
-  it('stops the account for a history answer of another form, and keeps the conversations walked before it', async () => {
+  it('stops the source for a history answer of another form, and keeps the conversations walked before it', async () => {
     const s = await slackSetup(clock, { history: { C1001: 'malformed' } });
     try {
-      expect(await s.run()).toEqual({ state: 'failed', errorCode: 'needs-update' });
+      expect(await s.run()).toEqual({ state: 'failed', errorCode: 'source-needs-update' });
       expect(slackConversation(s.db, s.accountId, 'D1001')!.reached_window).toBe(1);
       expect(slackConversation(s.db, s.accountId, 'C1001')!.reached_window).toBe(0);
     } finally {
@@ -260,7 +260,7 @@ describe('Slack conversation faults (make-source-imports-resilient 9.2)', () => 
     }
   });
 
-  it('stops the account when most messages of a check have another form, and sets none of the last page aside', async () => {
+  it('stops the source when most messages of a check have another form, and sets none of the last page aside', async () => {
     const s = await slackSetup(clock, {
       badMessages: [
         ['D1001', 0],
@@ -270,7 +270,7 @@ describe('Slack conversation faults (make-source-imports-resilient 9.2)', () => 
       ],
     });
     try {
-      expect(await s.run()).toEqual({ state: 'failed', errorCode: 'needs-update' });
+      expect(await s.run()).toEqual({ state: 'failed', errorCode: 'source-needs-update' });
       // D1001 was walked whole before the page of C1001 stopped the check: its 2 messages stay set aside, as the pages
       // that a source committed before a stop keep theirs (review M4). Nothing of C1001's page is set aside.
       expect(sourceSetAsideList(s.db, s.accountId, 'slack').map((entry) => entry.kind)).toEqual(['message', 'message']);
@@ -285,7 +285,7 @@ describe('Slack conversation faults (make-source-imports-resilient 9.2)', () => 
   it('keeps the bad message of a conversation walked before a stop of the account in the set-aside list', async () => {
     const s = await slackSetup(clock, { badMessages: [['D1001', 0]], history: { C1001: 'malformed' } });
     try {
-      expect(await s.run()).toEqual({ state: 'failed', errorCode: 'needs-update' });
+      expect(await s.run()).toEqual({ state: 'failed', errorCode: 'source-needs-update' });
       expect(slackConversation(s.db, s.accountId, 'D1001')!.reached_window).toBe(1);
       expect(sourceSetAsideList(s.db, s.accountId, 'slack').map((entry) => entry.kind)).toEqual(['message']);
     } finally {

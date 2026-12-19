@@ -10,6 +10,7 @@
  * (memoize-unchanged-inbox-reads D6). A count cannot name its accounts, so any
  * removal drops every count (warm-prioritized-inbox-open D6).
  */
+import { inboxReadBounds } from '../../../shared/web/inboxDateRange';
 import { useCallback, useEffect, useRef } from 'react';
 import { brief } from './brief.js';
 import type { CursorPage } from './useCursorPages';
@@ -66,6 +67,7 @@ const listFields = (scope: InboxConversationScope): unknown[] => [
   scope.favorites === true,
   // An Attachments page 1 holds only conversations with a file (D6); the warmer reads no filter.
   scope.attachments === true,
+  inboxReadBounds(Date.now()),
   scope.dateBounds?.from ?? null,
   scope.dateBounds?.before ?? null,
   scope.priorityWindow ?? null,

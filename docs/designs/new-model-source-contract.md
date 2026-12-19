@@ -67,11 +67,11 @@ the Address Book and never writes Contacts: handles are stored raw plus
 normalized through `shared/phone.ts`. New iMessage is absent from Search, Ask,
 Today, Contact pages, contact documents and Briefs until their SQLite increments.
 
-imsg v0.8.1 facts the path relies on (read from its source at the pinned tag):
+Brief uses imsg v0.22.0. The read path relies on the following behavior.
 history is newest first, `start` inclusive, `end` exclusive, tapbacks ride in
 `reactions`, an outgoing row's `sender` is never a reliable party (the real-store
-probe saw the user's receiving handle or the chat identifier), and there is no
-edit/unsend field and no attachment GUID. Every message stores sender and
+probe saw the user's receiving handle or the chat identifier), and Brief uses the incoming `is_read` flag when present.
+`messages.after` refreshes retained GUIDs without a new content revision. Every message stores sender and
 recipient roles (`imessage_message_participants`, like mail's From/To): the user is
 the one `self` party, the sender of an outgoing message and a recipient of an
 incoming one, with the receiving handle when reported. Recipients are the chat's
@@ -232,6 +232,8 @@ One failed item or container does not stop its page, its source or its account. 
 1. A `SourceItemError` of 1 item gets 1 more read after the pacer.
 2. A second `SourceItemError` gives a `SetAsideItem` and no result for that item.
 3. Every other error ends the call with that error.
+
+A source reader that detects an incompatible response pauses acquisition for its source account. Other sources that share its verified identity remain eligible.
 
 A run has 1 `ItemFaultTally`. It counts the items read of each kind, the form failures of each kind and the transport failures in a row. `check()` throws `BrowserNeedsUpdateError` when more than 3 items of 1 kind, and more than a quarter of the run's items of that kind, failed with a form fault. It throws `SourceOutageError` with the outage code after 5 transport failures in a row. Then the set-aside entries of that read are dropped. `parseItems` (`src/shared/node/browser-session/shape.ts`) checks the frame of a list answer first and each element on its own after it. A frame of another form throws `BrowserNeedsUpdateError`. A bad element goes to `bad` with its index and its key.
 

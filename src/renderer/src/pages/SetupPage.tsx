@@ -1,3 +1,4 @@
+import { TeamsSourceRow } from '../components/settings/TeamsSourceRow';
 /**
  * /setup: first-run Setup (self-contained-mac-install D6, first-run-setup spec), macOS only. One page over existing
  * owners, in six steps:
@@ -23,6 +24,7 @@ import { SettingsDialogs } from '../components/settings/SettingsDialogs.js';
 import { SettingsList } from '../components/settings/SettingsList.js';
 import { StatusMark, type StatusMarkKind } from '../components/StatusMark.js';
 import { SourceLogo } from '../components/ui/SourceLogo.js';
+import { ChatSourceLogo } from '../components/chat/ChatSourceLogo.js';
 import { Segmented } from '../components/ui/segmented.js';
 import { brief } from '../lib/brief.js';
 import { ipcErrorText } from '../lib/ipcErrorText.js';
@@ -307,6 +309,33 @@ function StepSection({ title, dek, children }: { title: string; dek: string; chi
 }
 
 /** Step 1: the checklist. Nothing is checked by default; a connected source is shown as such and not offered. */
+function SetupTeams({ actions, fallback = null }: { actions: SettingsActions; fallback?: React.ReactNode }) {
+  const accounts =
+    actions.statuses
+      .find((s) => s.id === 'outlook-mail')
+      ?.accounts?.filter((a) => a.microsoft?.accountType === 'work') ?? [];
+  if (!accounts.length) return <>{fallback}</>;
+  return (
+    <>
+      {accounts.map((account) => {
+        const source = actions.teamsStates?.find((s) => s.accountKey === account.key);
+        return (
+          <section key={account.key} aria-label={account.label}>
+            <h4>{account.label}</h4>
+            <TeamsSourceRow
+              accountKey={account.key}
+              accountType="work"
+              source={source}
+              actions={actions}
+              disabled={actions.busy || !source}
+            />
+          </section>
+        );
+      })}
+    </>
+  );
+}
+
 function SourcesStep({
   actions,
   checked,
@@ -361,6 +390,34 @@ function SourcesStep({
               </div>
             );
           })}
+          {group.id === 'microsoft' && (
+            <SetupTeams
+              actions={actions}
+              fallback={
+                <div className="settings-app" data-testid="setup-source-microsoft-teams">
+                  <ChatSourceLogo source="teams" size={20} />
+                  <div className="settings-app__main">
+                    <p className="settings-app__name">Microsoft Teams</p>
+                    <p className="settings-note" id="setup-hint-microsoft-teams">
+                      Teams import is unavailable until source validation is complete. Choose saved conversations in
+                      Microsoft settings after sign-in.
+                    </p>
+                  </div>
+                  <div className="settings-app__actions">
+                    <label className="setup-check">
+                      <input
+                        type="checkbox"
+                        disabled
+                        aria-label="Read Microsoft Teams"
+                        aria-describedby="setup-hint-microsoft-teams"
+                        data-testid="setup-check-microsoft-teams"
+                      />
+                    </label>
+                  </div>
+                </div>
+              }
+            />
+          )}
         </section>
       ))}
     </StepSection>
@@ -679,6 +736,7 @@ function ConnectStep({
                 <p className="settings-note">{unit.sources.map((s) => SOURCE_DESCRIPTORS[s].displayName).join(', ')}</p>
               ) : null}
             </div>
+            {unit.brand === 'microsoft' && outcome === 'connected' && <SetupTeams actions={actions} />}
             {outcome !== 'connected' && offered ? (
               <div className="settings-app__actions">
                 {provider ? null : (

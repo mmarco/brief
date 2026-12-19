@@ -6,11 +6,51 @@ vi.mock('electron', () => ({
   utilityProcess: {},
   BrowserWindow: { getAllWindows: () => [] },
 }));
+vi.mock('./env.js', () => ({
+  connectorStateDir: () => '/tmp',
+  dbPath: () => '/tmp/brief-test.db',
+  phoneRegion: () => '',
+}));
 import { createSourceBackfill } from './sourceBackfill';
 import type { SourceSyncCoordinator } from './sourceSyncCoordinator';
+import type { BackfillClient, BackfillClientOptions } from './workers/backfill-client';
+import type { BackfillSpec } from './workers/backfill-protocol';
 afterEach(() => {
   vi.useRealTimers();
   send.mockClear();
+});
+it('forwards an authenticated worker read with the dispatched source account generation', () => {
+  const read = vi.fn();
+  let progress: BackfillClientOptions['onSourceProgress'];
+  const owner = createSourceBackfill({
+    db: () => undefined,
+    coordinator: {} as SourceSyncCoordinator,
+    onAuthenticatedRead: read,
+    createClient: (options) => {
+      progress = options.onSourceProgress;
+      return {} as BackfillClient;
+    },
+  });
+  owner.client();
+  const spec = {
+    kind: 'gmail',
+    sourceAccount: { id: 'account', generation: 7 },
+    browser: {},
+  } as BackfillSpec;
+  progress?.({ spec, authenticatedReadAt: 42 });
+  expect(read).toHaveBeenCalledWith('gmail', 'account', 7, 42);
+  progress?.({ spec, imports: [] });
+  progress?.({ spec: { ...spec, browser: { purpose: 'check' } } as BackfillSpec, authenticatedReadAt: 43 });
+  expect(read).toHaveBeenCalledTimes(1);
+  progress?.({
+    spec: {
+      kind: 'apple-contacts',
+      sourceModel: { accountId: 'apple-account', generation: 9 },
+      browser: {},
+    } as BackfillSpec,
+    authenticatedReadAt: 44,
+  });
+  expect(read).toHaveBeenLastCalledWith('apple-contacts', 'apple-account', 9, 44);
 });
 it('coalesces catalog/native-name publication under one monotonic main sequence', async () => {
   vi.useFakeTimers();

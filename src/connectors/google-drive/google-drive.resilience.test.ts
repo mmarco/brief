@@ -315,12 +315,12 @@ describe('Google Drive item faults (make-source-imports-resilient 7.3)', () => {
     }
   });
 
-  it('stops the account when most files of a run have another form, and sets none aside', async () => {
+  it('stops the source when most files of a run have another form, and sets none aside', async () => {
     const s = await driveSetup(clock);
     s.fixture.setPageSize(10);
     for (const id of ['f1', 'f2', 'f3', 'f4']) s.fixture.setFileFault(id, 'list-form');
     try {
-      expect(await s.run()).toEqual({ state: 'failed', errorCode: 'needs-update' });
+      expect(await s.run()).toEqual({ state: 'failed', errorCode: 'source-needs-update' });
       expect(asides(s)).toEqual([]);
     } finally {
       s.close?.();

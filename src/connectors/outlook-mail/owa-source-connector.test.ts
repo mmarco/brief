@@ -14,6 +14,7 @@ import type { JsonValue, SourceEnvelope } from '../../source/contract';
 import { SourceItemError, type SetAsideItem } from '../../source/itemErrors';
 import { OwaMailSourceConnector, type OwaMailPorts } from './owa-source-connector';
 import type { OutlookMailSourceClient, OwaConversationPage, OwaConversationRead } from './source-client';
+import { AppPageUnavailableError } from '../../shared/node/browser-session/webApp';
 import type { GraphMessage } from './types';
 import {
   liveRecords,
@@ -138,6 +139,32 @@ describe('Outlook Mail messages that the mapper refuses (review M6)', () => {
       ],
       bad: [],
     }));
+
+  it('stops a body read on a lost browser request without blaming a message', async () => {
+    const failure = new AppPageUnavailableError('App request expired');
+    const h = fakeOwa({
+      pages: [{ conversations: [conversation('c1')], next: null }],
+      items: items({ bodyEvidence: 'truncated' }),
+      message: async () => {
+        throw failure;
+      },
+    });
+    await expect(h.run()).rejects.toBe(failure);
+    expect(h.setAside()).toEqual([]);
+  });
+
+  it('sets aside only the requested conversation when its repeated detail answer names another id', async () => {
+    const h = fakeOwa({
+      pages: [{ conversations: [conversation('c1'), conversation('c2')], next: null }],
+      items: (ids) => items({})(ids).map((answer) => (answer.id === 'c1' ? { ...answer, id: 'wrong' } : answer)),
+    });
+    await h.run();
+    expect(h.setAside()).toEqual([{ kind: 'thread', key: 'c1', code: 'outlook-mail-conversation-unreadable' }]);
+    expect(h.envelopes.at(-1)?.terminal).toBe(true);
+    expect(
+      h.envelopes.flatMap((batch) => batch.mutations).map((m) => m.type === 'upsert' && m.payload.nativeKey),
+    ).toEqual(['m-c2']);
+  });
 
   it('sets aside 1 message whose body is only the preview, and commits the page', async () => {
     const h = fakeOwa({
@@ -357,4 +384,46 @@ describe('Outlook Mail retry of set-aside items (make-source-imports-resilient 8
       s.close?.();
     }
   });
+});
+
+// Value: protects=full item retry; fails_when=truncated conversation dropped; why_new=missing body; seam=read port
+it('asks once for an authoritative full body before committing an incomplete conversation', async () => {
+  let reads = 0;
+  const h = fakeOwa({
+    pages: [{ conversations: [conversation('c')], next: null }],
+    items: () => [
+      { id: 'c', items: [{ message: graphMessage('m', { bodyEvidence: 'truncated' }), attachments: [] }], bad: [] },
+    ],
+    message: async (id) => {
+      reads++;
+      return graphMessage(id, { bodyEvidence: 'full' });
+    },
+  });
+  await h.run();
+  expect(reads).toBe(1);
+  expect(h.envelopes.flatMap((b) => b.mutations)).toContainEqual(
+    expect.objectContaining({ type: 'upsert', payload: expect.objectContaining({ body: 'The full body.' }) }),
+  );
+});
+
+// Value: protects=identity fence; fails_when=missing keys match; why_new=full read; seam=OWA response
+it.each([null, 'different'])('refuses a full response without a matching known revision (%s)', async (changeKey) => {
+  const h = fakeOwa({
+    pages: [{ conversations: [conversation('c')], next: null }],
+    items: () => [
+      {
+        id: 'c',
+        items: [
+          {
+            message: graphMessage('m', { bodyEvidence: 'missing', changeKey: changeKey === null ? null : 'ck' }),
+            attachments: [],
+          },
+        ],
+        bad: [],
+      },
+    ],
+    message: async (id) => graphMessage(id, { bodyEvidence: 'full', changeKey }),
+  });
+  await h.run();
+  expect(h.envelopes.flatMap((b) => b.mutations).filter((m) => m.type === 'upsert')).toHaveLength(0);
 });
