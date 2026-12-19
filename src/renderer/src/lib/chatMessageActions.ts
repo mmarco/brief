@@ -38,6 +38,13 @@ export async function messageReplyTarget(
       throw new Error('message-unavailable');
     return { conversation: target.conversation, parentId: null, whatsappQuote: quote };
   }
+  // A Teams chat has no threads: Reply writes in the chat. A channel post or reply opens its thread.
+  if (
+    target.conversation.source === 'teams' &&
+    row.detail?.source === 'teams' &&
+    row.detail.conversation.kind !== 'channel'
+  )
+    return { conversation: target.conversation, parentId: null };
   return { conversation: target.conversation, parentId: target.parentId ?? row.nativeId };
 }
 

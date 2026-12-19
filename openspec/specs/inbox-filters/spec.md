@@ -388,9 +388,9 @@ count and cursor pages of 25.
 Drafts SHALL list, under the source choice, newest first:
 - Brief's local chat drafts. These SHALL open in their editable local composer,
   which saves on this Mac, and SHALL offer no Send that cannot complete.
-- Gmail DRAFT messages and Outlook drafts in a held folder. These SHALL offer Edit draft, which opens the shared email-compose composer on that draft, with the provider-specific permission flow when the account is not allowed to write. They SHALL keep Open in Gmail or Open in Outlook.
-- Apple Mail messages in a Drafts mailbox. These SHALL keep Open in Apple Mail. Editing an Apple Mail draft in Brief remains pending in unify-email-compose; until Apple Mail composition passes its validation, Brief SHALL NOT write an Apple Mail draft.
-- Private mail preparation not yet represented by a current imported provider draft. It SHALL say "Saved in Brief" and open its existing logical composer, whose save state identifies any pending or failed provider save. A verified binding SHALL present the logical draft once rather than duplicating its private and imported rows; ambiguous bindings SHALL remain separate with a conflict state.
+- Gmail DRAFT messages and Outlook drafts in a held folder. These SHALL offer Edit draft, which opens a local copy in the shared composer. If a copy is active, it SHALL resume that copy. They SHALL keep Open in Gmail or Open in Outlook while the provider draft is available.
+- Apple Mail messages in a Drafts mailbox. These SHALL keep Open in Apple Mail. If Brief supports import for the Apple Mail draft, it SHALL use the same local copy flow.
+- Private mail preparation not yet represented by a current imported provider draft. It SHALL say "Saved in Brief" and open its existing logical composer, whose save state identifies any pending or failed provider save. A verified provider write binding SHALL present the logical draft once. Ambiguous bindings SHALL remain separate with a conflict state. An active local copy with a verified import origin SHALL appear once as Saved in Brief. If Brief still holds the original, the row SHALL retain its provider-open action.
 
 Sent SHALL list, under the source choice, newest first:
 - imported outgoing Messages, WhatsApp and Slack messages;
@@ -414,6 +414,11 @@ window, and an Apple Mail account whose Sent mailbox is not imported.
 #### Scenario: Mixed drafts
 - **WHEN** the user has a Slack local draft, a WhatsApp local draft and a Gmail draft held in Brief
 - **THEN** Drafts lists all three newest first, the two local drafts open editable with "Saved on this Mac", and the Gmail draft offers Edit draft and Open in Gmail
+
+#### Scenario: Reopen an imported email draft
+- **WHEN** the user opens a provider draft in Brief, saves edits and returns to Drafts after restart
+- **THEN** Drafts lists the active copy once as Saved in Brief and reopens its last saved revision
+- **AND** the provider-open action opens the original if the provider draft is still available
 
 #### Scenario: Sent under Messaging only
 - **WHEN** the source choice is Messaging only
@@ -631,14 +636,23 @@ Prioritized SHALL also offer Last 14 days as the first preset. It SHALL include 
 
 The date range SHALL combine with applicable filters, including People → Favorites and Starred. Apply the range before grouping, paging, or counting the list, sections, and pages. A range other than the applicable mode default SHALL count as one active filter. Explicit reader links, conversation history, and the separate priority Done lists and counts retain their existing scopes.
 
+The selected range SHALL restrict visible rows independently of the shared 30-day read window.
+No filter, view or bulk action SHALL extend read eligibility.
+
 #### Scenario: Change the range with Favorites selected
 
 - **WHEN** the user applies a valid custom month count with People → Favorites selected
 - **THEN** Inbox keeps Favorites selected and starts each list at its first page
 - **AND** Prioritized shows counts for the qualifying waiting conversations and messages
 
+#### Scenario: A wider date range
+
+- **WHEN** a user selects Last 3 months in Standard
+- **THEN** older content stays available but no message outside the last 30 local dates contributes an unread badge or count
+- **AND** switching back to Prioritized does not rewrite the status of any eligible message
+
 ### Requirement: Inbox rows offer read actions on hover
-On All, Unread and Starred, each eligible conversation row SHALL offer a read
+For records inside the active read window on All, Unread and Starred, each eligible conversation row SHALL offer a read
 action in its visible More menu:
 - "Mark as read" when the conversation holds an unread qualifying message. It
   SHALL save Brief's read choice for every unread qualifying message in the
@@ -672,6 +686,11 @@ save SHALL restore the previous state and SHALL show an alert with Retry.
 #### Scenario: Failed save
 - **WHEN** the read choice cannot be saved
 - **THEN** the row returns to its previous read state and an alert offers Retry
+
+#### Scenario: No eligible target
+
+- **WHEN** every message on a row is outside the active read window
+- **THEN** the row omits both read actions and keeps other applicable actions
 
 ### Requirement: All and Unread lists can be sorted
 All and Unread SHALL offer a Sort menu with these options:
@@ -872,3 +891,23 @@ Inbox SHALL contain scrolling within the workspace. In the desktop split view, t
 
 - **WHEN** the user continues a scroll gesture at the top or bottom of an Inbox pane
 - **THEN** the window stays in place and no blank space appears outside the workspace
+
+### Requirement: Microsoft Teams is an Inbox source choice
+
+The Inbox source menu SHALL list Microsoft Teams as a source when a Microsoft work account holds Teams data, with one entry per account when there are several. Microsoft Teams SHALL belong to Messaging only. The saved Inbox source choice, the address of an Inbox view and every filter SHALL treat a Teams choice as they treat each other source choice. The counts beside each choice and beside each view SHALL include Teams conversations by the same counting rules. The Chat source selection SHALL NOT change which Teams conversations Inbox shows.
+
+#### Scenario: Choose Teams alone
+- **WHEN** the user chooses Microsoft Teams in the Inbox source menu
+- **THEN** All, Unread, Starred, Threads, Drafts and Sent list only Teams conversations of the shown accounts, and the choice is saved
+
+#### Scenario: Choose another source
+- **WHEN** the user chooses Slack in the Inbox source menu
+- **THEN** no Teams conversation is listed in any Inbox view
+
+#### Scenario: Teams is cleared in the Chat selector
+- **WHEN** MS Teams is not selected in the Chat source selector and the Inbox source choice is All sources
+- **THEN** Inbox lists Teams conversations and counts them
+
+#### Scenario: Teams data is kept after disconnect
+- **WHEN** a Microsoft account is disconnected with its Teams data kept
+- **THEN** Microsoft Teams stays in the menu with its disconnected state, as for each other source

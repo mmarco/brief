@@ -19,3 +19,8 @@ it('keeps the dispatch evidence of an operation, once', () => {
   expect(() => recordWhatsappBrowserDispatch(db, 'op-1', { chatJid: '1@c.us', before: [], dispatchedAt: 9 })).toThrow();
   expect(getWhatsappBrowserDispatch(db, 'op-1')?.dispatchedAt).toBe(5);
 });
+it('retains the exact provider key through a restart', () => {
+  const data = { chatJid: '12345@lid', before: [], dispatchedAt: 5, providerKey: 'true_12345@lid_ABCD' };
+  recordWhatsappBrowserDispatch(db, 'op-2', data);
+  expect(getWhatsappBrowserDispatch(db, 'op-2')).toEqual(data);
+});

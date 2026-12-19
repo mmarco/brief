@@ -5,8 +5,8 @@
  * reload, a refused creation keeps the edits, and removing a suggestion's evidence makes it unavailable.
  *
  * The Gmail fixture (BRIEF_GMAIL_FIXTURE=1) supplies held mail dated relative to now. The model is a scripted
- * OpenAI-compatible server on loopback, reached through the existing llama-server address setting
- * (BRIEF_LLM_LLAMACPP_URL) with Bonsai selected: no model stub ships in the app and no product flag is added. It answers
+ * OpenAI-compatible server on loopback, reached as the user's Ollama through the test-only BRIEF_OLLAMA_ORIGIN with
+ * "Ollama · this Mac" selected: no model stub ships in the app and no product flag is added. It answers
  * with groups made only from the references Brief sent, and it records every request.
  */
 import { test, expect, type Page } from '@playwright/test';
@@ -14,6 +14,8 @@ import { execFileSync } from 'node:child_process';
 import { join, resolve } from 'node:path';
 import Database from 'better-sqlite3';
 import { launchServices } from './helpers/launchServices';
+import { launchStockElectron } from './helpers/stockElectronLaunch';
+import { connectGmailDefaultSix } from './helpers/fixtureMailSources';
 import { assertStoppedTestProfile, createTestProfile } from './helpers/profileOwnership';
 import { openSettings } from './helpers/settings';
 import { ScriptedModel, text, type ChatRequest } from './helpers/scriptedModel';
@@ -149,7 +151,7 @@ test('People favorites, compact tools and an edited, prioritized suggested Group
   const model = new ScriptedModel();
   model.script((request) => (request.tools?.length ? text('Not used') : text(groupsFrom(dataOf(request)))));
   await model.start();
-  const env = { BRIEF_GMAIL_FIXTURE: '1', BRIEF_LLM_LLAMACPP_URL: model.url };
+  const env = { BRIEF_GMAIL_FIXTURE: '1', BRIEF_OLLAMA_ORIGIN: model.url };
   const read = <T>(sql: string, ...args: unknown[]): T => {
     const db = new Database(join(dir, 'brief.db'), { readonly: true });
     try {
@@ -158,9 +160,9 @@ test('People favorites, compact tools and an edited, prioritized suggested Group
       db.close();
     }
   };
-  let app: Awaited<ReturnType<typeof launchServices>> | undefined;
+  let app: Awaited<ReturnType<typeof launchStockElectron>> | undefined;
   const launch = async (): Promise<Page> => {
-    app = await launchServices(dir, env);
+    app = await launchStockElectron(dir, env);
     const page = await app.firstWindow();
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.waitForFunction(() => !!window.brief);
@@ -172,19 +174,9 @@ test('People favorites, compact tools and an edited, prioritized suggested Group
     }, hash);
   try {
     let page = await launch();
-    await page.evaluate(() => window.brief.setLlmSettings({ ask: { backend: 'llamacpp' } }));
-    await page.evaluate(() => window.brief.connectConnector('gmail'));
-    await expect
-      .poll(
-        () =>
-          page.evaluate(
-            async () => (await window.brief.inspectionSummaries()).find((s) => s.source === 'gmail')?.count ?? 0,
-          ),
-        {
-          timeout: 60_000,
-        },
-      )
-      .toBeGreaterThan(3);
+    await page.evaluate(() => window.brief.setLlmSettings({ ask: { backend: 'ollama' } }));
+    // Gmail signs in through the browser-session fixture with the removed gog fixture's default six.
+    await connectGmailDefaultSix(app!, page, dir);
 
     // People opens without any model run; Identities is a header button (restructure-people-three-tabs).
     await go(page, '#/contacts?view=review');

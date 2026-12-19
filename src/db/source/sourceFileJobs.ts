@@ -37,7 +37,7 @@ import { stmt } from '../statements';
 import { requireSource } from '../../source/contract';
 import { hasRetainedVersionStore } from './sourceLifecycle';
 import { acquisitionRetiredSql } from './sourceRecordFiles';
-import { MESSAGE_ATTACHMENT_AUTO_LIMIT } from '../../shared/web/messageAttachmentSize';
+import { automaticDownloadLimitBytesFor, type AutomaticDownloadSource } from '../../shared/web/messageAttachmentSize';
 import { SOURCE_FAILURE_CODES } from '../../shared/web/sourceFailureCodes';
 import { setAsideWaitSql } from './sourceSetAside';
 
@@ -66,7 +66,7 @@ function fileRetryCodesSql(): string {
  * - `nextTry`: the order key. A waiting job is 0, so every waiting job goes before a failed one.
  */
 export function fileRetrySql(j: string): { retrying: string; due: string; nextTry: string } {
-  const retrying = `(${j}.state='failed' AND ${j}.error_code IN (${fileRetryCodesSql()}))`;
+  const retrying = `(${j}.state='failed' AND ${j}.requested_at IS NULL AND ${j}.attempts<4 AND ${j}.error_code IN (${fileRetryCodesSql()}))`;
   const nextAt = `${j}.updated_at+${setAsideWaitSql(`${j}.attempts`)}`;
   return {
     retrying,
@@ -250,7 +250,11 @@ export function createFileJobs<J extends FileJobRow>(d: FileJobsDesc<J>) {
         OR (a.declared_size IS NOT NULL AND a.declared_size>=0 AND a.declared_size<?))
        ${hasRetainedVersionStore(db) ? `AND NOT ${acquisitionRetiredSql(d.attachmentsTable, 'j.attachment_id')}` : ''}
        ORDER BY ${retry.nextTry},(j.requested_at IS NULL),j.requested_at,j.attachment_id LIMIT 1`,
-    ).get(account, now, MESSAGE_ATTACHMENT_AUTO_LIMIT) as { id: string } | undefined;
+    ).get(
+      account,
+      now,
+      automaticDownloadLimitBytesFor(d.code === 'appleMail' ? 'apple-mail' : (d.code as AutomaticDownloadSource)),
+    ) as { id: string } | undefined;
     return row ? job(db, row.id) : undefined;
   }
   /** The job's tries and its last failure code: a drain compares them before and after 1 batch (D9). */
@@ -290,7 +294,7 @@ export function createFileJobs<J extends FileJobRow>(d: FileJobsDesc<J>) {
         stmt(
           db,
           `UPDATE ${d.table} SET state='${d.active}',phase='writing',generation=?,temp_path=?,relative_path=?,attempts=attempts+1,
-           error_code=CASE WHEN requested_at IS NOT NULL AND error_code='attachment-auto-size-limit' THEN error_code ELSE NULL END,updated_at=? WHERE attachment_id=?`,
+           updated_at=? WHERE attachment_id=?`,
         ).run(generation, temp, path, Date.now(), id);
         return job(db, id)!;
       })
@@ -345,7 +349,7 @@ export function createFileJobs<J extends FileJobRow>(d: FileJobsDesc<J>) {
       claimedPaths(db, claimed);
       stmt(
         db,
-        `UPDATE ${d.table} SET state='pending',phase='queued',error_code=CASE WHEN requested_at IS NOT NULL AND error_code='attachment-auto-size-limit' THEN error_code ELSE NULL END,temp_path=NULL,relative_path=NULL,byte_count=NULL,digest=NULL,updated_at=? WHERE ${SAME_CLAIM}`,
+        `UPDATE ${d.table} SET state='pending',phase='queued',attempts=max(attempts-1,0),temp_path=NULL,relative_path=NULL,byte_count=NULL,digest=NULL,updated_at=? WHERE ${SAME_CLAIM}`,
       ).run(Date.now(), ...claimArgs(claimed));
     }).immediate();
   }
@@ -362,7 +366,7 @@ export function createFileJobs<J extends FileJobRow>(d: FileJobsDesc<J>) {
       }
       stmt(
         db,
-        `UPDATE ${d.table} SET state='pending',phase='queued',relative_path=NULL,temp_path=NULL,byte_count=NULL,digest=NULL WHERE account_id=? AND state='${d.active}'`,
+        `UPDATE ${d.table} SET state='pending',phase='queued',attempts=max(attempts-1,0),relative_path=NULL,temp_path=NULL,byte_count=NULL,digest=NULL WHERE account_id=? AND state='${d.active}'`,
       ).run(account);
     }).immediate();
   }

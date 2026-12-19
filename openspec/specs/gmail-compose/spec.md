@@ -110,7 +110,7 @@ recover, and SHALL NOT be reported as success.
 
 ### Requirement: Compose takes precedence over acquisition
 While an account has a live compose session that was opened, saved or sent in
-the last 10 minutes, or that has a save, Undo or send in flight, Brief SHALL
+the last 10 minutes, or that has a save or send in flight, Brief SHALL
 start no new Gmail API call for that account's acquisition, so the account's
 draft saves and sends get Gmail's quota first. Calls already running SHALL
 finish. Acquisition SHALL resume as soon as that stops being true, and SHALL
@@ -161,9 +161,15 @@ exercised.
 
 Brief SHALL create a new Gmail draft that has no files with the commands and flags the pinned Gmail helper accepts for draft creation. Brief SHALL NOT pass an attachment-clearing flag when it creates a draft, because a new draft has no attachments to clear. Brief SHALL continue to clear a draft's attachments when it updates a draft whose files the user removed.
 
+For a local draft, Brief SHALL create any required Gmail draft through the account's browser session as soon as the user chooses Send and Brief verifies the saved revision. It SHALL keep any original Gmail draft available and use the saved revision's attachment set.
+
 #### Scenario: New message without a file
 - **WHEN** the user writes a new Gmail message with no files and chooses Send
-- **THEN** Brief saves the draft to Gmail and sends it, and the composer shows the provider's result
+- **THEN** Brief immediately prepares the message in Gmail, sends it and shows the provider's result
+
+#### Scenario: Undo for an edited Gmail copy
+- **WHEN** the user edits a copy of a Gmail draft, then chooses Send
+- **THEN** Brief starts preparing the saved copy without Undo Send and preserves the original Gmail draft
 
 #### Scenario: Files removed from a saved draft
 - **WHEN** the user removes every file from a draft that Gmail already holds and Brief saves it

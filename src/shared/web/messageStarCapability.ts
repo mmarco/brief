@@ -17,4 +17,6 @@ export const STAR_CAPABILITY: Record<StarSource, StarCapability> = {
   slack: 'local',
   whatsapp: 'local',
   imessage: 'local',
+  // Brief keeps Teams stars Only in Brief: Teams has no star of its own (unify-teams-shared-surfaces).
+  teams: 'local',
 };

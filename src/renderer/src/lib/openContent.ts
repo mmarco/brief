@@ -42,6 +42,7 @@ export function sourceRecordHref(source: SourceKind, recordId: string, accountId
     case 'whatsapp':
     case 'obsidian':
     case 'slack':
+    case 'teams':
       return contentHref(recordId);
     default:
       return assertNever(source);

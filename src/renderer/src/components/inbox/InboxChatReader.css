@@ -2,22 +2,19 @@
   container: inbox-thread-host / inline-size;
 }
 
+/* The Teams conversation controls above the history (TeamsConversationControls), as the earlier Teams header actions. */
+.conversation-source-reader__teams {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex: none;
+  gap: var(--brief-space-1);
+}
+
 /* Messages keeps the reference reader width inside Brief's native Inbox shell. */
 @media (min-width: 901px) {
   .brief-theme .brief-inbox__workspace:has(> .reader-pane--messages):not(.brief-inbox__workspace--expanded) {
     grid-template-columns: minmax(0, 1fr) minmax(0, 760px);
-  }
-
-  .brief-theme .brief-inbox__workspace--expanded:has(> .reader-pane--messages) {
-    justify-items: center;
-    align-content: start;
-    background: var(--brief-paper);
-  }
-
-  .brief-theme .brief-inbox__workspace--expanded > .reader-pane--messages {
-    width: min(760px, 100%);
-    height: min(626px, calc(100dvh - 64px));
-    border: 1px solid var(--brief-outline);
   }
 
   .brief-theme .reader-pane--expanded.reader-pane--messages > .inbox-conversation-reader {
@@ -88,7 +85,7 @@
   .chat-message--imessage.chat-message--outgoing.chat-message--inline-actions
   .chat-message__content
   > .chat-message-actions {
-  --chat-message-action-size: 36px;
+  --chat-message-action-size: 32px;
 }
 
 .brief-theme .reader-pane--messages .inbox-replies {
@@ -188,12 +185,7 @@
 .brief-theme .reader-pane--messages .chat-message--outgoing .message-reaction-chip {
   min-width: 54px;
   min-height: 30px;
-  border-radius: 0;
-  background: var(--brief-surface);
-}
-.brief-theme .reader-pane--messages .chat-message--outgoing .chat-message-actions > .brief-ui-icon-button {
-  min-width: 36px;
-  width: 36px;
+  border-radius: 4px;
 }
 
 .brief-theme .reader-pane--messages .chat-message--imessage .reader-attachment__size {
@@ -413,14 +405,6 @@
 }
 
 @media (max-width: 900px) {
-  .brief-theme .brief-inbox__workspace--expanded:has(> .reader-pane--messages) {
-    background: var(--brief-paper);
-  }
-  .brief-theme .brief-inbox--reading .brief-inbox__workspace--expanded > .reader-pane--messages {
-    flex: 0 1 626px;
-    max-height: 100%;
-    background: var(--brief-surface);
-  }
   .brief-theme .brief-inbox__reader-pane.reader-pane--messages > .reader-pane-header--messages {
     width: 100%;
     margin-inline: 0;

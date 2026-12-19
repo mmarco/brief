@@ -186,6 +186,43 @@ describe('017_google_calendar_source', () => {
     db.close();
   });
 
+  // Review D2(b): a rebuild copies an old violation into a new rowid. It is the same violation, not a new one.
+  it('tolerates an old violation that a table rebuild moves to a new rowid, and still refuses a new one', () => {
+    const db = new Database(':memory:');
+    db.pragma('foreign_keys = ON');
+    applyMigrations(
+      db,
+      MIGRATIONS.filter((m) => m.version <= 17),
+    );
+    db.pragma('foreign_keys = OFF');
+    // A rowid child table whose orphan sits after a gap, and a WITHOUT ROWID child table, for which
+    // foreign_key_check reports no rowid.
+    db.exec(`CREATE TABLE orphan_rows(account_id TEXT REFERENCES source_accounts(id));
+      INSERT INTO orphan_rows VALUES('gap'); INSERT INTO orphan_rows VALUES('pre-existing');
+      DELETE FROM orphan_rows WHERE account_id='gap';
+      CREATE TABLE orphan_keys(k TEXT PRIMARY KEY, account_id TEXT REFERENCES source_accounts(id)) WITHOUT ROWID;
+      INSERT INTO orphan_keys VALUES('a','pre-existing');`);
+    db.pragma('foreign_keys = ON');
+    const rebuild = (version: number, extra: string): Migration => ({
+      version,
+      name: `${version}_rebuild`,
+      foreignKeysOff: true,
+      sql: `CREATE TABLE orphan_rows_new(account_id TEXT REFERENCES source_accounts(id));
+        INSERT INTO orphan_rows_new SELECT account_id FROM orphan_rows; DROP TABLE orphan_rows;
+        ALTER TABLE orphan_rows_new RENAME TO orphan_rows; ${extra}
+        INSERT INTO schema_migrations VALUES(${version},1);`,
+    });
+    // The same dangling value a second time is a new violation.
+    expect(() => applyMigrations(db, [rebuild(900, "INSERT INTO orphan_rows VALUES('pre-existing');")])).toThrow(
+      /900_rebuild: 1 foreign key violation/,
+    );
+    expect(() => applyMigrations(db, [rebuild(901, "INSERT INTO orphan_keys VALUES('b','pre-existing');")])).toThrow(
+      /901_rebuild: 1 foreign key violation/,
+    );
+    expect(applyMigrations(db, [rebuild(902, '')])).toEqual([902]);
+    db.close();
+  });
+
   it('registers exactly SOURCE_KINDS and rejects an unregistered kind before writing', () => {
     const db = open(':memory:');
     try {

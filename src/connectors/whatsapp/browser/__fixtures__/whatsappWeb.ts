@@ -31,6 +31,8 @@ export interface WaFixtureMessage {
   /** Milliseconds. The page shows minutes. */
   at: number;
   text?: string;
+  offscreen?: boolean;
+  omitField?: boolean;
   kind?: 'text' | 'image' | 'document' | 'call' | 'poll' | 'location' | 'system';
   /** "This message was deleted" for everyone. */
   deleted?: boolean;
@@ -43,6 +45,10 @@ export interface WaFixtureMessage {
   pending?: boolean;
   /** The user starred the message in WhatsApp: the row's React property `msg.star`. */
   starred?: boolean;
+  /** The bare id of the album message that this photo or video belongs to (`MEDIA_ALBUM`, messaging-polish D2). */
+  album?: string;
+  /** The bare id of the photo that this message is the HD copy of (`HD_IMAGE_DUAL_UPLOAD`). */
+  hdOf?: string;
 }
 
 export interface WaFixtureChat {
@@ -294,6 +300,7 @@ export function createWhatsappWebFixture(o: {
       participant: participant ? participant.slice(1) : null,
       ...(fault === 'no-time' ? {} : { t: Math.floor(m.at / 1000) }),
       type: typeOf(m),
+      ...(m.omitField ? {} : m.media ? { body: 'encoded-preview', caption: m.text } : { body: m.text }),
       ...(m.quoted ? { quotedStanzaID: m.quoted } : {}),
       ...(m.forwarded ? { isForwarded: true } : {}),
       ...(m.fromMe ? { ack: m.pending ? 0 : 2 } : {}),
@@ -333,7 +340,9 @@ export function createWhatsappWebFixture(o: {
         );
       parts.push(`<span class="selectable-text">${esc(m.text ?? '')}</span>`);
       if (m.edited) parts.push('<span data-testid="msg-edited">Edited</span>');
-      inner = `<div class="copyable-text" data-pre-plain-text="${esc(prePlainText(m.at, name))}">${parts.join('')}</div>`;
+      inner = m.offscreen
+        ? ''
+        : `<div class="copyable-text" data-pre-plain-text="${esc(prePlainText(m.at, name))}">${parts.join('')}</div>`;
     }
     // As on the real page: the bubble shows the emoji; the senders are its React property `reactionArrayEmojis`.
     // A reaction fault needs a reaction: a message without one gets 1 for the fault.
@@ -369,6 +378,7 @@ export function createWhatsappWebFixture(o: {
   const appPage = (number: string): string => `<!doctype html><title>WhatsApp</title>
 <script>localStorage.setItem('last-wid-md', ${JSON.stringify(JSON.stringify(`${number}:1@c.us`))});localStorage.setItem('WALid', ${JSON.stringify(JSON.stringify(`${WA_FIXTURE_OWN_LID}:1@lid`))});</script>
 <div id="app"><div id="side"><div id="pane-side" data-version="${version}">${listHtml()}</div></div><div id="main-slot"></div></div>
+<script type="application/json" id="fixture-models">${JSON.stringify({ chats, number }).replaceAll('<', '\\u003c')}</script>
 <script src="/__fixture/wa/app.js"></script>`;
 
   /** The media downloads wait for this while `holdMedia(true)` is on. */
@@ -383,6 +393,7 @@ export function createWhatsappWebFixture(o: {
     // The sign-in fixture answers a session that is not paired.
     if (!number) return undefined;
     if (request.method === 'GET' && path === '/') return html(appPage(number));
+    if (path === '/__fixture/wa/models') return json({ chats, number });
     if (path === '/__fixture/wa/list') return json({ version, html: listHtml() });
     const jid = url.searchParams.get('jid') ?? '';
     if (path === '/__fixture/wa/open') {
@@ -421,6 +432,7 @@ export function createWhatsappWebFixture(o: {
     if (path === '/__fixture/wa/send' && request.method === 'POST') {
       const body = JSON.parse(request.body || '{}') as {
         jid: string;
+        key?: string;
         text: string;
         quoted?: string | null;
         mentions?: string[];
@@ -431,7 +443,7 @@ export function createWhatsappWebFixture(o: {
         writeMode = 'ok';
         return { status: 500, body: '' };
       }
-      const id = `3EB0BRIEF${String(nextId++).padStart(4, '0')}`;
+      const id = body.key ?? `3EB0BRIEF${String(nextId++).padStart(4, '0')}`;
       const at = Math.floor(Date.now() / MINUTE) * MINUTE;
       const drop = writeMode === 'drop';
       writeMode = 'ok';
@@ -581,6 +593,67 @@ export function createWhatsappWebFixture(o: {
  * renders and acts only through clicks, typing and file choice, as a user does.
  */
 const APP_JS = String.raw`
+// The synthetic page owns its own WA-JS stores. Keep updates on the fixture server
+// so separate history, send and reaction pages can read the same account.
+(async () => {
+  const read = async () => (await fetch('/__fixture/wa/models')).json();
+  const initial = JSON.parse(document.getElementById('fixture-models').textContent);
+  let chats = initial.chats;
+  const post = async (path, body) => {
+    const response = await fetch('/__fixture/wa/' + path, {method:'POST',body:JSON.stringify(body)});
+    if (!response.ok) throw Error('fixture');
+    chats = (await read()).chats;
+    return response.json();
+  };
+  const serial = value => ({_serialized:value, toString:()=>value});
+  const messages = c => c.messages.map(m => {
+    const participant = m.sender && (m.sender+'@c.us');
+    const key = [!!m.fromMe,c.jid,m.id, ...(participant?[participant]:[])].join('_');
+    return {id:{...serial(key),id:m.id,fromMe:!!m.fromMe,remote:c.jid,participant},
+      t:Math.floor(m.at/1000),type:!m.kind||m.kind==='text'?'chat':m.kind,
+      body:m.text,caption:m.text,quotedStanzaID:m.quoted,senderObj:{name:m.senderName},
+      ack:m.pending?0:1,hasReaction:!!m.reactions?.length,reactions:m.reactions??[],
+      mimetype:m.media?.mime,filename:m.media?.filename,size:m.media?.bytes?.data?.length,
+      associationType:m.album?'MEDIA_ALBUM':m.hdOf?'HD_IMAGE_DUAL_UPLOAD':undefined,
+      parentMsgKey:m.album||m.hdOf?{fromMe:!!m.fromMe,remote:c.jid,id:m.album||m.hdOf,participant}:undefined};
+  });
+  const list = () => chats.map(c => ({id:serial(c.jid), name:c.name, unreadCount:c.unread??0,
+    t:messages(c).at(-1)?.t,lastReceivedKey:messages(c).at(-1)?.id,
+    msgs:{getModelsArray:()=>messages(c)}}));
+  const find = key => chats.flatMap(messages).find(m=>String(m.id)===key);
+  globalThis.WPP = {
+    leases:new Map(),conn:{getMyUserWid:()=>({user:initial.number}), getMyUserLid:()=>'100000000000001@lid'},
+    contact:{queryExists:async jid=>({wid:serial(jid)})},
+    whatsapp:{ChatStore:{getModelsArray:list},ContactStore:{getModelsArray:()=>[]},MsgStore:{on(){},off(){}}},
+    chat:{
+      get:jid=>list().find(c=>String(c.id)===jid),
+      getMessages:async (jid,args)=>{
+        chats=(await read()).chats;
+        const rows=messages(chats.find(c=>c.jid===jid));
+        const end=args.id?rows.findIndex(m=>String(m.id)===args.id):rows.length;
+        return rows.slice(Math.max(0,end-args.count),end);
+      },
+      getMessageById:async key=>find(key),
+      generateMessageID:async jid=>serial('true_'+jid+'_'+crypto.randomUUID().replaceAll('-','').toUpperCase()),
+      sendTextMessage:async (jid,text,o)=>{
+        await post('send',{jid,text,key:o.messageId.split('_')[2]});
+        return {id:o.messageId,ack:find(o.messageId)?.ack};
+      },
+      sendReactionToMessage:async (key,emoji)=>{
+        const row=find(key);
+        await post('react',{jid:row.id.remote,id:row.id.id,emoji:emoji||''});
+      },
+      getReactions:async key=>{
+        const rs=find(key)?.reactions??[];
+        const mine=rs.find(r=>r.from==='me');
+        return {reactions:[{senders:rs.filter(r=>r.from!=='me').map(r=>({reactionText:r.emoji,sender:r.from+'@c.us'}))}],
+          reactionByMe:mine&&{reactionText:mine.emoji}};
+      },
+      downloadMedia:async key=>(await fetch('/__fixture/wa/media?id='+encodeURIComponent(find(key).id.id))).blob(),
+    }
+  };
+})();
+
 (() => {
   const side = document.getElementById('pane-side');
   const slot = document.getElementById('main-slot');
@@ -618,7 +691,7 @@ const APP_JS = String.raw`
     for (const el of root.querySelectorAll('[data-fixture-msg]')) {
       const m = JSON.parse(el.dataset.fixtureMsg);
       const { fromMe, remote, id, participant, ...fields } = m;
-      el[FIBER] = { memoizedProps: { msg: { id: { fromMe, remote, id, participant: participant || undefined }, ...fields } }, return: null };
+      el[FIBER] = { memoizedProps: { msg: { id: { fromMe, remote, id, participant: participant || undefined }, caption: undefined, ...fields } }, return: null };
       el.removeAttribute('data-fixture-msg');
     }
   }

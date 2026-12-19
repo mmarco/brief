@@ -1,3 +1,4 @@
+import type { RequestTurns, TurnKind } from '../shared/node/browser-session/requestTurns';
 /**
  * Main's side of the backfill worker's page leases (add-browser-session-sources D1). The worker asks for an
  * account's lease with a `browser-lease-request` message. The broker takes the lease from main's one lease owner
@@ -23,6 +24,8 @@ interface Request {
   controller: AbortController;
   /** The local port's id once granted. */
   granted: string | null;
+  turns?: RequestTurns;
+  active: Map<TurnKind, string>;
   /** Main asked the lease to yield (D3): for a sign-in, or for a waiter of the account. Told to the worker after its grant. */
   yieldAsked: 'sign-in' | 'waiter' | null;
 }
@@ -61,6 +64,7 @@ export function createWorkerLeaseBroker(
     requestId: string,
     request: Request,
     account: Parameters<typeof port.acquire>[0],
+    feature: Parameters<typeof port.acquire>[4],
     purpose?: 'check',
   ) => {
     try {
@@ -73,6 +77,7 @@ export function createWorkerLeaseBroker(
             reply(request.owner, yieldMessage(requestId, why));
         },
         purpose,
+        feature,
       );
       if (requests.get(requestId) !== request) {
         // The worker released the request or exited while main granted it.
@@ -80,6 +85,7 @@ export function createWorkerLeaseBroker(
         return;
       }
       request.granted = grant.requestId;
+      if (grant.turns) request.turns = grant.turns;
       reply(request.owner, {
         type: 'browser-lease-grant',
         requestId,
@@ -105,14 +111,48 @@ export function createWorkerLeaseBroker(
     receive(raw, owner) {
       const msg = parseWorkerLeaseMessage(raw);
       if (!msg) return;
+      if (msg.type === 'browser-turn') {
+        const request = requests.get(msg.requestId);
+        if (!request || request.owner !== owner || !request.granted) return;
+        if (msg.action === 'end') {
+          if (request.active.get(msg.kind) === msg.turnId) {
+            request.active.delete(msg.kind);
+            request.turns?.end(msg.kind, msg.retryMs);
+          }
+          return;
+        }
+        const done = (ok: boolean) => {
+          if (requests.get(msg.requestId) === request)
+            reply(owner, { type: 'browser-turn-ready', requestId: msg.requestId, turnId: msg.turnId, ok });
+        };
+        if (!request.turns || request.active.has(msg.kind)) {
+          done(false);
+          return;
+        }
+        request.active.set(msg.kind, msg.turnId);
+        void request.turns.begin(msg.kind).then(
+          () => done(true),
+          () => {
+            if (request.active.get(msg.kind) === msg.turnId) request.active.delete(msg.kind);
+            done(false);
+          },
+        );
+        return;
+      }
       if (msg.type === 'browser-lease-release') {
         if (requests.get(msg.requestId)?.owner === owner) end(msg.requestId);
         return;
       }
       if (requests.has(msg.requestId)) return;
-      const request: Request = { owner, controller: new AbortController(), granted: null, yieldAsked: null };
+      const request: Request = {
+        active: new Map(),
+        owner,
+        controller: new AbortController(),
+        granted: null,
+        yieldAsked: null,
+      };
       requests.set(msg.requestId, request);
-      void acquire(msg.requestId, request, msg.account, msg.purpose);
+      void acquire(msg.requestId, request, msg.account, msg.feature, msg.purpose);
     },
     releaseOwner(owner) {
       for (const [requestId, request] of [...requests]) if (request.owner === owner) end(requestId);

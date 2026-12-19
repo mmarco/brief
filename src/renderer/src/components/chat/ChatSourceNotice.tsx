@@ -27,8 +27,8 @@ export function chatCoverageLine(summary: InspectionSummary): string {
   if (summary.phase === 'importing' || summary.phase === 'interrupted')
     return 'Import is incomplete. Only committed messages are shown.';
   if (summary.phase === 'not-imported') return 'No completed import yet. Check this source in Settings.';
-  if (summary.history && summary.history.pending + summary.history.unanswered > 0)
-    return 'Older history is still waiting for your phone. This conversation may be incomplete.';
+  if (summary.history && summary.history.chats > summary.history.reached + summary.history.exhausted)
+    return 'Some older messages are missing. Brief will retry automatically.';
   return `${summary.count.toLocaleString()} imported messages${summary.lowerBound ? ` · Import window starts ${new Date(summary.lowerBound).toLocaleDateString()}` : ''}.`;
 }
 export function ChatSourceNotice({

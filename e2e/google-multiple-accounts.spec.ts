@@ -41,10 +41,19 @@ test('two Google accounts import side by side, cancel and disconnect on their ow
         .map((s) => ({ id: s.accountId, label: s.label, count: s.count, enabled: s.enabled })),
     );
   const accountId = async (page: Page, label: string) => (await gmail(page)).find((s) => s.label === label)!.id!;
-  const rows = (page: Page) =>
-    page.evaluate(async () =>
-      (await window.brief.listConnectorStatus()).find((s) => s.id === 'gmail')?.accounts?.map((a) => [a.key, a.state]),
-    );
+  const rows = async (page: Page) => {
+    try {
+      return await page.evaluate(async () =>
+        (await window.brief.listConnectorStatus())
+          .find((s) => s.id === 'gmail')
+          ?.accounts?.map((a) => [a.key, a.state]),
+      );
+    } catch (error) {
+      // A status read can overlap an import or account change. Let the poll retry that read.
+      if (error instanceof Error && error.message.endsWith('source-status-unavailable')) return undefined;
+      throw error;
+    }
+  };
   try {
     app = await launch();
     let page = await app.firstWindow();
@@ -70,11 +79,11 @@ test('two Google accounts import side by side, cancel and disconnect on their ow
       ]);
 
     // Settings lists each Google account once, each with its own actions.
-    await openSettings(page, 'google');
+    await openSettings(page, 'google', { readyAction: 'add-google-account' });
     // The row's count can differ from the stored count above while the import runs, so only its form is checked.
     await expect(page.getByTestId(`account-gmail-${ME}`)).toContainText(/\d+ messages/);
     await expect(page.getByTestId(`account-gmail-${WORK}`)).toContainText(/\d+ messages/);
-    await expect(page.getByTestId(`disconnect-google-${WORK}`)).toBeVisible();
+    await expect(page.getByTestId(`google-account-${WORK}-menu`)).toBeVisible();
     await expect(page.getByTestId('add-google-account')).toBeVisible();
 
     // Cancel the work account only: it stops and keeps its messages; the personal account stays connected.
@@ -101,6 +110,7 @@ test('two Google accounts import side by side, cancel and disconnect on their ow
       ]);
 
     // Disconnect the work account with deletion: only its messages go, the other keeps importing.
+    await page.getByTestId(`google-account-${WORK}-menu`).click();
     await page.getByTestId(`disconnect-google-${WORK}`).click();
     await expect(
       page.getByRole('heading', {

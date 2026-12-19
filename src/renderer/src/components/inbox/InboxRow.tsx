@@ -1,3 +1,5 @@
+import { ProfileAction } from '../ContactProfileHover';
+import { ContactOrigin } from '../NavigationLink';
 /**
  * Inbox's person-first row (docs/DESIGN.md "Record Row", person-first
  * variant; compact-inbox-density-and-controls D1). The person leads, in two
@@ -140,9 +142,7 @@ function PersonCardBody({ who, detail }: { who: RowPerson; detail: ContactDetail
           Last interaction {formatListDate(loaded.lastInteractionAt, loaded.lastInteractionAllDay === true, Date.now())}
         </p>
       ) : null}
-      <Link className="inbox-card__open" to={contactHref(who.contact!.id)}>
-        Open Contact <Icon name="arrow_forward" size={16} />
-      </Link>
+      {loaded && <ProfileAction id={who.contact!.id} name={who.name} />}
     </div>
   );
 }
@@ -156,14 +156,14 @@ export function SharedCardBody({ who }: { who: RowPerson }): JSX.Element {
         <PersonMark who={who} />
         <div className="inbox-card__who">
           <p className="inbox-card__name">{who.name}</p>
-          <p className="inbox-card__fact">Shared by {holders.map((h) => h.name).join(', ')}</p>
         </div>
       </div>
       {who.identity && who.identity !== who.name ? <p className="inbox-card__fact">Here as {who.identity}</p> : null}
       {holders.map((h) => (
-        <Link key={h.id} className="inbox-card__open" to={contactHref(h.id)}>
-          {h.name} <Icon name="arrow_forward" size={16} />
-        </Link>
+        <div key={h.id} className="contact-profile-card__holder">
+          <span>{h.name}</span>
+          <ProfileAction id={h.id} name={h.name} />
+        </div>
       ))}
     </div>
   );
@@ -530,7 +530,7 @@ export function InboxRow({
     />
   );
   return (
-    <>
+    <ContactOrigin.Provider value={row}>
       <button
         ref={buttonRef}
         type="button"
@@ -612,6 +612,6 @@ export function InboxRow({
       {done ? <InboxDoneButton rowName={rowName} onDone={done} /> : null}
       {doneMark ? <InboxUndoDoneButton rowName={rowName} onUndo={doneMark.onUndo} /> : null}
       {hasActions ? star ? <InboxRowStar {...star}>{actions}</InboxRowStar> : actions() : null}
-    </>
+    </ContactOrigin.Provider>
   );
 }

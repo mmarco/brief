@@ -1,21 +1,56 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ConnectorState, Preferences } from '../../../../shared/web/types.js';
 import type { WhatsappHistory } from '../../../../shared/web/sourceStatusMetadata.js';
-import { brief } from '../brief.js';
+import { brief, type BriefApi } from '../brief.js';
 import { ipcErrorText } from '../ipcErrorText.js';
-import { useSourceSyncStatus } from '../useSourceSyncStatus.js';
+import { SOURCE_SYNC_POLL_MS, useSourceSyncStatus } from '../useSourceSyncStatus.js';
 import { useBootBanner } from '../bootBanner.js';
 import { useConnectorStatusChanged } from '../useConnectorStatusChanged.js';
+import { useBrowserSignInTakeover } from '../browserSignInTakeoverContext.js';
+import { BROWSER_SOURCE_PROVIDER } from '../../../../shared/web/browserSession.js';
+
+type ConnectOptions = Parameters<BriefApi['connectConnector']>[1];
+const SIGN_IN_STATES = new Set(['sign-in-needed', 'sign-in-again', 'reconnect-needed']);
+
+function expectsBrowserSignIn(id: string, options: ConnectOptions, statuses: readonly ConnectorState[]): boolean {
+  // Slack and WhatsApp enter sign-in even for held accounts. The others can reuse an existing session.
+  if (!options?.accountKey || options.googlePermissions || id === 'slack' || id === 'whatsapp') return true;
+  const account = statuses.find((row) => row.id === id)?.accounts?.find(({ key }) => key === options.accountKey);
+  return account !== undefined && SIGN_IN_STATES.has(account.state);
+}
+
+function useBrowserSourceConnect(statuses: readonly ConnectorState[]) {
+  const signIn = useBrowserSignInTakeover();
+  return useCallback(
+    (id: string, options?: ConnectOptions) => {
+      if (!signIn || !expectsBrowserSignIn(id, options, statuses)) {
+        return options ? brief().connectConnector(id, options) : brief().connectConnector(id);
+      }
+      return signIn.run({ mode: 'account', provider: BROWSER_SOURCE_PROVIDER[id]! }, (requestId) =>
+        brief().connectConnector(id, { ...options, browserSignInRequestId: requestId }),
+      );
+    },
+    [signIn, statuses],
+  );
+}
 
 /** One status flight survives concurrent connector changes and ignores late unmount replies. */
 function useStatusRefresh() {
   const [statusAvailability, setStatusAvailability] = useState<'loading' | 'current' | 'unavailable'>('loading');
   const [historyAvailability, setHistoryAvailability] = useState<'loading' | 'current' | 'unavailable'>('loading');
-  const statusFlight = useRef<{ live: boolean; pending: Promise<void> | null; dirty: boolean; generation: number }>({
+  const statusFlight = useRef<{
+    live: boolean;
+    pending: Promise<void> | null;
+    dirty: boolean;
+    generation: number;
+    /** The read that follows a failed read. Without it, 1 slow read left Settings on "Status unavailable". */
+    retry: ReturnType<typeof setTimeout> | undefined;
+  }>({
     live: true,
     pending: null,
     dirty: false,
     generation: 0,
+    retry: undefined,
   });
   const [statuses, setStatuses] = useState<ConnectorState[]>([]);
   const [whatsappHistory, setWhatsappHistory] = useState<WhatsappHistory>({});
@@ -28,6 +63,8 @@ function useStatusRefresh() {
     }
     const generation = flight.generation;
     const current = () => flight.live && flight.generation === generation;
+    clearTimeout(flight.retry);
+    flight.retry = undefined;
     const run = (async () => {
       try {
         const rows = await brief().listConnectorStatus();
@@ -63,7 +100,10 @@ function useStatusRefresh() {
           setHistoryAvailability('current');
         }
       } catch {
-        if (current()) setStatusAvailability('unavailable');
+        if (current()) {
+          setStatusAvailability('unavailable');
+          flight.retry = setTimeout(() => void refresh(), SOURCE_SYNC_POLL_MS);
+        }
       }
     })();
     flight.pending = run;
@@ -84,7 +124,8 @@ export function useSettingsState() {
   const [prefs, setPrefs] = useState<Preferences | null>(null);
   const { statusAvailability, historyAvailability, statusFlight, statuses, whatsappHistory, refresh } =
     useStatusRefresh();
-  const { rows: syncStatuses, stale: syncStale } = useSourceSyncStatus();
+  const connectBrowserSource = useBrowserSourceConnect(statuses);
+  const { rows: syncStatuses, stale: syncStale, loaded: syncLoaded } = useSourceSyncStatus();
   const [busy, setBusy] = useState(false);
   const [disconnecting, setDisconnecting] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -118,11 +159,24 @@ export function useSettingsState() {
       flight.live = false;
       flight.dirty = false;
       flight.generation++;
+      clearTimeout(flight.retry);
+      flight.retry = undefined;
     };
   }, [refresh]);
 
   const onConnectorStatusChanged = useCallback(() => void refresh(), [refresh]);
   useConnectorStatusChanged(onConnectorStatusChanged);
+  useEffect(() => {
+    const returned = () => {
+      if (document.visibilityState === 'visible') void refresh();
+    };
+    window.addEventListener('focus', returned);
+    document.addEventListener('visibilitychange', returned);
+    return () => {
+      window.removeEventListener('focus', returned);
+      document.removeEventListener('visibilitychange', returned);
+    };
+  }, [refresh]);
   useEffect(() => {
     if (!banner) return;
     const t = setTimeout(() => clearBootBanner(), 8000);
@@ -143,6 +197,7 @@ export function useSettingsState() {
     historyAvailability,
     statuses,
     syncStatuses,
+    syncLoaded,
     syncStale,
     busy,
     setBusy,
@@ -155,6 +210,7 @@ export function useSettingsState() {
     setRevokeUrls,
     whatsappHistory,
     connectingId,
+    connectBrowserSource,
     setConnectingId,
     banner,
     refresh,
@@ -167,7 +223,7 @@ export type SettingsState = ReturnType<typeof useSettingsState>;
 export async function runConnect(
   state: SettingsState,
   id: string,
-  work: () => Promise<{ error?: string }>,
+  work: () => Promise<{ error?: string } | undefined>,
   trackConnecting = true,
 ): Promise<void> {
   state.setBusy(true);
@@ -175,7 +231,7 @@ export async function runConnect(
   state.setError(null);
   try {
     const result = await work();
-    if (result.error) state.setError(result.error);
+    if (result?.error) state.setError(result.error);
     await state.refresh();
   } catch (err) {
     state.setError(ipcErrorText(err));

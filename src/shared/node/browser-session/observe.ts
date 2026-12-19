@@ -11,6 +11,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import type { Page } from 'playwright-core';
+import type { providerStartup } from './providerStartup';
 
 /** Which request to observe. Every given field must match. */
 export interface RequestMatch {
@@ -19,6 +20,8 @@ export interface RequestMatch {
   path?: string;
   /** A text that the full address contains. */
   urlIncludes?: string;
+  /** A regular expression (its source, without flags) that the path of the address matches, case-insensitive. */
+  pathPattern?: string;
   /** A header that the request carries, in lower case, for example `authorization`. Its value never leaves the page. */
   withHeader?: string;
   /** How long to wait for the request after the trigger. Default 30 s. */
@@ -91,6 +94,14 @@ export class ObservedRequestGoneError extends Error {
   }
 }
 
+/** No request that matches came within the observe time after the trigger. Nothing was sent. */
+export class RequestNotObservedError extends Error {
+  constructor() {
+    super('the expected request was not observed in time');
+    this.name = 'RequestNotObservedError';
+  }
+}
+
 /** The observed request's body is not JSON of the expected form, so `jsonSet` cannot change it. Nothing was sent. */
 export class ObservedBodyUnchangeableError extends Error {
   constructor() {
@@ -127,12 +138,34 @@ export class InPageCallTimeoutError extends Error {
 const POLL_MS = 50;
 const DEFAULT_TIMEOUT_MS = 30_000;
 const installedPages = new WeakSet<Page>();
+/** The retention (`ensureObserver`'s `retain`) whose script each page has, as JSON. */
+const retainedPages = new WeakMap<Page, string>();
 /** The page's registry of in-flight calls, by key, that Node can abort. It holds AbortControllers only. */
 export const ABORTS_KEY = '__briefInPageAborts';
 
+/** The calls of a document that match a retention, or that a `take` returned: at most this many are held. */
+export const HELD_LIMIT = 32;
+
+/**
+ * Runs in the page: sets the retention match of the document (`__briefObserveRetain`), once. The page script reads it
+ * when it records a call. It uses no name from this module.
+ */
+function installRetain(match: { method?: string; pathPattern?: string }): void {
+  const g = globalThis as unknown as Record<string, unknown>;
+  if (g.__briefObserveRetain) return;
+  Object.defineProperty(g, '__briefObserveRetain', {
+    enumerable: false,
+    configurable: false,
+    writable: false,
+    value: Object.freeze({ ...match }),
+  });
+}
+
 /**
  * The page script. It runs in the page, so it uses no name from this module. It keeps the last 200 calls of the
- * document and exposes 3 functions under a property that is not enumerable.
+ * document, and holds up to 32 more that a `take` returned or that match the retention of the document
+ * (`ensureObserver`'s `retain`), so that later calls cannot push them out. It exposes 4 functions under a property
+ * that is not enumerable.
  */
 function installObserver(): void {
   // The Node program has no DOM types: name only what this script uses.
@@ -140,6 +173,8 @@ function installObserver(): void {
     open(method: string, url: string | URL, ...rest: unknown[]): void;
     setRequestHeader(name: string, value: string): void;
     send(body?: unknown): void;
+    addEventListener(type: string, listener: () => void): void;
+    readonly status: number;
   }
   interface PageGlobals {
     fetch: typeof fetch;
@@ -147,8 +182,10 @@ function installObserver(): void {
     XMLHttpRequest: { prototype: PageXhr };
   }
   const KEY = '__briefObserve';
-  // The same name as ABORTS_KEY: this script uses no name from its module.
+  // The same names as ABORTS_KEY, `installRetain` and HELD_LIMIT: this script uses no name from its module.
   const ABORTS = '__briefInPageAborts';
+  const RETAIN = '__briefObserveRetain';
+  const HELD = 32;
   const page = globalThis as unknown as PageGlobals & Record<string, unknown>;
   if (page[KEY]) return;
   interface Recorded {
@@ -157,23 +194,57 @@ function installObserver(): void {
     method: string;
     headers: Array<[string, string]>;
     body: unknown;
+    /** The status of the answer the page got; 0 for a failed call; null while none came. */
+    status: number | null;
+    held: boolean;
   }
   const epoch = `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`;
   const records: Recorded[] = [];
+  /** The held records, oldest first. Past `HELD`, the oldest is released and can be pushed out again. */
+  const held: Recorded[] = [];
   let seq = 0;
-  const keep = (record: Omit<Recorded, 'seq'>): void => {
-    records.push({ ...record, seq: ++seq });
-    if (records.length > 200) records.shift();
+  const hold = (record: Recorded): void => {
+    if (record.held) return;
+    record.held = true;
+    held.push(record);
+    const released = held.length > HELD ? held.shift() : undefined;
+    if (released) released.held = false;
+  };
+  const retained = (record: Recorded): boolean => {
+    const match = page[RETAIN] as { method?: string; pathPattern?: string } | undefined;
+    if (!match) return false;
+    if (match.method && record.method !== match.method.toUpperCase()) return false;
+    return !match.pathPattern || new RegExp(match.pathPattern, 'i').test(new URL(record.url).pathname);
+  };
+  const keep = (record: Omit<Recorded, 'seq' | 'status' | 'held'>): Recorded => {
+    const kept: Recorded = { ...record, seq: ++seq, status: null, held: false };
+    records.push(kept);
+    try {
+      if (retained(kept)) hold(kept);
+    } catch {
+      // A retention that cannot be read holds nothing.
+    }
+    // The 200 bound counts only the records that are not held.
+    let loose = records.reduce((n, r) => n + (r.held ? 0 : 1), 0);
+    while (loose > 200) {
+      records.splice(
+        records.findIndex((r) => !r.held),
+        1,
+      );
+      loose--;
+    }
+    return kept;
   };
   const absolute = (url: unknown): string => new URL(String(url), page.location.href).href;
   const originalFetch = page.fetch.bind(globalThis);
 
   page.fetch = function (input: Parameters<typeof fetch>[0], init?: RequestInit): Promise<Response> {
+    let kept: Recorded | null = null;
     try {
       const request = input instanceof Request ? input : null;
       const headers = new Headers(request ? request.headers : undefined);
       if (init?.headers) new Headers(init.headers).forEach((value, name) => headers.set(name, value));
-      keep({
+      kept = keep({
         url: absolute(request ? request.url : input),
         method: (init?.method ?? request?.method ?? 'GET').toUpperCase(),
         headers: [...headers.entries()],
@@ -183,7 +254,14 @@ function installObserver(): void {
     } catch {
       // Recording never breaks the web app's own call.
     }
-    return originalFetch(input, init);
+    const answer = originalFetch(input, init);
+    const record = kept;
+    if (record)
+      answer.then(
+        (response) => void (record.status = response.status),
+        () => void (record.status = 0),
+      );
+    return answer;
   };
 
   const xhr = page.XMLHttpRequest.prototype;
@@ -205,7 +283,14 @@ function installObserver(): void {
   };
   xhr.send = function (this: PageXhr, body?: unknown) {
     const call = pending.get(this);
-    if (call) keep({ ...call, body: body ?? null });
+    try {
+      if (call) {
+        const record = keep({ ...call, body: body ?? null });
+        this.addEventListener('loadend', () => void (record.status = this.status));
+      }
+    } catch {
+      // as above
+    }
     return send.call(this, body);
   };
 
@@ -223,7 +308,7 @@ function installObserver(): void {
     value: Object.freeze({
       mark: () => ({ epoch, seq }),
       take(
-        match: { method?: string; path?: string; urlIncludes?: string; withHeader?: string },
+        match: { method?: string; path?: string; urlIncludes?: string; pathPattern?: string; withHeader?: string },
         since: { epoch: string; seq: number },
       ): ReturnType<typeof view> | null {
         for (const record of records) {
@@ -231,10 +316,16 @@ function installObserver(): void {
           if (match.method && record.method !== match.method.toUpperCase()) continue;
           if (match.path && new URL(record.url).pathname !== match.path) continue;
           if (match.urlIncludes && !record.url.includes(match.urlIncludes)) continue;
+          if (match.pathPattern && !new RegExp(match.pathPattern, 'i').test(new URL(record.url).pathname)) continue;
           if (match.withHeader && !record.headers.some(([name]) => name.toLowerCase() === match.withHeader)) continue;
+          // Held, so that later calls cannot push it out before its repeats.
+          hold(record);
           return view(record);
         }
         return null;
+      },
+      status(id: string): number | null {
+        return records.find((r) => `${epoch}:${r.seq}` === id)?.status ?? null;
       },
       async call(
         id: string,
@@ -477,12 +568,56 @@ export async function fetchBytesInPage(page: Page, url: string, o: InPageCallOpt
   );
 }
 
-async function ensureObserver(page: Page): Promise<void> {
+/** Which calls the page store holds past its 200 bound (`ensureObserver`). */
+export type RetainMatch = Pick<RequestMatch, 'method' | 'pathPattern'>;
+
+/**
+ * Installs the page script on `page`: now in the current document, and from the start of every later document. The
+ * request census of the Teams history diagnosis arms it this way before its trigger, as `observeRequest` does.
+ *
+ * With `o.retain`, the store of each document holds the calls that match it (method, path pattern), up to
+ * `HELD_LIMIT`, so that later calls cannot push out a call that the web app sent early in its load. The retention
+ * stays on `page` for its later documents.
+ */
+export async function ensureObserver(page: Page, o: { retain?: RetainMatch } = {}): Promise<void> {
+  if (o.retain) {
+    const retain = {
+      ...(o.retain.method ? { method: o.retain.method } : {}),
+      ...(o.retain.pathPattern ? { pathPattern: o.retain.pathPattern } : {}),
+    };
+    // A long-lived account page is armed again on each use: it gets the retention script once. The page script keeps
+    // the first retention of each document, so a different one could not take effect.
+    const key = JSON.stringify(retain);
+    const installed = retainedPages.get(page);
+    if (installed !== undefined && installed !== key) throw new Error('observe-retain-conflict');
+    if (installed === undefined) {
+      retainedPages.set(page, key);
+      await page.addInitScript(installRetain, retain);
+    }
+    await page.evaluate(installRetain, retain);
+  }
   if (!installedPages.has(page)) {
     installedPages.add(page);
     await page.addInitScript(installObserver);
   }
   await page.evaluate(installObserver);
+}
+
+/**
+ * The status of the answer that the page got for an observed request: 0 for a call that failed, null while no answer
+ * came or when the request is no longer in the page's store. Only the number returns to Node.
+ */
+export async function observedStatus(page: Page, observed: ObservedRequest): Promise<number | null> {
+  const status = await page
+    .evaluate(
+      (id) =>
+        (globalThis as unknown as { __briefObserve?: { status(i: string): number | null } }).__briefObserve?.status(
+          id,
+        ) ?? null,
+      observed.id,
+    )
+    .catch(() => null);
+  return typeof status === 'number' && Number.isInteger(status) ? status : null;
 }
 
 function abortError(signal: AbortSignal): Error {
@@ -510,6 +645,7 @@ export async function observeRequest(
   match: RequestMatch,
   trigger: () => Promise<void>,
   signal: AbortSignal,
+  startup?: ReturnType<typeof providerStartup>,
 ): Promise<ObservedRequest> {
   if (signal.aborted) throw abortError(signal);
   await ensureObserver(page);
@@ -522,11 +658,12 @@ export async function observeRequest(
       ...(match.method ? { method: match.method } : {}),
       ...(match.path ? { path: match.path } : {}),
       ...(match.urlIncludes ? { urlIncludes: match.urlIncludes } : {}),
+      ...(match.pathPattern ? { pathPattern: match.pathPattern } : {}),
       ...(match.withHeader ? { withHeader: match.withHeader.toLowerCase() } : {}),
     },
     since,
   };
-  const deadline = Date.now() + (match.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+  const deadline = startup?.until(match.timeoutMs) ?? Date.now() + (match.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   for (;;) {
     if (signal.aborted) throw abortError(signal);
     const found = await page
@@ -542,7 +679,7 @@ export async function observeRequest(
       // A navigation can replace the document between two reads. The next read sees the new one.
       .catch(() => null);
     if (found) return found;
-    if (Date.now() >= deadline) throw new Error('the expected request was not observed in time');
+    if (Date.now() >= deadline) throw new RequestNotObservedError();
     await pause(POLL_MS, signal);
   }
 }
@@ -600,7 +737,7 @@ export async function callInPage(
 }
 
 /** A `Retry-After` value in seconds or as an HTTP date, in milliseconds; undefined for none or a bad value. */
-function retryAfterOf(value: string | null): number | undefined {
+export function retryAfterOf(value: string | null): number | undefined {
   if (value === null) return undefined;
   if (/^\d{1,6}$/.test(value.trim())) return Number(value.trim()) * 1000;
   const at = Date.parse(value);

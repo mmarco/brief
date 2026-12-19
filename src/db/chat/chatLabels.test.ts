@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { open, type Db } from '../index';
+import { commitTeamsPage, teamsTestMessage } from '../testing/teams';
+import { recordTeamsVerifiedEmail } from '../teams/teamsContacts';
 import { seedRecord } from '../rag/testing';
 import { CONTACT_TARGET, stepContactProjection, contactProjectionStatus } from '../contacts/contactProjection';
 import { projectionStatus } from '../source/sourceProjection';
@@ -30,6 +32,44 @@ const card = (key: string, name: string, value: string, revision = 1) =>
       }
     },
   });
+it('links a Teams direct header only after the member email is verified in this conversation', async () => {
+  const key = 'tenant:me@example.org';
+  const accountId = commitTeamsPage(db, key, {
+    conversations: [{ id: 'dm', kind: 'direct', name: 'Avery Park', members: [{ id: 'other', name: 'Avery Park' }] }],
+    messages: [teamsTestMessage('dm', 'first', 100)],
+  });
+  const ref = { source: 'teams' as const, accountId, nativeConversationId: 'dm' };
+  card('avery', 'Avery Park', 'avery@example.org');
+  await settle();
+  expect(chatConversation(db, ref, 1).headingParticipants?.[0]?.contact).toBeFalsy();
+  recordTeamsVerifiedEmail(db, key, 'dm', 'other', 'avery@example.org');
+  await settle();
+  expect(chatConversation(db, ref, 1).headingParticipants?.[0]).toMatchObject({
+    text: 'Avery Park',
+    contact: { name: 'Avery Park' },
+  });
+});
+
+it('links verified Teams group members without needing a latest message', async () => {
+  const key = 'tenant:me@example.org';
+  const members = [
+    { id: 'a', name: 'Avery Park' },
+    { id: 'b', name: 'Sam Lee' },
+  ];
+  const accountId = commitTeamsPage(db, key, {
+    conversations: [{ id: 'group', kind: 'group', name: 'Avery Park, Sam Lee', members }],
+    messages: [],
+  });
+  card('avery', 'Avery Park', 'avery@example.org');
+  recordTeamsVerifiedEmail(db, key, 'group', 'a', 'avery@example.org');
+  await settle();
+  const group = chatConversation(db, { source: 'teams', accountId, nativeConversationId: 'group' }, 1);
+  expect(group.headingParticipants).toMatchObject([
+    { text: 'Avery Park', contact: { name: 'Avery Park' } },
+    { text: 'Sam Lee', contact: null },
+  ]);
+});
+
 it('uses verified phone/email names before message projection, then outgoing counterpart evidence consistently across history windows and rename/merge/split', async () => {
   card('ana', 'Ana Costa', '+15555550100');
   card('email', 'Email Person', 'friend@example.test');
@@ -38,6 +78,7 @@ it('uses verified phone/email names before message projection, then outgoing cou
     ref = { source: 'imessage' as const, accountId: first.account_id, nativeConversationId: 'chat' };
   // Card publication precedes the message parties; this read never runs a provider directory.
   expect(chatConversation(db, ref, 1).label).toBe('Ana Costa');
+  expect(chatConversation(db, ref, 1).headingParticipants?.[0]?.contact?.name).toBe('Ana Costa');
   const email = seedRecord(db, 'imessage', 'email', {
     edit: (p) => {
       if (p.source === 'imessage') {
@@ -82,6 +123,7 @@ it('keeps meaningful group names, resolves unnamed groups, and never verifies a 
   await settle();
   const ref = { source: 'imessage' as const, accountId: direct.account_id, nativeConversationId: 'chat' };
   expect(chatConversation(db, ref, 1).label).toBe('+15555550100');
+  expect(chatConversation(db, ref, 1).headingParticipants?.[0]?.identity).toBe('+15555550100');
   card('ana', 'Ana Costa', '+15555550100');
   await settle();
   seedRecord(db, 'imessage', 'group', {
@@ -94,6 +136,7 @@ it('keeps meaningful group names, resolves unnamed groups, and never verifies a 
   });
   await settle();
   expect(chatConversation(db, { ...ref, nativeConversationId: 'group' }, 1).label).toBe('Family weekend');
+  expect(chatConversation(db, { ...ref, nativeConversationId: 'group' }, 1).headingParticipants).toBeUndefined();
   db.prepare("UPDATE imessage_chats SET display_name='' WHERE chat_guid='group'").run();
   expect(chatConversation(db, { ...ref, nativeConversationId: 'group' }, 1).label).toBe('Ana');
 });

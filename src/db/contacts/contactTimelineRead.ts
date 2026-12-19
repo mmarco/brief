@@ -96,7 +96,10 @@ function scopedPresentation(db: Db, contactId: string, row: ContactInteraction, 
       .pluck()
       .get(row.accountId, message.conversation.nativeConversationId, detail.quoted.messageId) as string | undefined;
     if (!quote || !contactHasRecord(db, contactId, quote, 'exchanges')) {
-      detail = { ...detail, quoted: { ...detail.quoted, sender: null, senderContact: null, preview: null } };
+      detail = {
+        ...detail,
+        quoted: { ...detail.quoted, sender: null, senderAddress: null, senderContact: null, preview: null },
+      };
     }
   }
   return { ...message, detail, bodyMd, abbreviated: row.excerptTruncated || message.abbreviated };

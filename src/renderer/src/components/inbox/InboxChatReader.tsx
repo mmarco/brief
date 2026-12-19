@@ -7,7 +7,7 @@ import {
   type InboxReaderProps,
 } from './conversationReaderPort';
 export type { InboxReaderProps } from './conversationReaderPort';
-import { useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Virtuoso, type VirtuosoHandle, type ListRange } from 'react-virtuoso';
 import { INBOX_PAGE_SIZE, type InboxChatHistory } from '../../../../shared/web/inboxConversations';
 import type { ChatMessage } from '../../../../shared/web/chat';
@@ -15,9 +15,12 @@ import type { InspectionItem } from '../../../../shared/web/sourceInspection';
 import { useInboxWindow, type InboxWindowQuery } from '../../lib/useInboxWindow';
 import { USER_SCROLL_EVENTS, isUserScrollIntent, observeLayout, useTargetPin } from '../../lib/useTargetPin';
 import { ChatMessageView } from '../chat/ChatMessageView';
+import { DmHeading } from '../chat/DmHeading';
 import { SlackThreadPane } from '../chat/SlackThreadPane';
 import { SlackThreadSummary } from '../chat/SlackThreadSummary';
-import { messageRunPosition } from '../chat/messageRuns';
+import { ConversationImportGap } from '../content-detail/ImportIssueView';
+import { albumLayout, albumRecordIds, albumRowKey, messageRunPosition, spanRunPosition } from '../chat/messageRuns';
+import { useRowFirstIndex } from '../../lib/useRowFirstIndex';
 import { useNavigationVisitState } from '../../lib/navigationHistoryContext';
 import type { SourceConversation } from '../../../../shared/web/chat';
 import './InboxChatReader.css';
@@ -37,6 +40,8 @@ export const chatInspection = (message: ChatMessage): InspectionItem => ({
 export const OPENED_MESSAGE_TOP_GAP = 24;
 /** Where the Inbox toolbar floats (message-actions.css); compact and coarse-pointer layouts keep it in the flow. */
 const FLOATING_TOOLBAR_QUERY = '(hover: hover) and (pointer: fine) and (min-width: 701px)';
+/** One stable empty window, so the album rows of no page are computed once. */
+const NO_MESSAGES: ChatMessage[] = [];
 const merge = (old: InboxChatHistory, next: InboxChatHistory): InboxChatHistory => ({
   ...next,
   replies: { ...old.replies, ...next.replies },
@@ -207,7 +212,7 @@ function ChatWindow({
       JSON.stringify(['inbox-chat', sessionKey, request]),
     ),
     page = windowState.page,
-    messages = page?.items ?? [],
+    messages = page?.items ?? NO_MESSAGES,
     list = useRef<VirtuosoHandle>(null),
     root = useRef<HTMLDivElement>(null),
     scroller = useRef<HTMLElement | null>(null),
@@ -226,6 +231,24 @@ function ChatWindow({
     [mount, setMount] = useState(0),
     [discussionHeight, setDiscussionHeight] = useState(360),
     [targetVisible, setTargetVisible] = useState(false);
+  // A WhatsApp album draws its loaded members in 1 row (messaging-polish D3): Virtuoso shows rows, not messages.
+  const albums = useMemo(() => albumLayout(messages), [messages]),
+    rows = useMemo(() => messages.filter((m) => !albums.hidden.has(m.id)), [messages, albums]);
+  const rowKey = (m: ChatMessage): string => {
+      const album = albums.rows.get(m.id);
+      return album ? albumRowKey(album) : m.id;
+    },
+    rowRecords = (m: ChatMessage): string[] => {
+      const album = albums.rows.get(m.id);
+      return album ? albumRecordIds(album) : [m.id];
+    },
+    /** The row of a record: an album member or its HD copy is in its album's row. */
+    rowOf = (id: string | null | undefined): string | null => (id ? (albums.leadOf.get(id) ?? id) : null),
+    rowIndex = (id: string | null | undefined): number => {
+      const row = rowOf(id);
+      return row === null ? -1 : rows.findIndex((m) => m.id === row);
+    },
+    firstIndex = useRowFirstIndex(rows, rowKey, windowState.firstIndex);
   const discussion = page?.meta.discussion,
     selected = messages.find((m) => m.id === request.recordId),
     targetCallbacks = useRef({ onRecord, onDisplayed, onHeading, onConversation });
@@ -238,6 +261,8 @@ function ChatWindow({
       targetCallbacks.current.onHeading?.({
         recordId: request.recordId,
         title: (conversation.kind === 'channel' && !conversation.label.startsWith('#') ? '#' : '') + conversation.label,
+        headingParticipants: conversation.headingParticipants,
+        headingTail: conversation.headingTail,
         source: conversation.source,
         accountLabel: null,
         conversationKind: conversation.kind,
@@ -276,8 +301,8 @@ function ChatWindow({
     const saved = windowState.anchor();
     restoreAnchor.current = windowState.restored && saved.id ? { id: saved.id, offset: saved.offset } : null;
     restoring.current = !!restoreAnchor.current;
-    let index = messages.findIndex((m) => m.id === (saved.id ?? (parentId ? request.recordId : page.meta.anchorId)));
-    if (index < 0) index = messages.findIndex((m) => m.id === (parentId ? request.recordId : page.meta.anchorId));
+    let index = rowIndex(saved.id ?? (parentId ? request.recordId : page.meta.anchorId));
+    if (index < 0) index = rowIndex(parentId ? request.recordId : page.meta.anchorId);
     initialLocation.current = {
       index: Math.max(0, index),
       align: 'start',
@@ -288,7 +313,7 @@ function ChatWindow({
   // A fresh opening keeps its anchor in view while media and neighbours settle (improve-inbox-reply-composers D3).
   // A discussion keeps its own scrollIntoView below and only takes the highlight.
   const pinId = parentId ? request.recordId : (page?.meta.anchorId ?? null),
-    pinIndex = pinId ? messages.findIndex((m) => m.id === pinId) : -1,
+    pinIndex = rowIndex(pinId),
     { highlighted } = useTargetPin({
       list,
       scroller: parentId ? null : scrollerNode,
@@ -305,7 +330,7 @@ function ChatWindow({
     if (
       !windowState.restored &&
       !parentId &&
-      request.conversation?.source === 'slack' &&
+      (request.conversation?.source === 'slack' || request.conversation?.source === 'teams') &&
       discussion &&
       discussion.originalId !== request.recordId
     ) {
@@ -333,7 +358,7 @@ function ChatWindow({
       restoreAnchor.current = null;
     },
     (id, offset) => {
-      const index = messages.findIndex((row) => row.id === id);
+      const index = rowIndex(id);
       if (index >= 0) list.current?.scrollToIndex({ index, align: 'start', offset: -offset, behavior: 'auto' });
     },
   );
@@ -428,20 +453,20 @@ function ChatWindow({
   }, [page]);
   const range = useCallback(
     (range: ListRange) => {
-      const visible = messages
-        .slice(Math.max(0, range.startIndex - windowState.firstIndex), range.endIndex - windowState.firstIndex + 1)
-        .map((m) => m.id);
+      const visible = rows
+        .slice(Math.max(0, range.startIndex - firstIndex), range.endIndex - firstIndex + 1)
+        .flatMap(rowRecords);
       setShown((old) => (old.join('|') === visible.join('|') ? old : visible));
       if (
         !initial.current &&
         initialLocation.current &&
-        range.startIndex - windowState.firstIndex <= initialLocation.current.index &&
-        range.endIndex - windowState.firstIndex >= initialLocation.current.index
+        range.startIndex - firstIndex <= initialLocation.current.index &&
+        range.endIndex - firstIndex >= initialLocation.current.index
       )
         initial.current = true;
       if (initial.current) rememberVisible();
     },
-    [messages, windowState.firstIndex, rememberVisible],
+    [rows, albums, firstIndex, rememberVisible],
   );
   // A nested reply's viewport may itself be clipped by the main history viewport.
   // IntersectionObserver includes every clipping ancestor before read/media activation.
@@ -453,7 +478,7 @@ function ChatWindow({
       return;
     }
     const node = [...(root.current?.querySelectorAll<HTMLElement>('[data-chat-record]') ?? [])].find(
-      (element) => element.dataset.chatRecord === selected.id,
+      (element) => element.dataset.chatRecord === rowOf(selected.id),
     );
     if (!node) return;
     const itemLists: HTMLElement[] = [];
@@ -501,7 +526,11 @@ function ChatWindow({
           {page.meta.history.conversation.kind === 'channel' && !page.meta.history.conversation.label.startsWith('#')
             ? '#'
             : ''}
-          {page.meta.history.conversation.label}
+          <DmHeading
+            title={page.meta.history.conversation.label}
+            participants={page.meta.history.conversation.headingParticipants}
+            tail={page.meta.history.conversation.headingTail}
+          />
         </h2>
       )}
       {windowState.loading && <p role="status">Loading held messages…</p>}
@@ -555,17 +584,22 @@ function ChatWindow({
               : ''}
           </p>
         )}
-      {!parentId && request.conversation?.source !== 'slack' && discussion && !discussion.originalId && (
-        <section className="inbox-orphan">
-          <p>The original message is outside the imported history. Held replies:</p>
-          <ChatWindow
-            {...{ sessionKey, selection: request, port, contextLabel, onRecord, onDisplayed, onReadChoice }}
-            inlineActions={inlineActions}
-            parentId={discussion.parentId}
-            onPlaced={() => pinStop.current?.()}
-          />
-        </section>
-      )}
+      {!parentId &&
+        request.conversation?.source !== 'slack' &&
+        request.conversation?.source !== 'teams' &&
+        discussion &&
+        !discussion.originalId && (
+          <section className="inbox-orphan">
+            <p>The original message is outside the imported history. Held replies:</p>
+            <ConversationImportGap source={request.conversation.source} missing="Original message" />
+            <ChatWindow
+              {...{ sessionKey, selection: request, port, contextLabel, onRecord, onDisplayed, onReadChoice }}
+              inlineActions={inlineActions}
+              parentId={discussion.parentId}
+              onPlaced={() => pinStop.current?.()}
+            />
+          </section>
+        )}
       {parentId && page?.meta.original && (
         <div className="inbox-thread-original">
           <ChatMessageView
@@ -592,10 +626,10 @@ function ChatWindow({
           className="inbox-history-list"
           style={{ height: parentId ? Math.min(360, Math.max(1, discussionHeight)) : 'min(65vh, 650px)' }}
           {...(parentId ? { totalListHeightChanged: setDiscussionHeight } : {})}
-          data={messages}
-          firstItemIndex={windowState.firstIndex}
+          data={rows}
+          firstItemIndex={firstIndex}
           initialTopMostItemIndex={initialLocation.current ?? 0}
-          computeItemKey={(_, m) => m.id}
+          computeItemKey={(_, m) => rowKey(m)}
           followOutput={false}
           rangeChanged={range}
           components={{
@@ -632,13 +666,17 @@ function ChatWindow({
           }}
           itemContent={(_, message) => {
             const count = page?.meta.replies[message.id],
-              expanded = windowState.expanded.includes(message.id);
+              expanded = windowState.expanded.includes(message.id),
+              album = albums.rows.get(message.id),
+              index = messages.indexOf(message),
+              // The selected record, or an album member or HD copy that this row draws.
+              target = rowRecords(message).includes(request.recordId);
             return (
               <div
-                className={`inbox-chat-record${flash && message.id === request.recordId ? ' reader-target--flash' : ''}`}
+                className={`inbox-chat-record${flash && target ? ' reader-target--flash' : ''}`}
                 data-inbox-message={message.id}
               >
-                {message.id === request.recordId && (
+                {target && (
                   <p className="inbox-attention-marker" role="status" data-testid="inbox-attention-marker">
                     Selected {contextLabel ?? 'cited'} message
                   </p>
@@ -647,16 +685,21 @@ function ChatWindow({
                   message={message}
                   dayStart={
                     !parentId &&
-                    (messages.indexOf(message) === 0 ||
-                      new Date(messages[messages.indexOf(message) - 1]!.timestamp).toDateString() !==
+                    (index === 0 ||
+                      new Date(messages[index - 1]!.timestamp).toDateString() !==
                         new Date(message.timestamp).toDateString())
                   }
-                  runPosition={messageRunPosition(messages, messages.indexOf(message), request.recordId)}
-                  current={message.id === request.recordId}
+                  runPosition={
+                    album
+                      ? spanRunPosition(messages, index, album.last, request.recordId)
+                      : messageRunPosition(messages, index, request.recordId)
+                  }
+                  album={album ? { members: album.members, hdCopies: album.hdCopies } : undefined}
+                  current={target}
                   inThread={!!parentId}
                   // A Slack window with a parent is the Inbox Thread, which has the thread field.
                   threadField={!!parentId}
-                  displayed={message.id === request.recordId ? targetVisible : shown.includes(message.id)}
+                  displayed={target ? targetVisible : shown.includes(message.id)}
                   inboxContext
                   actionLayout={inlineActions ? 'inbox' : 'overlay'}
                   onReadChoice={onReadChoice}

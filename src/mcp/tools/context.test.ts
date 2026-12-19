@@ -128,9 +128,7 @@ it('describes every other tool, and says search finds people too (align-ask-tool
   expect(TOOL_GUIDE.count_records).toMatch(/who most/);
   // add-ask-attention-filters: unread's default window is named, with how to replace it.
   for (const tool of ['list_records', 'count_records'])
-    expect(TOOL_GUIDE[tool], tool).toMatch(
-      /unread defaults to the last 30 days; tell the user the default was used; when the user names a period, pass from\/to/,
-    );
+    expect(TOOL_GUIDE[tool], tool).toMatch(/unread covers only the last 30 days\. Tell the user about this limit/);
   expect(TOOL_GUIDE.find_people).toMatch(/need no Contact/);
 });
 

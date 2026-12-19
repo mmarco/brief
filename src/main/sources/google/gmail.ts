@@ -30,7 +30,12 @@ function runGmailFileBatches(shared: GoogleBehaviorContext, account: RunAccount)
         body = downloadedGmailBodies(db, account.id)[Symbol.iterator]().next().value ?? '';
       return file || body ? `${file}:${body}` : '';
     },
-    ready: () => connected() && !!shared.browser && !gmailReadsHeld(account.id),
+    ready: () =>
+      connected() &&
+      !!shared.browser &&
+      getSourceConnection(ctx.db!, account.id).enabled === 1 &&
+      getSourceConnection(ctx.db!, account.id).generation === account.generation &&
+      !gmailReadsHeld(account.id),
     batch: async (signal) => {
       if (!connected() || !shared.browser) return;
       const browser = await shared.browser.spec(account.key);
@@ -75,6 +80,9 @@ function gmailBehavior(): GoogleSourceBehavior {
         },
         signal,
       ),
+    starting: (coordinator, _db, account) => {
+      void runGmailFileBatches(coordinator, account).catch((error) => logDrainEnd('gmail', error));
+    },
     completed: (coordinator, db, account, result) => {
       void runGmailFileBatches(coordinator, account).catch((error) => logDrainEnd('gmail', error));
       if (!result.yielded) finishGmailImport(db, account.id);

@@ -18,8 +18,8 @@ const backendLabel = (backend: string): string => (isAskBackendId(backend) ? ASK
 /** Where conversation text goes for the selected backend, in the user's words. */
 export function disclosureText(view: Pick<GroupSuggestionSettingsView, 'backend' | 'modelId'>): string {
   const model = view.modelId ?? 'its default model';
-  if (view.backend === 'llamacpp')
-    return `Brief analyzes recent conversation text automatically with ${model} on this Mac's local server. Nothing leaves this Mac.`;
+  if (view.backend === 'ollama')
+    return `Brief analyzes recent conversation text automatically with ${model} in the Ollama on this Mac. Nothing leaves this Mac.`;
   if (view.backend === 'llmapi')
     return `Brief sends recent conversation text automatically to llmapi.ai, which forwards it to the provider of ${model}.`;
   if (view.backend === 'openrouter')
@@ -41,8 +41,8 @@ export function statusText(view: GroupSuggestionSettingsView, status: GroupSugge
   if (!status) return 'Checking status…';
   if (status.run === 'running' || status.run === 'queued') return 'Analyzing recent conversations…';
   if (status.run === 'failed')
-    return status.failure === 'provider-error' && view.backend === 'llamacpp'
-      ? 'The last analysis failed: the local model server is unavailable.'
+    return status.failure === 'provider-error' && view.backend === 'ollama'
+      ? 'The last analysis failed: Ollama is not running on this Mac.'
       : status.failure === 'timeout'
         ? 'The last analysis took too long and stopped.'
         : `The last analysis failed (${status.failure ?? 'unknown'}).`;

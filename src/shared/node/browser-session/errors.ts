@@ -21,13 +21,15 @@ export class BrowserSignInNeededError extends Error {
 const SAFE_WHERE = /^[A-Za-z][\w.-]{0,63}$/;
 
 export class BrowserNeedsUpdateError extends Error {
-  readonly code = 'needs-update';
+  readonly code: 'source-needs-update' | 'needs-update';
+  recoveryOperation?: string;
   /** Which call or page control changed, as a code label. */
   readonly where: string;
-  constructor(where: string) {
+  constructor(where: string, scope: 'source' | 'account' = 'source') {
     const label = SAFE_WHERE.test(where) ? where : 'unknown';
     super(`the response of ${label} does not have the expected form`);
     this.name = 'BrowserNeedsUpdateError';
     this.where = label;
+    this.code = scope === 'account' ? 'needs-update' : 'source-needs-update';
   }
 }

@@ -12,7 +12,24 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, relative, resolve } from 'node:path';
-type Ownership = { root: string; profileDir: string; nonce: string; active: number; cleaned: boolean };
+import {
+  assertLaunchableProfile,
+  assertPersonalProfile,
+  isPersonalProfile,
+  type PersonalRootOptions,
+} from './personalProfiles';
+/**
+ * A temporary profile carries its own marker file. A personal profile (add-personal-test-profiles D1) has no marker of
+ * its own: the owner marker of the personal root shows the ownership, and `personal` holds the root options.
+ */
+type Ownership = {
+  root: string;
+  profileDir: string;
+  nonce: string;
+  active: number;
+  cleaned: boolean;
+  personal?: PersonalRootOptions;
+};
 const owned = new Map<string, Ownership>();
 const marker = (owner: Ownership): string => join(owner.root, '.brief-test-owner.json');
 function within(root: string, candidate: string): boolean {
@@ -20,6 +37,11 @@ function within(root: string, candidate: string): boolean {
   return r === '' || (!r.startsWith('..') && !isAbsolute(r));
 }
 function validate(owner: Ownership): void {
+  if (owner.personal) {
+    if (owner.cleaned || assertPersonalProfile(owner.profileDir, owner.personal) !== owner.profileDir)
+      throw Error('Test profile ownership changed');
+    return;
+  }
   const temp = realpathSync(tmpdir());
   if (
     owner.cleaned ||
@@ -74,8 +96,12 @@ export function assertStoppedTestProfile(profileDir: string): string {
   if (owned.get(profile)!.active) throw Error('Test profile still has an active app; preserving it');
   return profile;
 }
-/** Existing fixture callers already allocate their own temp directory. Adopt only that physical temp directory, never a normal profile. */
-export function adoptTestProfile(profileDir: string): void {
+/**
+ * Existing fixture callers already allocate their own temp directory. Adopt only that physical temp directory, or a
+ * directory below the owned personal test profile root (`personal` gives its options; tests pass a temporary root),
+ * never a normal profile.
+ */
+export function adoptTestProfile(profileDir: string, personal: PersonalRootOptions = {}): void {
   if (owned.has(profileDir)) {
     assertOwnedTestProfile(profileDir);
     return;
@@ -84,8 +110,22 @@ export function adoptTestProfile(profileDir: string): void {
     throw Error('An owned temporary test profile is required');
   const physical = realpathSync(profileDir),
     temp = realpathSync(tmpdir());
+  if (physical === profileDir && isPersonalProfile(physical, personal)) {
+    // A live test profile starts only through openLiveProfile (add-personal-test-profiles D12), never by adoption.
+    assertLaunchableProfile(physical);
+    owned.set(physical, {
+      root: physical,
+      profileDir: physical,
+      nonce: randomUUID(),
+      active: 0,
+      cleaned: false,
+      personal,
+    });
+    return;
+  }
   if (physical !== profileDir || !within(temp, physical) || physical === temp)
     throw Error('An owned temporary test profile is required');
+  assertLaunchableProfile(physical);
   if (existsSync(join(physical, '.brief-test-owner.json')))
     throw Error('Unknown test profile ownership; preserving it');
   if (readdirSync(physical).length !== 0)

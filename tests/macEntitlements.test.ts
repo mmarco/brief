@@ -39,10 +39,16 @@ describe('the Mac package', () => {
     expect(config.mac.target).toEqual([{ target: 'dmg', arch: ['arm64'] }]);
   });
 
-  it.each(['ollama', 'llama-prism'])('carries the pinned %s runtime without its install manifest', (name) => {
+  it('carries the pinned ollama runtime without its install manifest', () => {
     const entry = (config.mac.extraResources as { from: string; to: string; filter: string[] }[]).find(
-      (r) => r.to === name,
+      (r) => r.to === 'ollama',
     );
-    expect(entry).toEqual({ from: `resources/${name}`, to: name, filter: ['**/*', '!.installed.json'] });
+    expect(entry).toEqual({ from: 'resources/ollama', to: 'ollama', filter: ['**/*', '!.installed.json'] });
+  });
+
+  // simplify-ai-provider-settings D5: Bonsai's llama-server is no longer packaged.
+  it('does not carry llama-prism', () => {
+    const targets = (config.mac.extraResources as { to: string }[]).map((r) => r.to);
+    expect(targets).not.toContain('llama-prism');
   });
 });

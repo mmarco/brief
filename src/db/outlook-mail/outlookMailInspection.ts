@@ -5,9 +5,9 @@
  * hold is never a row and does not open. An account whose deletion is pending is hidden; a disconnected account whose
  * records were kept stays listed.
  */
-import { outlookInlineImageSql } from '../source/mailAttachmentPolicy';
+import { outlookCopySql, outlookInlineImageSql } from '../source/mailAttachmentPolicy';
 import type { Db } from '../index';
-import { MESSAGE_ATTACHMENT_AUTO_LIMIT } from '../../shared/web/messageAttachmentSize';
+import { automaticDownloadLimitBytesFor } from '../../shared/web/messageAttachmentSize';
 import { stmt } from '../statements';
 import { listWhere, type InboxFilter } from '../inbox/inboxMembership';
 import { readStateParams, UNREAD_SQL } from '../inbox/recordReadState';
@@ -106,7 +106,7 @@ export function outlookMailSummaries(db: Db): InspectionSummary[] {
     // it is no file transfer at all.
     const files = stmt(
       db,
-      `SELECT coalesce(sum(d.state='downloading' OR (d.state='pending' AND (d.requested_at IS NOT NULL OR ${outlookInlineImageSql} OR (a.declared_size IS NOT NULL AND a.declared_size>=0 AND a.declared_size<${MESSAGE_ATTACHMENT_AUTO_LIMIT})))),0) pendingAttachments,coalesce(sum(d.state IN ('failed','missing') AND coalesce(d.error_code,'')<>'attachment-auto-size-limit'),0) failedAttachments,
+      `SELECT coalesce(sum(d.state='downloading' OR (d.state='pending' AND (d.requested_at IS NOT NULL OR ${outlookInlineImageSql} OR (a.declared_size IS NOT NULL AND a.declared_size>=0 AND a.declared_size<${automaticDownloadLimitBytesFor('outlook-mail')})))),0) pendingAttachments,coalesce(sum(d.state IN ('failed','missing') AND coalesce(d.error_code,'')<>'attachment-auto-size-limit'),0) failedAttachments,
  coalesce(sum(d.state='downloaded'),0) storedAttachments FROM outlook_mail_attachment_downloads d
  JOIN outlook_mail_attachments a ON a.id=d.attachment_id JOIN outlook_mail_messages m ON m.record_id=a.record_id
  WHERE d.account_id=? AND a.kind<>'reference' AND ${OUTLOOK_HELD_SQL} AND ${currentRecordSql('m', '?', 'active')}`,
@@ -160,7 +160,7 @@ export function listOutlookMailContent(
  ORDER BY coalesce(m.timestamp,${MIN_TIMESTAMP}) DESC,m.record_id DESC LIMIT ?`,
     )
     .all(
-      { ...readStateParams(accountId), ...inbox?.params },
+      { ...readStateParams(accountId, _now), ...inbox?.params },
       ...afterTimestampCursorArgs(cursor),
       r.limit + 1,
     ) as Array<Omit<InspectionItem, 'source' | 'accountId' | 'unread'> & { unread: number }>;
@@ -230,11 +230,13 @@ export function inspectOutlookMail(db: Db, id: string, account: SourceAccount): 
     contact: contacts.contactOf(x.address),
     shared: contacts.sharedOf(x.address) ?? undefined,
   }));
+  const copy = outlookCopySql('d');
   const attachments = (
     stmt(
       db,
-      `SELECT a.id,a.filename,a.mime_type mimeType,a.declared_size size,d.byte_count bytes,
-       CASE WHEN (d.state='pending' AND d.requested_at IS NULL AND NOT ${outlookInlineImageSql} AND (a.declared_size IS NULL OR a.declared_size<0 OR a.declared_size>=${MESSAGE_ATTACHMENT_AUTO_LIMIT})) OR (d.state='failed' AND d.error_code='attachment-auto-size-limit') THEN 'on-demand' ELSE d.state END state,d.error_code error,a.kind,a.link
+      `SELECT a.id,
+       ${copy.name} filename, ${copy.mime} mimeType, ${copy.size} size,d.byte_count bytes,
+       CASE WHEN (d.state='pending' AND d.requested_at IS NULL AND NOT ${outlookInlineImageSql} AND (a.declared_size IS NULL OR a.declared_size<0 OR a.declared_size>=${automaticDownloadLimitBytesFor('outlook-mail')})) OR (d.state='failed' AND d.error_code='attachment-auto-size-limit') THEN 'on-demand' ELSE d.state END state,d.error_code error,a.kind,a.link
  FROM outlook_mail_attachments a JOIN outlook_mail_attachment_downloads d ON d.attachment_id=a.id WHERE a.record_id=? ORDER BY a.attachment_key`,
     ).all(id) as OutlookMailDetail['attachments']
   ).map((x) => ({ ...normalizeInspectionFile(x), link: x.kind === 'reference' ? x.link : null }));

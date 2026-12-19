@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -232,6 +232,9 @@ describe('Outlook browser client: folders, conversations, items and attachments 
   it('reads the folders of several messages in 1 GetItem call; only ErrorItemNotFound reads as gone', async () => {
     const c = client();
     fixture.destroy(EMAIL, 'fx-p-arch-1');
+    const flags = await c.messageReadFlags!(['fx-p-cl-1', 'fx-p-arch-1', 'fx-p-in-1']);
+    expect(flags.get('fx-p-cl-1')).toEqual({ parentFolderId: 'fx-p-clients', isRead: expect.any(Boolean) });
+    expect(flags.has('fx-p-arch-1')).toBe(false);
     const folders = await c.messageFolders(['fx-p-cl-1', 'fx-p-arch-1', 'fx-p-in-1']);
     expect([...folders.entries()]).toEqual([
       ['fx-p-cl-1', 'fx-p-clients'],
@@ -262,6 +265,134 @@ describe('Outlook browser client: folders, conversations, items and attachments 
       expect(readFileSync(join(dir, 'a')).equals(OWA_FIXTURE_PDF)).toBe(true);
       await c.downloadAttachment('fx-p-in-1', 'fx-att-notes', 'item', join(dir, 'b'), new AbortController().signal);
       expect(readFileSync(join(dir, 'b')).equals(OWA_FIXTURE_ITEM_MIME)).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('logs only bounded attachment response facts for a changed shape', async () => {
+    fixture.setMalformed('attachment');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      await expect(
+        client().downloadAttachment(
+          'private-message-id',
+          'private-attachment-id',
+          'file',
+          join(tmpdir(), 'never'),
+          new AbortController().signal,
+        ),
+      ).rejects.toMatchObject({ code: 'outlook-mail-attachment-shape-changed' });
+      const output = warn.mock.calls.flat().join(' ');
+      expect(output).toContain('[outlook-mail-attachment]');
+      expect(output).toContain('stage=shape');
+      expect(output).not.toContain('private-message-id');
+      expect(output).not.toContain('private-attachment-id');
+      expect(output).not.toContain(EMAIL);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it.each(['message-body', 'event-body'] as const)(
+    'exports a labeled inert preview for %s without MIME',
+    async (failure) => {
+      const dir = mkdtempSync(join(tmpdir(), 'brief-owa-preview-'));
+      try {
+        const path = join(dir, 'preview');
+        fixture.setMalformed(failure);
+        const r = await client().downloadAttachment(
+          'fx-p-in-1',
+          'fx-att-notes',
+          'item',
+          path,
+          new AbortController().signal,
+        );
+        const text = readFileSync(path, 'utf8');
+        expect(r).toEqual({ preview: true, bytes: Buffer.byteLength(text) });
+        expect(text).toContain(failure === 'message-body' ? 'Outlook message preview' : 'Outlook calendar preview');
+        expect(text).toContain('Saved notes');
+        expect(text).not.toMatch(/tracker|hidden|<script/);
+        expect(fixture.stateChanges()).toBe(0);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
+  it('does not publish a clipped body or reinterpret a regular file as an item', async () => {
+    for (const kind of ['file', 'item'] as const) {
+      fixture.setMalformed(kind === 'file' ? 'message-body' : 'clipped-body');
+      await expect(
+        client().downloadAttachment(
+          'fx-p-in-1',
+          'fx-att-notes',
+          kind,
+          join(tmpdir(), 'never'),
+          new AbortController().signal,
+        ),
+      ).rejects.toMatchObject({ code: 'outlook-mail-attachment-missing-bytes' });
+    }
+  });
+
+  it('classifies an HTTP refusal and missing expected bytes per attachment', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'brief-owa-error-'));
+    try {
+      fixture.setMalformed('attachment-http');
+      await expect(
+        client().downloadAttachment(
+          'fx-p-in-1',
+          'fx-att-deck',
+          'file',
+          join(dir, 'http'),
+          new AbortController().signal,
+        ),
+      ).rejects.toMatchObject({ code: 'outlook-mail-attachment-http-rejected' });
+      fixture.setMalformed('attachment-missing-bytes');
+      await expect(
+        client().downloadAttachment(
+          'fx-p-in-1',
+          'fx-att-notes',
+          'item',
+          join(dir, 'missing'),
+          new AbortController().signal,
+        ),
+      ).rejects.toMatchObject({ code: 'outlook-mail-attachment-missing-bytes' });
+      await expect(
+        client().downloadAttachment(
+          'fx-p-in-1',
+          'fx-att-deck',
+          'file',
+          join(dir, 'missing'),
+          new AbortController().signal,
+        ),
+      ).rejects.toMatchObject({ code: 'outlook-mail-attachment-missing-bytes' });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('does not publish a refused attachment or invalid base64 bytes', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'brief-owa-invalid-'));
+    try {
+      await expect(
+        client().downloadAttachment(
+          'fx-p-in-1',
+          'missing-attachment',
+          'file',
+          join(dir, 'refused'),
+          new AbortController().signal,
+        ),
+      ).rejects.toMatchObject({ code: 'outlook-mail-attachment-item-refused' });
+      fixture.setMalformed('attachment-invalid-bytes');
+      await expect(
+        client().downloadAttachment(
+          'fx-p-in-1',
+          'fx-att-deck',
+          'file',
+          join(dir, 'invalid'),
+          new AbortController().signal,
+        ),
+      ).rejects.toMatchObject({ code: 'outlook-mail-attachment-missing-bytes' });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -308,9 +439,9 @@ describe('Outlook browser client: folders, conversations, items and attachments 
     await expect(client().me()).rejects.toBeInstanceOf(BrowserSignInNeededError);
   });
 
-  it('throws BrowserNeedsUpdateError for a changed page and for each malformed answer', async () => {
+  it('distinguishes a missing startup request from a malformed answer', async () => {
     fixture.setMalformed('page');
-    await expect(client({ observeTimeoutMs: 1_500 }).me()).rejects.toBeInstanceOf(BrowserNeedsUpdateError);
+    await expect(client({ observeTimeoutMs: 1_500 }).me()).rejects.toMatchObject({ code: 'source-check-failed' });
     fixture.setMalformed('folders');
     await expect(client().folders()).rejects.toBeInstanceOf(BrowserNeedsUpdateError);
     fixture.setMalformed('conversations');
@@ -328,7 +459,7 @@ describe('Outlook browser client: folders, conversations, items and attachments 
         join(tmpdir(), 'never'),
         new AbortController().signal,
       ),
-    ).rejects.toBeInstanceOf(BrowserNeedsUpdateError);
+    ).rejects.toMatchObject({ code: 'outlook-mail-attachment-shape-changed' });
   });
 
   it('waits at least the retry time that Microsoft gives, then continues', async () => {
@@ -358,4 +489,28 @@ describe('Outlook browser client: folders, conversations, items and attachments 
     expect(String((error as Error).message)).not.toMatch(/owa-bearer-/);
     expect(JSON.stringify(error)).not.toMatch(/owa-bearer-/);
   });
+});
+
+it('reuses the verified download document between clients and reloads after navigation', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'brief-file-session-'));
+  try {
+    const read = (file: string) =>
+      client().downloadAttachment('fx-p-in-1', 'fx-att-deck', 'file', join(dir, file), new AbortController().signal);
+    await read('a');
+    await page.evaluate(() => Reflect.set(globalThis, 'testDownloadMarker', true));
+    await read('b');
+    expect(await page.evaluate(() => Reflect.get(globalThis, 'testDownloadMarker'))).toBe(true);
+    await page.goto('about:blank');
+    await read('c');
+    expect(await page.evaluate(() => Reflect.has(globalThis, 'testDownloadMarker'))).toBe(false);
+    signedIn = [{ email: OTHER }];
+    await page.evaluate(() => {
+      const storage = (globalThis as unknown as { localStorage: { removeItem(key: string): void } }).localStorage;
+      storage.removeItem('msal.3.account.keys');
+    });
+    await expect(read('wrong-account')).rejects.toBeInstanceOf(BrowserSignInNeededError);
+    expect(fixture.stateChanges()).toBe(0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

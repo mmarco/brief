@@ -1,4 +1,5 @@
-import { focusNewComposer } from '../../lib/composeRegistry';
+import { ContactProfileHover } from '../ContactProfileHover';
+import { focusNewComposer, startFreshNewMessage } from '../../lib/composeRegistry';
 import { useLocation } from 'react-router-dom';
 import { Button } from '../ui/button';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
@@ -16,7 +17,7 @@ import { navigationScopeKey, type RailMode } from '../../lib/chatNavigationCache
 import { searchHref } from '../../lib/searchAskLink';
 import { Icon } from '../ui/Icon';
 import { ChatSourceLogo } from './ChatSourceLogo';
-import { ChatSourceSelector } from './ChatSourceSelector';
+import { CHAT_SOURCE_LABELS, ChatSourceSelector } from './ChatSourceSelector';
 import { RailTip } from '../sidebar/RailTip';
 import { VIRTUALIZE_AFTER } from '../ChatsColumn';
 export function chatFavoriteHref(favorite: ChatFavorite): string {
@@ -58,7 +59,7 @@ export function ConversationRailRow({
       className={`sidebar__link chat-rail-row${conversation.unread && !muted ? ' chat-rail-row--unread' : ''}${muted ? ' chat-rail-row--muted' : ''}`}
       to={conversationHref(conversation)}
       onClick={onNavigate}
-      title={`${conversation.label} · ${conversation.coverage?.label ?? conversation.accountId}${muted ? ' · Muted' : ''}${conversation.archived ? ' · Archived' : ''}${!conversation.enabled ? ' · Retained' : ''}`}
+      title={`${conversation.label} · ${conversation.coverage?.label || CHAT_SOURCE_LABELS[conversation.source]}${muted ? ' · Muted' : ''}${conversation.archived ? ' · Archived' : ''}${!conversation.enabled ? ' · Retained' : ''}`}
     >
       <Icon name={conversationIcon(conversation.kind)} size={18} />
       <span className="chat-rail-row__label">{conversation.label}</span>
@@ -80,6 +81,9 @@ function ConversationSection({ onNavigate }: { onNavigate: () => void }): JSX.El
     anchor = useRef<string | null>(null),
     [parent, setParent] = useState<HTMLElement | null>(null);
   const position = useRef<{ key: string; top: number; focus: string | null } | null>(null);
+  // Main's order, as it returned it: the rail never sorts rows again (unify-teams-shared-surfaces task 4.3).
+  const rows = page?.items ?? [],
+    identity = (row: SourceConversation) => JSON.stringify([row.source, row.accountId, row.nativeConversationId]);
   const subscribe = useCallback(
     (changed: () => void) =>
       cache.subscribe(() => {
@@ -111,7 +115,7 @@ function ConversationSection({ onNavigate }: { onNavigate: () => void }): JSX.El
   }, [cache, scopeKey, section, mode, ready]);
   useLayoutEffect(() => {
     if (anchor.current && page) {
-      const index = page.items.findIndex((row) => identity(row) === anchor.current);
+      const index = rows.findIndex((row) => identity(row) === anchor.current);
       if (index >= 0) virtuoso.current?.scrollToIndex({ index, align: 'start' });
     }
     const saved = position.current;
@@ -123,8 +127,6 @@ function ConversationSection({ onNavigate }: { onNavigate: () => void }): JSX.El
       if (saved.focus) nodes.find((node) => node.dataset.navigationKey === saved.focus)?.focus({ preventScroll: true });
     }
   }, [page, parent]);
-  const rows = page?.items ?? [],
-    identity = (row: SourceConversation) => JSON.stringify([row.source, row.accountId, row.nativeConversationId]);
   const switchMode = (next: RailMode): void => {
     anchor.current = null;
     position.current = null;
@@ -175,7 +177,7 @@ function ConversationSection({ onNavigate }: { onNavigate: () => void }): JSX.El
           {entry.loading ? 'Loading…' : 'More conversations'}
         </Button>
       )}
-      {(mode === 'all' || !!page?.total) && (
+      {(mode === 'all' || !!page?.total || rows.length > 0) && (
         <Button
           className="chat-rail-more"
           aria-label={`${mode === 'recent' ? 'Show all' : 'Show recent'} conversations`}
@@ -190,7 +192,7 @@ function ConversationSection({ onNavigate }: { onNavigate: () => void }): JSX.El
 }
 /** Every favorite in the scope, alphabetically, 50 a page (REV-19): no age cutoff, no hidden count, no clock. */
 function FavoritesSection({ onNavigate }: { onNavigate: () => void }): JSX.Element {
-  const { navigation, cache, ready } = useChatState(),
+  const { navigation, cache, ready, summaries } = useChatState(),
     scopeKey = navigationScopeKey(navigation);
   useSyncExternalStore(cache.subscribe, cache.snapshot);
   const entry = cache.entry(navigation, 'favorites'),
@@ -205,34 +207,46 @@ function FavoritesSection({ onNavigate }: { onNavigate: () => void }): JSX.Eleme
     if (ready !== false) void cache.ensure(navigation, 'favorites');
   }, [cache, scopeKey, ready]);
   const expanded = !!page && !!entry.first && rows.length > entry.first.count;
+  const accountLabel = ({ source, accountId }: Pick<SourceConversation, 'source' | 'accountId'>) =>
+    summaries.find((row) => row.source === source && row.accountId === accountId)?.label || CHAT_SOURCE_LABELS[source];
   const renderRow = (favorite: ChatFavorite): JSX.Element => (
-    <Link
+    <ContactProfileHover
+      className="contact-profile-inline"
+      interactiveChild
       key={favorite.id}
-      className="sidebar__link chat-rail-row"
-      to={chatFavoriteHref(favorite)}
-      aria-disabled={!favorite.available}
-      onClick={(event) => {
-        if (!favorite.available) event.preventDefault();
-        else onNavigate();
-      }}
-      title={`${favorite.label}${favorite.target.kind === 'conversation' ? ` · ${favorite.target.conversation.accountId}` : ''}${!favorite.available ? ' · unavailable' : ''}`}
+      contacts={
+        favorite.available && favorite.target.kind === 'contact'
+          ? [{ id: favorite.target.contactId, displayName: favorite.label }]
+          : []
+      }
     >
-      <Icon
-        name={
-          favorite.target.kind === 'search'
-            ? 'search'
-            : favorite.target.kind === 'contact'
-              ? 'person'
-              : conversationIcon(favorite.conversationKind)
-        }
-        size={18}
-      />
-      <span className="chat-rail-row__label">{favorite.label}</span>
-      {chatMuted(favorite.mute) && <MutedSign />}
-      {favorite.target.kind === 'conversation' && (
-        <ChatSourceLogo source={favorite.target.conversation.source} channel />
-      )}
-    </Link>
+      <Link
+        className="sidebar__link chat-rail-row"
+        to={chatFavoriteHref(favorite)}
+        aria-disabled={!favorite.available}
+        onClick={(event) => {
+          if (!favorite.available) event.preventDefault();
+          else onNavigate();
+        }}
+        title={`${favorite.label}${favorite.target.kind === 'conversation' ? ` · ${accountLabel(favorite.target.conversation)}` : ''}${!favorite.available ? ' · unavailable' : ''}`}
+      >
+        <Icon
+          name={
+            favorite.target.kind === 'search'
+              ? 'search'
+              : favorite.target.kind === 'contact'
+                ? 'person'
+                : conversationIcon(favorite.conversationKind)
+          }
+          size={18}
+        />
+        <span className="chat-rail-row__label">{favorite.label}</span>
+        {chatMuted(favorite.mute) && <MutedSign />}
+        {favorite.target.kind === 'conversation' && (
+          <ChatSourceLogo source={favorite.target.conversation.source} channel />
+        )}
+      </Link>
+    </ContactProfileHover>
   );
   return (
     <section aria-label="Favorites" aria-busy={entry.loading}>
@@ -309,7 +323,8 @@ export function NewMessageLink({
           onNavigate();
           if (pathname === '/inbox/compose' && focusNewComposer()) event.preventDefault();
           if (pathname === '/chat/new' && new URLSearchParams(search).get('compose') === 'message') {
-            if (!focusNewComposer()) {
+            // The page's message was sent: start a new message. With a message in progress, focus it.
+            if (!startFreshNewMessage() && !focusNewComposer()) {
               const panel = document.querySelector('[data-testid="message-compose"]');
               (panel?.querySelector<HTMLElement>('textarea') ?? panel?.querySelector<HTMLElement>('select'))?.focus();
             }

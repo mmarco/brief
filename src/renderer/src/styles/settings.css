@@ -133,6 +133,14 @@
 .brief-theme .settings-page__detail > * {
   max-width: 760px;
 }
+@media (min-width: 701px) {
+  .brief-theme .settings-page__detail:has(> .settings-brand) {
+    padding: 28px 40px;
+  }
+}
+.brief-theme .settings-page__detail > .settings-brand {
+  max-width: 920px;
+}
 .brief-theme .settings-page__back {
   display: none;
   margin-bottom: var(--brief-space-3);
@@ -499,6 +507,12 @@
   display: grid;
   gap: var(--brief-space-1);
 }
+/* simplify-ai-provider-settings D6: the Slack history choices sit under "Allow background matching". */
+.brief-theme .settings-page__ai-indent {
+  display: grid;
+  gap: var(--brief-space-2);
+  padding-left: var(--brief-space-5);
+}
 .brief-theme .settings-page__switch {
   display: flex;
   align-items: flex-start;
@@ -631,51 +645,44 @@
   flex-shrink: 0;
 }
 .brief-theme .settings-list__row {
-  display: flex;
-  align-items: center;
+  position: relative;
+  display: block;
 }
-.brief-theme .settings-list__row .settings-list__item {
-  flex: 1;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.brief-theme .settings-list__row--account .settings-list__item {
-  padding-left: 48px;
-}
-.brief-theme .settings-accounts-toggle {
-  display: flex;
-  align-items: center;
-  gap: var(--brief-space-2);
-  width: 100%;
-  min-height: 34px;
-  padding: var(--brief-space-1) var(--brief-space-4);
-  border: 0;
-  background: transparent;
-  color: var(--brief-muted);
-  font: var(--brief-type-small);
-  text-align: left;
-  cursor: pointer;
-}
-.brief-theme .settings-accounts-toggle:hover {
+.brief-theme .settings-list__row:hover,
+.brief-theme .settings-list__row:has(.settings-list__item[aria-current='page']) {
   background: var(--brief-hover);
 }
-.brief-theme .settings-accounts-toggle:focus-visible {
-  outline: 2px solid var(--brief-focus);
-  outline-offset: -2px;
+.brief-theme .settings-list__row .settings-list__item {
+  width: 100%;
+  min-width: 0;
+  padding-right: var(--brief-space-1);
+  overflow-wrap: anywhere;
+}
+.brief-theme .settings-list__row .settings-list__name {
+  padding-right: 36px;
 }
 .brief-theme .settings-account-group {
   min-width: 0;
 }
-.brief-theme .settings-list__row small {
+.brief-theme .settings-list__row .settings-list__summary {
   grid-column: -2 / -1;
-  color: var(--error);
+  color: var(--brief-muted);
   font: var(--brief-type-small);
 }
+.brief-theme .settings-list__row .settings-list__summary--need {
+  color: var(--brief-brand-text);
+}
+.brief-theme .settings-list__row .settings-list__summary--err {
+  color: var(--error);
+}
 .brief-theme .settings-health {
+  position: absolute;
+  top: 0;
+  right: 0;
   display: grid;
   place-items: center;
   width: 36px;
-  min-height: 34px;
+  min-height: 36px;
   border: 0;
   background: transparent;
   color: var(--brief-ink);
@@ -824,4 +831,32 @@
   display: inline-flex;
   align-items: center;
   gap: var(--brief-space-1);
+}
+
+.brief-theme .settings-automatic-downloads {
+  max-width: 720px;
+  padding: var(--brief-space-4) var(--brief-space-5) var(--brief-space-6);
+}
+.brief-theme .settings-automatic-downloads__rows {
+  border-bottom: 1px solid var(--brief-outline);
+  margin-bottom: var(--brief-space-4);
+}
+.brief-theme .settings-automatic-downloads__rows .settings-permission {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) 160px;
+  gap: var(--brief-space-3);
+  align-items: center;
+  border-top: 1px solid var(--brief-outline);
+  padding: var(--brief-space-2) 0;
+}
+.brief-theme .settings-automatic-downloads__rows .settings-app__main {
+  min-width: 0;
+}
+.brief-theme .settings-automatic-downloads__rows select {
+  width: 160px;
+  min-height: 32px;
+  color: var(--brief-ink);
+  background: var(--brief-paper);
+  border: 1px solid var(--brief-outline);
+  border-radius: 4px;
 }

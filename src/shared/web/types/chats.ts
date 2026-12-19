@@ -169,8 +169,26 @@ export interface ChatView {
   messages: ChatMessage[];
   /** Items attached on the head branch. */
   items: ContextItem[];
+  /** File pages sent by tools on the head branch, bound to their exact revision. */
+  files?: SavedFileCitation[];
   /** Tool calls made by answers on the head branch, oldest first. */
   toolCalls: ChatToolCall[];
+}
+
+export interface SavedFileCitation {
+  id: string;
+  chatId: string;
+  messageId: string;
+  citationId: string;
+  fileId: string;
+  revision: string;
+  page: number;
+  title: string;
+  source: string;
+  snippet: string;
+  status: string;
+  live: boolean;
+  sentText: string;
 }
 
 export interface ChatPage {

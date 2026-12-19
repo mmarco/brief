@@ -31,6 +31,7 @@ import { UNAVAILABLE_TOOL_RESULT } from '../../shared/web/sourceLifecycle.js';
 import { ASK_KEY_MISSING_TEXT, type KeyedAskBackendId } from '../../shared/web/askBackends.js';
 import type { ToolTranscriptItem } from '../../llm/providers/types.js';
 import { extractCitationIds } from '../../shared/web/citations.js';
+import { fileCitationId } from '../../shared/web/fileCitation.js';
 import { ProviderError } from '../../llm/providers/types.js';
 import {
   DEFAULT_LLM_SETTINGS,
@@ -53,7 +54,8 @@ const PROVIDER_OF: Record<AskBackendId, LlmProviderId> = {
   llmapi: 'llmapi',
   openrouter: 'openrouter',
   openai: 'openai',
-  llamacpp: 'local',
+  // Ollama answers on this Mac: the value earlier on-device answers (Bonsai) also carry.
+  ollama: 'local',
 };
 
 type Timer = ReturnType<typeof setTimeout>;
@@ -232,7 +234,12 @@ function prepareRun(deps: AskRunDeps, id: string): RunState | null {
     question,
     ...(meetings ? { meetings } : {}),
     resolvedMentionId: null,
-    received: new Set(built.sentContentIds.map((contentId) => `content:${contentId}`)),
+    received: new Set([
+      ...built.sentContentIds.map((contentId) => `content:${contentId}`),
+      ...(view.files ?? [])
+        .filter((file) => turns.some((turn) => turn.message.id === file.messageId))
+        .map((file) => file.citationId),
+    ]),
     text: '',
     pending: '',
     flushed: 0,
@@ -426,13 +433,22 @@ function finishTool(
   // The one completion owner consults the purge boundary under its write lock: nothing deleted is written back.
   finishToolCall(
     state.db,
-    { toolCallId: id, ok: event.ok, resultText: event.text, sent: event.sent, owners: event.owners ?? [] },
+    {
+      toolCallId: id,
+      ok: event.ok,
+      resultText: event.text,
+      sent: event.sent,
+      files: event.files ?? [],
+      owners: event.owners ?? [],
+    },
     deps.now(),
   );
   state.rowOf.set(event.id, id);
   state.finishedRows.add(id);
   addCompletion(deps, state, id, nextSeq);
   for (const record of event.sent) state.received.add(`content:${record.entry.contentId}`);
+  for (const file of event.files ?? [])
+    state.received.add(fileCitationId(file.evidence.id, file.evidence.revision, file.evidence.page));
   announceTool(deps, state, id, nextSeq);
 }
 

@@ -150,9 +150,12 @@ The Contact email thread pane SHALL use this same reader, original email view an
 
 ### Requirement: Context presentation preserves per-record actions and read choices
 
+All automatic and explicit read actions below SHALL apply only inside the shared 30-day window.
+Expired records SHALL keep navigation and other content actions. A stale read request SHALL NOT store a choice for them.
+
 Choosing an Inbox conversation row (by pointer or keyboard) SHALL mark the chosen target read at that moment, before its content is read or displayed. For a mail conversation (Gmail, Apple Mail) only the chosen target SHALL be marked. For a chat conversation (iMessage, WhatsApp, Slack) the chosen target SHALL be marked at once and every other message of that same source, account and native conversation that is unread under the shared local read rules when the row is chosen SHALL then be marked read locally; a message arriving afterwards SHALL stay unread. The row, the Inbox Unread count and the reader SHALL show the new state at once; the sidebar total SHALL follow when the choice is saved. A read made on choosing SHALL remain when the content then fails to load or turns out deleted; the user can undo it with Mark unread or U.
 
-Opening a target without choosing it (Back, Forward or a link) SHALL mark only that target, and only once its actual content or truthful source deletion marker is displayed, without an added delay. An address Brief opens by itself, through launch restoration or by reloading a crashed window, SHALL mark nothing read on display. Its target SHALL be marked only when the user then chooses a row, uses Previous/Next, U or a Mark action, or returns to it by Back, Forward or a link. Rendering context, expanding a thread, or opening an email context header SHALL NOT mark any other message read. Reading the selected record SHALL not automatically choose another target. Explicit Mark unread SHALL survive automatic marking, the chat conversation marking above and retries. The pane-header Mark as read/unread control SHALL be absent. Each held mail or chat message SHALL offer its own Mark unread action, setting only that exact record locally unread, including outgoing/already-unread records, without toggling to read. The existing U shortcut SHALL retain its exact selected-record read toggle, with editable fields and open menus excluded; it SHALL not target the hovered message, representative or entire group. Held chat messages SHALL retain exact-message Reply, Mark unread and Show more/Open record actions, with existing local-draft semantics and native parent resolution for Slack; WhatsApp Reply SHALL prepare the exact removable native quote under whatsapp-sending, while iMessage SHALL expose Reply in Messages under imessage-sending without creating a Brief reply draft or claiming exact native message selection. Reply and reader actions SHALL perform no provider send, archive or read-point write. Any later explicit Send belongs to the source composer contract rather than reader presentation.
+Opening a target without choosing it (Back, Forward or a link) SHALL mark only that target, and only once its actual content or truthful source deletion marker is displayed, without an added delay. An address Brief opens by itself, through launch restoration or by reloading a crashed window, SHALL mark nothing read on display. Its target SHALL be marked only when the user then chooses a row, uses Previous/Next, U or a Mark action, or returns to it by Back, Forward or a link. Rendering context, expanding a thread, or opening an email context header SHALL NOT mark any other message read. Reading the selected record SHALL not automatically choose another target. Explicit Mark unread SHALL survive automatic marking, the chat conversation marking above and retries. The pane-header Mark as read/unread control SHALL be absent. Each eligible held mail or chat message SHALL offer its own Mark unread action, setting only that exact record locally unread, including outgoing/already-unread records, without toggling to read. The existing U shortcut SHALL retain its exact selected-record read toggle, with editable fields and open menus excluded; it SHALL not target the hovered message, representative or entire group. Eligible held chat messages SHALL retain exact-message Reply, Mark unread and Show more/Open record actions, with existing local-draft semantics and native parent resolution for Slack; WhatsApp Reply SHALL prepare the exact removable native quote under whatsapp-sending, while iMessage SHALL expose Reply in Messages under imessage-sending without creating a Brief reply draft or claiming exact native message selection. Reply and reader actions SHALL perform no provider send, archive or read-point write. Any later explicit Send belongs to the source composer contract rather than reader presentation.
 
 Context SHALL retain existing supported detail and attachment actions, with no bulk file request or media grant caused by grouping or disclosure alone. Offscreen and collapsed content SHALL not obtain preview grants. Failed automatic read mutations SHALL retain the displayed content, return the affected rows and counts to their saved state and offer truthful retry.
 
@@ -219,6 +222,12 @@ Context SHALL retain existing supported detail and attachment actions, with no b
 - **WHEN** the window's renderer crashes and Brief reloads it at an Inbox address with an unread selected email
 - **THEN** the email is displayed and stays unread until the user chooses it or acts on it
 
+#### Scenario: A mixed-age chat is selected
+
+- **WHEN** a user opens a chat with messages inside and outside the window
+- **THEN** only eligible unread members can receive a local read choice
+- **AND** a keyboard shortcut on an expired message cannot change its status
+
 ### Requirement: Reader histories remain bounded and restore the reading position
 Chat, reply and email-thread readers SHALL load at most 25 messages per history response or refresh batch, retain loaded history with bounded rendering, and provide manual earlier/later loading. Scrolling alone SHALL not import or load older history. Disclosure state, loaded windows and reading anchors SHALL survive temporary record/attachment navigation and Back within the current reader session. Closing SHALL restore list focus by stable group identity when available; a changed representative SHALL not lose that focus. Changing source, account, mode, group or route SHALL fence abandoned requests and clear incompatible state.
 
@@ -258,9 +267,7 @@ When the window's read worker is asked for an Inbox conversation page, or for th
 exactly the same request as an earlier read whose answer it still holds, and nothing that could change the answer
 has happened since, it SHALL return the same answer without regrouping the accounts' messages. Something that could
 change the answer is any commit to the profile by any other connection (an import page, a Contact decision, a local
-read choice, a star, a favorite, a draft, a retention stage or an account's unread start). The passing of time alone
-SHALL NOT change an answer: Messages and WhatsApp unread state depends on each account's fixed unread start
-(inbox-membership), not on the current time. The answer SHALL be identical, row for row and count for count, to the
+read choice, a star, a favorite, a draft, a retention stage, a source read observation or an account's unread start). A change in the active 30-day bounds SHALL invalidate held pages, counts and cursors even without a commit. Within unchanged bounds, time alone SHALL NOT invalidate them. The answer SHALL be identical, row for row and count for count, to the
 one a fresh read would give at that moment. A connection that writes to the profile SHALL never answer from held
 answers, and an answer SHALL never be reused across a different source choice, account, mode, filter, view, cursor or
 page size. Held answers SHALL be kept only in the read worker's memory, bounded in number, and discarded as soon as
@@ -279,8 +286,10 @@ another connection commits; they SHALL never be written to disk.
 - **THEN** the conversation is no longer in Unread and the unread counts drop, exactly as a fresh read would
 
 #### Scenario: A chat message ages out of the unread window
-- **WHEN** an unopened incoming iMessage or WhatsApp message after its account's unread start passes 7 days old with no commit to the profile, and Inbox Unread is read again
-- **THEN** the held answer is still correct and is returned: the message still counts as unread, exactly as a fresh read would
+
+- **WHEN** midnight passes, the app resumes or the time zone changes and an unread message leaves the active window
+- **THEN** the next page and count reads exclude its unread status without a commit
+- **AND** a stale cursor requires a restart and the selected reader stays open
 
 #### Scenario: A different view
 - **WHEN** Inbox Unread page 1 was answered and the user then opens Inbox All, or the same view for one Gmail account, or page 2
@@ -289,6 +298,12 @@ another connection commits; they SHALL never be written to disk.
 #### Scenario: Retention removes an account
 - **WHEN** a Disconnect with Delete removes an account's records and Inbox is read again
 - **THEN** no conversation or count from that account appears
+
+#### Scenario: Only the source read state changes
+
+- **WHEN** Brief commits a verified read change without a new message or a local choice
+- **THEN** the next page and count reads agree with a fresh query
+- **AND** the current reader and existing selected-row behavior stay intact
 
 ### Requirement: Initial history failures recover on relevant committed changes
 An unavailable first local conversation or discussion history SHALL retry on a relevant source-account or Contacts commit, coalescing hints received during an in-flight read into one bounded foreground retry after settlement. It SHALL retain current selection, visit, generation and eligibility fences, stop without further relevant changes or explicit Retry, and use local stored history only.
@@ -315,7 +330,7 @@ The shared live conversation reader (Inbox and Ask's live reader) SHALL show a c
 
 An untouched box SHALL create no draft, no compose session, no provider draft and no file request. Focusing it SHALL not create one either. The first edit (typing, pasting, an attachment or a formatting control) SHALL start the source's draft with that edit. A conversation with a local chat draft or an active Brief email reply draft SHALL restore that draft with its own target and choice. The collapsed opener SHALL show Continue reply or a draft marker. Restoration SHALL NOT take focus. Opening and collapse SHALL NOT create a draft or count as a first edit. For mail this SHALL hold after a restart and after any time away, and the box SHALL open the most recently saved one, with its own target and choice. A draft that was sent or discarded SHALL not reopen. The box SHALL save and guard leaving through the same rules as the source's other composers, so a draft survives choosing another row and returns with its conversation. Choosing another row SHALL not discard or send anything.
 
-**Email.** The box SHALL show its target ("Reply to Ana Ruiz · Oct 28") and a chip with Reply, Reply all and Forward. The default target SHALL be the newest held message of the thread that is not a draft, and the default choice SHALL be Reply. The toolbar Reply on a message SHALL make that message the target with Reply chosen and focus the box. Changing the target or choice of an untouched box SHALL only relabel it. Changing the target or choice when the box holds text SHALL keep the current draft for its own target and choice and open the draft of the new target and choice, empty when there is none; nothing is moved between drafts. Addressing, From, threading, attachments, Undo and the other compose rules SHALL follow email-compose. The full composer fields (From, To, Cc, Bcc, Subject) SHALL be reachable from the box; the box MAY show them collapsed until used.
+**Email.** The box SHALL show its target ("Reply to Ana Ruiz · Oct 28") and a chip with Reply, Reply all and Forward. The default target SHALL be the newest held message of the thread that is not a draft, and the default choice SHALL be Reply. The toolbar Reply on a message SHALL make that message the target with Reply chosen and focus the box. Changing the target or choice of an untouched box SHALL only relabel it. Changing the target or choice when the box holds text SHALL keep the current draft for its own target and choice and open the draft of the new target and choice, empty when there is none; nothing is moved between drafts. Addressing, From, threading, attachments, immediate sending and the other compose rules SHALL follow email-compose. The full composer fields (From, To, Cc, Bcc, Subject) SHALL be reachable from the box; the box MAY show them collapsed until used.
 
 **Slack.** The box SHALL write to the conversation's draft, except that when the chosen target is a thread reply, the box SHALL start as a thread reply to that thread's canonical parent and show "Replying in thread". Reply on a message SHALL make the box a thread reply to that message's canonical parent, show "Replying in thread" with a control to return to the conversation, and focus it. Each target keeps its own draft under chat-local-drafts.
 
@@ -333,7 +348,7 @@ The box SHALL use the compact presentation of the Contact reply box: no send pre
 #### Scenario: Reply to the newest email
 
 - **WHEN** the user opens a Gmail thread whose newest message is from Ana, types "Thanks!" in the box and activates Send
-- **THEN** the reply goes to Ana in the native thread from the holding account, with the 5-second Undo of email-compose
+- **THEN** the reply goes to Ana in the native thread from the holding account, without a countdown under email-compose
 
 #### Scenario: Change the box target with text
 
@@ -392,7 +407,7 @@ The box SHALL use the compact presentation of the Contact reply box: no send pre
 
 #### Scenario: Send outcome survives collapse
 
-- **WHEN** a pending send enters Undo, sending or Outcome unknown while the tray is collapsed
+- **WHEN** a pending send enters sending or Outcome unknown while the tray is collapsed
 - **THEN** its actual state and permitted actions remain reachable, and collapse neither dispatches nor retries a send
 
 #### Scenario: Message Reply reveals the right editor
@@ -867,3 +882,32 @@ The Inbox SHALL keep the summary of a visible waiting message across unrelated p
 - **THEN** Brief SHALL request fresh wording for each affected eligible row
 - **WHEN** only the message labels or priority group changes
 - **THEN** Brief SHALL reuse the previously generated wording
+
+### Requirement: Teams conversations are rows of the one Inbox list
+
+Inbox SHALL list a Teams conversation as one row of the same list as each other source, in the Standard and Prioritized views and in Starred, Threads, Drafts and Sent. The list SHALL have one sort order and one set of page controls across all sources. Brief SHALL NOT show a separate Teams section. A Teams row SHALL show the same facts as a row of another messaging source: sender or conversation name, source mark, preview, time, unread state, message count, star and attachment mark. A Teams row SHALL open in the same reader as a Slack or WhatsApp conversation. Opening a row SHALL NOT change a read marker in Teams.
+
+#### Scenario: Newest first across sources
+- **WHEN** a Slack message arrived at 09:50, a Teams message at 09:15 and a Gmail message at 08:16, and the sort is Newest first
+- **THEN** the three conversations are listed in that order in one list
+
+#### Scenario: One pager
+- **WHEN** 30 conversations of several sources, 6 of them from Teams, match the selection
+- **THEN** the first page lists 25 conversations, the page controls state 30, and no second set of page controls is shown
+
+#### Scenario: Teams rows load after the other rows
+- **WHEN** Teams conversations become available while the list is displayed
+- **THEN** the list keeps its height, and the new rows take their place in the sort order
+
+#### Scenario: Open a Teams row
+- **WHEN** the user opens a Teams conversation from the list
+- **THEN** the shared conversation reader shows its history with the same background, header and composer placement as a Slack conversation
+- **AND** Brief sends no read marker to Teams
+
+#### Scenario: Mark a Teams conversation unread in Brief
+- **WHEN** the user marks a Teams conversation unread from its row
+- **THEN** Brief stores the choice locally, the row and the Unread count show it, and Teams is not changed
+
+#### Scenario: A Teams message is deleted
+- **WHEN** Teams reports that the newest message of a conversation was deleted
+- **THEN** the row shows the newest remaining message, or leaves the list when no eligible message remains

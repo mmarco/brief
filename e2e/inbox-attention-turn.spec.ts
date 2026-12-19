@@ -50,7 +50,7 @@ async function openFixture(prefix: string) {
   const dir = mkdtempSync(join(tmpdir(), prefix));
   const env = {
     BRIEF_GMAIL_FIXTURE: '1',
-    BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
+    BRIEF_OLLAMA_ORIGIN: 'http://127.0.0.1:1',
   };
   const sql = (statement: string) => {
     const db = new Database(join(dir, 'brief.db'));
@@ -342,10 +342,23 @@ test('a waiting row: at rest, quick actions, Done and Undo, the sender card, Wha
     const cardText = (await card.textContent())!;
     expect(cardText.indexOf('Anna Lopez')).toBeLessThan(cardText.indexOf('Gmail'));
     expect(cardText.indexOf('Gmail')).toBeLessThan(cardText.indexOf('Attention rules'));
-    await expect(card.getByRole('link', { name: 'Anna Lopez', exact: true })).toHaveAttribute(
-      'href',
-      `#/contact/${encodeURIComponent(anna)}`,
-    );
+    const profileLink = card.getByRole('link', { name: 'View profile for Anna Lopez', exact: true });
+    await expect(card.locator('.brief-source-logo')).toHaveCount(1);
+    await expect(profileLink).toBeVisible();
+    const account = card.getByTestId('inbox-sender-card-head');
+    expect(
+      await account.evaluate((line) => {
+        const place = line.querySelector('.inbox-sender-card__place')!;
+        const saved = place.textContent;
+        try {
+          place.textContent = 'Gmail ' + 'long-account'.repeat(6) + '@example.org';
+          return line.scrollWidth <= line.clientWidth && place.getBoundingClientRect().height > 30;
+        } finally {
+          place.textContent = saved;
+        }
+      }),
+    ).toBe(true);
+    await expect(profileLink).toHaveAttribute('href', `#/contact/${encodeURIComponent(anna)}`);
     const choice = setting(card, 'Anna Lopez');
     await expect(choice.getByRole('button', { name: 'Always', exact: true })).toHaveAttribute('aria-pressed', 'true');
     await expect(card.getByTestId('inbox-sender-card-help-toggle')).toHaveAttribute('aria-expanded', 'false');
@@ -371,6 +384,9 @@ test('a waiting row: at rest, quick actions, Done and Undo, the sender card, Wha
     await trigger.focus();
     await page.keyboard.press('Enter');
     await expect(card).toBeVisible();
+    await card.locator('.contact-profile-card__details strong').click();
+    expect(page.url()).toBe(url);
+    await expect(profileLink).toBeVisible();
     const help = card.getByTestId('inbox-sender-card-help-toggle');
     await expect(help).toHaveAccessibleName('What do these do?');
     await expect(help).toHaveAttribute('aria-expanded', 'false');
@@ -568,7 +584,7 @@ test('Writer on a channel row: the writer opens the card, the channel name does 
   test.setTimeout(240_000);
   const owned = createTestProfile();
   const { app, page } = await launchSlackFixture(owned.profileDir, [], {
-    BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
+    BRIEF_OLLAMA_ORIGIN: 'http://127.0.0.1:1',
   });
   try {
     await page.setViewportSize({ width: 1440, height: 900 });

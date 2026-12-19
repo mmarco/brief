@@ -69,7 +69,8 @@ export function retentionAcceptanceEnv(lab: OwnedRetentionLab, modelUrl = 'http:
   const model = new URL(modelUrl);
   if (
     model.protocol !== 'http:' ||
-    !['127.0.0.1', '[::1]'].includes(model.hostname) ||
+    // The test Ollama address accepts 127.0.0.1 only (src/main/localOllama.ts, userOllamaOrigin).
+    model.hostname !== '127.0.0.1' ||
     model.username ||
     model.password
   )
@@ -82,7 +83,7 @@ export function retentionAcceptanceEnv(lab: OwnedRetentionLab, modelUrl = 'http:
     ...env,
     ANTHROPIC_API_KEY: '',
     LLMAPI_API_KEY: '',
-    BRIEF_LLM_LLAMACPP_URL: modelUrl,
+    BRIEF_OLLAMA_ORIGIN: modelUrl,
     BRIEF_SLACK_STORES_ROOT: join(lab.root, 'slack-stores'),
     BRIEF_WHATSAPP_STORES_ROOT: join(lab.root, 'whatsapp-stores'),
   };

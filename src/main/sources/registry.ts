@@ -42,6 +42,8 @@ export const SOURCE_FACTS: Record<SourceKind, SourceFacts> = {
   obsidian: { group: ['obsidian'], revokeUrl: `${PRIVACY}Privacy_AllFiles` },
   slack: { group: ['slack'], revokeUrl: '' },
   'outlook-mail': { group: ['outlook-mail'], revokeUrl: '' },
+  // Teams disconnects alone: Outlook Mail of the same Microsoft account keeps its own account (D2).
+  teams: { group: ['teams'], revokeUrl: '' },
 };
 
 /**

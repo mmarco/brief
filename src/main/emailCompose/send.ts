@@ -3,15 +3,23 @@ import { writeWithoutHolding } from '../../db/writeRetry';
 import { readEmailDraft, requireEmailAccount } from '../../db/email-compose/drafts';
 import {
   authorizeEmailAttempt,
+  bindLocalEmailAttempt,
   cancelEmailAuthorization,
   consumeEmailAuthorization,
   getEmailAttempt,
   recordEmailOutcome,
   recordEmailSendRefusal,
   EMAIL_SEND_QUIT_REFUSAL,
+  isUnboundLocalAttempt,
 } from '../../db/email-compose/attempts';
+import {
+  beginEmailOperation,
+  emailStageOperationForAttempt,
+  finishEmailOperation,
+} from '../../db/email-compose/operations';
+import { readEmailRevisions } from '../../db/email-compose/revisions';
 import { recordProviderRevision } from '../../db/email-compose/revisions';
-import type { EmailAttempt } from '../../db/email-compose/types';
+import { privateSnapshot, type EmailAttempt } from '../../db/email-compose/types';
 import { isSendable, type ComposeState } from '../../shared/web/emailCompose';
 import {
   SEND_CONFIRMATION_DELAYS_MS,
@@ -27,7 +35,9 @@ import type {
   ProviderOutcome,
   RenderedEmail,
 } from '../../shared/node/emailComposeProvider';
-import { sameProviderVersion } from './service';
+import { samePreparedMessage, sameProviderVersion } from './service';
+import { liveTestSendRefusal } from '../liveTestGuard';
+import { requestConversationImport } from '../conversationImport';
 
 export interface EmailSendDeps {
   db(): Db;
@@ -52,21 +62,16 @@ export interface EmailSendDeps {
 }
 /** How long a normal Quit waits for a dispatch's result, from the start of that dispatch (REV-32, D4). */
 export const QUIT_SEND_SETTLE_MS = 30_000;
-/**
- * The longest a normal Quit waits for mail compose to stop: the rest of a 5 s Undo countdown, the dispatch bound,
- * then 10 s to record the outcome and stop the sessions. The database closes after it either way.
- */
-export const QUIT_COMPOSE_BOUND_MS = 5_000 + QUIT_SEND_SETTLE_MS + 10_000;
+/** Allow another 10 seconds to record the outcome and stop the sessions. */
+export const QUIT_COMPOSE_BOUND_MS = QUIT_SEND_SETTLE_MS + 10_000;
 type OwnedSend = {
   attempt: EmailAttempt;
   controller: AbortController;
-  timer: ReturnType<typeof setTimeout> | null;
   flight: Promise<void> | null;
-  /** When the countdown ended and dispatch began; null while counting down. */
-  startedAt: number | null;
+  startedAt: number;
   /** The quit bound's abort timer, armed only while draining. */
   bound: ReturnType<typeof setTimeout> | null;
-  /** Settles once this send is undone, stopped or its dispatch has finished. */
+  /** Settles once this send is stopped or its dispatch has finished. */
   done: Promise<void>;
   finish: () => void;
   /** The raw provider and materialize work; stop and drain wait for it to settle after an abort. */
@@ -95,21 +100,25 @@ export class EmailSendCoordinator {
   /** Set by drainForQuit: no new Send starts, and each dispatch is bounded by this many ms. */
   private quitBound: number | null = null;
   private draining: Promise<void> | null = null;
-  /** Send requests between their arrival in main and their countdown (the provider flush). */
+  /** Send requests between their arrival in main and authorization (the provider flush). */
   private readonly preparing = new Set<Promise<unknown>>();
   constructor(private readonly deps: EmailSendDeps) {}
   /**
    * An explicit Send request as main received it: `prepare` (the provider flush) runs, then send(). A
    * request that reached main before a quit drain began is pending from its arrival, so the drain admits it: it
-   * reaches its countdown and dispatches once like any pending send (REV-32, D4). One that arrives after the drain
+   * dispatches once like any pending send (REV-32, D4). One that arrives after the drain
    * began is refused and recorded Not sent (`email-compose-quitting`), shown now and when the draft next opens.
    */
-  async request(draftId: string, expectedRevision: number, prepare: () => Promise<void>): Promise<EmailAttempt> {
+  async request(
+    draftId: string,
+    expectedRevision: number,
+    prepare: () => Promise<RenderedEmail | void>,
+  ): Promise<EmailAttempt> {
     if (this.stopped) throw new Error('email-compose-stopped');
     if (this.quitBound !== null) return this.refuseQuitting(draftId, expectedRevision);
     const flight = (async () => {
-      await prepare();
-      return this.start(draftId, expectedRevision, true);
+      const localMessage = await prepare();
+      return this.start(draftId, expectedRevision, true, localMessage);
     })();
     this.preparing.add(flight);
     try {
@@ -134,13 +143,18 @@ export class EmailSendCoordinator {
     throw new Error(EMAIL_SEND_QUIT_REFUSAL);
   }
   /** `admitted`: the request reached main before a quit drain began (request()), so the drain does not refuse it. */
-  private async start(draftId: string, expectedRevision: number, admitted: boolean): Promise<EmailAttempt> {
+  private async start(
+    draftId: string,
+    expectedRevision: number,
+    admitted: boolean,
+    localMessage?: RenderedEmail | void,
+  ): Promise<EmailAttempt> {
     const refused = () => this.stopped || (!admitted && this.quitBound !== null);
     if (refused()) throw new Error('email-compose-stopped');
     const draft = readEmailDraft(this.deps.db(), draftId);
     if (!draft || !isSendable(draft.fields)) throw new Error('email-compose-not-sendable');
     const attempt = await this.write(() =>
-      authorizeEmailAttempt(this.deps.db(), draftId, expectedRevision, this.deps.now()),
+      authorizeEmailAttempt(this.deps.db(), draftId, expectedRevision, this.deps.now(), localMessage || undefined),
     );
     if (refused()) {
       await this.write(() => cancelEmailAuthorization(this.deps.db(), attempt.id, this.deps.now()));
@@ -151,64 +165,27 @@ export class EmailSendCoordinator {
     const owned: OwnedSend = {
       attempt,
       controller: new AbortController(),
-      timer: null,
       flight: null,
-      startedAt: null,
+      startedAt: this.deps.now(),
       bound: null,
       done,
       finish,
       inner: [],
     };
     this.owned.set(draftId, owned);
-    const sendsAt = attempt.createdAt + 5_000;
-    const countDown = (): void => {
-      owned.timer = setTimeout(
-        () => {
-          owned.timer = null;
-          // A timer can fire a millisecond before this clock reaches sendsAt, and consume would then refuse and
-          // cancel the Send with no outcome: count down the rest instead.
-          if (this.deps.now() < sendsAt) {
-            countDown();
-            return;
-          }
-          owned.startedAt = this.deps.now();
-          owned.flight = this.dispatch(owned).finally(() => {
-            if (owned.bound) clearTimeout(owned.bound);
-            owned.bound = null;
-            owned.flight = null;
-            if (this.owned.get(draftId) === owned) this.owned.delete(draftId);
-            owned.finish();
-          });
-          this.armQuitBound(owned);
-        },
-        Math.max(0, sendsAt - this.deps.now()),
-      );
-    };
-    countDown();
-    this.deps.emit(draftId, {
-      state: 'undo',
-      attemptId: attempt.id,
-      sendsAt: attempt.createdAt + 5_000,
-      ...(this.quitBound !== null ? { quitting: true as const } : {}),
+    this.deps.emit(draftId, { state: 'sending', ...(this.quitBound !== null ? { quitting: true as const } : {}) });
+    owned.flight = this.dispatch(owned).finally(() => {
+      if (owned.bound) clearTimeout(owned.bound);
+      owned.bound = null;
+      owned.flight = null;
+      if (this.owned.get(draftId) === owned) this.owned.delete(draftId);
+      owned.finish();
     });
+    this.armQuitBound(owned);
     return attempt;
   }
-  async undo(draftId: string): Promise<boolean> {
-    const owned = this.owned.get(draftId);
-    if (!owned || owned.flight) return false;
-    if (owned.timer) clearTimeout(owned.timer);
-    owned.timer = null;
-    const cancelled = await this.write(() =>
-      cancelEmailAuthorization(this.deps.db(), owned.attempt.id, this.deps.now()),
-    );
-    this.owned.delete(draftId);
-    owned.finish();
-    if (cancelled) this.deps.emit(draftId, { state: 'saved' });
-    return cancelled;
-  }
   /**
-   * A normal Quit (REV-32, D4): a send still counting down keeps its timer and Undo, and dispatches once through
-   * dispatch(); a send already dispatching is awaited. Each dispatch is aborted `boundMs` after it started, which
+   * A normal Quit waits for each admitted send. Each dispatch is aborted boundMs after it started, which
    * records Outcome unknown once its authorization was consumed; the drain still waits for the provider's own
    * work to settle. A Send request already in main (request(), still preparing) is waited for and then drained like
    * the rest; one that arrives later is refused and recorded Not sent. A second call joins the first.
@@ -222,17 +199,10 @@ export class EmailSendCoordinator {
     this.quitBound = boundMs;
     const owned = [...this.owned.values()];
     for (const entry of owned) {
-      if (entry.timer)
-        this.deps.emit(entry.attempt.draftId, {
-          state: 'undo',
-          attemptId: entry.attempt.id,
-          sendsAt: entry.attempt.createdAt + 5_000,
-          quitting: true,
-        });
-      else this.armQuitBound(entry);
+      this.deps.emit(entry.attempt.draftId, { state: 'sending', quitting: true });
+      this.armQuitBound(entry);
     }
-    // Requests already in main finish preparing; each admitted one is then owned, counting down with the quitting
-    // note (send() emits it while draining), and drained like the rest.
+    // Include requests that reached main before quit but were still preparing.
     await Promise.allSettled([...this.preparing]);
     for (const entry of this.owned.values()) if (!owned.includes(entry)) owned.push(entry);
     await Promise.allSettled(owned.map((entry) => entry.done));
@@ -244,7 +214,7 @@ export class EmailSendCoordinator {
     return untilAborted(work, owned.controller.signal);
   }
   private armQuitBound(owned: OwnedSend): void {
-    if (this.quitBound === null || owned.startedAt === null || !owned.flight || owned.bound) return;
+    if (this.quitBound === null || !owned.flight || owned.bound) return;
     owned.bound = setTimeout(
       () => {
         owned.bound = null;
@@ -254,16 +224,135 @@ export class EmailSendCoordinator {
     );
   }
   private async dispatch(owned: OwnedSend): Promise<void> {
-    const { attempt, controller } = owned;
+    let { attempt } = owned;
+    const { controller } = owned;
     let consumed = false;
+    let dispatched = false;
     try {
       if (this.stopped || controller.signal.aborted) return;
       const draft = readEmailDraft(this.deps.db(), attempt.draftId);
       if (!draft || draft.state !== 'active' || draft.revision !== attempt.localRevision) return;
       requireEmailAccount(this.deps.db(), attempt.snapshot.binding);
+      // The live test send guard (add-personal-test-profiles D12), before the provider stages or sends anything. A
+      // refusal consumes nothing: `finally` cancels the authorization, and the text stays in the draft. A provider
+      // draft save (save.ts) is not guarded: a saved draft stays in the account's own Drafts and reaches no recipient
+      // until a send, which passes here first.
+      const { from, to, cc, bcc } = attempt.snapshot.message;
+      const refusal = liveTestSendRefusal({
+        sourceKind: attempt.snapshot.binding.provider,
+        conversation: 'mail',
+        recipients: [...to, ...cc, ...bcc],
+        self: [from],
+      });
+      if (refusal) {
+        this.deps.emit(attempt.draftId, { state: 'not-sent', code: refusal });
+        return;
+      }
       const provider = this.deps.provider(attempt.snapshot.binding, attempt);
-      const read = await this.hold(owned, provider.readDraft(attempt.snapshot.binding, controller.signal));
-      if (read.kind !== 'found' || !sameProviderVersion(attempt.snapshot, read.snapshot)) {
+      if (isUnboundLocalAttempt(attempt)) {
+        const message = await this.hold(owned, this.deps.materialize(attempt, controller.signal));
+        if (!samePreparedMessage(draft.provider, message, attempt.snapshot.message))
+          throw new Error('email-compose-attempt-content-changed');
+        consumed = await this.write(() =>
+          consumeEmailAuthorization(this.deps.db(), attempt.id, attempt.authorizationId, this.deps.now()),
+        );
+        if (!consumed) return;
+        const operation = await this.write(() =>
+          beginEmailOperation(this.deps.db(), attempt.draftId, attempt.localRevision, 'save', this.deps.now(), message),
+        );
+        let result: Awaited<ReturnType<EmailComposeProvider['saveDraft']>>;
+        try {
+          result = await this.hold(
+            owned,
+            provider.saveDraft(
+              {
+                ...attempt.snapshot.binding,
+                logicalDraftId: attempt.draftId,
+                operationId: operation.id,
+                localRevision: attempt.localRevision,
+                stageForAttempt: attempt.id,
+                binding: null,
+                expectedRevision: null,
+                message,
+              },
+              controller.signal,
+            ),
+          );
+        } catch {
+          await this.write(() => finishEmailOperation(this.deps.db(), operation.id, 'unknown', this.deps.now()));
+          await this.outcome(attempt, { kind: 'unknown' });
+          return;
+        }
+        if (result.kind !== 'saved') {
+          await this.write(() =>
+            finishEmailOperation(
+              this.deps.db(),
+              operation.id,
+              result.kind === 'unknown' ? 'unknown' : 'settled',
+              this.deps.now(),
+              undefined,
+              result.kind === 'unknown' || result.kind === 'conflict' ? (result.candidate ?? undefined) : undefined,
+            ),
+          );
+          // A refused read-back leaves the draft that this attempt staged at the provider. The local draft has no
+          // binding to it, so Discard in Brief cannot remove it. Remove it here, only at the revision that was read:
+          // a draft that changed since then stays. The attempt is not sent in each case.
+          if (result.kind === 'conflict' && result.candidate && result.current) {
+            const staged = { binding: result.candidate, expectedRevision: result.current.revision };
+            const removed = await this.hold(
+              owned,
+              provider.discardDraft(
+                {
+                  ...attempt.snapshot.binding,
+                  logicalDraftId: attempt.draftId,
+                  operationId: operation.id,
+                  localRevision: attempt.localRevision,
+                  ...staged,
+                },
+                controller.signal,
+              ),
+            ).then(
+              (discard) => discard.kind,
+              () => 'failed' as const,
+            );
+            if (removed !== 'discarded') console.warn(`[email-compose] staged draft not removed: ${removed}`);
+          }
+          const code = result.kind === 'unavailable' ? result.code : `email-compose-stage-${result.kind}`;
+          // The composer shows 1 sentence for this. The code is the only record of why a send was refused.
+          console.warn(`[email-compose] send not dispatched: ${result.kind === 'unknown' ? 'unknown' : code}`);
+          await this.outcome(attempt, result.kind === 'unknown' ? { kind: 'unknown' } : { kind: 'not-sent', code });
+          return;
+        }
+        if (!samePreparedMessage(draft.provider, message, result.snapshot.message)) {
+          await this.write(() =>
+            finishEmailOperation(
+              this.deps.db(),
+              operation.id,
+              'unknown',
+              this.deps.now(),
+              privateSnapshot(result.snapshot),
+              result.snapshot.binding,
+            ),
+          );
+          await this.outcome(attempt, { kind: 'unknown' });
+          return;
+        }
+        attempt = await this.write(() =>
+          this.deps.db().transaction(() => {
+            const snapshot = privateSnapshot(result.snapshot);
+            const bound = bindLocalEmailAttempt(this.deps.db(), attempt.id, snapshot, this.deps.now());
+            finishEmailOperation(this.deps.db(), operation.id, 'settled', this.deps.now(), snapshot, snapshot.binding);
+            return bound;
+          })(),
+        );
+        owned.attempt = attempt;
+      }
+      // Outlook checks the staged content on the final read of the same page lease as its send.
+      const stagedOutlook = draft.savePolicy === 'local' && draft.provider === 'outlook-mail';
+      const read = stagedOutlook
+        ? null
+        : await this.hold(owned, provider.readDraft(attempt.snapshot.binding, controller.signal));
+      if (read && (read.kind !== 'found' || !sameProviderVersion(attempt.snapshot, read.snapshot))) {
         if (read.kind === 'found')
           await this.write(() =>
             recordProviderRevision(this.deps.db(), {
@@ -275,29 +364,46 @@ export class EmailSendCoordinator {
               now: this.deps.now(),
             }),
           );
-        this.deps.emit(
-          attempt.draftId,
-          read.kind === 'gone'
-            ? { state: 'draft-gone' }
-            : read.kind === 'found'
-              ? { state: 'conflict' }
-              : { state: 'not-sent', code: read.code },
-        );
+        if (consumed)
+          await this.outcome(attempt, {
+            kind: 'not-sent',
+            code:
+              read.kind === 'gone'
+                ? 'email-compose-staged-draft-gone'
+                : read.kind === 'found'
+                  ? 'email-compose-staged-draft-changed'
+                  : read.code,
+          });
+        else
+          this.deps.emit(
+            attempt.draftId,
+            read.kind === 'gone'
+              ? { state: 'draft-gone' }
+              : read.kind === 'found'
+                ? { state: 'conflict' }
+                : { state: 'not-sent', code: read.code },
+          );
         return;
       }
       const message = await this.hold(owned, this.deps.materialize(attempt, controller.signal));
       if (!sameProviderVersion(attempt.snapshot, { ...attempt.snapshot, message }))
         throw new Error('email-compose-attempt-content-changed');
       if (this.stopped || controller.signal.aborted) return;
-      consumed = await this.write(() =>
-        consumeEmailAuthorization(this.deps.db(), attempt.id, attempt.authorizationId, this.deps.now()),
-      );
+      if (!consumed)
+        consumed = await this.write(() =>
+          consumeEmailAuthorization(this.deps.db(), attempt.id, attempt.authorizationId, this.deps.now()),
+        );
       if (!consumed) return;
-      this.deps.emit(attempt.draftId, { state: 'sending' });
+      dispatched = true;
       const result = await this.hold(
         owned,
         provider.dispatch(
-          { ...this.ref(attempt), authorizationId: attempt.authorizationId, message },
+          {
+            ...this.ref(attempt),
+            authorizationId: attempt.authorizationId,
+            ...(stagedOutlook ? { locallyStaged: true as const } : {}),
+            message,
+          },
           controller.signal,
         ),
       );
@@ -321,9 +427,22 @@ export class EmailSendCoordinator {
       } else {
         await this.outcome(attempt, result);
         if (result.kind === 'accepted') this.confirmSoon(attempt);
+        // The provider took the send: the account imports at once (messaging-polish D6). Mail has no per-conversation
+        // read, so the account's ordinary check runs; the draft id only names the send.
+        if (result.kind === 'accepted' || result.kind === 'sent-confirmed')
+          requestConversationImport({
+            accountId: attempt.snapshot.binding.accountId,
+            generation: attempt.snapshot.binding.generation,
+            source: attempt.snapshot.binding.provider,
+            nativeConversationId: attempt.draftId,
+          });
       }
     } catch {
-      if (consumed) await this.outcome(attempt, { kind: 'unknown' });
+      if (consumed)
+        await this.outcome(
+          attempt,
+          dispatched ? { kind: 'unknown' } : { kind: 'not-sent', code: 'email-compose-stage-preflight-failed' },
+        );
       else this.deps.emit(attempt.draftId, { state: 'not-sent', code: 'email-compose-preflight-failed' });
     } finally {
       if (!consumed) await this.write(() => cancelEmailAuthorization(this.deps.db(), attempt.id, this.deps.now()));
@@ -336,6 +455,30 @@ export class EmailSendCoordinator {
     const attempt = getEmailAttempt(this.deps.db(), attemptId);
     if (!attempt || !['dispatching', 'accepted', 'unknown'].includes(attempt.state))
       throw new Error('email-compose-no-uncertain-attempt');
+    if (isUnboundLocalAttempt(attempt)) {
+      const operation = emailStageOperationForAttempt(this.deps.db(), attempt);
+      const observed =
+        operation &&
+        readEmailRevisions(this.deps.db(), attempt.draftId).find((revision) => revision.operationId === operation.id)
+          ?.snapshot;
+      const candidate = operation?.result ?? observed;
+      let proven =
+        !!candidate &&
+        samePreparedMessage(attempt.snapshot.binding.provider, attempt.snapshot.message, candidate.message);
+      if (!proven && operation?.candidate) {
+        requireEmailAccount(this.deps.db(), attempt.snapshot.binding);
+        const result = await this.deps
+          .provider(attempt.snapshot.binding, attempt)
+          .readDraft(operation.candidate, new AbortController().signal);
+        proven =
+          result.kind === 'found' &&
+          samePreparedMessage(attempt.snapshot.binding.provider, attempt.snapshot.message, result.snapshot.message);
+      }
+      if (!proven) return { kind: 'unknown' };
+      const outcome = { kind: 'not-sent' as const, code: 'email-compose-stage-not-dispatched' };
+      await this.outcome(attempt, outcome);
+      return outcome;
+    }
     requireEmailAccount(this.deps.db(), attempt.snapshot.binding);
     const controller = new AbortController();
     const flight = (async () => {
@@ -451,8 +594,6 @@ export class EmailSendCoordinator {
     for (const check of checks) check.controller.abort();
     const owned = [...this.owned.values()].filter((entry) => !accountId || entry.attempt.accountId === accountId);
     for (const entry of owned) {
-      if (entry.timer) clearTimeout(entry.timer);
-      entry.timer = null;
       entry.controller.abort();
       await this.write(() => cancelEmailAuthorization(this.deps.db(), entry.attempt.id, this.deps.now()));
     }

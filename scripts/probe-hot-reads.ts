@@ -53,6 +53,10 @@
  * messages into the TEMP tables only, never into a profile's own tables. Matching stays off for every read except the
  * grouped ones (`setStandInMatching`), so the other attention reads time the page that is not grouped. One
  * `priority-stand-ins` line says which case applied and how many synthetic matches were added.
+ *
+ * Teams (unify-teams-shared-surfaces): the one source eligibility rule names 127's `teams_messages` and
+ * `teams_conversations`. On a profile before 127, `standInTeamsTables` creates EMPTY TEMP tables of those names and
+ * shapes, which also shadow 112 to 126's earlier Teams tables. The header's `teamsTables` says which case applied.
  */
 import { existsSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -194,7 +198,8 @@ const PRIORITY_STAND_INS = {
  prompt_day TEXT NULL,
  history_enabled INTEGER NOT NULL DEFAULT 0,
  include_sent_replies INTEGER NOT NULL DEFAULT 0,
- mode_revision INTEGER NOT NULL DEFAULT 0
+ mode_revision INTEGER NOT NULL DEFAULT 0,
+ teams_mode_revision INTEGER NOT NULL DEFAULT 0
 )`,
   inbox_conversation_answered: `(
  source TEXT NOT NULL CHECK(source IN ('gmail','apple-mail','outlook-mail','slack','imessage','whatsapp')),
@@ -221,16 +226,20 @@ export function standInPriorityTables(db: Db): Record<PriorityStandInTable, 'pro
   const where = {} as Record<PriorityStandInTable, 'profile' | 'profile-view' | 'temp-empty'>;
   for (const table of PRIORITY_STAND_IN_TABLES) {
     if (inSchema(db, 'main', table)) {
-      // Keep the profile's rows and indexes. Supply migration 104's defaults on older profiles.
-      if (
-        (table === 'inbox_priority_answers' || table === 'inbox_priority_state') &&
-        !db.prepare("SELECT 1 FROM pragma_table_info(?, 'main') WHERE name='mode_revision'").get(table)
-      ) {
-        const defaults =
+      // Keep the profile's rows and indexes. Supply migration 104's and 121's defaults on older profiles.
+      const has = (column: string): boolean =>
+        db.prepare("SELECT 1 FROM pragma_table_info(?, 'main') WHERE name=?").get(table, column) !== undefined;
+      const added: string[] = [];
+      if ((table === 'inbox_priority_answers' || table === 'inbox_priority_state') && !has('mode_revision'))
+        added.push(
+          '0 AS mode_revision',
           table === 'inbox_priority_answers'
             ? 'NULL AS evidence_signature, NULL AS evidence_dependencies_json'
-            : '0 AS history_enabled, 0 AS include_sent_replies';
-        db.exec(`CREATE TEMP VIEW ${table} AS SELECT *, 0 AS mode_revision, ${defaults} FROM main.${table}`);
+            : '0 AS history_enabled, 0 AS include_sent_replies',
+        );
+      if (table === 'inbox_priority_state' && !has('teams_mode_revision')) added.push('0 AS teams_mode_revision');
+      if (added.length) {
+        db.exec(`CREATE TEMP VIEW ${table} AS SELECT *, ${added.join(', ')} FROM main.${table}`);
         where[table] = 'profile-view';
         continue;
       }
@@ -244,6 +253,52 @@ export function standInPriorityTables(db: Db): Record<PriorityStandInTable, 'pro
     where[table] = 'temp-empty';
   }
   return where;
+}
+
+/**
+ * Where the reads find 127's Teams tables: the profile's own, or EMPTY TEMP stand-ins of the same names and the columns
+ * the shared SQL reads (no foreign keys, no triggers). The one source eligibility rule (`sourceEligibleSql`) names
+ * `teams_messages` and `teams_conversations` for every source, so without them no eligibility-bound read prepares on a
+ * profile before 127. A profile from 112 to 126 has earlier Teams tables keyed by `account_key`; the TEMP tables
+ * shadow them, because an unqualified name resolves to the temp schema first. Before 127 no record has the kind
+ * `teams`, so the empty tables change no result. Call only after `assertReadOnly`: the stand-ins live in the
+ * connection's temp store, never in the profile.
+ */
+export function standInTeamsTables(db: Db): 'profile' | 'temp-empty' {
+  const shared = db.prepare("SELECT 1 FROM pragma_table_info('teams_messages','main') WHERE name='record_id'").get();
+  if (shared) return 'profile';
+  db.pragma('temp_store = MEMORY');
+  db.exec(`CREATE TEMP TABLE teams_conversations (
+ account_id TEXT NOT NULL,
+ conversation TEXT NOT NULL,
+ kind TEXT NOT NULL,
+ team_id TEXT,
+ name TEXT NOT NULL,
+ accessible INTEGER NOT NULL,
+ PRIMARY KEY(account_id,conversation)
+) WITHOUT ROWID`);
+  db.exec(`CREATE TEMP TABLE teams_messages (
+ record_id TEXT PRIMARY KEY,
+ account_id TEXT NOT NULL,
+ conversation TEXT NOT NULL,
+ message TEXT NOT NULL,
+ parent TEXT,
+ timestamp INTEGER NOT NULL,
+ revision INTEGER NOT NULL,
+ direction TEXT NOT NULL,
+ mentions_self INTEGER NOT NULL,
+ context TEXT NOT NULL,
+ normalized_title TEXT,
+ normalized_body TEXT NOT NULL,
+ normalized_preview TEXT NOT NULL,
+ normalized_status TEXT NOT NULL,
+ payload TEXT,
+ UNIQUE(account_id,conversation,message)
+)`);
+  db.exec(
+    'CREATE INDEX temp.teams_chat_history ON teams_messages(account_id,conversation,timestamp DESC,record_id DESC)',
+  );
+  return 'temp-empty';
 }
 
 /** The candidate messages the synthetic seed samples (newest first) and the step between two sampled ones. */
@@ -317,8 +372,12 @@ export function turnPlanLines(plan: readonly string[]): string[] {
 
 /** The schema the Inbox filter reads (R12–R15) need: migration 070 (consolidate-inbox-filters). */
 export const INBOX_FILTERS_SCHEMA = 70;
-/** R12 and R14 also read the private email draft tables added in migration 078. */
-export const EMAIL_COMPOSE_SCHEMA = 78;
+/**
+ * R12 and R14 also read the private email draft tables: 078 added them, and 126 (local email drafts) added the
+ * `origin_record_id` and `save_policy` columns that the Drafts page and count read (`boundPrivateDraft`,
+ * `src/db/inbox/inboxOutbox.ts`). On an older profile those reads cannot prepare.
+ */
+export const LOCAL_EMAIL_DRAFTS_SCHEMA = 126;
 /** The reply channels read the user's saved choices from migration 087's `contact_reply_channels` (D148). */
 export const REPLY_CHOICES_SCHEMA = 87;
 
@@ -363,6 +422,12 @@ export const MESSAGE_STARS_SCHEMA = 83;
  * an older profile the set cannot prepare.
  */
 export const FAVORITE_OPT_OUTS_SCHEMA = 96;
+/**
+ * The schema the Sent read needs: migration 128 (unify-teams-shared-surfaces). All sources' Sent also lists the user's
+ * Teams messages down 128's teams_messages_outgoing index, over 127's Teams tables keyed by source account, so on an
+ * older profile R15 cannot prepare.
+ */
+export const TEAMS_SOURCE_SCHEMA = 128;
 /** The People filter's Favorites reads: the conversation set and the grouped pages under it. */
 const FAVORITES_READS = /^Favorites: |, Favorites$/;
 /** The reads that read exact-message stars: grouped conversations, Starred, the filter counts, Prioritized and the
@@ -388,8 +453,8 @@ const CHAT_UNREAD_READS =
 
 /**
  * The schema a read needs, by its name (chosen here), or null when every profile the probe reads has it (the newest
- * gate wins): the reads that read exact-message stars need 083, those that run Slack Threads membership 082, those that apply the chat unread rule 081, those bound by retrieval eligibility or Content's retained history 079, those bound by active eligibility 072, R12
- * and R14 read 078's private compose tables, the other Inbox filter reads use 070's tables and columns, and
+ * gate wins): All sources' Sent (R15) needs 128 for its Teams index, R12 and R14 read 126's private draft columns, the reads that read exact-message stars need 083, those that run Slack Threads membership 082, those that apply the chat unread rule 081, those bound by retrieval eligibility or Content's retained history 079, those bound by active eligibility 072, the
+ * other Inbox filter reads use 070's tables and columns, and
  * grouped-conversation reads use 070's star facts.
  */
 export function schemaNeeded(read: string): number | null {
@@ -400,13 +465,14 @@ export function schemaNeeded(read: string): number | null {
     )
   )
     return 109;
+  if (/^R15: /.test(read)) return TEAMS_SOURCE_SCHEMA;
+  if (/^R(?:12|14): /.test(read)) return LOCAL_EMAIL_DRAFTS_SCHEMA;
   if (FAVORITES_READS.test(read)) return FAVORITE_OPT_OUTS_SCHEMA;
   if (MESSAGE_STAR_READS.test(read)) return MESSAGE_STARS_SCHEMA;
   if (SLACK_THREAD_READS.test(read)) return SLACK_THREADS_SCHEMA;
   if (CHAT_UNREAD_READS.test(read)) return CHAT_UNREAD_STARTS_SCHEMA;
   if (RETRIEVAL_READS.test(read)) return RETAINED_RECORDS_SCHEMA;
   if (ELIGIBILITY_READS.test(read)) return OUTLOOK_MAIL_SCHEMA;
-  if (/^R(?:12|14): /.test(read)) return EMAIL_COMPOSE_SCHEMA;
   return /^R1[2-5]: |conversations page 1/.test(read) ? INBOX_FILTERS_SCHEMA : null;
 }
 
@@ -606,6 +672,7 @@ function main(): void {
     }
     const doneMarks = standInDoneMarks(raw);
     const priorityTables = standInPriorityTables(raw);
+    const teamsTables = standInTeamsTables(raw);
     // The seed samples the candidates through the attention SQL, which needs what every Prioritized read needs (083).
     const seeded =
       profileVersion >= MESSAGE_STARS_SCHEMA ? seedPriorityStandIns(raw, Date.now()) : { priorities: 'not-seeded' };
@@ -638,6 +705,7 @@ function main(): void {
       buildSchema: LATEST_SCHEMA_VERSION,
       ...(fit === 'older' ? { olderThanBuild: true } : {}),
       doneMarks,
+      teamsTables,
       dbMb: round(before.size / 1048576),
       walMb: walBefore === null ? null : round(walBefore / 1048576),
       tables: Object.fromEntries(mainTables.map((t) => [t, count(t)])),
@@ -1089,7 +1157,7 @@ function reads(raw: Db, only: string | null, profileVersion: number, seededMatch
   } else for (const read of priorityReads.filter(wanted)) out(skipLine(read, profileVersion));
 
   // consolidate-inbox-filters 8.3: the sidebar's per-account filter counts and the first page of Starred, Drafts
-  // (Email only) and Sent, as the window reads them. R12/R14 also read 078's private compose tables, so an older
+  // (Email only) and Sent, as the window reads them. R12/R14 also read 126's private draft columns, so an older
   // profile skips those without mutating the profile or misreporting a SQLite error.
   const inboxFilterReads: [string, () => unknown][] = [
     ['R12: inbox filter counts', () => inboxFilterCounts(db, now)],

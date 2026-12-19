@@ -29,6 +29,39 @@ it('offers a Contact profile on a resolved source participant while preserving i
   host.remove();
 });
 
+it('PartyName without a Contact opens the no-Contact card on focus', () => {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  act(() =>
+    root.render(
+      React.createElement(
+        MemoryRouter,
+        null,
+        React.createElement(PartyName, {
+          text: '+1 (555) 014-2290',
+          contact: null,
+          unresolved: {
+            identifier: '+1 (555) 014-2290',
+            searchValue: '+15550142290',
+            suggestedName: 'Lena',
+            source: 'whatsapp',
+            conversationLabel: 'Harbor Lofts Residents',
+          },
+        }),
+      ),
+    ),
+  );
+  const trigger = host.querySelector<HTMLElement>('[data-contact-profile-trigger]');
+  expect(trigger?.textContent).toBe('+1 (555) 014-2290');
+  act(() => trigger!.focus());
+  const card = document.querySelector('[role="dialog"]');
+  expect(card?.textContent).toContain('~ Lena');
+  expect(card?.querySelector('a')?.getAttribute('href')).toBe('/contacts?query=%2B15550142290&status=all');
+  act(() => root.unmount());
+  host.remove();
+});
+
 it('shows every holder of a shared participant without choosing one Contact link', () => {
   const host = document.createElement('div');
   document.body.append(host);

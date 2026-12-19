@@ -5,6 +5,7 @@ import { CALENDAR_KINDS_SQL, meetingBounds, meetingPredicate, selectRankedMeetin
  * (UPSTREAM.md differences 3 and 4). Synchronous; the caller embeds the query.
  */
 import { accountModeSql, accountsInMode } from '../accountMode';
+import { searchFiles } from '../fileIndex/search';
 import type { Db } from '../index';
 import { retrievalProvenance, sourceEligibleSql } from '../source/sourceRetrieval';
 import type { RagHit, RagMode, RagResult, RagWarning, RagScope } from '../../shared/web/ragSearch';
@@ -49,7 +50,7 @@ const CURRENT = `JOIN rag_documents d ON d.record_id=c.record_id JOIN source_rec
   JOIN source_connections sc ON sc.account_id=r.account_id WHERE ${sourceEligibleSql('r', 'sc', 'retrieval')} AND d.revision=r.revision`;
 
 /** Every predicate is attached to current eligible documents before each ranker's LIMIT. */
-function scopedWhere(
+export function scopedWhere(
   db: Db,
   scope?: RagScope,
   match?: string,
@@ -550,7 +551,9 @@ export function runRagSearch(
       : modeUsed === 'hybrid'
         ? hybridSearch(db, query, queryVector!, k, scope)
         : lexicalSearch(db, query, k, scope);
+  const files = searchFiles(db, query, k, modeUsed === 'lexical' ? null : queryVector, scope);
   return {
+    ...(files.length ? { files } : {}),
     hits: collapseToRecords(db, chunks, query),
     modeRequested: mode,
     modeUsed,

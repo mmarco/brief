@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { launchServices } from './helpers/launchServices';
+import { launchStockElectron } from './helpers/stockElectronLaunch';
+import { connectGmailDefaultSix } from './helpers/fixtureMailSources';
 
 test('outgoing reader Markdown and reactions remain legible in both appearances', async () => {
   const profile = mkdtempSync(join(tmpdir(), 'brief-reader-contrast-'));
@@ -72,23 +74,17 @@ test('outgoing reader Markdown and reactions remain legible in both appearances'
 test('the same mail record keeps title, exact actions and safe layout in Content and Inbox', async ({}, info) => {
   test.setTimeout(180_000);
   const profile = mkdtempSync(join(tmpdir(), 'brief-reader-design-'));
-  let app: Awaited<ReturnType<typeof launchServices>> | undefined;
+  let app: Awaited<ReturnType<typeof launchStockElectron>> | undefined;
   try {
-    app = await launchServices(profile, {
+    app = await launchStockElectron(profile, {
       BRIEF_GMAIL_FIXTURE: '1',
     });
     const page = await app.firstWindow();
     page.setDefaultTimeout(15_000);
     await page.waitForFunction(() => !!window.brief);
     await page.setViewportSize({ width: 1440, height: 900 });
-    expect((await page.evaluate(() => window.brief.connectConnector('gmail'))).status).toBe('connected');
-    await expect
-      .poll(() =>
-        page.evaluate(
-          async () => (await window.brief.inspectionSummaries()).find((row) => row.source === 'gmail')?.count,
-        ),
-      )
-      .toBe(6);
+    // Gmail signs in through the browser-session fixture with the removed gog fixture's default six.
+    await connectGmailDefaultSix(app, page, profile);
     const first = await page.evaluate(
       async () => (await window.brief.listInboxConversations({ source: 'gmail', limit: 50 })).rows[0],
     );

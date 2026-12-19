@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import { mailComposerHandlers, storyMailAccount } from '../../../preview/featureFixtures';
+import { mailComposerHandlers, storyMailAccount, storyMailSession } from '../../../preview/featureFixtures';
 import { MailComposer } from './MailComposer';
 
 const target = { kind: 'new', accountId: storyMailAccount.accountId } as const;
@@ -21,4 +21,17 @@ export const WithAttachment: Story = {
 };
 export const CompactBox: Story = {
   args: { target, placement: 'box', account: storyMailAccount, onClosed: () => {}, autoFocus: false },
+};
+
+export const Sending: Story = {
+  args: NewMessage.args,
+  parameters: {
+    briefHandlers: {
+      ...mailComposerHandlers(),
+      composeOpen: () => {
+        const session = storyMailSession(target);
+        return { ...session, status: { ...session.status, state: 'sending', attemptId: 'story-send' } };
+      },
+    },
+  },
 };

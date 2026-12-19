@@ -369,7 +369,7 @@ describe('source tabs (add-search-source-filters)', () => {
     expect(all.sourceHits?.some((h) => h.source === 'imessage')).toBe(false);
     const messages = await inGroup('budget', 'messages');
     expect(messages.sourceHits?.map((h) => h.recordId).sort()).toEqual(['imessage:t0', 'imessage:t1', 'imessage:t2']);
-    expect(requests.at(-1)?.scope).toEqual({ sources: ['imessage', 'whatsapp', 'slack'] });
+    expect(requests.at(-1)?.scope).toEqual({ sources: ['imessage', 'whatsapp', 'slack', 'teams'] });
   });
 
   it("drops Ana's emails from her person leg under Messages", async () => {

@@ -71,7 +71,9 @@ describe('one attention vocabulary', () => {
   it('offers only the source facts the app can actually classify', () => {
     // Outlook Mail reports every mail fact Gmail does (migration 072 admits its rules), and no mentions.
     const mail = ['gmail', 'apple-mail', 'outlook-mail'];
-    for (const source of INBOX_FEED_SOURCES) {
+    // Teams takes no per-source message rule (migration 072's CHECK lists the other sources): its messages follow the
+    // All sources rules (unify-teams-shared-surfaces 5.5).
+    for (const source of INBOX_FEED_SOURCES.filter((s) => s !== 'teams')) {
       expect(supportsMessageAttention('direct', source)).toBe(true);
       expect(supportsMessageAttention('group', source)).toBe(true);
       expect(supportsMessageAttention('mentions', source)).toBe(source === 'slack');
@@ -79,8 +81,10 @@ describe('one attention vocabulary', () => {
       expect(supportsMessageAttention('cc', source)).toBe(mail.includes(source));
       expect(supportsMessageAttention('broadcasts', source)).toBe([...mail, 'slack'].includes(source));
     }
-    for (const type of MESSAGE_ATTENTION_TYPES)
+    for (const type of MESSAGE_ATTENTION_TYPES) {
       expect(supportsMessageAttention(type, 'outlook-mail')).toBe(supportsMessageAttention(type, 'gmail'));
+      expect(supportsMessageAttention(type, 'teams')).toBe(false);
+    }
     expect(MESSAGE_ATTENTION_TYPES).toHaveLength(6);
   });
 });

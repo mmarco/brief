@@ -1,10 +1,21 @@
 import { describe, expect, it } from 'vitest';
-import { inboxDateBounds, parseInboxCustomMonths } from './inboxDateRange';
+import { inboxReadBounds, inboxDateBounds, parseInboxCustomMonths } from './inboxDateRange';
 
 const now = new Date(2024, 4, 31, 14).getTime();
 const time = (year: number, month: number, day: number) => new Date(year, month - 1, day).getTime();
 
 describe('Inbox date ranges', () => {
+  it.each([new Date(2026, 2, 9, 12), new Date(2026, 10, 2, 12)])(
+    'uses 30 local dates across clock changes %s',
+    (date) => {
+      const from = new Date(date);
+      from.setHours(0, 0, 0, 0);
+      from.setDate(from.getDate() - 29);
+      const before = new Date(date);
+      before.setHours(24, 0, 0, 0);
+      expect(inboxReadBounds(+date)).toEqual({ from: +from, before: +before });
+    },
+  );
   it('includes 14 local dates across the spring clock change', () => {
     expect(inboxDateBounds('14-days', new Date(2026, 2, 9, 12).getTime())).toEqual({
       from: time(2026, 2, 24),

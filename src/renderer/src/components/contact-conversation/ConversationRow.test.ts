@@ -778,3 +778,37 @@ it.each(['incoming', 'outgoing'] as const)('renders compact actions before each 
     );
   }
 });
+
+// Value: protects=a third person and a mail recipient no Contact holds preview their recorded identity on a Contact's
+// conversation (messaging-polish D1); fails_when=the name stays plain text or the card names a Contact;
+// seam=ConversationEntryView with fixture-shaped rows.
+it('opens the no-Contact card on a group sender and a mail recipient with no Contact', async () => {
+  await show(
+    entry(
+      row({
+        source: 'whatsapp',
+        sender: { kind: 'other', name: 'Luis', identity: '+15550142290' },
+        parties: [party('sender', '+15550142290', { kind: 'phone', name: 'Luis' })],
+        conversation: { key: 'g', name: 'Harbor Lofts Residents', kind: 'group', memberCount: 5 },
+      }),
+    ),
+  );
+  const sender = host.querySelector<HTMLElement>('.contact-conversation__sender [data-contact-profile-trigger]');
+  expect(sender?.textContent).toBe('Luis');
+  await act(async () => sender!.focus());
+  const card = document.querySelector('[role="dialog"]');
+  expect(card?.getAttribute('aria-label')).toBe('Profile for +15550142290');
+  expect(card?.querySelector('.contact-profile-card__origin')?.textContent).toBe('WhatsApp · Harbor Lofts Residents');
+  await show(
+    entry(
+      row({
+        source: 'gmail',
+        title: 'Lease',
+        parties: [party('sender', 'ana@studio.test', { matchedHere: true }), party('cc', 'legal@hartwell.test')],
+        conversation: null,
+      }),
+    ),
+  );
+  const recipient = host.querySelector('.contact-conversation__recipients [data-contact-profile-trigger]');
+  expect(recipient?.textContent).toBe('legal@hartwell.test');
+});

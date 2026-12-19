@@ -28,7 +28,7 @@ context: |
 
   Source kinds: gmail, apple-mail, imessage, apple-notes, apple-calendar,
   apple-contacts, google-calendar, google-contacts, google-drive, whatsapp,
-  obsidian, slack, outlook-mail; as SOURCE_KINDS in src/source/kinds.ts.
+  obsidian, slack, outlook-mail, teams; as SOURCE_KINDS in src/source/kinds.ts.
   Worker entries: backfill-worker.ts, media-worker.ts, reader-worker.ts,
   retrieval-worker.ts; all under src/main/workers/.
   The current schema is LATEST_SCHEMA_VERSION (src/db/index.ts); preferences
@@ -36,10 +36,9 @@ context: |
 
   Reuse existing process, Connector, repository, typed IPC, shared-rule and
   renderer owners; exact boundaries and libraries are linked from AGENTS.md.
-  Ask and group suggestions use the selected AI provider. Priority matching
-  selects its reranker and classifier independently. Each cloud route needs
-  its own Settings-saved key and matching consent. A missing key is refused,
-  never downgraded to another provider. Privacy contexts are stored
+  Ask, priority matching, row summaries and group suggestions use the one
+  selected AI vendor; OpenRouter alone adds a Shortlist model; a missing
+  cloud key is refused, never routed elsewhere. Privacy contexts are stored
   and reported, never used to route. Briefs, Topics and QMD are retired;
   local Contacts Groups are current. Hindsight memory remains parked.
 

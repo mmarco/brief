@@ -10,6 +10,7 @@ export type SettingsSection =
   | 'people'
   | 'ask'
   | 'search'
+  | 'search-and-assistant'
   | 'apple'
   | 'google'
   | 'whatsapp'

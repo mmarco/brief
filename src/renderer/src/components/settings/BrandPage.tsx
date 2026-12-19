@@ -6,13 +6,18 @@
  * click.
  */
 import './brand-account.css';
+import { FILE_SOURCES } from '../../../../shared/web/fileIndex';
+import { AccountFileSearch } from './FileAnalysis';
+import './apple-google.css';
+import './source-accounts.css';
+import './provider-account-details.css';
 import { chooseAccountGroupKind, chooseObsidianVaultKind, useAccountModeView } from '../../lib/accountMode';
 import { brief } from '../../lib/brief.js';
 import type { ReactNode } from 'react';
 import { StatusMark, type StatusMarkKind } from '../StatusMark.js';
 import { AccountBlock, type AccountAppRowView, type AccountBlockProps } from './AccountBlock.js';
 import { ConnectBlock, connectBlockChoosing, type ConnectImportWindow } from './ConnectBlock.js';
-import { useBrowserSignInProgress } from '../../lib/useBrowserSignInProgress.js';
+import { useBrowserSignInProgressList } from '../../lib/useBrowserSignInProgress.js';
 import { SourceLogo } from '../ui/SourceLogo.js';
 import { Segmented } from '../ui/segmented.js';
 import { Button, InlineAction } from '../ui/button.js';
@@ -23,7 +28,6 @@ import { Icon } from '../ui/Icon.js';
 import type { SourceSyncSnapshot } from '../../../../shared/web/sourceSyncStatus.js';
 import {
   accountConnection,
-  accountGroupSummary,
   appRowText,
   appStatus,
   applePermissions,
@@ -41,6 +45,7 @@ import { setAsideTotal, type SetAsideCounts } from '../../lib/sourceSetAside.js'
 import {
   googleEntryActions,
   googleActionLabel,
+  GOOGLE_COUNT_NOUN,
   type GoogleAccountAction,
   type GoogleRowSource,
 } from '../../lib/googleAccountStates.js';
@@ -66,14 +71,18 @@ import { BACKFILL_WINDOW_OPTIONS } from '../../../../shared/web/imessageBackfill
 import { BACKFILL_WINDOW_OPTIONS as GMAIL_BACKFILL_WINDOW_OPTIONS } from '../../../../shared/web/backfillWindow.js';
 import { historyCountText } from '../../../../shared/web/sourceFailureCopy.js';
 import { formatRecordDate } from '../../lib/listDate.js';
-import { useEffect, useId, useRef, useState } from 'react';
+import { relativeTime } from '../../lib/relativeTime.js';
+import { createContext, useCallback, useContext, useEffect, useId, useRef, useState } from 'react';
 import { BrandTile } from './BrandTile.js';
 import { SignedInChooser } from './SignedInChooser.js';
+import { TeamsSourceRow } from './TeamsSourceRow.js';
 import {
   BROWSER_ACCOUNT_STATE_LABELS,
   BROWSER_CHECK_AGAIN_LABEL,
+  BROWSER_SOURCE_PROVIDER,
   isBrowserSource,
   type BrowserProvider,
+  type BrowserSignInProgress,
 } from '../../../../shared/web/browserSession.js';
 import {
   microsoftAccountActions,
@@ -81,43 +90,79 @@ import {
   type MicrosoftAccountAction,
 } from '../../lib/microsoftAccountStates.js';
 
-const DEK: Record<BrandView['id'], ReactNode> = {
-  apple: (
-    <>
-      Brief reads Mail, Notes, Calendar and Contacts from your Apple Account in iCloud, and Messages on this Mac. It
-      writes only the mail drafts and messages you write, sends them when you ask, and never changes notes, events or
-      cards.
-    </>
-  ),
-  google: (
-    <>
-      Brief reads Gmail, Calendar, Contacts and Drive. It writes only the Gmail drafts you write, sends them when you
-      ask, and stars in Gmail the messages you star.
-    </>
-  ),
-  microsoft: (
-    <>
-      Brief reads mail from your Microsoft accounts, personal and work or school. It writes only the Outlook drafts you
-      write, sends them when you ask, and flags in Outlook the messages you star.
-    </>
-  ),
-  whatsapp: (
-    <>
-      Brief links 1 number as a WhatsApp linked device. It reads direct and group chats, and sends messages, files and
-      reactions only when you explicitly choose those actions in Chat.
-    </>
-  ),
-  obsidian: (
-    <>Brief reads each vault’s notes in place, checks them about once a minute while open, and never changes a file.</>
-  ),
-  slack: (
-    <>
-      Brief signs in to each workspace as you and reads the DMs, group DMs and channels you choose, at a modest pace.
-      Choose Send to post text and person mentions to an existing conversation or thread, or choose a reaction to add
-      it. An import never reacts.
-    </>
-  ),
+const FILE_FACTS: Partial<Record<BrowserProvider, readonly string[]>> = {
+  whatsapp: [
+    'Brief downloads message attachments under 25 MB automatically. Choose Download for larger files or files with an unknown size.',
+  ],
+  slack: [
+    SLACK_FILES_NOTE,
+    SLACK_DELETIONS_NOTE,
+    'A longer import window reads older messages from the chosen conversations. A shorter window keeps the messages already imported.',
+  ],
 };
+const ReviewAccount = createContext<string | null>(null);
+type Connect = SettingsActions['onConnect'];
+const BrowserSignIn = createContext<{ progress: BrowserSignInProgress | null; connect: Connect } | null>(null);
+
+type BrowserLaunch = { opening: BrowserSignInProgress; previousResult: string | null };
+
+function finishedSignIn(progress: BrowserSignInProgress | null): string | null {
+  return progress?.phase === 'done' ? JSON.stringify(progress) : null;
+}
+
+function BrowserSignInScope({
+  brandId,
+  onConnect,
+  children,
+}: {
+  brandId: BrandView['id'];
+  onConnect: Connect;
+  children: ReactNode;
+}): JSX.Element {
+  const [launch, setLaunch] = useState<BrowserLaunch | null>(null);
+  const onProgress = useCallback(
+    (list: readonly BrowserSignInProgress[]) => {
+      const next = list.find((each) => each.provider === brandId);
+      if (!next) return;
+      setLaunch((pending) => {
+        // The provider reports its shared sign-in source, which can differ from the app that started it.
+        if (!pending || next.accountKey !== pending.opening.accountKey || next.mode !== pending.opening.mode) {
+          return pending;
+        }
+        // A focus read can return the previous result while a retry waits for its first phase.
+        const result = finishedSignIn(next);
+        return result !== null && result === pending.previousResult ? pending : null;
+      });
+    },
+    [brandId],
+  );
+  const reported =
+    useBrowserSignInProgressList({ sinceMount: true, onProgress }).find((each) => each.provider === brandId) ?? null;
+  const progress = launch?.opening ?? reported;
+
+  const connect: Connect = async (...args) => {
+    const [source, accountKey] = args;
+    if (!isBrowserSource(source)) return onConnect(...args);
+    const request: BrowserLaunch = {
+      opening: {
+        provider: BROWSER_SOURCE_PROVIDER[source]!,
+        source,
+        accountKey: accountKey ?? null,
+        mode: accountKey ? 'reconnect' : 'connect',
+        phase: 'opening',
+        results: null,
+      },
+      previousResult: finishedSignIn(reported),
+    };
+    setLaunch(request);
+    try {
+      await onConnect(...args);
+    } finally {
+      setLaunch((pending) => (pending === request ? null : pending));
+    }
+  };
+  return <BrowserSignIn.Provider value={{ progress, connect }}>{children}</BrowserSignIn.Provider>;
+}
 
 interface PageProps {
   brand: BrandView;
@@ -143,29 +188,33 @@ export function BrandPage({ brand, actions, reviewAccount }: PageProps): JSX.Ele
           </h2>
         </div>
       </header>
-      <p className="settings-dek">{DEK[brand.id]}</p>
-      {brand.pending.map((p) => (
-        <PendingLine key={p.op.operationId} entry={p} actions={actions} />
-      ))}
-      {brand.id === 'apple' ? (
-        <AppleBody brand={brand} actions={actions} off={off} />
-      ) : brand.id === 'google' ? (
-        <GoogleBody brand={brand} actions={actions} off={off} reviewAccount={reviewAccount} />
-      ) : brand.id === 'whatsapp' ? (
-        <WhatsappBody brand={brand} actions={actions} off={off} />
-      ) : brand.id === 'slack' ? (
-        <SlackBody brand={brand} actions={actions} off={off} />
-      ) : brand.id === 'microsoft' ? (
-        <MicrosoftBody brand={brand} actions={actions} off={off} />
-      ) : (
-        <ObsidianBody brand={brand} actions={actions} off={off} context={vaultContext} setContext={setVaultContext} />
-      )}
+      <BrowserSignInScope key={brand.id} brandId={brand.id} onConnect={actions.onConnect}>
+        <ReviewAccount.Provider value={reviewAccount ?? null}>
+          {brand.pending.map((p) => (
+            <PendingLine key={p.op.operationId} entry={p} actions={actions} />
+          ))}
+          {brand.id === 'apple' ? (
+            <AppleBody brand={brand} actions={actions} off={off} />
+          ) : brand.id === 'google' ? (
+            <GoogleBody brand={brand} actions={actions} off={off} reviewAccount={reviewAccount} />
+          ) : brand.id === 'whatsapp' ? (
+            <WhatsappBody brand={brand} actions={actions} off={off} />
+          ) : brand.id === 'slack' ? (
+            <SlackBody brand={brand} actions={actions} off={off} />
+          ) : brand.id === 'microsoft' ? (
+            <MicrosoftBody brand={brand} actions={actions} off={off} />
+          ) : (
+            <ObsidianBody
+              brand={brand}
+              actions={actions}
+              off={off}
+              context={vaultContext}
+              setContext={setVaultContext}
+            />
+          )}
+        </ReviewAccount.Provider>
+      </BrowserSignInScope>
       <SourceNotes brand={brand} actions={actions} />
-      {brand.id === 'obsidian' ? (
-        <div className="settings-head__actions settings-brand__add">
-          <ObsidianAdd actions={actions} off={off} context={vaultContext} />
-        </div>
-      ) : null}
     </section>
   );
 }
@@ -197,40 +246,6 @@ function Block({
   );
 }
 
-/** Accounts stay visible on first open. The control keeps their count and an urgent state in view. */
-function AccountGroup({
-  brand,
-  blocks = brand.blocks,
-  syncStatuses = [],
-  children,
-}: {
-  brand: BrandView;
-  blocks?: BrandView['blocks'];
-  syncStatuses?: readonly SourceSyncSnapshot[];
-  children: ReactNode;
-}): JSX.Element {
-  const [expanded, setExpanded] = useState(true);
-  const id = useId();
-  if (blocks.length <= 1) return <>{children}</>;
-  return (
-    <section className="settings-account-group" aria-label={`${brand.label} accounts`}>
-      <Button
-        type="button"
-        variant="ghost"
-        className="settings-accounts-toggle"
-        aria-expanded={expanded}
-        aria-controls={id}
-        onClick={() => setExpanded((old) => !old)}
-        data-testid={`settings-page-accounts-${brand.id}-toggle`}
-      >
-        <span aria-hidden="true">{expanded ? '▾' : '▸'}</span>
-        {accountGroupSummary({ id: brand.id, blocks }, syncStatuses)}
-      </Button>
-      <div id={id}>{expanded && children}</div>
-    </section>
-  );
-}
-
 /** The accounts of a block, for its kind control. */
 function kindTarget(brand: BrandView['id'], block: BrandView['blocks'][number]) {
   return {
@@ -254,6 +269,22 @@ function checksOf(actions: SettingsActions, source: string, accountId?: string |
     ),
     stale: actions.syncStale,
   };
+}
+
+function checkedClock(at: number): string {
+  return new Date(at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+}
+
+function checkedWhen(at: number, now: number): string {
+  const day = new Date(at).toDateString();
+  const today = new Date(now);
+  if (day === today.toDateString()) return checkedClock(at);
+  today.setDate(today.getDate() - 1);
+  return day === today.toDateString() ? 'yesterday' : formatRecordDate(at, false);
+}
+
+function checkedDescription(at: number, now: number): string {
+  return `Last checked ${checkedWhen(at, now)}`;
 }
 
 /**
@@ -303,6 +334,7 @@ function AppRow({
             {parts?.detail ? (
               <p className="settings-note" data-testid={`freshness-${one!.accountId}`}>
                 {parts.detail}
+                {one?.errorCode === 'source-needs-update' && !checks?.stale && <RetrySourceRead row={one} />}
               </p>
             ) : null}
             {checks && checks.rows.length > 1 ? <SourceFreshness rows={checks.rows} stale={checks.stale} /> : null}
@@ -312,6 +344,36 @@ function AppRow({
       {actions ? <div className="settings-app__actions">{actions}</div> : null}
       {notes ? <div className="settings-app__notes">{notes}</div> : null}
     </div>
+  );
+}
+
+function RetrySourceRead({ row }: { row: SourceSyncSnapshot }): JSX.Element {
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
+  async function retry(): Promise<void> {
+    setPending(true);
+    setError('');
+    try {
+      if (!(await brief().retrySourceRead(row.accountId))) setError('This check is no longer available.');
+    } catch {
+      setError('Brief could not start this check.');
+    } finally {
+      setPending(false);
+    }
+  }
+  return (
+    <>
+      {' '}
+      <InlineAction
+        type="button"
+        disabled={pending || row.status === 'checking' || row.status === 'queued'}
+        onClick={() => void retry()}
+        aria-label={`Check ${connectorLabel(row.source)} again`}
+      >
+        Check again
+      </InlineAction>
+      {error && <span role="status">{error}</span>}
+    </>
   );
 }
 
@@ -328,14 +390,14 @@ function Act({
   onClick(): void;
   disabled?: boolean | undefined;
   testId?: string | undefined;
-  kind?: 'primary' | 'secondary';
+  kind?: 'primary' | 'secondary' | 'ghost';
   title?: string | undefined;
 }): JSX.Element {
   return (
     <Button
       type="button"
       size="compact"
-      variant={kind === 'primary' ? 'default' : 'secondary'}
+      variant={kind === 'primary' ? 'default' : kind}
       disabled={disabled}
       onClick={onClick}
       data-testid={testId}
@@ -437,11 +499,13 @@ interface MenuAction {
  * compact "More". The action that turns an app on stays a button.
  */
 function More({
+  iconOnly = false,
   items,
   disabled,
   label,
   testId,
 }: {
+  iconOnly?: boolean;
   items: readonly MenuAction[];
   disabled: boolean;
   label: string;
@@ -453,14 +517,21 @@ function More({
       <DropdownMenuTrigger asChild>
         <Button
           type="button"
-          variant="secondary"
+          variant={iconOnly ? 'ghost' : 'secondary'}
           size="compact"
           className="settings-more"
+          title={iconOnly ? `More actions for ${label}` : undefined}
           disabled={disabled}
           aria-label={`More actions for ${label}`}
           data-testid={testId}
         >
-          More <Icon name="expand_more" size={16} />
+          {iconOnly ? (
+            <Icon name="more_horiz" size={18} />
+          ) : (
+            <>
+              More <Icon name="expand_more" size={16} />
+            </>
+          )}
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" aria-label={`More actions for ${label}`}>
@@ -491,7 +562,6 @@ function BrandConnect({
   connectId,
   limitReached = null,
   additionalAccount = false,
-  onReconnect,
 }: {
   provider: BrowserProvider;
   /** The source whose Connect signs in a new account. */
@@ -503,11 +573,9 @@ function BrandConnect({
   connectId: string;
   limitReached?: { label: string } | null;
   additionalAccount?: boolean;
-  /** Signs in 1 held account again, for Try again after a failed Sign in again. */
-  onReconnect?: ((accountKey: string) => void) | undefined;
 }): JSX.Element {
-  // A result shows only for a sign-in that ran while the page was open (SBA: until the user leaves the page).
-  const progress = useBrowserSignInProgress(provider, { sinceMount: true });
+  const signIn = useContext(BrowserSignIn);
+  const progress = signIn?.progress ?? null;
   const started = progress?.source ?? source;
   const chooser = {
     choice: actions.signedInChoices.find((choice) => choice.provider === provider) ?? null,
@@ -515,19 +583,23 @@ function BrandConnect({
     onConnect: (from: string, keys: readonly string[]) => void actions.onConnectSignedIn(from, keys),
     onDismiss: actions.onDismissSignedIn,
   };
-  const connect = (): void => void actions.onConnect(source);
+  const launch = signIn?.connect ?? actions.onConnect;
+  const connect = (): void => void launch(source);
+  const tryAgain = (): void => {
+    if (progress?.mode !== 'reconnect' || !progress.accountKey) return connect();
+    if (provider === 'google') void launch(source, progress.accountKey, true);
+    else void launch(source, progress.accountKey);
+  };
   return (
     <>
       <ConnectBlock
+        compact
+        extraFacts={FILE_FACTS[provider] ?? []}
         provider={provider}
         progress={progress}
         onConnect={connect}
         onCancel={() => void actions.onCancelConnect(started)}
-        onTryAgain={() =>
-          progress?.mode === 'reconnect' && progress.accountKey && onReconnect
-            ? onReconnect(progress.accountKey)
-            : connect()
-        }
+        onTryAgain={tryAgain}
         limitReached={limitReached}
         additionalAccount={additionalAccount}
         chooser={chooser}
@@ -621,8 +693,14 @@ function BrandAccount({
   statusIds,
   onDisconnect,
   disconnectId,
+  onDelete,
+  deleteId,
+  menuActions,
   targeted = false,
+  preserveCheckedWhileImporting = false,
+  headerDetail,
   children,
+  afterActions,
 }: {
   brand: BrandView;
   block: BrandView['blocks'][number];
@@ -632,43 +710,91 @@ function BrandAccount({
   connection: AccountConnection;
   apps: AccountAppRowView[];
   /** Sign in again: the account's browser session ended. */
-  onSignIn?: (() => void) | undefined;
+  onSignIn?: ((connect: Connect) => void) | undefined;
   /** Connect: the account is disconnected and its data is kept. */
-  onConnectKept?: (() => void) | undefined;
+  onConnectKept?: ((connect: Connect) => void) | undefined;
   statusIds?: Partial<Record<AccountConnectionAction, string>> | undefined;
   onDisconnect?: (() => void) | undefined;
   disconnectId?: string | undefined;
+  onDelete?: (() => void) | undefined;
+  deleteId?: string | undefined;
+  menuActions?:
+    | readonly {
+        label: string;
+        onSelect: () => void;
+        testId: string;
+        ariaLabel?: string;
+      }[]
+    | undefined;
   targeted?: boolean;
+  preserveCheckedWhileImporting?: boolean;
+  headerDetail?: ReactNode;
   children?: ReactNode;
+  afterActions?: ReactNode;
 }): JSX.Element {
+  const reviewKey = useContext(ReviewAccount);
+  const signIn = useContext(BrowserSignIn);
+  const progress = signIn?.progress;
+  const accountKey = progress?.accountKey;
+  const launchingBrowser =
+    progress?.phase === 'opening' &&
+    !!accountKey &&
+    (block.key === accountKey ||
+      block.apps.some((entry) => entry.account?.key === accountKey || entry.retained?.key === accountKey));
   const kind = useKindControl(kindTarget(brand.id, block));
   const changed = block.apps.find((app) => app.account?.id && app.account.state === 'needs-update');
   const importing = block.apps.some((app) =>
     activeImport(app, checksOf(actions, app.source, app.account?.id || app.retained?.id)),
   );
   const run = (action: AccountConnectionAction): void => {
+    const connect = signIn?.connect ?? actions.onConnect;
     if (action === 'check-again') {
       if (changed) void actions.onCheckBrowserAccount(changed.source, changed.account!.id);
-    } else if (action === 'sign-in-again') onSignIn?.();
-    else onConnectKept?.();
+    } else if (action === 'sign-in-again') onSignIn?.(connect);
+    else onConnectKept?.(connect);
   };
   return (
     <AccountBlock
+      retryRow={
+        actions.syncStale
+          ? undefined
+          : syncOfBlock(actions, block).find(
+              (s) => s.connection?.phase === 'waiting' || s.connection?.phase === 'offline',
+            )
+      }
       title={block.title}
-      detail={block.detail ?? undefined}
+      detail={
+        headerDetail ??
+        (block.detail === 'Google account' || block.detail === 'iCloud Mail account'
+          ? undefined
+          : (block.detail ?? undefined))
+      }
       source={block.apps[0]!.source}
       testId={testId}
       now={Date.now()}
-      connection={connection.state === 'connected' && importing ? { ...connection, checkedAt: null } : connection}
+      connection={
+        connection.state === 'connected' && importing && !preserveCheckedWhileImporting
+          ? { ...connection, checkedAt: null }
+          : connection
+      }
       onConnectionAction={run}
+      launchingBrowser={launchingBrowser}
       statusBusy={block.members.some((member) => member.accountId === actions.checkingAccount)}
       kind={kind}
       contentTo={`/content?scopeBrand=${brand.id}&scopeAccount=${encodeURIComponent(block.key)}`}
+      fileOptions={block.apps.map((entry) => {
+        const accountId = entry.account?.id || entry.retained?.id;
+        const source = FILE_SOURCES.find((kind) => kind === entry.source);
+        return source && accountId ? <AccountFileSearch key={accountId} accountId={accountId} source={source} /> : null;
+      })}
       onDisconnect={onDisconnect}
+      onDelete={onDelete}
+      menuActions={menuActions}
       disabled={lock}
       apps={apps}
-      targeted={targeted}
-      testIds={{ disconnect: disconnectId, statusAction: statusIds }}
+      targeted={targeted || reviewKey === block.key}
+      testIds={{ disconnect: disconnectId, delete: deleteId, statusAction: statusIds }}
+      afterActions={afterActions}
     >
       {block.pending.map((p) => (
         <PendingLine key={p.op.operationId} entry={p} actions={actions} />
@@ -699,7 +825,14 @@ function signInBlocksImport(account: Account | null | undefined): boolean {
 /** A stopped account cannot inherit a running snapshot from its last import. */
 function accountBlocksImport(account: Account | null | undefined, checks: Checks): boolean {
   return (
-    (!!account && account.state !== 'connected' && account.state !== 'importing') ||
+    (!!account &&
+      account.state !== 'connected' &&
+      account.state !== 'importing' &&
+      !(
+        account.state === 'interrupted' &&
+        !checks.stale &&
+        checks.rows.some((row) => row.errorCode === 'source-needs-update')
+      )) ||
     (!checks.stale && checks.rows.some((row) => row.status === 'reconnect-required'))
   );
 }
@@ -734,6 +867,7 @@ function appRowState(
   const one = checks.rows.length === 1 ? checks.rows[0]! : null;
   const blocked = accountBlocksImport(entry.account, checks);
   const live = one && !checks.stale && !blocked ? one : null;
+  if (live?.errorCode === 'source-needs-update') return { kind: 'need', label: 'Import paused', detail: '' };
   const running = entry.account?.state === 'importing' && !blocked;
   const p = live?.progress;
   if (live && (live.waitingBehind || (p && (p.failed || p.readingDone || p.step === 'listing')))) {
@@ -795,6 +929,10 @@ function appRow({
   actions,
   meta,
   notes,
+  compactPhaseDetails = false,
+  compact = false,
+  compactCountNoun,
+  actionsInPhase = false,
 }: {
   entry: AppEntry;
   checks: Checks;
@@ -803,37 +941,133 @@ function appRow({
   actions?: ReactNode;
   meta?: ReactNode;
   notes?: ReactNode;
+  compactPhaseDetails?: boolean;
+  compact?: boolean;
+  compactCountNoun?: string;
+  actionsInPhase?: boolean;
 }): AccountAppRowView {
   const one = checks.rows.length === 1 ? checks.rows[0]! : null;
   const state = appRowState(entry, checks, now);
   const accountId = entry.account?.id || entry.retained?.id;
   const blocked = accountBlocksImport(entry.account, checks);
   // A stale read keeps its stale label and hides the entry rather than show it as current.
-  const entryView = one && !checks.stale && !blocked ? importEntryView(entry, one, now) : null;
+  const entryView =
+    one && !checks.stale && !blocked && one.errorCode !== 'source-needs-update'
+      ? importEntryView(entry, one, now)
+      : null;
   const parts = one && !blocked ? freshnessParts(one, now, checks.stale) : null;
+  const searchPhase =
+    entryView &&
+    one?.progress?.readingDone &&
+    !one.progress.failed &&
+    one.fileFailed === 0 &&
+    one.projectionFailed === 0;
+  const freshness = parts?.detail ? (
+    <p className="settings-note" data-testid={`freshness-${one!.accountId}`}>
+      {parts.detail}
+      {one?.errorCode === 'source-needs-update' && !checks.stale && <RetrySourceRead row={one} />}
+    </p>
+  ) : null;
+  const foldRoutineDetails =
+    compactPhaseDetails &&
+    !!entryView &&
+    !!one?.progress &&
+    !one.progress.failed &&
+    !one.progress.readingDone &&
+    !one.progress.slowReason &&
+    one.progress.quietForMs < 60_000 &&
+    (!parts?.detail || parts.detail === 'Checking now') &&
+    entryView.facts.every((fact) => fact.startsWith('Latest batch')) &&
+    entryView.steps.some((step) => step.state === 'now');
+  const embeddedActions =
+    actionsInPhase &&
+    !!entryView &&
+    !!one?.progress &&
+    !one.progress.failed &&
+    !one.waitingBehind &&
+    one.fileFailed === 0 &&
+    one.projectionFailed === 0;
+  const phaseDetails =
+    entryView &&
+    (embeddedActions || searchPhase || (foldRoutineDetails && (entryView.facts.length > 0 || !!freshness))) ? (
+      <>
+        {freshness}
+        {embeddedActions ? actions : null}
+      </>
+    ) : null;
+  const compactGmail =
+    compact &&
+    one?.errorCode !== 'source-needs-update' &&
+    entry.source === 'gmail' &&
+    entryView &&
+    one?.progress &&
+    !one.progress.failed &&
+    !one.progress.slowReason &&
+    !one.waitingBehind &&
+    one.fileFailed === 0 &&
+    one.projectionFailed === 0;
+  const currentPhase = compactGmail ? entryView.steps.find((step) => step.state === 'now') : null;
+  const lastCommitAt = one?.progress?.lastCommitAt ?? null;
+  const elapsed = compactGmail && lastCommitAt !== null ? Math.max(0, now - lastCommitAt) : null;
+  const batch =
+    elapsed === null
+      ? null
+      : elapsed < 1_000
+        ? 'Last batch just now'
+        : elapsed < 60_000
+          ? `Last batch ${Math.floor(elapsed / 1_000)} s ago`
+          : `Last batch ${relativeTime(now - elapsed, now, 'named')} ago`;
+  const pendingFiles =
+    compactGmail && one.filePending > 0
+      ? `${one.filePending} ${one.filePending === 1 ? 'file' : 'files'} waiting to copy`
+      : null;
+  const compactFacts = [batch, pendingFiles].filter(Boolean).join(' · ');
   const lines =
     entryView || meta || parts?.detail || checks.rows.length > 1 || notes ? (
       <>
-        {entryView ? <ImportEntry view={entryView} testId={`${testId}-import`} /> : null}
-        {meta}
-        {parts?.detail ? (
-          <p className="settings-note" data-testid={`freshness-${one!.accountId}`}>
-            {parts.detail}
-          </p>
+        {compactGmail ? (
+          <div className="settings-compact-progress" data-testid={`${testId}-compact-progress`}>
+            <details className="settings-compact-progress__details">
+              <summary
+                aria-label={[`Import details for ${entry.app}: ${currentPhase?.label ?? state.label}`, compactFacts]
+                  .filter(Boolean)
+                  .join('. ')}
+              >
+                <span className="settings-compact-progress__phase">{currentPhase?.label ?? state.label}</span>
+                {compactFacts ? <span className="settings-compact-progress__facts">{compactFacts}</span> : null}
+              </summary>
+              <ImportEntry view={entryView} testId={`${testId}-import`} />
+              {freshness}
+              {actions ? <div className="settings-compact-progress__actions">{actions}</div> : null}
+            </details>
+          </div>
+        ) : entryView ? (
+          <ImportEntry view={entryView} phaseDetails={phaseDetails} testId={`${testId}-import`} />
         ) : null}
+        {meta}
+        {!compactGmail && !phaseDetails && freshness}
         {checks.rows.length > 1 && !blocked ? <SourceFreshness rows={checks.rows} stale={checks.stale} /> : null}
         {notes}
       </>
     ) : undefined;
+  // In a compact Google row, the import entry already names the live phase and its facts.
+  // Keep the imported count beside the app name so the phase is not printed twice.
+  const compactImport = compact && !!entryView && !entryView.steps.some((step) => step.state === 'failed');
+  const heldCount = Math.max(entry.account?.count ?? entry.retained?.count ?? 0, one?.progress?.read.count ?? 0);
   return {
     source: entry.source,
     name: entry.app,
     kind: state.kind,
-    label: state.label,
-    detail: state.detail,
+    label: compactImport
+      ? heldCount > 0 && compactCountNoun
+        ? `${heldCount.toLocaleString()} ${compactCountNoun}`
+        : 'Counting…'
+      : state.label,
+    detail: compactImport ? '' : state.detail,
     testId,
+    compact,
     ...(state.setAside && accountId ? { setAside: { accountId, counts: state.setAside } } : {}),
-    ...(actions ? { actions } : {}),
+    ...(actions && !compactGmail && !embeddedActions ? { actions } : {}),
     ...(lines ? { meta: lines } : {}),
   };
 }
@@ -845,8 +1079,6 @@ function SourceNotes({ brand, actions }: { brand: BrandView; actions: SettingsAc
   const notes = statuses.flatMap((s) => {
     const copy = connectorCopy(s.id);
     const out: ReactNode[] = [];
-    if (brand.id === 'google' && shouldShowHint(copy, actions.statuses) && copy.hint && s.id !== 'google-drive')
-      out.push(<Note key={`hint-${s.id}`}>{copy.hint}</Note>);
     if (!s.accounts?.length && s.status !== 'connected' && s.error && s.cleanup !== 'pending')
       out.push(
         <Failure key={`error-${s.id}`} testId={`status-note-${s.id}`}>
@@ -889,24 +1121,40 @@ function SourceNotes({ brand, actions }: { brand: BrandView; actions: SettingsAc
 /* ─── Apple ──────────────────────────────────────────────────────────── */
 
 /**
- * The Apple page (SBA "The Apple page reflects this Mac"): the Apple Account in 1 account block with its iCloud Mail,
- * Contacts, Calendar and Notes rows, the connect block of the 1 Apple Account, then This Mac: Full Disk Access and
- * Messages. Disconnect, deletion and Retry stay per source account (docs/DESIGN.md "Grouping rule for Apple"), so they
- * stay on the app rows of the Apple Account. An iCloud app with no account has a not-imported row with Connect, and
- * its kept data its Delete imported data. Notes and Contacts keep Reimport in their More menu. Messages is in This Mac
+ * The Apple page starts with This Mac (Full Disk Access and Messages), then lists each iCloud account
+ * and its Mail, Contacts, Calendar and Notes services. Connection controls follow the accounts. Disconnect, deletion,
+ * and Reimport stay scoped to their source in the Apple Account menu (docs/DESIGN.md "Grouping rule for Apple").
+ * An iCloud app with no account has a not-imported row with Connect, and its unowned kept data has Delete imported data.
+ * Messages is in This Mac
  * once: "Messages on this Mac" as an account block when Brief holds its account, else its own row.
  */
 function AppleBody({ brand, actions, off }: { brand: BrandView; actions: SettingsActions; off: boolean }): JSX.Element {
   const permissions = applePermissions(actions.prefs, actions.statuses);
+  const fullDiskAccess = permissions.find((permission) => permission.id === 'full_disk_access');
   const lock = off || actions.retentionPending;
   const now = Date.now();
   const icloud = brand.blocks.filter((block) => block.apps.some((app) => isBrowserSource(app.source)));
   const mac = brand.blocks.filter((block) => !icloud.includes(block));
-  const [expanded, setExpanded] = useState(true);
-  const groupId = useId();
-  const grouped = brand.blocks.length > 1;
   const held = icloud.find((block) => blockConnection(actions, block).state !== 'kept');
   const macEntry = (source: string): AppEntry | undefined => brand.mac.find((entry) => entry.source === source);
+  const devicePermissions = (
+    <div data-testid="settings-apple-permissions">
+      {permissions.map((p) => (
+        <div key={p.id} className="settings-permission" data-testid={`permission-${p.id}`}>
+          <div className="settings-app__main">
+            <p className="settings-app__name">{p.label}</p>
+            <StatusMark kind={p.kind}>
+              {p.text}
+              {p.kind === 'on' ? ` · ${p.uses}` : ` · for ${p.uses}`}
+            </StatusMark>
+          </div>
+          <Act onClick={() => void actions.onRevoke(p.url)} testId={`open-settings-${p.id}`}>
+            Open System Settings
+          </Act>
+        </div>
+      ))}
+    </div>
+  );
   const appleBlock = (block: BrandView['blocks'][number]): JSX.Element => {
     const first = block.apps[0]!;
     const key = first.account?.key ?? first.retained!.id;
@@ -914,6 +1162,8 @@ function AppleBody({ brand, actions, off }: { brand: BrandView; actions: Setting
       ? `account-${first.account.key}`
       : `retained-account-${first.source}-${first.retained!.id}`;
     const single = block.apps.length === 1 && !isBrowserSource(first.source);
+    const keptSingleIcloud =
+      block.apps.length === 1 && isBrowserSource(first.source) && first.account?.state === 'disconnected-retained';
     const retention = (entry: AppEntry, mode: 'disconnect' | 'delete'): void => {
       const id = entry.account?.id ?? entry.retained?.id;
       if (id)
@@ -929,40 +1179,85 @@ function AppleBody({ brand, actions, off }: { brand: BrandView; actions: Setting
       entry.retained
         ? entry.retained.enabled && !entry.retained.cleanup
         : !!entry.account && ['connected', 'importing', 'interrupted'].includes(entry.account.state);
+    const canDelete = (entry: AppEntry): boolean =>
+      entry.retained
+        ? !entry.retained.enabled && !entry.retained.cleanup && entry.retained.count > 0
+        : entry.account?.state === 'disconnected-retained' && entry.account.count > 0;
+    const serviceMenuActions = block.apps.flatMap((entry) => {
+      const id = entry.account?.id ?? entry.retained?.id;
+      if (!id || (single && entry.source === 'imessage')) return [];
+      const service = connectorLabel(entry.source);
+      const accountKey = entry.account?.key ?? id;
+      const disconnectId =
+        entry.source === 'apple-mail'
+          ? `disconnect-apple-mail-${accountKey}`
+          : entry.source === 'apple-calendar' || block.apps.length === 1
+            ? `disconnect-account-${accountKey}`
+            : `disconnect-account-${accountKey}-${entry.source}`;
+      const deleteId =
+        entry.source === 'apple-calendar' || block.apps.length === 1
+          ? `delete-account-${accountKey}`
+          : `delete-account-${accountKey}-${entry.source}`;
+      return [
+        ...((entry.source === 'apple-notes' || entry.source === 'apple-contacts') && canDisconnect(entry)
+          ? [
+              {
+                label: `Reimport ${service}`,
+                onSelect: () => void actions.onConnect(entry.source),
+                testId: `reimport-${entry.source}`,
+              },
+            ]
+          : []),
+        ...(keptSingleIcloud && entry.account
+          ? [
+              {
+                label: `Reimport ${service}`,
+                onSelect: () => void actions.onConnect(entry.source, entry.account!.key),
+                testId: `connect-account-${entry.account.key}`,
+              },
+            ]
+          : []),
+        ...(canDisconnect(entry)
+          ? [
+              {
+                label: `Disconnect ${service}…`,
+                onSelect: () => retention(entry, 'disconnect'),
+                testId: disconnectId,
+              },
+            ]
+          : []),
+        ...(block.apps.length > 1 && canDelete(entry)
+          ? [
+              {
+                label: `Delete imported ${service} data`,
+                onSelect: () => retention(entry, 'delete'),
+                testId: deleteId,
+              },
+            ]
+          : []),
+      ];
+    });
     const apps = block.apps.map((entry) => {
       const { account, retained } = entry;
       const id = account?.id ?? retained?.id;
       const canConnect =
-        !entry.synthetic && account && (account.state === 'available' || account.state === 'disconnected-retained');
-      const canDelete = retained
-        ? !retained.enabled && !retained.cleanup && retained.count > 0
-        : account?.state === 'disconnected-retained' && account.count > 0;
-      // Reimport of Notes and Contacts, as the earlier app row offered it.
-      const reimport =
         !entry.synthetic &&
-        (entry.source === 'apple-notes' || entry.source === 'apple-contacts') &&
-        canDisconnect(entry);
-      const moreItems: MenuAction[] = [];
-      if (reimport)
-        moreItems.push({
-          label: `Reimport ${connectorLabel(entry.source)}`,
-          onSelect: () => void actions.onConnect(entry.source),
-          testId: `reimport-${entry.source}`,
-        });
-      if (entry.source === 'apple-mail' && id && canDisconnect(entry))
-        moreItems.push({
-          label: 'Disconnect…',
-          onSelect: () => retention(entry, 'disconnect'),
-          testId: `disconnect-apple-mail-${account?.key ?? id}`,
-        });
+        !keptSingleIcloud &&
+        account &&
+        (account.state === 'available' || account.state === 'disconnected-retained');
       // Messages on this Mac keeps its own connect steps and notes in its block.
       const messages = single && entry.source === 'imessage';
-      return appRow({
+      const hasRowActions =
+        entry.synthetic ||
+        !!canConnect ||
+        (messages && entry.state.status !== 'connected') ||
+        actions.connectingId === entry.source;
+      const row = appRow({
         entry,
         checks: checksOf(actions, entry.source, id || '\u0000'),
         now,
         testId: account ? `app-${entry.source}-${account.key}` : `retained-app-${entry.source}-${id}`,
-        actions: (
+        actions: hasRowActions ? (
           <>
             {entry.synthetic ? (
               // An iCloud app with no account: Connect turns it on again (the earlier app row's Connect).
@@ -991,34 +1286,8 @@ function AppleBody({ brand, actions, off }: { brand: BrandView; actions: Setting
                 Cancel
               </Act>
             ) : null}
-            {id && !single && entry.source !== 'apple-mail' && canDisconnect(entry) && (
-              <Act
-                disabled={lock}
-                onClick={() => retention(entry, 'disconnect')}
-                testId={`disconnect-account-${account?.key ?? id}`}
-              >
-                Disconnect…
-              </Act>
-            )}
-            {id && canDelete && (
-              <Act
-                disabled={lock}
-                onClick={() => retention(entry, 'delete')}
-                testId={`delete-account-${account?.key ?? id}`}
-              >
-                {entry.source === 'apple-calendar' ? 'Delete imported events' : 'Delete imported data'}
-              </Act>
-            )}
-            {moreItems.length > 0 ? (
-              <More
-                label={`${entry.app}, ${block.title}`}
-                disabled={lock}
-                testId={`more-${entry.source}`}
-                items={moreItems}
-              />
-            ) : null}
           </>
-        ),
+        ) : null,
         notes: entry.synthetic ? (
           keptSourceData(entry) ? (
             <KeptSourceData entry={entry} actions={actions} off={off} />
@@ -1027,20 +1296,73 @@ function AppleBody({ brand, actions, off }: { brand: BrandView; actions: Setting
           <MacNotes entry={entry} actions={actions} />
         ) : null,
       });
+      const label =
+        entry.source === 'apple-notes' && row.setAside && account?.count != null
+          ? `${account.count} notes · ${setAsideTotal(row.setAside.counts)} set aside`
+          : row.label;
+      if (block.apps.length < 2) return { ...row, label };
+      const checks = checksOf(actions, entry.source, id || '\u0000');
+      const sync = checks.rows[0];
+      const checkedAt = sync?.lastSuccessAt ?? account?.lastCheck;
+      const checkedTime =
+        checkedAt && new Date(checkedAt).toDateString() === new Date(now).toDateString()
+          ? new Date(checkedAt).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+          : null;
+      return {
+        ...row,
+        compact: true,
+        name: entry.source === 'apple-mail' ? 'Mail' : row.name,
+        setAside: row.setAside ? { ...row.setAside, compact: true } : undefined,
+        detail:
+          entry.source === 'apple-mail' &&
+          !checks.stale &&
+          sync?.status === 'idle' &&
+          sync.oldestInWindow !== undefined &&
+          checkedTime
+            ? `Caught up · back to ${new Date(sync.oldestInWindow).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} · checked ${checkedTime}`
+            : checkedTime
+              ? row.detail.replace(/^checked [^·]+$/i, `Checked ${checkedTime}`)
+              : row.detail,
+        label,
+      };
     });
     // Signing in again signs in the 1 Apple Account: main reconnects the held account.
-    const signIn = (): void => void actions.onConnect(first.source, first.account?.key ?? key);
+    const signIn = (connect: Connect): void => void connect(first.source, first.account?.key ?? key);
     // An operation of Messages that matches no account has no row of its own while the block shows: it is here.
     const unmatched = single ? (macEntry(first.source)?.pending ?? []) : [];
+    const compactMessages =
+      single &&
+      first.source === 'imessage' &&
+      first.account?.state === 'connected' &&
+      first.state.status === 'connected' &&
+      !activeImport(first, checksOf(actions, first.source, first.account.id)) &&
+      !first.account?.setAside &&
+      !actions.revokeUrls.imessage &&
+      !shouldShowHint(connectorCopy('imessage'), actions.statuses);
+    const compactPermission = compactMessages && fullDiskAccess?.kind === 'on';
+    const messageCheck = blockConnection(actions, block).checkedAt;
+    const messageCoverage =
+      `${(first.account?.count ?? first.retained?.count ?? 0).toLocaleString()} messages` +
+      (messageCheck
+        ? ` · checked ${new Date(messageCheck).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`
+        : '') +
+      (compactPermission ? ' · Full Disk Access allowed' : '');
+    const canDeleteAccount =
+      block.apps.length === 1 &&
+      (first.retained
+        ? !first.retained.enabled && !first.retained.cleanup && first.retained.count > 0
+        : first.account?.state === 'disconnected-retained' && first.account.count > 0);
     return (
       <BrandAccount
         key={block.key}
         brand={brand}
-        block={block}
+        block={single && first.source === 'imessage' ? { ...block, detail: null } : block}
         actions={actions}
         lock={lock}
         testId={testId}
-        connection={blockConnection(actions, block)}
+        connection={
+          keptSingleIcloud ? { ...blockConnection(actions, block), action: null } : blockConnection(actions, block)
+        }
         onSignIn={signIn}
         onConnectKept={signIn}
         statusIds={{
@@ -1051,8 +1373,39 @@ function AppleBody({ brand, actions, off }: { brand: BrandView; actions: Setting
         // An account of 1 app on this Mac (Messages on this Mac) disconnects from its block.
         onDisconnect={single && canDisconnect(first) ? () => retention(first, 'disconnect') : undefined}
         disconnectId={`disconnect-account-${key}`}
-        apps={apps}
+        onDelete={canDeleteAccount ? () => retention(first, 'delete') : undefined}
+        deleteId={`delete-account-${key}`}
+        menuActions={serviceMenuActions}
+        headerDetail={keptSingleIcloud ? 'Previous Apple Account' : undefined}
+        apps={
+          compactMessages
+            ? [{ ...apps[0]!, name: '', label: messageCoverage, detail: '' }]
+            : keptSingleIcloud
+              ? [
+                  {
+                    ...apps[0]!,
+                    name: '',
+                    label: `${first.source === 'apple-mail' ? 'Mail' : connectorLabel(first.source)} · ${apps[0]!.label}`,
+                    detail: '',
+                  },
+                ]
+              : apps
+        }
       >
+        {block === mac[0] &&
+          (compactPermission ? (
+            <div className="settings-apple-permission-action" data-testid="settings-apple-permissions">
+              <InlineAction
+                type="button"
+                onClick={() => void actions.onRevoke(fullDiskAccess!.url)}
+                data-testid="open-settings-full_disk_access"
+              >
+                Open System Settings
+              </InlineAction>
+            </div>
+          ) : (
+            devicePermissions
+          ))}
         {unmatched.map((p) => (
           <PendingLine key={p.op.operationId} entry={p} actions={actions} />
         ))}
@@ -1061,21 +1414,20 @@ function AppleBody({ brand, actions, off }: { brand: BrandView; actions: Setting
   };
   return (
     <>
-      {grouped && (
-        <Button
-          type="button"
-          variant="ghost"
-          className="settings-accounts-toggle"
-          aria-expanded={expanded}
-          aria-controls={`${groupId}-icloud ${groupId}-mac`}
-          onClick={() => setExpanded((old) => !old)}
-          data-testid="settings-page-accounts-apple-toggle"
-        >
-          <span aria-hidden="true">{expanded ? '▾' : '▸'}</span>
-          {accountGroupSummary(brand, actions.syncStatuses)}
-        </Button>
-      )}
-      <div id={`${groupId}-icloud`}>{(!grouped || expanded) && icloud.map(appleBlock)}</div>
+      <Block title="This Mac" testId="settings-apple-mac">
+        {mac.length === 0 && devicePermissions}
+        {mac.map(appleBlock)}
+        {brand.mac
+          .filter(
+            (entry) =>
+              !isBrowserSource(entry.source) &&
+              !mac.some((block) => block.apps.some((app) => app.source === entry.source)),
+          )
+          .map((entry) => (
+            <MacRow key={entry.source} entry={entry} actions={actions} off={off} />
+          ))}
+      </Block>
+      {icloud.map(appleBlock)}
       <BrandConnect
         provider="apple"
         additionalAccount={icloud.length > 0}
@@ -1089,36 +1441,7 @@ function AppleBody({ brand, actions, off }: { brand: BrandView; actions: Setting
         }}
         connectId="add-apple-account"
         limitReached={held ? { label: held.title } : null}
-        onReconnect={(accountKey) => void actions.onConnect('apple-mail', accountKey)}
       />
-      <Block title="This Mac" detail="Messages reads this Mac." testId="settings-apple-mac">
-        <div data-testid="settings-apple-permissions">
-          {permissions.map((p) => (
-            <div key={p.id} className="settings-permission" data-testid={`permission-${p.id}`}>
-              <div className="settings-app__main">
-                <p className="settings-app__name">{p.label}</p>
-                <StatusMark kind={p.kind}>
-                  {p.text}
-                  {p.kind === 'on' ? ` · ${p.uses}` : ` · for ${p.uses}`}
-                </StatusMark>
-              </div>
-              <Act onClick={() => void actions.onRevoke(p.url)} testId={`open-settings-${p.id}`}>
-                Open System Settings
-              </Act>
-            </div>
-          ))}
-        </div>
-        <div id={`${groupId}-mac`}>{(!grouped || expanded) && mac.map(appleBlock)}</div>
-        {brand.mac
-          .filter(
-            (entry) =>
-              !isBrowserSource(entry.source) &&
-              !mac.some((block) => block.apps.some((app) => app.source === entry.source)),
-          )
-          .map((entry) => (
-            <MacRow key={entry.source} entry={entry} actions={actions} off={off} />
-          ))}
-      </Block>
     </>
   );
 }
@@ -1287,7 +1610,7 @@ function MacRow({ entry, actions, off }: { entry: AppEntry; actions: SettingsAct
 /**
  * Each Google account in 1 account block with its Gmail, Calendar, Contacts and Drive rows, then 1 connect block: a
  * browser sign-in connects the 4 apps of the account. Sign in again and Check again are on the account's status line;
- * Disconnect… covers the 4 apps, and Disconnect Drive stays the Drive row's own action (D13).
+ * Disconnect… covers the 4 apps through the account menu.
  */
 function GoogleBody({
   brand,
@@ -1304,121 +1627,145 @@ function GoogleBody({
   const now = Date.now();
   return (
     <>
-      <AccountGroup brand={brand} syncStatuses={actions.syncStatuses}>
-        {brand.blocks.map((block) => {
-          const live = block.apps.find(
-            (app) =>
-              app.account?.id &&
-              ['connected', 'importing', 'interrupted', ...Object.keys(BROWSER_ACCOUNT_STATE_LABELS)].includes(
-                app.account.state,
-              ),
+      {brand.blocks.map((block) => {
+        const connection = blockConnection(actions, block);
+        const blocked = connection.state === 'sign-in-needed' || connection.state === 'needs-update';
+        const checkTimes = block.apps.map(
+          (app) =>
+            checksOf(actions, app.source, app.account?.id || app.retained?.id || '\u0000').rows[0]?.lastSuccessAt ??
+            app.account?.lastCheck ??
+            null,
+        );
+        const firstCheck = checkTimes[0];
+        const sharedCheck =
+          blocked &&
+          block.apps.length === 4 &&
+          firstCheck != null &&
+          checkTimes.every((at) => at !== null && Math.floor(at / 60_000) === Math.floor(firstCheck / 60_000))
+            ? `All services last checked ${checkedWhen(firstCheck, now)}`
+            : null;
+        const live = block.apps.find(
+          (app) =>
+            app.account?.id &&
+            ['connected', 'importing', 'interrupted', ...Object.keys(BROWSER_ACCOUNT_STATE_LABELS)].includes(
+              app.account.state,
+            ),
+        );
+        const accountKey = block.apps.find((app) => app.account?.id)?.account?.key ?? block.key;
+        const menuActions: { label: string; onSelect: () => void; testId: string; ariaLabel: string }[] = [];
+        const apps = block.apps.map((entry) => {
+          const account = entry.account!;
+          const source = entry.source as GoogleRowSource;
+          const run = (action: Exclude<GoogleAccountAction, 'disconnect'>): void => {
+            if (action === 'cancel') void actions.onCancelConnect(source, account.id);
+            else if (action === 'delete')
+              actions.setRetention({
+                source: source as RetentionSource,
+                mode: action,
+                key: Date.now(),
+                accountId: account.id,
+                accountLabel: account.label,
+              });
+            else void actions.onConnect(source, account.key);
+          };
+          const checks = checksOf(actions, source, account.id || '\u0000');
+          const serviceCheckedAt = checks.rows[0]?.lastSuccessAt ?? account.lastCheck;
+          const all = googleEntryActions(account).filter(
+            (action) => action !== 'cancel' || !accountBlocksImport(account, checks),
           );
-          const accountKey = block.apps.find((app) => app.account?.id)?.account?.key ?? block.key;
-          const apps = block.apps.map((entry) => {
-            const account = entry.account!;
-            const source = entry.source as GoogleRowSource;
-            const run = (action: GoogleAccountAction): void => {
-              if (action === 'cancel') void actions.onCancelConnect(source, account.id);
-              else if (action === 'delete' || action === 'disconnect')
-                // Disconnect Drive (D13) stops Drive alone, with the retention choice of a Disconnect.
-                actions.setRetention({
-                  source: source as RetentionSource,
-                  mode: action,
-                  key: Date.now(),
-                  accountId: account.id,
-                  accountLabel: account.label,
-                });
-              else void actions.onConnect(source, account.key);
-            };
-            const checks = checksOf(actions, source, account.id || '\u0000');
-            const all = googleEntryActions(account, source).filter(
-              (action) => action !== 'cancel' || !accountBlocksImport(account, checks),
-            );
-            // Turning the app on (or back on) stays a button; changing an app already on goes in More.
-            const inMenu = (action: GoogleAccountAction): boolean =>
-              action === 'delete' || (action === 'reimport' && account.state !== 'disconnected-retained');
-            const buttons = (
-              <>
-                {all
-                  .filter((a) => !inMenu(a))
-                  .map((action) => (
-                    <Act
-                      key={action}
-                      disabled={lock}
-                      onClick={() => run(action)}
-                      testId={`${action}-${source}-${account.key}`}
-                    >
-                      {googleActionLabel(action, source)}
-                    </Act>
-                  ))}
-                <More
-                  label={`${entry.app}, ${block.title}`}
-                  disabled={lock}
-                  testId={`more-${source}-${account.key}`}
-                  items={all.filter(inMenu).map((action) => ({
-                    label: googleActionLabel(action, source),
-                    onSelect: () => run(action),
-                    testId: `${action}-${source}-${account.key}`,
-                  }))}
-                />
-              </>
-            );
-            return appRow({
-              entry,
-              checks,
-              now,
-              testId: `account-${source}-${account.key}`,
-              actions: all.length ? buttons : undefined,
-              meta:
-                source === 'google-drive' ? (
-                  <p className="settings-note">
-                    Names and details only. While you search, what you type is also sent to Google. Ask can read a
-                    file&apos;s text when you ask about it; Brief keeps that text until the file changes or you delete
-                    it from Brief.
-                  </p>
-                ) : undefined,
-              notes:
-                account.message && account.state === 'interrupted' ? (
-                  <Failure testId={`account-note-${source}-${account.key}`}>{account.message}</Failure>
-                ) : null,
+          // Turning an app on stays beside its row; changes to an active app share the account menu.
+          const inMenu = (action: GoogleAccountAction): boolean =>
+            action === 'delete' || (action === 'reimport' && account.state !== 'disconnected-retained');
+          for (const action of all.filter(inMenu)) {
+            const label =
+              action === 'delete'
+                ? `Delete imported data for ${entry.app}`
+                : `${googleActionLabel(action)} ${entry.app}`;
+            menuActions.push({
+              label,
+              ariaLabel: `${label} for ${block.title}`,
+              onSelect: () => run(action),
+              testId: `${action}-${source}-${account.key}`,
             });
+          }
+          const buttons = all
+            .filter((a) => !inMenu(a))
+            .map((action) => (
+              <Act
+                key={action}
+                disabled={lock}
+                onClick={() => run(action)}
+                testId={`${action}-${source}-${account.key}`}
+              >
+                {googleActionLabel(action)}
+              </Act>
+            ));
+          const row = appRow({
+            entry,
+            checks,
+            now,
+            testId: `account-${source}-${account.key}`,
+            compact: true,
+            compactCountNoun: GOOGLE_COUNT_NOUN[source],
+            compactPhaseDetails: source === 'gmail',
+            actions: buttons.length ? <>{buttons}</> : undefined,
+            notes:
+              account.message && account.state === 'interrupted' ? (
+                <Failure testId={`account-note-${source}-${account.key}`}>{account.message}</Failure>
+              ) : null,
           });
-          return (
-            <BrandAccount
-              key={block.key}
-              brand={brand}
-              block={block}
-              actions={actions}
-              lock={lock}
-              testId={`google-account-${accountKey}`}
-              connection={blockConnection(actions, block)}
-              targeted={reviewAccount === block.key || reviewAccount === accountKey}
-              // The account's own Reconnect when its browser session needs a sign-in (google-accounts delta).
-              onSignIn={() => void actions.onConnect('gmail', accountKey, true)}
-              onConnectKept={() => void actions.onConnect('gmail', accountKey)}
-              statusIds={{
-                'sign-in-again': `reconnect-google-${accountKey}`,
-                'check-again': `check-again-google-${accountKey}`,
-                connect: `connect-google-${accountKey}`,
-              }}
-              onDisconnect={
-                live
-                  ? () =>
-                      actions.setRetention({
-                        source: live.source as RetentionSource,
-                        mode: 'disconnect',
-                        key: Date.now(),
-                        accountId: live.account!.id,
-                        accountLabel: block.title,
-                      })
-                  : undefined
-              }
-              disconnectId={`disconnect-google-${accountKey}`}
-              apps={apps}
-            />
-          );
-        })}
-      </AccountGroup>
+          if (
+            !blocked ||
+            (!signInBlocksImport(account) && account.state !== 'needs-update') ||
+            account.count <= 0 ||
+            row.setAside
+          )
+            return row;
+          return {
+            ...row,
+            label: `${account.count.toLocaleString()} ${GOOGLE_COUNT_NOUN[source]}`,
+            detail: sharedCheck
+              ? ''
+              : row.detail || (serviceCheckedAt ? `Last checked ${formatRecordDate(serviceCheckedAt, false)}` : ''),
+          };
+        });
+        return (
+          <BrandAccount
+            key={block.key}
+            brand={brand}
+            block={block}
+            actions={actions}
+            lock={lock}
+            testId={`google-account-${accountKey}`}
+            connection={connection}
+            headerDetail={sharedCheck}
+            targeted={reviewAccount === block.key || reviewAccount === accountKey}
+            // The account's own Reconnect when its browser session needs a sign-in (google-accounts delta).
+            onSignIn={(connect) => void connect('gmail', accountKey, true)}
+            onConnectKept={(connect) => void connect('gmail', accountKey)}
+            statusIds={{
+              'sign-in-again': `reconnect-google-${accountKey}`,
+              'check-again': `check-again-google-${accountKey}`,
+              connect: `connect-google-${accountKey}`,
+            }}
+            onDisconnect={
+              live
+                ? () =>
+                    actions.setRetention({
+                      source: live.source as RetentionSource,
+                      mode: 'disconnect',
+                      key: Date.now(),
+                      accountId: live.account!.id,
+                      accountLabel: block.title,
+                    })
+                : undefined
+            }
+            disconnectId={`disconnect-google-${accountKey}`}
+            menuActions={menuActions}
+            apps={apps}
+          />
+        );
+      })}
       <BrandConnect
         provider="google"
         additionalAccount={brand.blocks.some((block) => blockConnection(actions, block).state !== 'kept')}
@@ -1431,7 +1778,6 @@ function GoogleBody({
           testId: 'gmail-backfill-days',
         }}
         connectId="add-google-account"
-        onReconnect={(key) => void actions.onConnect('gmail', key, true)}
       />
     </>
   );
@@ -1468,109 +1814,139 @@ function MicrosoftBody({
   const now = Date.now();
   return (
     <>
-      <AccountGroup brand={brand} syncStatuses={actions.syncStatuses}>
-        {brand.blocks.map((block) => {
-          const entry = block.apps[0]!;
-          const account = entry.account!;
-          const connection = blockConnection(actions, block);
-          // Disconnect needs an imported account (a Microsoft Disconnect names one).
-          const disconnectable = account.id !== '' && MICROSOFT_DISCONNECTABLE.has(account.state);
-          const run = (action: MicrosoftAccountAction): void => {
-            // Cancel pauses this account's running import and keeps its credential, as Gmail's does.
-            if (action === 'cancel') void actions.onCancelConnect('outlook-mail', account.id);
-            else if (action === 'delete')
-              actions.setRetention({
-                source: 'outlook-mail',
-                mode: 'delete',
-                key: Date.now(),
-                accountId: account.id,
-                accountLabel: account.label,
-              });
-            else void actions.onConnect('outlook-mail', account.key);
-          };
-          // The status line holds Sign in again, and Connect of a kept account.
-          const checks = checksOf(actions, 'outlook-mail', account.id || '\u0000');
-          const all = microsoftAccountActions(account).filter(
-            (action) =>
-              action !== 'reconnect' &&
-              !(action === 'connect' && connection.action === 'connect') &&
-              (action !== 'cancel' || !accountBlocksImport(account, checks)),
-          );
-          // Turning the app on (or back on) stays a button; changing an app already on goes in More.
-          const inMenu = (action: MicrosoftAccountAction): boolean => action === 'reimport' || action === 'delete';
-          const buttons = (
-            <>
-              {all
-                .filter((a) => !inMenu(a))
-                .map((action) => (
-                  <Act
-                    key={action}
-                    disabled={lock}
-                    onClick={() => run(action)}
-                    testId={`${action}-outlook-mail-${account.key}`}
-                  >
-                    {microsoftActionLabel(action)}
-                  </Act>
-                ))}
-              <More
-                label={`${entry.app}, ${block.title}`}
-                disabled={lock}
-                testId={`more-outlook-mail-${account.key}`}
-                items={all.filter(inMenu).map((action) => ({
-                  label: microsoftActionLabel(action),
-                  onSelect: () => run(action),
-                  testId: `${action}-outlook-mail-${account.key}`,
-                }))}
-              />
-            </>
-          );
-          const signIn = (): void => void actions.onConnect('outlook-mail', account.key);
-          return (
-            <BrandAccount
-              key={block.key}
-              brand={brand}
-              block={block}
-              actions={actions}
-              lock={lock}
-              testId={`microsoft-account-${account.key}`}
-              connection={connection}
-              onSignIn={signIn}
-              onConnectKept={signIn}
-              statusIds={{
-                'sign-in-again': `reconnect-outlook-mail-${account.key}`,
-                'check-again': `check-again-outlook-mail-${account.key}`,
-                connect: `connect-outlook-mail-${account.key}`,
-              }}
-              onDisconnect={
-                disconnectable
-                  ? () =>
-                      actions.setRetention({
-                        source: 'outlook-mail',
-                        mode: 'disconnect',
-                        key: Date.now(),
-                        accountId: account.id,
-                        accountLabel: block.title,
-                      })
-                  : undefined
-              }
-              disconnectId={`disconnect-microsoft-${account.key}`}
-              apps={[
-                appRow({
-                  entry,
-                  checks,
-                  now,
-                  testId: `account-outlook-mail-${account.key}`,
-                  actions: all.length ? buttons : undefined,
-                  notes:
-                    account.message && account.state === 'interrupted' ? (
-                      <Failure testId={`account-note-outlook-mail-${account.key}`}>{account.message}</Failure>
-                    ) : null,
-                }),
-              ]}
+      {brand.blocks.map((block) => {
+        const entry = block.apps[0]!;
+        const account = entry.account!;
+        const connection = blockConnection(actions, block);
+        // Disconnect needs an imported account (a Microsoft Disconnect names one).
+        const disconnectable = account.id !== '' && MICROSOFT_DISCONNECTABLE.has(account.state);
+        const run = (action: MicrosoftAccountAction): void => {
+          // Cancel pauses this account's running import and keeps its credential, as Gmail's does.
+          if (action === 'cancel') void actions.onCancelConnect('outlook-mail', account.id);
+          else if (action === 'delete')
+            actions.setRetention({
+              source: 'outlook-mail',
+              mode: 'delete',
+              key: Date.now(),
+              accountId: account.id,
+              accountLabel: account.label,
+            });
+          else void actions.onConnect('outlook-mail', account.key);
+        };
+        // The status line holds Sign in again, and Connect of a kept account.
+        const checks = checksOf(actions, 'outlook-mail', account.id || '\u0000');
+        const checkAt = checks.rows[0]?.lastSuccessAt ?? account.lastCheck;
+        const progress = checks.rows[0]?.progress;
+        const keptDelete = connection.state === 'kept' && microsoftAccountActions(account).includes('delete');
+        const all = microsoftAccountActions(account).filter(
+          (action) =>
+            action !== 'reconnect' &&
+            !(action === 'delete' && keptDelete) &&
+            !(action === 'connect' && connection.action === 'connect') &&
+            (action !== 'cancel' || !accountBlocksImport(account, checks)),
+        );
+        // Turning the app on (or back on) stays a button; changing an app already on goes in More.
+        const inMenu = (action: MicrosoftAccountAction): boolean => action === 'reimport' || action === 'delete';
+        const buttons = (
+          <>
+            {all
+              .filter((a) => !inMenu(a))
+              .map((action) => (
+                <Act
+                  key={action}
+                  disabled={lock}
+                  onClick={() => run(action)}
+                  testId={`${action}-outlook-mail-${account.key}`}
+                >
+                  {microsoftActionLabel(action)}
+                </Act>
+              ))}
+            <More
+              label={`${entry.app}, ${block.title}`}
+              disabled={lock}
+              testId={`more-outlook-mail-${account.key}`}
+              items={all.filter(inMenu).map((action) => ({
+                label: microsoftActionLabel(action),
+                onSelect: () => run(action),
+                testId: `${action}-outlook-mail-${account.key}`,
+              }))}
             />
-          );
-        })}
-      </AccountGroup>
+          </>
+        );
+        const signIn = (connect: Connect): void => void connect('outlook-mail', account.key);
+        const accountDetail =
+          block.detail === 'Personal'
+            ? 'Personal Microsoft account'
+            : typeof block.detail === 'string' && connection.state === 'sign-in-needed' && checkAt
+              ? `${block.detail} · ${checkedDescription(checkAt, now)}`
+              : undefined;
+        const row = appRow({
+          entry,
+          checks,
+          now,
+          testId: `account-outlook-mail-${account.key}`,
+          compact: true,
+          compactCountNoun: 'messages',
+          actionsInPhase: true,
+          actions: all.length ? buttons : undefined,
+          notes:
+            account.message && account.state === 'interrupted' ? (
+              <Failure testId={`account-note-outlook-mail-${account.key}`}>{account.message}</Failure>
+            ) : null,
+        });
+        const count = Math.max(account.count, progress?.read.count ?? 0);
+        const compactRow =
+          count > 0 && !row.setAside && (connection.state === 'connected' || connection.state === 'sign-in-needed')
+            ? {
+                ...row,
+                label: `Outlook Mail · ${count.toLocaleString()} messages${connection.state === 'connected' && checkAt ? ` · checked ${checkedClock(checkAt)}` : ''}`,
+                detail: '',
+              }
+            : row;
+        return (
+          <BrandAccount
+            key={block.key}
+            brand={brand}
+            block={block}
+            actions={actions}
+            lock={lock}
+            testId={`microsoft-account-${account.key}`}
+            connection={connection}
+            headerDetail={accountDetail}
+            onSignIn={signIn}
+            onConnectKept={signIn}
+            statusIds={{
+              'sign-in-again': `reconnect-outlook-mail-${account.key}`,
+              'check-again': `check-again-outlook-mail-${account.key}`,
+              connect: `connect-outlook-mail-${account.key}`,
+            }}
+            onDisconnect={
+              disconnectable
+                ? () =>
+                    actions.setRetention({
+                      source: 'outlook-mail',
+                      mode: 'disconnect',
+                      key: Date.now(),
+                      accountId: account.id,
+                      accountLabel: block.title,
+                    })
+                : undefined
+            }
+            disconnectId={`disconnect-microsoft-${account.key}`}
+            onDelete={keptDelete ? () => run('delete') : undefined}
+            deleteId={`delete-outlook-mail-${account.key}`}
+            apps={[compactRow]}
+          >
+            <TeamsSourceRow
+              accountKey={account.key}
+              accountType={account.microsoft?.accountType ?? 'personal'}
+              source={actions.teamsStates?.find((state) => state.accountKey === account.key)}
+              actions={actions}
+              disabled={lock || actions.busy}
+            />
+          </BrandAccount>
+        );
+      })}
       <BrandConnect
         provider="microsoft"
         additionalAccount={brand.blocks.some((block) => blockConnection(actions, block).state !== 'kept')}
@@ -1583,7 +1959,6 @@ function MicrosoftBody({
           testId: 'outlook-backfill-days',
         }}
         connectId="add-microsoft"
-        onReconnect={(key) => void actions.onConnect('outlook-mail', key)}
       />
     </>
   );
@@ -1627,101 +2002,108 @@ function WhatsappBody({
       {actions.historyAvailability === 'unavailable' ? (
         <Note>WhatsApp history unavailable; any shown coverage is stale.</Note>
       ) : null}
-      <AccountGroup brand={brand} syncStatuses={actions.syncStatuses}>
-        {brand.blocks.map((block) => {
-          const entry = block.apps[0]!;
-          const account = entry.account!;
-          const h = actions.whatsappHistory[account.id];
-          const waiting = h ? h.pending + h.unanswered : 0;
-          // A failed read and a chat that waits until it is read do not wait for the phone (10.5).
-          const apart = h
-            ? [
-                historyCountText('whatsapp-history-unavailable', h.failed ?? 0),
-                historyCountText('whatsapp-chat-unread', h.unread ?? 0),
-              ].filter(Boolean)
-            : [];
-          const checks = checksOf(actions, 'whatsapp', account.id);
-          const all = whatsappAccountActions(account).filter(
-            (action) => action !== 'cancel' || !accountBlocksImport(account, checks),
-          );
-          const run = (action: WhatsappAccountAction): void => {
-            if (action === 'cancel') void actions.onCancelConnect('whatsapp', account.id);
-            else if (action === 'disconnect' || action === 'delete')
-              actions.setRetention({
-                source: 'whatsapp',
-                mode: action,
-                key: Date.now(),
-                accountId: account.id,
-                accountLabel: account.label,
-              });
-            else void actions.onConnect('whatsapp', account.key);
-          };
-          // Link again, Check again and Disconnect… are the account's; the chats row keeps the rest.
-          const rowActions = all.filter((action) => action === 'cancel' || action === 'delete');
-          const relink = (): void => run('relink');
-          return (
-            <BrandAccount
-              key={block.key}
-              brand={brand}
-              block={block}
-              actions={actions}
-              lock={lock}
-              testId={`account-whatsapp-${account.key}`}
-              connection={blockConnection(actions, block)}
-              onSignIn={relink}
-              onConnectKept={relink}
-              statusIds={{
-                'sign-in-again': `relink-whatsapp-${account.key}`,
-                'check-again': `check-again-whatsapp-${account.key}`,
-                connect: `relink-whatsapp-${account.key}`,
-              }}
-              onDisconnect={all.includes('disconnect') ? () => run('disconnect') : undefined}
-              disconnectId={`disconnect-whatsapp-${account.key}`}
-              apps={[
-                appRow({
-                  entry,
-                  checks,
-                  now,
-                  testId: `app-whatsapp-${account.key}`,
-                  actions: rowActions.length ? (
-                    <>
-                      {rowActions.map((action) => (
-                        <Act
-                          key={action}
-                          disabled={lock}
-                          onClick={() => run(action)}
-                          testId={`${action}-whatsapp-${account.key}`}
-                        >
-                          {WHATSAPP_LABEL[action]}
-                        </Act>
-                      ))}
-                    </>
-                  ) : undefined,
-                  meta: (
-                    <>
-                      {h && h.chats > 0 ? (
+      {brand.blocks.map((block) => {
+        const entry = block.apps[0]!;
+        const account = entry.account!;
+        const h = actions.whatsappHistory[account.id];
+        const waiting = h ? h.pending + h.unanswered + (h.unread ?? 0) : 0;
+
+        const historyNeeds = h
+          ? [
+              waiting ? `Brief will retry ${waiting} ${waiting === 1 ? 'chat' : 'chats'} automatically.` : null,
+              h.failed ? `${historyCountText('whatsapp-history-unavailable', h.failed)}.` : null,
+            ]
+              .filter(Boolean)
+              .join(' ')
+          : '';
+        const checks = checksOf(actions, 'whatsapp', account.id);
+        const all = whatsappAccountActions(account).filter(
+          (action) => action !== 'cancel' || !accountBlocksImport(account, checks),
+        );
+        const run = (action: WhatsappAccountAction): void => {
+          if (action === 'cancel') void actions.onCancelConnect('whatsapp', account.id);
+          else if (action === 'disconnect' || action === 'delete')
+            actions.setRetention({
+              source: 'whatsapp',
+              mode: action,
+              key: Date.now(),
+              accountId: account.id,
+              accountLabel: account.label,
+            });
+          else void actions.onConnect('whatsapp', account.key);
+        };
+        // Link again, Check again and Disconnect… are the account's; the chats row keeps the rest.
+        const keptDelete = blockConnection(actions, block).state === 'kept' && all.includes('delete');
+        const rowActions = all.filter((action) => action === 'cancel' || (action === 'delete' && !keptDelete));
+        const relink = (connect: Connect): void => void connect('whatsapp', account.key);
+        return (
+          <BrandAccount
+            key={block.key}
+            brand={brand}
+            block={block}
+            actions={actions}
+            lock={lock}
+            testId={`account-whatsapp-${account.key}`}
+            connection={blockConnection(actions, block)}
+            onSignIn={relink}
+            onConnectKept={relink}
+            statusIds={{
+              'sign-in-again': `relink-whatsapp-${account.key}`,
+              'check-again': `check-again-whatsapp-${account.key}`,
+              connect: `relink-whatsapp-${account.key}`,
+            }}
+            onDisconnect={all.includes('disconnect') ? () => run('disconnect') : undefined}
+            disconnectId={`disconnect-whatsapp-${account.key}`}
+            onDelete={keptDelete ? () => run('delete') : undefined}
+            deleteId={`delete-whatsapp-${account.key}`}
+            afterActions={
+              h && h.chats > 0 && account.state !== 'disconnected-retained' && historyNeeds ? (
+                <p className="settings-whatsapp__history-needs">{historyNeeds}</p>
+              ) : null
+            }
+            apps={[
+              appRow({
+                entry,
+                checks,
+                now,
+                testId: `app-whatsapp-${account.key}`,
+                actions: rowActions.length ? (
+                  <>
+                    {rowActions.map((action) => (
+                      <Act
+                        key={action}
+                        disabled={lock}
+                        onClick={() => run(action)}
+                        testId={`${action}-whatsapp-${account.key}`}
+                      >
+                        {WHATSAPP_LABEL[action]}
+                      </Act>
+                    ))}
+                  </>
+                ) : undefined,
+                meta: (
+                  <>
+                    {account.state === 'disconnected-retained' ? (
+                      <p className="settings-note">Previous number</p>
+                    ) : null}
+                    {h && h.chats > 0 && account.state !== 'disconnected-retained' ? (
+                      <>
                         <p className="settings-note">
-                          Older history: {h.reached + h.exhausted} of {h.chats} chats complete
-                          {waiting ? `, ${waiting} waiting for your phone` : ''}
-                          {apart.map((part) => `, ${part}`).join('')}
+                          Older history · {h.reached + h.exhausted} of {h.chats} chats complete
                         </p>
-                      ) : null}
-                      <p className="settings-note">
-                        Brief downloads message attachments under 25 MB automatically. Choose Download for larger files
-                        or files with an unknown size.
-                      </p>
-                    </>
-                  ),
-                  notes:
-                    account.message && account.state !== 'reconnect-needed' && !signInBlocksImport(account) ? (
-                      <Failure testId={`account-note-whatsapp-${account.key}`}>{account.message}</Failure>
-                    ) : null,
-                }),
-              ]}
-            />
-          );
-        })}
-      </AccountGroup>
+                      </>
+                    ) : null}
+                  </>
+                ),
+                notes:
+                  account.message && account.state !== 'reconnect-needed' && !signInBlocksImport(account) ? (
+                    <Failure testId={`account-note-whatsapp-${account.key}`}>{account.message}</Failure>
+                  ) : null,
+              }),
+            ]}
+          />
+        );
+      })}
       <BrandConnect
         provider="whatsapp"
         additionalAccount={!!held}
@@ -1735,7 +2117,6 @@ function WhatsappBody({
         }}
         connectId="add-whatsapp-account"
         limitReached={held ? { label: held.title } : null}
-        onReconnect={(key) => void actions.onConnect('whatsapp', key)}
       />
     </>
   );
@@ -1788,98 +2169,107 @@ function ObsidianBody({
   const now = Date.now();
   return (
     <>
-      <AccountGroup brand={brand} syncStatuses={actions.syncStatuses}>
-        {brand.blocks.map((block) => {
-          const entry = block.apps[0]!;
-          const account = entry.account!;
-          const checks = checksOf(actions, 'obsidian', account.id);
-          const all = obsidianVaultActions(account).filter(
-            (action) => action !== 'cancel' || !accountBlocksImport(account, checks),
-          );
-          const run = (action: ObsidianVaultAction): void => {
-            if (action === 'cancel') void actions.onCancelConnect('obsidian', account.id);
-            else if (action === 'reimport')
-              void actions.onObsidian(() => brief().connectConnector('obsidian', { accountKey: account.key }));
-            else
-              actions.setRetention({
-                source: 'obsidian',
-                mode: action === 'delete' ? 'delete' : 'disconnect',
-                key: Date.now(),
-                accountId: account.id,
-                accountLabel: account.label,
-              });
-          };
-          const connection = blockConnection(actions, block);
-          const vaultConnection =
-            account.state === 'replaced' && account.message && connection.state === 'unavailable'
-              ? { ...connection, reason: { kind: 'need' as const, text: account.message.replace(/\.$/, '') } }
-              : connection;
-          // Disconnect… is the vault's; the Notes row keeps Cancel, Reimport and Delete imported notes.
-          const rowActions = all.filter((action) => action !== 'disconnect');
-          return (
-            <BrandAccount
-              key={block.key}
-              brand={brand}
-              block={block}
-              actions={actions}
-              lock={lock}
-              testId={`account-obsidian-${account.label}`}
-              connection={vaultConnection}
-              onDisconnect={all.includes('disconnect') ? () => run('disconnect') : undefined}
-              disconnectId={`disconnect-obsidian-${account.label}`}
-              apps={[
-                appRow({
-                  entry,
-                  checks,
-                  now,
-                  testId: `app-obsidian-${account.label}`,
-                  actions: rowActions.length ? (
-                    <>
-                      {rowActions.map((action) => (
-                        <Act
-                          key={action}
-                          disabled={lock}
-                          onClick={() => run(action)}
-                          testId={`${action}-obsidian-${account.label}`}
-                        >
-                          {OBSIDIAN_LABEL[action]}
-                        </Act>
-                      ))}
-                    </>
-                  ) : undefined,
-                  meta: checks.rows.length ? undefined : (
-                    <p className="settings-note">
-                      Last check {account.lastCheck ? formatRecordDate(account.lastCheck, false) : 'not yet'}
-                    </p>
-                  ),
-                  notes: (
-                    <>
-                      {account.message && account.state !== 'replaced' ? (
-                        <Failure testId={`account-note-obsidian-${account.label}`}>{account.message}</Failure>
-                      ) : null}
-                      {account.settingsUrl ? (
-                        <Act
-                          onClick={() => void actions.onRevoke(account.settingsUrl!)}
-                          testId={`open-settings-obsidian-${account.label}`}
-                        >
-                          Open System Settings
-                        </Act>
-                      ) : null}
-                    </>
-                  ),
-                }),
-              ]}
-            />
-          );
-        })}
-      </AccountGroup>
+      {brand.blocks.map((block) => {
+        const entry = block.apps[0]!;
+        const account = entry.account!;
+        const checks = checksOf(actions, 'obsidian', account.id);
+        const all = obsidianVaultActions(account).filter(
+          (action) => action !== 'cancel' || !accountBlocksImport(account, checks),
+        );
+        const run = (action: ObsidianVaultAction): void => {
+          if (action === 'cancel') void actions.onCancelConnect('obsidian', account.id);
+          else if (action === 'reimport')
+            void actions.onObsidian(() => brief().connectConnector('obsidian', { accountKey: account.key }));
+          else
+            actions.setRetention({
+              source: 'obsidian',
+              mode: action === 'delete' ? 'delete' : 'disconnect',
+              key: Date.now(),
+              accountId: account.id,
+              accountLabel: account.label,
+            });
+        };
+        const connection = blockConnection(actions, block);
+        const vaultConnection =
+          account.state === 'replaced' && account.message && connection.state === 'unavailable'
+            ? { ...connection, reason: { kind: 'need' as const, text: account.message.replace(/\.$/, '') } }
+            : connection;
+        // Disconnect… is the vault's; the Notes row keeps Cancel, Reimport and Delete imported notes.
+        const keptDelete = vaultConnection.state === 'kept' && all.includes('delete');
+        const rowActions = all.filter((action) => action !== 'disconnect' && (action !== 'delete' || !keptDelete));
+        const row = appRow({
+          entry,
+          checks,
+          now,
+          testId: `app-obsidian-${account.label}`,
+          compactPhaseDetails: true,
+          actions: rowActions.length ? (
+            <>
+              {rowActions.map((action) => (
+                <Act
+                  key={action}
+                  disabled={lock}
+                  onClick={() => run(action)}
+                  testId={`${action}-obsidian-${account.label}`}
+                >
+                  {OBSIDIAN_LABEL[action]}
+                </Act>
+              ))}
+            </>
+          ) : undefined,
+          meta: checks.rows.length ? undefined : (
+            <p className="settings-note">
+              Last check {account.lastCheck ? formatRecordDate(account.lastCheck, false) : 'not yet'}
+            </p>
+          ),
+          notes: (
+            <>
+              {account.message && account.state !== 'replaced' ? (
+                <Failure testId={`account-note-obsidian-${account.label}`}>{account.message}</Failure>
+              ) : null}
+              {account.settingsUrl ? (
+                <Act
+                  onClick={() => void actions.onRevoke(account.settingsUrl!)}
+                  testId={`open-settings-obsidian-${account.label}`}
+                >
+                  Open System Settings
+                </Act>
+              ) : null}
+            </>
+          ),
+        });
+        const compactRow =
+          checks.rows.some((check) => !!check.progress) && account.lastCheck
+            ? { ...row, label: `Last checked ${checkedClock(account.lastCheck)}`, detail: '' }
+            : vaultConnection.state === 'connected' && account.lastCheck && account.count > 0
+              ? {
+                  ...row,
+                  label: `${account.count.toLocaleString()} notes · checked ${checkedClock(account.lastCheck)}`,
+                  detail: '',
+                }
+              : row;
+        return (
+          <BrandAccount
+            key={block.key}
+            brand={brand}
+            block={block}
+            actions={actions}
+            lock={lock}
+            testId={`account-obsidian-${account.label}`}
+            connection={vaultConnection}
+            preserveCheckedWhileImporting
+            onDisconnect={all.includes('disconnect') ? () => run('disconnect') : undefined}
+            disconnectId={`disconnect-obsidian-${account.label}`}
+            onDelete={keptDelete ? () => run('delete') : undefined}
+            deleteId={`delete-obsidian-${account.label}`}
+            apps={[compactRow]}
+          />
+        );
+      })}
       <Block title="For new vaults" testId="settings-obsidian-new">
         <div className="settings-permission">
           <div className="settings-app__main">
             <p className="settings-app__name">This vault holds</p>
-            <p className="settings-note">
-              Choose before adding a vault. Every note carries this context; you can change it later.
-            </p>
           </div>
           <Segmented
             label="What a new vault holds"
@@ -1894,6 +2284,14 @@ function ObsidianBody({
             }))}
           />
         </div>
+        <ObsidianAdd actions={actions} off={off} context={context} />
+        <details className="settings-vault-facts">
+          <summary>What to know</summary>
+          <p className="settings-note">
+            Brief reads notes in place and checks for changes about once a minute while open. Your vault files stay
+            unchanged.
+          </p>
+        </details>
         {actions.obsidianNotice ? (
           <p role="alert" className="settings-failure" data-testid="obsidian-notice">
             {actions.obsidianNotice}
@@ -1923,136 +2321,138 @@ function SlackBody({ brand, actions, off }: { brand: BrandView; actions: Setting
           {actions.slackNotice}
         </p>
       ) : null}
-      <AccountGroup brand={brand} syncStatuses={actions.syncStatuses}>
-        {brand.blocks.map((block) => {
-          const entry = block.apps[0]!;
-          const account = entry.account!;
-          const facts = account.slack;
-          const live =
-            account.state === 'connected' ||
-            account.state === 'importing' ||
-            account.state === 'interrupted' ||
-            account.state === 'reconnect-needed';
-          const reclaim =
-            live || account.state === 'disconnected-retained' ? reclaimLine(facts?.reclaim ?? null) : null;
-          const checks = checksOf(actions, 'slack', account.id);
-          const all = slackAccountActions(account).filter(
-            (action) => action !== 'cancel' || !accountBlocksImport(account, checks),
-          );
-          const run = (action: SlackAccountAction): void => {
-            if (action === 'cancel') void actions.onCancelConnect('slack', account.id);
-            else if (action === 'conversations')
-              actions.setSlackPicker({ accountId: account.id, workspace: account.label });
-            else if (action === 'disconnect' || action === 'delete')
-              actions.setRetention({
-                source: 'slack',
-                mode: action,
-                key: Date.now(),
-                accountId: account.id,
-                accountLabel: account.label,
-              });
-            else void actions.onConnect('slack', account.key);
-          };
-          // Sign in again, Check again and Disconnect… are the workspace's; the Messages row keeps the rest.
-          const rowActions = all.filter(
-            (action) => action === 'conversations' || action === 'cancel' || action === 'delete',
-          );
-          const signIn = (): void => run('sign-in');
-          return (
-            <BrandAccount
-              key={block.key}
-              brand={brand}
-              block={block}
-              actions={actions}
-              lock={lock}
-              testId={`account-slack-${account.key}`}
-              connection={blockConnection(actions, block)}
-              onSignIn={signIn}
-              onConnectKept={signIn}
-              statusIds={{
-                'sign-in-again': `sign-in-slack-${account.key}`,
-                'check-again': `check-again-slack-${account.key}`,
-                connect: `sign-in-slack-${account.key}`,
-              }}
-              onDisconnect={all.includes('disconnect') ? () => run('disconnect') : undefined}
-              disconnectId={`disconnect-slack-${account.key}`}
-              apps={[
-                appRow({
-                  entry,
-                  checks,
-                  now,
-                  testId: `app-slack-${account.key}`,
-                  actions: rowActions.length ? (
-                    <>
-                      {rowActions.map((action) => (
-                        <Act
-                          key={action}
-                          disabled={lock}
-                          onClick={() => run(action)}
-                          testId={`${action}-slack-${account.key}`}
-                        >
-                          {SLACK_ACTION_LABEL[action]}
-                        </Act>
-                      ))}
-                    </>
-                  ) : undefined,
-                  meta: (
-                    <>
-                      <p className="settings-note">{SLACK_FILES_NOTE}</p>
-                      {reclaim ? (
-                        <div className="settings-retained" data-testid={`slack-reclaim-${account.key}`}>
-                          <span>{reclaim}</span>
-                          <Act
-                            disabled={lock || actions.slackFreeing}
-                            onClick={() =>
-                              actions.setSlackFreeSpace({
-                                accountId: account.id,
-                                workspace: account.label,
-                                reclaim: { files: facts!.reclaim!.files, bytes: facts!.reclaim!.bytes },
-                              })
-                            }
-                            testId={`free-space-slack-${account.key}`}
-                          >
-                            Free up space
-                          </Act>
-                        </div>
-                      ) : null}
-                    </>
-                  ),
-                  notes:
-                    account.message && account.state !== 'reconnect-needed' && !signInBlocksImport(account) ? (
-                      <Note testId={`account-note-slack-${account.key}`}>{account.message}</Note>
-                    ) : null,
-                }),
-              ]}
-            >
-              {live && facts ? (
-                <div className="settings-permission">
-                  <div className="settings-app__main">
-                    <p className="settings-app__name">Import window</p>
-                    <p className="settings-note">
-                      A longer window reads older messages of every chosen conversation; a shorter one keeps what was
-                      imported.
-                    </p>
+      {brand.blocks.map((block) => {
+        const entry = block.apps[0]!;
+        const account = entry.account!;
+        const facts = account.slack;
+        const live =
+          account.state === 'connected' ||
+          account.state === 'importing' ||
+          account.state === 'interrupted' ||
+          account.state === 'reconnect-needed';
+        const reclaim = live || account.state === 'disconnected-retained' ? reclaimLine(facts?.reclaim ?? null) : null;
+        const checks = checksOf(actions, 'slack', account.id);
+        const all = slackAccountActions(account).filter(
+          (action) => action !== 'cancel' || !accountBlocksImport(account, checks),
+        );
+        const run = (action: SlackAccountAction): void => {
+          if (action === 'cancel') void actions.onCancelConnect('slack', account.id);
+          else if (action === 'conversations')
+            actions.setSlackPicker({ accountId: account.id, workspace: account.label });
+          else if (action === 'disconnect' || action === 'delete')
+            actions.setRetention({
+              source: 'slack',
+              mode: action,
+              key: Date.now(),
+              accountId: account.id,
+              accountLabel: account.label,
+            });
+          else void actions.onConnect('slack', account.key);
+        };
+        // Sign in again, Check again and Disconnect… are the workspace's; the Messages row keeps the rest.
+        const keptDelete = blockConnection(actions, block).state === 'kept' && all.includes('delete');
+        const rowActions = all.filter((action) => action === 'conversations' || (action === 'delete' && !keptDelete));
+        const signIn = (connect: Connect): void => void connect('slack', account.key);
+        return (
+          <BrandAccount
+            key={block.key}
+            brand={brand}
+            block={
+              account.state === 'importing'
+                ? { ...block, detail: `${account.count.toLocaleString()} messages · ${account.key}` }
+                : block
+            }
+            actions={actions}
+            lock={lock}
+            testId={`account-slack-${account.key}`}
+            connection={blockConnection(actions, block)}
+            onSignIn={signIn}
+            onConnectKept={signIn}
+            statusIds={{
+              'sign-in-again': `sign-in-slack-${account.key}`,
+              'check-again': `check-again-slack-${account.key}`,
+              connect: `sign-in-slack-${account.key}`,
+            }}
+            onDisconnect={all.includes('disconnect') ? () => run('disconnect') : undefined}
+            disconnectId={`disconnect-slack-${account.key}`}
+            menuActions={
+              all.includes('cancel')
+                ? [{ label: 'Cancel import', onSelect: () => run('cancel'), testId: `cancel-slack-${account.key}` }]
+                : []
+            }
+            onDelete={keptDelete ? () => run('delete') : undefined}
+            deleteId={`delete-slack-${account.key}`}
+            apps={[
+              appRow({
+                entry,
+                checks,
+                now,
+                testId: `app-slack-${account.key}`,
+                compactPhaseDetails: true,
+                actions: rowActions.length ? (
+                  <>
+                    {rowActions.map((action) => (
+                      <Act
+                        key={action}
+                        disabled={lock}
+                        onClick={() => run(action)}
+                        testId={`${action}-slack-${account.key}`}
+                      >
+                        {SLACK_ACTION_LABEL[action]}
+                      </Act>
+                    ))}
+                  </>
+                ) : undefined,
+                notes:
+                  account.message && account.state !== 'reconnect-needed' && !signInBlocksImport(account) ? (
+                    <Note testId={`account-note-slack-${account.key}`}>{account.message}</Note>
+                  ) : null,
+              }),
+            ]}
+            afterActions={
+              <>
+                {live && facts ? (
+                  <div className="settings-permission">
+                    <div className="settings-app__main">
+                      <p className="settings-app__name">Import window</p>
+                    </div>
+                    <Segmented
+                      label={`Import window for ${block.title}`}
+                      value={String(facts.windowDays)}
+                      testId={`slack-window-${account.key}`}
+                      options={GMAIL_BACKFILL_WINDOW_OPTIONS.map((option) => ({
+                        value: String(option.days),
+                        label: option.label,
+                        disabled: lock,
+                        testId: `slack-window-${account.key}-${option.days}`,
+                      }))}
+                      onChange={(days) => void actions.onSlackWindow(account.id, Number(days))}
+                    />
                   </div>
-                  <Segmented
-                    label={`Import window for ${block.title}`}
-                    value={String(facts.windowDays)}
-                    testId={`slack-window-${account.key}`}
-                    options={GMAIL_BACKFILL_WINDOW_OPTIONS.map((option) => ({
-                      value: String(option.days),
-                      label: option.label,
-                      disabled: lock,
-                      testId: `slack-window-${account.key}-${option.days}`,
-                    }))}
-                    onChange={(days) => void actions.onSlackWindow(account.id, Number(days))}
-                  />
-                </div>
-              ) : null}
-            </BrandAccount>
-          );
-        })}
-      </AccountGroup>
+                ) : null}
+                {reclaim ? (
+                  <div className="settings-retained" data-testid={`slack-reclaim-${account.key}`}>
+                    <span>{reclaim}</span>
+                    <Act
+                      disabled={lock || actions.slackFreeing}
+                      onClick={() =>
+                        actions.setSlackFreeSpace({
+                          accountId: account.id,
+                          workspace: account.label,
+                          reclaim: { files: facts!.reclaim!.files, bytes: facts!.reclaim!.bytes },
+                        })
+                      }
+                      testId={`free-space-slack-${account.key}`}
+                    >
+                      Free up space
+                    </Act>
+                  </div>
+                ) : null}
+              </>
+            }
+          />
+        );
+      })}
       <BrandConnect
         provider="slack"
         additionalAccount={brand.blocks.some((block) => blockConnection(actions, block).state !== 'kept')}
@@ -2065,11 +2465,7 @@ function SlackBody({ brand, actions, off }: { brand: BrandView; actions: Setting
           testId: 'slack-backfill-days',
         }}
         connectId="add-slack-workspace"
-        onReconnect={(key) => void actions.onConnect('slack', key)}
       />
-      <p className="settings-note" data-testid="slack-deletions-note">
-        {SLACK_DELETIONS_NOTE}
-      </p>
     </>
   );
 }

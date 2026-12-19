@@ -146,6 +146,9 @@ export class PriorityMatcher {
       this.setStatus(this.notOnStatus(enabled));
       return;
     }
+    // A ranking status belongs to the run that reported it. The next run reports its own, and a vendor with no
+    // Shortlist model never ranks (simplify-ai-provider-settings D2), so the old text must not wait for it.
+    if (this.current.state === 'ranking' || this.current.state === 'ranking-limit') this.setStatus({ state: 'idle' });
     if (this.pass) this.rerun = 'now';
     else this.launch();
   }

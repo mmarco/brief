@@ -45,11 +45,25 @@ export interface KnowledgePdfBounds {
 }
 
 export const KNOWLEDGE_VIEWS = ['all', 'notes', 'attachments', 'files'] as const;
-export const KNOWLEDGE_SORTS = ['recent', 'oldest', 'name'] as const;
+export const KNOWLEDGE_SORTS = [
+  'recent',
+  'oldest',
+  'name',
+  'sender',
+  'conversation',
+  'source',
+  'size',
+  'date',
+  'availability',
+] as const;
+export const KNOWLEDGE_LAYOUTS = ['inbox', 'table', 'gallery', 'conversations'] as const;
+export const KNOWLEDGE_SORT_DIRECTIONS = ['asc', 'desc'] as const;
 export const KNOWLEDGE_FILE_TYPES = ['document', 'image', 'video', 'audio', 'archive', 'other', 'note'] as const;
 export const KNOWLEDGE_AVAILABILITIES = ['local', 'online', 'unavailable'] as const;
 export type KnowledgeView = (typeof KNOWLEDGE_VIEWS)[number];
 export type KnowledgeSort = (typeof KNOWLEDGE_SORTS)[number];
+export type KnowledgeLayout = (typeof KNOWLEDGE_LAYOUTS)[number];
+export type KnowledgeSortDirection = (typeof KNOWLEDGE_SORT_DIRECTIONS)[number];
 export type KnowledgeFileType = (typeof KNOWLEDGE_FILE_TYPES)[number];
 export type KnowledgeAvailability = (typeof KNOWLEDGE_AVAILABILITIES)[number];
 export type KnowledgeSourceKind = InspectionSource | 'added';
@@ -57,6 +71,10 @@ export type KnowledgeSourceKind = InspectionSource | 'added';
 export interface KnowledgeListRequest {
   view: KnowledgeView;
   sort: KnowledgeSort;
+  sortDirection?: KnowledgeSortDirection | undefined;
+  layout?: KnowledgeLayout | undefined;
+  groupKey?: string | undefined;
+  selectedKey?: KnowledgeKey | undefined;
   source?: KnowledgeSourceKind | undefined;
   accountId?: string | undefined;
   starred?: boolean | undefined;
@@ -71,6 +89,8 @@ export interface KnowledgeListRequest {
 }
 
 export interface KnowledgeRow {
+  messageGroup?: { key: string; count: number; heading: string; thumbnailIds: string[] };
+  otherMessages?: number;
   key: KnowledgeKey;
   title: string;
   /** Display heading for a message attachment; title retains the stored filename. */
@@ -82,6 +102,7 @@ export interface KnowledgeRow {
   from: string | null;
   detail: string | null;
   fileType: KnowledgeFileType;
+  matchedPage?: number;
   availability: KnowledgeAvailability;
   starred: boolean;
   sizeBytes: number | null;
@@ -92,6 +113,17 @@ export interface KnowledgePage {
   total: number;
   nextCursor: string | null;
   generation: string;
+  groups?: KnowledgeGroup[];
+  selected?: KnowledgeRow | null;
+}
+
+export interface KnowledgeGroup {
+  key: string;
+  label: string;
+  source: KnowledgeSourceKind | null;
+  accountId: string | null;
+  accountLabel: string | null;
+  count: number;
 }
 
 export interface KnowledgeSource {

@@ -259,7 +259,10 @@ export function AskPage(): JSX.Element {
           .filter(Boolean)
           .join(' · ');
   const citationBranch = JSON.stringify(messages.map(({ id, role }) => [id, role]));
-  const citationMaps = useMemo(() => citationMapsByAnswer(messages, items), [citationBranch, items]);
+  const citationMaps = useMemo(
+    () => citationMapsByAnswer(messages, items, undefined, chat?.files),
+    [citationBranch, items, chat?.files],
+  );
   const callsByMessage = new Map<string, ChatToolCall[]>();
   for (const call of chat?.toolCalls ?? [])
     callsByMessage.set(call.messageId, [...(callsByMessage.get(call.messageId) ?? []), call]);

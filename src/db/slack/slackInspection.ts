@@ -179,7 +179,7 @@ export function listSlackContent(
     FROM slack_messages m WHERE ${listWhere('slack', inbox)} AND ${currentRecordSql('m', '@account', inbox ? 'active' : 'retrieval')} ${after(cursor, 'm.timestamp', 'm.record_id')}
     ORDER BY m.timestamp DESC,m.record_id DESC LIMIT ?`,
     )
-    .all({ ...readStateParams(accountId), ...inbox?.params }, ...afterArgs(cursor), request.limit + 1) as Row[];
+    .all({ ...readStateParams(accountId, _now), ...inbox?.params }, ...afterArgs(cursor), request.limit + 1) as Row[];
   const { items, nextCursor } = pageOf(rows, request.limit, timestampCursorOf);
   const contacts = recordContacts(
     db,

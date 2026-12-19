@@ -54,8 +54,12 @@ it('offers only Nomic, says it is optional and local, and downloads nothing on o
   const b = brief(initial);
   setBriefForTests(b);
   await render();
+  expect(element.textContent).not.toContain('Download and use');
+  act(() => element.querySelector('button')!.click());
   expect(element.textContent).toContain('nomic-embed-text:v1.5');
   expect(element.textContent).toContain('about 275 MB');
+  expect(element.textContent).toContain('On this device');
+  expect(element.textContent).toContain('Manage models');
   expect(element.textContent).not.toContain('Qwen');
   expect(element.querySelector('select')).toBeNull();
   expect(b.downloadSourceEmbedding).not.toHaveBeenCalled();
@@ -105,6 +109,11 @@ it('ignores an older action reply after a newer progress event', async () => {
   await render();
   await act(async () => {
     element.querySelector('button')!.click();
+  });
+  await act(async () => {
+    Array.from(element.querySelectorAll('button'))
+      .find((b) => b.textContent === 'Use downloaded model')!
+      .click();
   });
   await act(async () => {
     emit({ ...initial, sequence: 2, phase: 'indexing', active: 'nomic-embed-text-v1.5', enabled: true });

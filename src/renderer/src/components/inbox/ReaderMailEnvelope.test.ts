@@ -67,3 +67,49 @@ it.each(['cc', 'bcc'] as const)('keeps a %s-only recipient role truthful', async
     host.remove();
   }
 });
+
+// Value: protects=a mail sender and recipient no Contact holds preview their address (messaging-polish D1);
+// fails_when=the sender, the summary recipient or a details row stays plain text; seam=ReaderMailEnvelope and MailEnvelope.
+it('opens the no-Contact card on a mail sender, the summary recipient and the details rows', async () => {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        React.createElement(
+          MemoryRouter,
+          null,
+          React.createElement(ReaderMailEnvelope, {
+            mail: {
+              origin: { source: 'gmail', accountId: 'gmail-account' },
+              participants: [
+                { role: 'sender', name: 'Anna', address: 'anna@example.com', contact: null },
+                { role: 'to', name: 'Ben', address: 'ben@example.com', contact: null },
+              ],
+              accountAddress: 'reader@example.test',
+            },
+            timestamp: 1,
+          }),
+        ),
+      ),
+    );
+    const [sender, recipient] = host.querySelectorAll<HTMLElement>('[data-contact-profile-trigger]');
+    expect(sender?.textContent).toBe('Anna');
+    expect(recipient?.textContent).toBe('Ben');
+    await act(async () => sender!.focus());
+    const card = document.querySelector('[role="dialog"]');
+    expect(card?.getAttribute('aria-label')).toBe('Profile for anna@example.com');
+    expect(card?.textContent).toContain('~ Anna');
+    expect(card?.querySelector('a')?.getAttribute('href')).toBe('/contacts?query=anna%40example.com&status=all');
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Message details"]')!.click());
+    const details = document.querySelector('[data-testid="reader-mail-details"]')!;
+    expect([...details.querySelectorAll('[data-contact-profile-trigger]')].map((t) => t.textContent)).toEqual([
+      'Anna · anna@example.com',
+      'Ben · ben@example.com',
+    ]);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});

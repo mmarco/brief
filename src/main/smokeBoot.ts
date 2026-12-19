@@ -9,12 +9,14 @@
  * A side-effect module that index.ts imports right after devBoot, so it runs
  * before the single-instance lock, any window, the profile or the network.
  * better-sqlite3 opens an in-memory database only. Keep its imports to the
- * bindings it checks and the import-free ./devSwitches.js.
+ * bindings it checks, the import-free ./devSwitches.js and ./liveTestGuard.js,
+ * whose state line reads the profile's decisions file and nothing else.
  */
 import { app } from 'electron';
 import { probeSqlite, probeSqliteVec } from '../db/bindingSmoke.js';
 import { loadSqliteVec } from './sqliteVecExtension.js';
 import { devSwitchesCompiled, hasDevelopmentName } from './devSwitches.js';
+import { createLiveTestGuard, type LiveTestGuardState } from './liveTestGuard.js';
 
 export const BRIEF_SMOKE_FLAG = '--brief-smoke';
 
@@ -43,11 +45,26 @@ export function devSwitchesLine(facts: DevSwitchFacts): string {
   return `[smoke] development-switches ${on ? 'on' : 'off'}`;
 }
 
+/**
+ * The live test send guard's state (add-personal-test-profiles D12): whether it is active, whether its allowlist is
+ * valid, the entry count by source kind and the limit. Counts only, never an allowlist value. A report, never a failure.
+ */
+export function liveTestGuardLine(state: LiveTestGuardState): string {
+  if (!state.active) return '[smoke] live-test-guard inactive';
+  const entries = Object.entries(state.entries)
+    .map(([kind, count]) => `${kind}:${count}`)
+    .join(',');
+  return `[smoke] live-test-guard active allowlist=${state.allowlistValid ? 'valid' : 'invalid'} entries=${
+    entries || 'none'
+  } limit=${state.limit ?? 'none'}`;
+}
+
 /** Runs every check, one line each, and returns the exit code: 0 only when all pass. */
 export function runBriefSmoke(
   checks: readonly SmokeCheck[],
   log: (line: string) => void,
   devSwitches: DevSwitchFacts = { compiled: devSwitchesCompiled(), env: process.env },
+  liveTestGuard?: LiveTestGuardState,
 ): 0 | 1 {
   let failed = false;
   for (const check of checks) {
@@ -60,6 +77,7 @@ export function runBriefSmoke(
     }
   }
   log(devSwitchesLine(devSwitches));
+  if (liveTestGuard) log(liveTestGuardLine(liveTestGuard));
   log(failed ? '[smoke] failed' : '[smoke] passed');
   return failed ? 1 : 0;
 }
@@ -73,7 +91,10 @@ export function packagedChecks(): SmokeCheck[] {
 }
 
 if (briefSmokeRequested(process.argv)) {
-  const code = runBriefSmoke(packagedChecks(), (line) => console.log(line));
+  const compiled = devSwitchesCompiled();
+  // The guard of this profile, read the same way as at start; a build without development switches reads nothing.
+  const guard = createLiveTestGuard({ compiled, userData: app.getPath('userData'), env: process.env }).state();
+  const code = runBriefSmoke(packagedChecks(), (line) => console.log(line), { compiled, env: process.env }, guard);
   // Before the message loop runs, app.exit exits directly; process.exit
   // guarantees no later module of the main bundle evaluates if it defers.
   app.exit(code);

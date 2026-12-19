@@ -52,3 +52,46 @@ it('encodes native IDs and message/discussion selections without treating them a
   expect(url.searchParams.get('parent')).toBe('root&2');
   expect(url.pathname).not.toContain('/search');
 });
+
+// unify-teams-shared-surfaces task 4.5: a link from before the change names the Microsoft key and the native message.
+it('resolves a Teams link by its Microsoft key or its source account to the shared conversation', async () => {
+  const { commitTeamsPage, teamsTestMessage, teamsRecordId } = await import('../testing/teams');
+  const { teamsConversationLink } = await import('./chatTargets');
+  const db = open(':memory:');
+  try {
+    const key = 'tenant:alex@example.org';
+    const account = commitTeamsPage(db, key, {
+      conversations: [{ id: 'design', kind: 'channel', teamId: 't', name: 'Design' }],
+      messages: [teamsTestMessage('design', 'post', 1), teamsTestMessage('design', 'reply', 2, { parent: 'post' })],
+    });
+    const reply = teamsRecordId(db, key, 'design', 'reply');
+    const conversation = { source: 'teams', accountId: account, nativeConversationId: 'design' };
+    expect(teamsConversationLink(db, { accountId: key, nativeConversationId: 'design', message: 'reply' })).toEqual({
+      conversation,
+      messageId: reply,
+      accountKey: key,
+    });
+    expect(teamsConversationLink(db, { accountId: account, nativeConversationId: 'design', message: reply })).toEqual({
+      conversation,
+      messageId: reply,
+      accountKey: key,
+    });
+    expect(teamsConversationLink(db, { accountId: account, nativeConversationId: 'design', message: null })).toEqual({
+      conversation,
+      messageId: null,
+      accountKey: key,
+    });
+    expect(
+      teamsConversationLink(db, {
+        accountId: 'tenant:other@example.org',
+        nativeConversationId: 'design',
+        message: null,
+      }),
+    ).toBeNull();
+    expect(() => teamsConversationLink(db, { accountId: key, nativeConversationId: 'missing', message: null })).toThrow(
+      'chat-conversation-missing',
+    );
+  } finally {
+    db.close();
+  }
+});

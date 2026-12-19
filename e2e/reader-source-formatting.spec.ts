@@ -73,7 +73,7 @@ test('reader panes show each source body with its source formatting', async ({},
       BRIEF_WHATSAPP_FIXTURE: '1',
       BRIEF_IMESSAGE_FIXTURE: '1',
       IMSG_STUB_SCENARIO: 'source-formatting',
-      BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
+      BRIEF_OLLAMA_ORIGIN: 'http://127.0.0.1:1',
     },
   });
   let page: Page | undefined;
@@ -126,6 +126,9 @@ test('reader panes show each source body with its source formatting', async ({},
       ],
     } as Parameters<ReturnType<typeof slackFixture>['add']>[2]);
     await page.getByTestId('slack-picker-save').click({ timeout: 30_000 });
+    // The WhatsApp pairing window holds every browser page, so it pauses a running import, and the paused Slack import
+    // runs again only on a later check. Let Slack's first import end before the pairing starts.
+    await settledInboxFixtures(page, ['slack']);
     // WhatsApp: Ana's formatted message is in her chat before the user links WhatsApp.
     await openSettings(page, 'whatsapp');
     await pairWhatsappFixture(app, profile, () => page!.getByTestId('add-whatsapp-account').click(), {

@@ -55,7 +55,19 @@ export interface OwaFixtureMailbox {
 }
 
 /** What the fixture serves in a changed form. */
-export type OwaMalformed = 'page' | 'folders' | 'conversations' | 'items' | 'item' | 'attachment';
+export type OwaMalformed =
+  | 'page'
+  | 'folders'
+  | 'conversations'
+  | 'items'
+  | 'item'
+  | 'attachment'
+  | 'attachment-http'
+  | 'message-body'
+  | 'event-body'
+  | 'clipped-body'
+  | 'attachment-missing-bytes'
+  | 'attachment-invalid-bytes';
 
 export interface OwaWebFixture {
   route: FixtureRoute;
@@ -425,7 +437,16 @@ export function owaMessageJson(
   view?: OwaItemView,
 ): Record<string, unknown> {
   const has = (field: string): boolean => !view || view.asked.has(field);
-  const body = { BodyType: m.body.contentType === 'html' ? 'HTML' : 'Text', IsTruncated: false, Value: m.body.content };
+  // Read back newly staged drafts the way Exchange does. Sent messages use the stored sender and body.
+  const staged = m.isDraft && m.id.startsWith('fx-draft-');
+  const body = {
+    BodyType: m.body.contentType === 'html' ? 'HTML' : 'Text',
+    IsTruncated: false,
+    Value:
+      staged && m.body.contentType === 'html'
+        ? `<html><head>\r\n<meta http-equiv="Content-Type" content="text/html; charset=utf-8"></head><body>${m.body.content}</body></html>`
+        : m.body.content,
+  };
   return {
     __type: 'Message:#Exchange',
     ItemId: { __type: 'ItemId:#Exchange', Id: toEwsId(m.id), ChangeKey: m.changeKey },
@@ -440,8 +461,8 @@ export function owaMessageJson(
     IsDraft: m.isDraft,
     Flag: { FlagStatus: FLAG_TO_OWA[m.flag.flagStatus] },
     Categories: m.categories,
-    From: m.from ? { Mailbox: owaMailbox(m.from) } : null,
-    Sender: m.sender ? { Mailbox: owaMailbox(m.sender) } : null,
+    From: !staged && m.from ? { Mailbox: owaMailbox(m.from) } : null,
+    Sender: !staged && m.sender ? { Mailbox: owaMailbox(m.sender) } : null,
     ToRecipients: m.toRecipients.map(owaMailbox),
     CcRecipients: m.ccRecipients.map(owaMailbox),
     BccRecipients: m.bccRecipients.map(owaMailbox),
@@ -464,7 +485,7 @@ export function owaMessageJson(
             AttachmentId: { Id: toEwsId(a.meta.id) },
             Name: a.meta.name,
             ContentType: a.meta.contentType,
-            Size: a.meta.size,
+            Size: staged && a.meta.size !== null ? a.meta.size + 32 : a.meta.size,
             IsInline: a.meta.isInline,
             ContentId: a.meta.contentId ?? null,
             LastModifiedTime: m.receivedDateTime,
@@ -794,6 +815,7 @@ fetch('/owa/service.svc?action=FindFolder&app=Mail', {
                   ? {
                       __type: item.__type,
                       ItemId: item.ItemId,
+                      ...(view.asked.has('IsRead') ? { IsRead: item.IsRead } : {}),
                       ...(view.asked.has('ItemParentId') ? { ParentFolderId: item.ParentFolderId } : {}),
                     }
                   : item,
@@ -805,21 +827,10 @@ fetch('/owa/service.svc?action=FindFolder&app=Mail', {
     },
     GetAttachment(box, request) {
       const ids = ((request.Body ?? {}).AttachmentIds ?? []) as Array<{ Id?: unknown }>;
+      if (isMalformed('attachment-http', box.email)) return json({ error: 'synthetic' }, 400);
       if (isMalformed('attachment', box.email)) return json(responseMessages([success({ Attachments: 'x' })]));
-      // As the real app (2026-12-06): `IncludeMimeContent` for a file attachment answers 400.
-      const mime = (request.Body?.AttachmentShape as { IncludeMimeContent?: unknown } | undefined)?.IncludeMimeContent;
-      if (mime === true)
-        for (const i of ids)
-          for (const list of box.attachments.values())
-            if (
-              list.some(
-                (x) =>
-                  typeof i.Id === 'string' &&
-                  x.meta.id === toRestId(i.Id) &&
-                  x.meta['@odata.type'] === '#microsoft.graph.fileAttachment',
-              )
-            )
-              return json({ error: 'ErrorInvalidRequest' }, 400);
+      // Outlook rejects explicit MIME response shapes on the observed web route.
+      if (request.Body?.AttachmentShape) return json({ error: 'ErrorInvalidRequest' }, 400);
       return json(
         responseMessages(
           ids.map((i) => {
@@ -836,9 +847,31 @@ fetch('/owa/service.svc?action=FindFolder&app=Mail', {
                     Name: a.meta.name,
                     ContentType: a.meta.contentType,
                     Size: a.meta.size,
-                    ...(type === 'ItemAttachment:#Exchange'
-                      ? { Item: { MimeContent: { CharacterSet: 'UTF-8', Value: a.bytes.toString('base64') } } }
-                      : { Content: a.bytes.toString('base64') }),
+                    ...(isMalformed('message-body', box.email) ||
+                    isMalformed('event-body', box.email) ||
+                    isMalformed('clipped-body', box.email)
+                      ? {
+                          Item: {
+                            __type: isMalformed('event-body', box.email)
+                              ? 'CalendarItem:#Exchange'
+                              : 'Message:#Exchange',
+                            Subject: 'Notes',
+                            Body: {
+                              BodyType: 'HTML',
+                              Value:
+                                '<p>Saved notes</p><script>hidden()</script><img src="https://example.com/tracker">',
+                              IsTruncated: isMalformed('clipped-body', box.email),
+                            },
+                            HasAttachments: false,
+                          },
+                        }
+                      : isMalformed('attachment-missing-bytes', box.email)
+                        ? { Item: {} }
+                        : isMalformed('attachment-invalid-bytes', box.email)
+                          ? { Content: 'private invalid base64!' }
+                          : type === 'ItemAttachment:#Exchange'
+                            ? { Item: { MimeContent: { CharacterSet: 'UTF-8', Value: a.bytes.toString('base64') } } }
+                            : { Content: a.bytes.toString('base64') }),
                   },
                 ],
               });

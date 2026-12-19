@@ -204,7 +204,9 @@ describe('InboxRow', () => {
       ),
     );
     const card = container.querySelector('[data-testid="inbox-shared-card"]')!;
-    expect(card.textContent).toContain('Shared by Helena Morgan, João Morgan');
+    expect(card.textContent).toContain('Helena Morgan');
+    expect([...card.querySelectorAll('a')].every((link) => link.textContent?.startsWith('View profile'))).toBe(true);
+    expect(card.querySelectorAll('a')).toHaveLength(2);
     expect([...card.querySelectorAll('a')].map((a) => a.getAttribute('href'))).toEqual([
       '/contact/c-helena',
       '/contact/c-joao',
@@ -322,7 +324,7 @@ describe('InboxRow', () => {
     expect(card.textContent).toContain('Person · 1 identity · 3 source items');
     // The sender-written name of an unverified Contact never appears on its card.
     expect(card.querySelector('.inbox-card__name')).toBeNull();
-    expect(card.querySelector('a.inbox-card__open')!.getAttribute('href')).toBe('/contact/c-x');
+    expect(card.querySelector('a.contact-profile-card__view')!.getAttribute('href')).toBe('/contact/c-x');
     expect(c.read).toHaveBeenCalledTimes(1);
   });
 });

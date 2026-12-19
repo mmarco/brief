@@ -52,7 +52,7 @@ it('strictly validates grouped scope, page bounds and target identities', () => 
 });
 it('derives Email only and Messaging only from the source descriptors, every Inbox source in exactly one', () => {
   expect([...INBOX_GROUP_SOURCES.email].sort()).toEqual(['apple-mail', 'gmail', 'outlook-mail']);
-  expect([...INBOX_GROUP_SOURCES.messaging].sort()).toEqual(['imessage', 'slack', 'whatsapp']);
+  expect([...INBOX_GROUP_SOURCES.messaging].sort()).toEqual(['imessage', 'slack', 'teams', 'whatsapp']);
   for (const source of INBOX_FEED_SOURCES) expect(INBOX_GROUP_SOURCES[inboxGroupOf(source)]).toContain(source);
 });
 it('round-trips a choice through URL params and keys each shape apart', () => {

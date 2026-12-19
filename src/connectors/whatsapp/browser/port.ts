@@ -1,26 +1,14 @@
 /**
- * The WhatsApp composer path in the account's WhatsApp Web page (add-browser-session-sources D1, D6, tasks 9.5 and
- * 9.6). It is the `WhatsappHelperPort` and the reaction port of the send and reaction workers. The durable send
- * attempts, authorizations, Undo and the "uncertain never retries" rule apply.
- *
- * Each write is one dispatch, as Slack's `postOnce`:
- *
- *   read back the conversation ──▶ fill the provider's own form ──▶ read the form back ──▶ 1 click on Send
- *     (target chat, quote,          (text, mentions, quote,         (a mismatch clears the
- *      reaction target)              file)                            form: not sent)
- *   ──▶ confirm from the rendered chat: the new own message, acknowledged (no clock), or the own reaction
- *
- * A failure before the click is `failed-before-dispatch`: nothing was sent. A click that throws, or no confirmation,
- * is `uncertain`: the port never clicks again, and the worker never repeats it. A status read only reads the page; it
- * never dispatches. Only `WHATSAPP_WRITE_OPERATIONS` run here; acquisition operations are refused.
- *
- * Brief does not create WhatsApp groups on this path (owner decision 2026-12-06). A group creation request gets
- * `failed-before-dispatch` with the reason `WHATSAPP_GROUP_CREATION_UNAVAILABLE`, and the page is not touched.
+ * WhatsApp writes through WA-JS in Brief's leased Chrome page. The existing send worker owns authorization,
+ * durable attempts, and retries. This port checks the live account and exact target before each WA-JS call,
+ * records dispatch evidence, sends once, and confirms the provider result by reading the same chat.
+ * Ambiguous outcomes remain uncertain. Status reads never send. Group creation is unavailable.
  */
-import { stat } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { readFile, stat } from 'node:fs/promises';
+import { WHATSAPP_MAX_FILE_BYTES } from '../../../shared/web/whatsappCompose';
 import { nodeIdMatches } from '../../../shared/node/fileNodeId';
 import type { Page } from '../../../shared/node/browser-session/attach';
-import { BrowserNeedsUpdateError, BrowserSignInNeededError } from '../../../shared/node/browser-session/errors';
 import { bareJid } from '../source-mapper';
 import type { WhatsappMapperReader } from '../source-connector';
 import {
@@ -40,8 +28,7 @@ export interface WhatsappBrowserPortOptions extends WhatsappPageOptions {
   /** The request an operation sent, from Brief's own journal: a status read after a restart looks for it. */
   requestFor?(operationId: string): BriefSendRequest | null;
   /**
-   * Records the dispatch evidence of a text send durably, immediately before the one click. A throw stops the send
-   * before dispatch: without the evidence, a later status read could not tell this send from an older one.
+   * Records dispatch evidence durably before the one WA-JS send. A throw stops the send before dispatch.
    */
   recordDispatch?(operationId: string, evidence: WhatsappDispatchEvidence): void;
   /** The dispatch evidence that a write recorded for the operation (also in an earlier worker life); null without it. */
@@ -51,16 +38,16 @@ export interface WhatsappBrowserPortOptions extends WhatsappPageOptions {
 }
 
 /**
- * What a text send knew at its dispatch: the chat, the ids of the messages it showed before the click, and the
- * dispatch time. A status read counts only a message that is not in `before` and is not older than `dispatchedAt`.
+ * What a send knew at dispatch: the chat, message IDs seen before the call, and dispatch time.
  */
 export interface WhatsappDispatchEvidence {
   chatJid: string;
   before: string[];
+  providerKey?: string;
   dispatchedAt: number;
 }
 
-/** The time labels of the real page have minute precision, and the provider's clock is not Brief's clock. */
+/** The provider clock can differ from Brief's clock. */
 const DISPATCH_CLOCK_SLACK_MS = 2 * 60_000;
 
 /** What a write and a status read of the port give the workers. */
@@ -83,17 +70,14 @@ export function pageJidOf(jid: string): string {
   return jid.endsWith('@s.whatsapp.net') ? `${jid.slice(0, -'@s.whatsapp.net'.length)}@c.us` : jid;
 }
 
-const normalize = (text: string): string => text.replace(/ /g, ' ').replace(/\s+/g, ' ').trim();
 const withoutSelector = (emoji: string): string => emoji.replace(/️/g, '');
 const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
-const MENTION = /@(\d{5,20})/g;
 
 /** The results of this worker's writes, by operation: a status read in the same worker life answers from here. */
 const ledger = new Map<string, WhatsappHelperOutcome>();
 
 export function createWhatsappBrowserPort(page: Page, o: WhatsappBrowserPortOptions): WhatsappBrowserPort {
   const wa = createWhatsappPage(page, o, 'composer');
-  const timeout = o.loadTimeoutMs ?? 30_000;
   const confirmMs = o.confirmTimeoutMs ?? 30_000;
   const now = o.now ?? Date.now;
   /** The rows the last reads saw, by chat. */
@@ -136,6 +120,18 @@ export function createWhatsappBrowserPort(page: Page, o: WhatsappBrowserPortOpti
    * "message yourself" chat by its own id (`@lid`), never by the number: a write to the own number opens the 1 row
    * that the page marks as the user's own chat, and only when its chat id is the page's own id.
    */
+  async function verifiedNumber(jid: string): Promise<boolean> {
+    return page.evaluate(
+      async (input) => {
+        const wpp = (globalThis as unknown as { WPP?: WppWrite }).WPP;
+        if (!wpp?.conn || !wpp.contact || wpp.conn.getMyUserWid()?.user !== input.own) return false;
+        const found = await wpp.contact.queryExists(input.jid);
+        return found?.wid?._serialized === input.jid;
+      },
+      { jid, own: bareJid(o.ownJid).split('@')[0]! },
+    );
+  }
+
   async function openTarget(targetJid: string): Promise<{ jid: string; name: string } | null> {
     await wa.ensureApp();
     const list = await wa.readChatList();
@@ -145,16 +141,20 @@ export function createWhatsappBrowserPort(page: Page, o: WhatsappBrowserPortOpti
     if (bareJid(targetJid) === bareJid(o.ownJid)) {
       const own = await ownChatJid();
       const selfRows = list.filter((c) => c.self);
-      chat = own !== null && selfRows.length === 1 && selfRows[0]!.pageJid === own ? selfRows[0] : undefined;
+      if (!own || selfRows.length !== 1 || selfRows[0]?.pageJid !== own) return null;
+      chat = selfRows[0];
     } else chat = list.find((c) => c.pageJid === pageJidOf(targetJid) && c.kind !== 'skip');
+    if (!chat && /^\d{6,16}@(?:c\.us|s\.whatsapp\.net)$/.test(targetJid)) {
+      const pageJid = pageJidOf(targetJid);
+      if (await verifiedNumber(pageJid)) {
+        await wa.openChat(targetJid, targetJid.split('@')[0]!);
+        return { jid: targetJid, name: targetJid.split('@')[0]! };
+      }
+    }
     if (!chat) return null;
     await wa.openChat(chat.jid, chat.name);
     return { jid: chat.jid, name: chat.name };
   }
-
-  /** The buttons of `scope` whose icon (the SVG title) is `icon`: the real page's controls have no other stable name. */
-  const byIcon = (scope: string, icon: string) =>
-    page.locator(scope).filter({ has: page.locator(WHATSAPP_WEB.iconTitle, { hasText: new RegExp(`^${icon}$`) }) });
 
   /** The time of a rendered message: the key's `t`, else the time label of `data-pre-plain-text`. */
   const timeOf = (raw: WhatsappMessageRaw): number | null =>
@@ -212,6 +212,8 @@ export function createWhatsappBrowserPort(page: Page, o: WhatsappBrowserPortOpti
       edited: raw.edited ? 1 : 0,
       edited_ts: raw.edited ? pre.ts : 0,
       is_poll: 0,
+      album_key: raw.media ? (raw.album ?? null) : null,
+      hd_of_key: raw.media ? (raw.hdOf ?? null) : null,
     };
   }
 
@@ -223,7 +225,7 @@ export function createWhatsappBrowserPort(page: Page, o: WhatsappBrowserPortOpti
           ? raw.reactions.map((r, i) => ({
               msg_id: `${row.msg_id}:r${i}`,
               reaction_to_id: row.msg_id,
-              sender_jid: r.from === 'me' ? null : `${r.from}@s.whatsapp.net`,
+              sender_jid: r.from === 'me' ? null : recordJid(r.from.includes('@') ? r.from : r.from + '@c.us'),
               from_me: r.from === 'me' ? 1 : 0,
               emoji: r.emoji,
               ts: row.ts,
@@ -247,156 +249,154 @@ export function createWhatsappBrowserPort(page: Page, o: WhatsappBrowserPortOpti
     },
   };
 
-  /** Whether the footer shows the quoted-reply bar. */
-  const quoteShown = async (): Promise<boolean> =>
-    (await page
-      .locator(WHATSAPP_WEB.composeQuote)
-      .count()
-      .catch(() => 0)) > 0;
-
-  /**
-   * Clears the composer after a refusal before dispatch: nothing typed or quoted stays to be sent by hand. The real
-   * text box is a Lexical editor, so the text is removed as a user does: select all, then delete. Escape closes the
-   * quoted-reply bar (real).
-   */
-  async function clearComposer(): Promise<void> {
-    try {
-      if (await quoteShown()) {
-        await page.keyboard.press('Escape');
-        await delay(200);
-      }
-      const box = page.locator(WHATSAPP_WEB.composeBox);
-      if ((await box.count()) !== 1) return;
-      if (((await box.innerText({ timeout })) ?? '').trim() === '') return;
-      await box.click({ timeout });
-      await page.keyboard.press('ControlOrMeta+A');
-      await page.keyboard.press('Backspace');
-    } catch {
-      // The page went away: nothing stays to be sent from it.
-    }
+  /** Find the exact source key of a message in this chat before a quote or reaction. */
+  function keyOf(read: WhatsappMessageRaw[], id: string, chatJid: string): string | null {
+    const matches = read.filter((raw) => {
+      const key = parseDataId(raw.dataId);
+      return key?.id === id && recordJid(key.chat) === recordJid(chatJid) && !raw.deleted && !raw.skipped;
+    });
+    return matches.length === 1 ? matches[0]!.dataId : null;
   }
 
-  /** A file preview that a refusal leaves: the page is loaded again, so nothing stays to be sent by hand. */
-  async function dropPreview(): Promise<void> {
-    if (
-      (await page
-        .locator(WHATSAPP_WEB.mediaCaption)
-        .count()
-        .catch(() => 0)) === 0
-    )
-      return;
-    await page.reload({ waitUntil: 'domcontentloaded' }).catch(() => undefined);
+  function senderOf(read: WhatsappMessageRaw[], key: string, chatJid: string): string | null {
+    const raw = read.find((r) => r.dataId === key);
+    const parsed = raw ? parseDataId(raw.dataId) : null;
+    if (!parsed) return null;
+    if (parsed.fromMe) return o.ownJid;
+    if (chatJid.endsWith('@g.us')) return parsed.participant ? recordJid(parsed.participant) : null;
+    return recordJid(chatJid);
   }
 
-  /**
-   * What the composer holds now: its text, its mentions and the quoted message (the React property `msg` of the
-   * quoted-reply bar, real).
-   */
-  async function composer(box: string = WHATSAPP_WEB.composeBox): Promise<{
-    text: string;
-    mentions: string[];
-    quoted: string | null;
-  }> {
-    return page.evaluate(
-      (s) => {
-        // The page's elements and React's objects have no types here: they are read with care.
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- page objects, checked below
-        type Any = any;
-        const d = (globalThis as Any).document;
-        const field = d.querySelector(s.box);
-        const bar = d.querySelector(s.quote);
-        let quoted: string | null = null;
-        if (bar) {
-          const key = Object.keys(bar).find((k) => k.startsWith(s.fiber));
-          let fiber = key ? bar[key] : null;
-          for (let i = 0; fiber && i < 6 && quoted === null; i++, fiber = fiber.return) {
-            const id = fiber.memoizedProps?.msg?.id?.id;
-            if (typeof id === 'string') quoted = id;
-          }
-        }
-        return {
-          text: (field?.innerText as string | undefined) ?? '',
-          mentions: field
-            ? Array.from(field.querySelectorAll('[data-mention-jid]') as ArrayLike<Any>).map(
-                (m) => (m.getAttribute('data-mention-jid') as string | null) ?? '',
-              )
-            : [],
-          quoted,
-        };
+  function mentionsOf(request: BriefSendRequest): string[] | null {
+    const text = request.text ?? '';
+    const mentions = (request.mentions ?? []).map(pageJidOf);
+    if (new Set(mentions).size !== mentions.length) return null;
+    // The composer validates the selected spans before authorization. Their labels
+    // may be names. Only pass the authorized identities, with auto-detection off.
+    if (mentions.length && !text.includes('@')) return null;
+    if (mentions.some((jid) => !/^[0-9]{5,24}@(c\.us|lid)$/.test(jid))) return null;
+    return mentions;
+  }
+
+  /** The page returns a phase so a pre-dispatch rejection never becomes an uncertain send. */
+  type DispatchResult = { phase: 'before'; reason: string } | { phase: 'after'; id: string | null; ack: number | null };
+  type WppWrite = {
+    conn: { getMyUserWid(): { user: string } | null };
+    chat: {
+      get(jid: string): { id: { _serialized: string } } | undefined;
+      generateMessageID(jid: string): Promise<{ _serialized: string }>;
+      getMessageById(
+        id: string,
+      ): Promise<{ id: { _serialized: string }; type: string; isViewOnce?: boolean; isEphemeral?: boolean } | null>;
+      sendTextMessage(
+        jid: string,
+        text: string,
+        options: Record<string, unknown>,
+      ): Promise<{ id: string; ack: number }>;
+      sendFileMessage(jid: string, file: File, options: Record<string, unknown>): Promise<{ id: string; ack: number }>;
+      sendReactionToMessage(id: string, emoji: string | false): Promise<unknown>;
+    };
+    contact: { queryExists(jid: string): Promise<{ wid: { _serialized: string } } | null> };
+  };
+
+  // Generate once. WA-JS accepts the serialized key as messageId and reconstructs
+  // the provider object in the page. Never pass a model across the page boundary.
+  async function reserve(operationId: string, jid: string, before: Set<string>) {
+    const providerKey = await page.evaluate(
+      async ({ id, expected }) => {
+        const w = (globalThis as unknown as { WPP: WppWrite }).WPP;
+        if (w.conn.getMyUserWid()?.user !== expected) return null;
+        return (await w.chat.generateMessageID(id))._serialized;
       },
-      { box, quote: WHATSAPP_WEB.composeQuote, fiber: WHATSAPP_WEB.reactFiberPrefix },
+      { id: pageJidOf(jid), expected: bareJid(o.ownJid).split('@')[0]! },
     );
+    if (providerKey === null) return null;
+    const key = parseDataId(providerKey);
+    if (!key || !key.fromMe || key.chat !== pageJidOf(jid) || before.has(key.id)) throw Error('provider-key');
+    o.recordDispatch?.(operationId, { chatJid: jid, before: [...before], dispatchedAt: now(), providerKey });
+    return providerKey;
   }
 
-  /**
-   * Opens a message's menu (real): the pointer goes over the message's row, which then shows its menu control. False
-   * when the page does not show exactly 1 such message and control.
-   */
-  async function openMessageMenu(msgId: string): Promise<boolean> {
-    if (!/^[A-Za-z0-9]{4,128}$/.test(msgId)) return false;
-    const row = page
-      .locator(`${WHATSAPP_WEB.messageList} [role="row"]`)
-      .filter({ has: page.locator(`[data-id="${msgId}"]`) });
-    if ((await row.count().catch(() => 0)) !== 1) return false;
-    // A pointer that is over the row already shows no new hover: it moves away first.
-    await page
-      .locator('#main footer')
-      .hover({ timeout })
-      .catch(() => undefined);
-    const menu = row.locator(WHATSAPP_WEB.messageMenu);
-    // The real page shows the control some time after the pointer arrives, and a chat that is still rendering moves
-    // the row: the pointer goes over the row again until the control shows.
-    const deadline = Date.now() + Math.min(timeout, 5_000);
-    for (;;) {
-      await row.hover({ timeout });
-      await delay(300);
-      if ((await menu.count().catch(() => 0)) === 1) break;
-      if (Date.now() > deadline) return false;
-    }
-    await menu.click({ timeout });
-    return true;
-  }
-
-  /** Chooses Reply in a message's menu: the footer then shows the quoted-reply bar. */
-  async function chooseReply(msgId: string): Promise<boolean> {
-    if (!(await openMessageMenu(msgId))) return false;
-    const reply = byIcon(WHATSAPP_WEB.menuItem, WHATSAPP_WEB.replyIcon);
-    await reply
-      .first()
-      .waitFor({ timeout: Math.min(timeout, 5_000) })
-      .catch(() => undefined);
-    if ((await reply.count().catch(() => 0)) !== 1) {
-      await page.keyboard.press('Escape').catch(() => undefined);
-      return false;
-    }
-    await reply.click({ timeout });
-    return true;
-  }
-
-  /** Types the text in `box`, with each mention chosen from WhatsApp's own mention list. */
-  async function type(
-    text: string,
-    mentions: readonly string[],
-    box: string = WHATSAPP_WEB.composeBox,
-  ): Promise<boolean> {
-    await page.locator(box).click({ timeout });
-    const wanted = new Set(mentions.map(pageJidOf));
-    let at = 0;
-    for (const m of text.matchAll(MENTION)) {
-      const jid = `${m[1]}@c.us`;
-      if (!wanted.has(jid)) continue;
-      if (m.index! > at) await page.keyboard.insertText(text.slice(at, m.index));
-      await page.keyboard.insertText(`@${m[1]}`);
-      const pick = page.locator(`${WHATSAPP_WEB.mentionItem}[data-jid="${jid}"]`);
-      try {
-        await pick.click({ timeout });
-      } catch {
-        return false;
+  async function dispatch(input: {
+    kind: 'text' | 'file' | 'reaction';
+    chatJid: string;
+    expectedNumber: string;
+    providerKey?: string;
+    text?: string;
+    quoteKey?: string | null;
+    targetKey?: string | null;
+    mentions?: string[];
+    emoji?: string;
+    bytes?: string;
+    filename?: string;
+    mime?: string;
+    presentation?: string;
+  }): Promise<DispatchResult> {
+    return page.evaluate(async (v): Promise<DispatchResult> => {
+      const wpp = (globalThis as unknown as { WPP?: WppWrite }).WPP;
+      if (!wpp?.conn || !wpp.chat) return { phase: 'before', reason: 'page-unavailable' };
+      const own = wpp.conn.getMyUserWid();
+      if (!own || own.user !== v.expectedNumber) return { phase: 'before', reason: 'account-mismatch' };
+      const chat = wpp.chat.get(v.chatJid);
+      if (chat && chat.id._serialized !== v.chatJid) return { phase: 'before', reason: 'target-unavailable' };
+      if (!chat) {
+        if (!/^\d{6,16}@c\.us$/.test(v.chatJid)) return { phase: 'before', reason: 'target-unavailable' };
+        const found = await wpp.contact.queryExists(v.chatJid);
+        if (found?.wid?._serialized !== v.chatJid) return { phase: 'before', reason: 'target-unavailable' };
       }
-      at = m.index! + m[0].length;
-    }
-    if (at < text.length) await page.keyboard.insertText(text.slice(at));
-    return true;
+      const matches = async (key: string) => {
+        const msg = await wpp.chat.getMessageById(key);
+        return msg?.id?._serialized === key && msg.type !== 'revoked' && !msg.isEphemeral && !msg.isViewOnce;
+      };
+      if (v.quoteKey && !(await matches(v.quoteKey))) return { phase: 'before', reason: 'target-unavailable' };
+      if (v.kind === 'reaction') {
+        if (!v.targetKey || !(await matches(v.targetKey))) return { phase: 'before', reason: 'target-unavailable' };
+        try {
+          if (wpp.conn.getMyUserWid()?.user !== v.expectedNumber)
+            return { phase: 'before', reason: 'account-mismatch' };
+          await wpp.chat.sendReactionToMessage(v.targetKey, v.emoji || false);
+          return { phase: 'after', id: v.targetKey, ack: null };
+        } catch {
+          return { phase: 'after', id: null, ack: null };
+        }
+      }
+      if (!v.providerKey || wpp.conn.getMyUserWid()?.user !== v.expectedNumber)
+        return { phase: 'before', reason: 'not-dispatched' };
+      const options: Record<string, unknown> = {
+        messageId: v.providerKey,
+        quotedMsg: v.quoteKey ?? undefined,
+        mentionedList: v.mentions ?? [],
+        detectMentioned: false,
+        markIsRead: false,
+        waitForAck: true,
+        delay: 0,
+      };
+      try {
+        const result =
+          v.kind === 'text'
+            ? await wpp.chat.sendTextMessage(v.chatJid, v.text ?? '', { ...options, linkPreview: false })
+            : await wpp.chat.sendFileMessage(
+                v.chatJid,
+                new File([Uint8Array.from(atob(v.bytes ?? ''), (s) => s.charCodeAt(0))], v.filename ?? '', {
+                  type: v.mime ?? 'application/octet-stream',
+                }),
+                {
+                  ...options,
+                  type: v.presentation,
+                  caption: v.text ?? '',
+                  filename: v.filename,
+                  mimetype: v.mime,
+                },
+              );
+        return {
+          phase: 'after',
+          id: typeof result?.id === 'string' ? result.id : null,
+          ack: typeof result?.ack === 'number' ? result.ack : null,
+        };
+      } catch {
+        return { phase: 'after', id: null, ack: null };
+      }
+    }, input);
   }
 
   /** The new own message after a dispatch: confirmed when WhatsApp acknowledged it, else null. */
@@ -426,80 +426,79 @@ export function createWhatsappBrowserPort(page: Page, o: WhatsappBrowserPortOpti
   }
 
   async function sendText(request: BriefSendRequest & { requestDigest: string }, signal: AbortSignal) {
-    const text = request.text ?? '';
-    const target = request.targetJid ?? '';
     let chat: { jid: string; name: string } | null;
     let before: Set<string>;
+    let quoteKey: string | null = null;
+    const mentions = mentionsOf(request);
+    if (!mentions) return outcome(request, 'failed-before-dispatch', { reason: 'mention-unavailable' });
     try {
-      chat = await openTarget(target);
+      chat = await openTarget(request.targetJid ?? '');
       if (!chat) return outcome(request, 'failed-before-dispatch', { reason: 'target-unavailable' });
-      before = new Set((await rows(chat.jid, chat.name)).flatMap((r) => parseDataId(r.dataId)?.id ?? []));
-      await clearComposer();
-      if (request.quote && !(await chooseReply(request.quote.messageId)))
-        return outcome(request, 'failed-before-dispatch', { reason: 'target-unavailable' });
-      if (!(await type(text, request.mentions ?? []))) {
-        await clearComposer();
-        return outcome(request, 'failed-before-dispatch', { reason: 'mention-unavailable' });
+      const read = await rows(chat.jid, chat.name);
+      before = new Set(read.flatMap((r) => parseDataId(r.dataId)?.id ?? []));
+      if (request.quote) {
+        quoteKey = keyOf(read, request.quote.messageId, chat.jid);
+        if (
+          !quoteKey ||
+          bareJid(request.quote.chatJid) !== bareJid(request.targetJid ?? '') ||
+          bareJid(senderOf(read, quoteKey, chat.jid) ?? '') !== bareJid(request.quote.senderJid)
+        )
+          return outcome(request, 'failed-before-dispatch', { reason: 'target-unavailable' });
       }
-      // The form read back: the exact text, the exact mentions, the quoted message and 1 Send control, or nothing is
-      // sent. The real page shows Send only while the box holds text.
-      const form = await composer();
-      const mentions = (request.mentions ?? []).map(pageJidOf).sort();
-      if (
-        normalize(form.text) !== normalize(text) ||
-        form.mentions.slice().sort().join(',') !== mentions.join(',') ||
-        form.quoted !== (request.quote?.messageId ?? null) ||
-        (await byIcon(WHATSAPP_WEB.footerButton, WHATSAPP_WEB.sendIcon).count()) !== 1
-      ) {
-        await clearComposer();
-        return outcome(request, 'failed-before-dispatch', { reason: 'form-mismatch' });
-      }
-    } catch (error) {
-      await clearComposer();
-      if (error instanceof BrowserSignInNeededError || error instanceof BrowserNeedsUpdateError || signal.aborted)
-        return outcome(request, 'failed-before-dispatch', { reason: 'page-unavailable' });
+    } catch {
       return outcome(request, 'failed-before-dispatch', { reason: 'page-unavailable' });
     }
-    if (signal.aborted) {
-      await clearComposer();
-      return outcome(request, 'failed-before-dispatch', { reason: 'cancelled' });
-    }
-    // The dispatch evidence goes to the journal before the click: a status read after a restart needs it.
+    if (signal.aborted) return outcome(request, 'failed-before-dispatch', { reason: 'cancelled' });
+    let providerKey: string;
     try {
-      o.recordDispatch?.(request.operationId, { chatJid: chat.jid, before: [...before], dispatchedAt: now() });
+      const key = await reserve(request.operationId, chat.jid, before);
+      if (!key) return outcome(request, 'failed-before-dispatch', { reason: 'account-mismatch' });
+      providerKey = key;
+      if (signal.aborted) return outcome(request, 'failed-before-dispatch', { reason: 'cancelled' });
     } catch {
-      await clearComposer();
       return outcome(request, 'failed-before-dispatch', { reason: 'not-dispatched' });
     }
-    // The one dispatch. From here on nothing is clicked again.
+    let sent: DispatchResult;
     try {
-      await byIcon(WHATSAPP_WEB.footerButton, WHATSAPP_WEB.sendIcon).click({ timeout, noWaitAfter: true });
+      sent = await dispatch({
+        kind: 'text',
+        chatJid: pageJidOf(chat.jid),
+        expectedNumber: bareJid(o.ownJid).split('@')[0]!,
+        providerKey,
+        text: request.text ?? '',
+        quoteKey,
+        mentions,
+      });
     } catch {
       return outcome(request, 'uncertain', { reason: 'dispatch-unconfirmed' });
     }
-    const sent = await confirmNew(
+    if (sent.phase === 'before') return outcome(request, 'failed-before-dispatch', { reason: sent.reason });
+    if (sent.id && sent.id !== providerKey) return outcome(request, 'uncertain', { reason: 'not-confirmed' });
+    if (!sent.id) return outcome(request, 'uncertain', { reason: 'dispatch-unconfirmed' });
+    const confirmed = await confirmNew(
       chat,
       before,
       (raw) =>
-        normalize(raw.text ?? '') === normalize(text) &&
+        (raw.text ?? '') === (request.text ?? '') &&
         raw.media === null &&
-        raw.quoted === (request.quote?.messageId ?? null),
+        raw.quoted === (request.quote?.messageId ?? null) &&
+        raw.dataId === sent.id,
       signal,
     );
-    if (!sent) return outcome(request, 'uncertain', { reason: 'not-confirmed' });
+    if (!confirmed) return outcome(request, 'uncertain', { reason: 'not-confirmed' });
     return outcome(request, 'acknowledged', {
-      nativeId: sent.id,
-      envelope: textEnvelope(request, sent.id, sent.ts, o.ownJid),
+      nativeId: confirmed.id,
+      envelope: textEnvelope(request, confirmed.id, confirmed.ts, o.ownJid),
     });
   }
 
   async function react(request: BriefSendRequest & { requestDigest: string }, signal: AbortSignal) {
-    const target = request.targetJid ?? '';
     const reaction = request.reaction;
     if (!reaction) return outcome(request, 'failed-before-dispatch', { reason: 'not-dispatched' });
-    const wanted = withoutSelector(reaction.emoji);
     let chat: { jid: string; name: string } | null;
-    const own = (raw: WhatsappMessageRaw | undefined): string =>
+    let targetKey: string;
+    const wanted = withoutSelector(reaction.emoji);
+    const own = (raw: WhatsappMessageRaw | undefined) =>
       withoutSelector(raw?.reactions.find((r) => r.from === 'me')?.emoji ?? '');
     const rowOf = (read: WhatsappMessageRaw[]) => read.find((r) => parseDataId(r.dataId)?.id === reaction.messageId);
     const acknowledged = (raw: WhatsappMessageRaw) =>
@@ -517,51 +516,36 @@ export function createWhatsappBrowserPort(page: Page, o: WhatsappBrowserPortOpti
         },
       });
     try {
-      chat = await openTarget(target);
+      chat = await openTarget(request.targetJid ?? '');
       if (!chat) return outcome(request, 'failed-before-dispatch', { reason: 'target-unavailable' });
-      const row = rowOf(await rows(chat.jid, chat.name));
-      if (!row || row.deleted || row.skipped)
+      const read = await rows(chat.jid, chat.name);
+      const row = rowOf(read);
+      const key = keyOf(read, reaction.messageId, chat.jid);
+      if (
+        !row ||
+        !key ||
+        (reaction.senderJid && bareJid(senderOf(read, key, chat.jid) ?? '') !== bareJid(reaction.senderJid))
+      )
         return outcome(request, 'failed-before-dispatch', { reason: 'target-unavailable' });
-      // The page shows the requested result already: nothing to send.
+      targetKey = key;
       if (own(row) === wanted) return acknowledged(row);
-      const tap = wanted === '' ? own(row) : wanted;
-      if (!(await openMessageMenu(reaction.messageId)))
-        return outcome(request, 'failed-before-dispatch', { reason: 'not-dispatched' });
-      // The menu's quick reactions (real): the emoji is an image's `alt`; `aria-pressed` marks the user's own one.
-      await page
-        .locator(WHATSAPP_WEB.quickReaction)
-        .first()
-        .waitFor({ timeout: Math.min(timeout, 5_000) })
-        .catch(() => undefined);
-      const buttons = await page.locator(WHATSAPP_WEB.quickReaction).evaluateAll((els) =>
-        els.map((e) => {
-          const el = e as unknown as {
-            getAttribute(n: string): string | null;
-            querySelector(q: string): { getAttribute(n: string): string | null } | null;
-            textContent: string | null;
-          };
-          return {
-            emoji: el.querySelector('img')?.getAttribute('alt') ?? el.textContent ?? '',
-            pressed: el.getAttribute('aria-pressed') === 'true',
-          };
-        }),
-      );
-      const index = buttons.findIndex((b) => withoutSelector(b.emoji) === tap);
-      // The read-back: a removal taps the pressed own emoji; an addition taps an emoji that is not pressed.
-      if (index < 0 || buttons[index]!.pressed !== (wanted === '')) {
-        await page.keyboard.press('Escape').catch(() => undefined);
-        return outcome(request, 'failed-before-dispatch', { reason: 'not-dispatched' });
-      }
-      if (signal.aborted) return outcome(request, 'failed-before-dispatch', { reason: 'cancelled' });
-      // The one dispatch.
-      try {
-        await page.locator(WHATSAPP_WEB.quickReaction).nth(index).click({ timeout, noWaitAfter: true });
-      } catch {
-        return outcome(request, 'uncertain', { reason: 'dispatch-unconfirmed' });
-      }
     } catch {
-      return outcome(request, 'failed-before-dispatch', { reason: 'not-dispatched' });
+      return outcome(request, 'failed-before-dispatch', { reason: 'page-unavailable' });
     }
+    if (signal.aborted) return outcome(request, 'failed-before-dispatch', { reason: 'cancelled' });
+    let sent: DispatchResult;
+    try {
+      sent = await dispatch({
+        kind: 'reaction',
+        chatJid: pageJidOf(chat.jid),
+        expectedNumber: bareJid(o.ownJid).split('@')[0]!,
+        targetKey,
+        emoji: reaction.emoji,
+      });
+    } catch {
+      return outcome(request, 'uncertain', { reason: 'dispatch-unconfirmed' });
+    }
+    if (sent.phase === 'before') return outcome(request, 'failed-before-dispatch', { reason: sent.reason });
     const deadline = Date.now() + confirmMs;
     for (;;) {
       if (signal.aborted) return outcome(request, 'uncertain', { reason: 'not-confirmed' });
@@ -586,6 +570,10 @@ export function createWhatsappBrowserPort(page: Page, o: WhatsappBrowserPortOpti
     return wa.run(operation, async () => {
       if (bareJid(request.accountJid) !== bareJid(o.ownJid))
         return outcome(digested, 'failed-before-dispatch', { reason: 'account-mismatch' });
+      const existing = ledger.get(request.operationId);
+      if (existing && existing.requestDigest === digested.requestDigest) return existing;
+      if (existing || o.dispatchFor?.(request.operationId))
+        return { operationId: request.operationId, requestDigest: digested.requestDigest, state: 'uncertain' as const };
       if (kind === 'text') return sendText(digested, signal);
       if (kind === 'reaction') return react(digested, signal);
       return sendFile(digested, signal);
@@ -633,7 +621,7 @@ export function createWhatsappBrowserPort(page: Page, o: WhatsappBrowserPortOpti
             },
           };
         }
-        if (request.kind !== 'text') return { ...answer, state: 'uncertain' as const };
+        if (request.kind !== 'text' && request.kind !== 'file') return { ...answer, state: 'uncertain' as const };
         // As strict as the write's own `before` set: only a message that the dispatch did not see, and that is not
         // older than the dispatch, can be this send. Without the dispatch evidence nothing is proof.
         const evidence = o.dispatchFor?.(lookup.operationId) ?? null;
@@ -647,9 +635,12 @@ export function createWhatsappBrowserPort(page: Page, o: WhatsappBrowserPortOpti
             id.fromMe &&
             !raw.pending &&
             !seenBefore.has(id.id) &&
+            (!evidence.providerKey || raw.dataId === evidence.providerKey) &&
+            (request.kind === 'file' ? !!evidence.providerKey && !!request.file && !!raw.media : !raw.media) &&
+            raw.quoted === (request.quote?.messageId ?? null) &&
             at !== null &&
             at * 1000 >= evidence.dispatchedAt - DISPATCH_CLOCK_SLACK_MS &&
-            normalize(raw.text ?? '') === normalize(request.text ?? '')
+            (raw.text ?? '') === (request.text ?? '')
           );
         });
         const only = matches.length === 1 ? matches[0]! : null;
@@ -660,7 +651,12 @@ export function createWhatsappBrowserPort(page: Page, o: WhatsappBrowserPortOpti
           ...answer,
           state: 'acknowledged' as const,
           nativeId: id,
-          envelope: textEnvelope({ ...request, requestDigest: digest }, id, ts, o.ownJid),
+          envelope: (request.kind === 'file' ? fileEnvelope : textEnvelope)(
+            { ...request, requestDigest: digest },
+            id,
+            ts,
+            o.ownJid,
+          ),
         };
       } catch {
         return { ...answer, state: 'uncertain' as const };
@@ -685,7 +681,10 @@ export function createWhatsappBrowserPort(page: Page, o: WhatsappBrowserPortOpti
     return wa.run('verify-recipient', async () => {
       await wa.ensureApp();
       const jid = `${request.phone}@c.us`;
-      const found = (await wa.readChatList()).some((c) => c.pageJid === jid && c.kind === 'dm');
+      const found =
+        /^\d{6,16}$/.test(request.phone) && bareJid(request.accountJid) === bareJid(o.ownJid)
+          ? await verifiedNumber(jid)
+          : false;
       return {
         protocolVersion: 1,
         accountJid: request.accountJid,
@@ -697,88 +696,89 @@ export function createWhatsappBrowserPort(page: Page, o: WhatsappBrowserPortOpti
     });
   }
 
-  /** File send (task 9.6). */
+  /** A staged file is checked before the one WA-JS upload. */
   async function sendFile(request: BriefSendRequest & { requestDigest: string }, signal: AbortSignal) {
     const file = request.file;
-    const target = request.targetJid ?? '';
     if (!file) return outcome(request, 'failed-before-dispatch', { reason: 'not-dispatched' });
     let chat: { jid: string; name: string } | null;
     let before: Set<string>;
+    let quoteKey: string | null = null;
+    let bytes: Buffer;
+    const mentions = mentionsOf(request);
+    if (!mentions) return outcome(request, 'failed-before-dispatch', { reason: 'mention-unavailable' });
     try {
-      // The staged file must still be the one the attempt froze.
       const info = await stat(file.path, { bigint: true });
       if (
         !info.isFile() ||
+        file.size > WHATSAPP_MAX_FILE_BYTES ||
         info.size !== BigInt(file.size) ||
         !nodeIdMatches(info.dev, file.expectedDevice) ||
         !nodeIdMatches(info.ino, file.expectedInode)
       )
         return outcome(request, 'failed-before-dispatch', { reason: 'file-changed' });
-      chat = await openTarget(target);
+      bytes = await readFile(file.path);
+      if (bytes.length !== file.size || createHash('sha256').update(bytes).digest('hex') !== file.sha256)
+        return outcome(request, 'failed-before-dispatch', { reason: 'file-changed' });
+      chat = await openTarget(request.targetJid ?? '');
       if (!chat) return outcome(request, 'failed-before-dispatch', { reason: 'target-unavailable' });
-      before = new Set((await rows(chat.jid, chat.name)).flatMap((r) => parseDataId(r.dataId)?.id ?? []));
-      await clearComposer();
-      if (request.quote && !(await chooseReply(request.quote.messageId)))
-        return outcome(request, 'failed-before-dispatch', { reason: 'target-unavailable' });
-      // The real page (2026-12-06): Attach, then Document, opens the browser's file chooser; the chosen file opens a
-      // preview with its own caption box and Send control.
-      await byIcon(WHATSAPP_WEB.footerButton, WHATSAPP_WEB.attachIcon).click({ timeout });
-      const chooser = page.waitForEvent('filechooser', { timeout });
-      await byIcon(WHATSAPP_WEB.menuItem, WHATSAPP_WEB.documentIcon).click({ timeout });
-      await (await chooser).setFiles(file.path, { timeout });
-      await page.locator(WHATSAPP_WEB.mediaCaption).waitFor({ timeout });
-      const caption = request.text ?? '';
-      if (caption && !(await type(caption, request.mentions ?? [], WHATSAPP_WEB.mediaCaption))) {
-        await dropPreview();
-        return outcome(request, 'failed-before-dispatch', { reason: 'mention-unavailable' });
-      }
-      // The preview read back: exactly 1 file, the staged file's name, the caption, the quote and 1 Send control.
-      const form = await composer(WHATSAPP_WEB.mediaCaption);
-      const name = file.path.split(/[\\/]/).pop() ?? '';
-      const thumbs = await page
-        .locator(WHATSAPP_WEB.mediaThumb)
-        .evaluateAll((els) =>
-          els.map((e) => (e as unknown as { getAttribute(n: string): string | null }).getAttribute('aria-label') ?? ''),
-        );
-      if (
-        thumbs.length !== 1 ||
-        !thumbs[0]!.includes(name) ||
-        normalize(form.text) !== normalize(caption) ||
-        form.quoted !== (request.quote?.messageId ?? null) ||
-        (await byIcon(WHATSAPP_WEB.mediaSend, WHATSAPP_WEB.sendIcon).count()) !== 1
-      ) {
-        await dropPreview();
-        return outcome(request, 'failed-before-dispatch', { reason: 'form-mismatch' });
+      const read = await rows(chat.jid, chat.name);
+      before = new Set(read.flatMap((r) => parseDataId(r.dataId)?.id ?? []));
+      if (request.quote) {
+        quoteKey = keyOf(read, request.quote.messageId, chat.jid);
+        if (
+          !quoteKey ||
+          bareJid(request.quote.chatJid) !== bareJid(request.targetJid ?? '') ||
+          bareJid(senderOf(read, quoteKey, chat.jid) ?? '') !== bareJid(request.quote.senderJid)
+        )
+          return outcome(request, 'failed-before-dispatch', { reason: 'target-unavailable' });
       }
     } catch {
-      await dropPreview();
-      await clearComposer();
       return outcome(request, 'failed-before-dispatch', { reason: 'page-unavailable' });
     }
-    if (signal.aborted) {
-      await dropPreview();
-      return outcome(request, 'failed-before-dispatch', { reason: 'cancelled' });
-    }
+    if (signal.aborted) return outcome(request, 'failed-before-dispatch', { reason: 'cancelled' });
+    let providerKey: string;
     try {
-      await byIcon(WHATSAPP_WEB.mediaSend, WHATSAPP_WEB.sendIcon).click({ timeout, noWaitAfter: true });
+      const key = await reserve(request.operationId, chat.jid, before);
+      if (!key) return outcome(request, 'failed-before-dispatch', { reason: 'account-mismatch' });
+      providerKey = key;
+      if (signal.aborted) return outcome(request, 'failed-before-dispatch', { reason: 'cancelled' });
+    } catch {
+      return outcome(request, 'failed-before-dispatch', { reason: 'not-dispatched' });
+    }
+    let sent: DispatchResult;
+    try {
+      sent = await dispatch({
+        kind: 'file',
+        chatJid: pageJidOf(chat.jid),
+        expectedNumber: bareJid(o.ownJid).split('@')[0]!,
+        providerKey,
+        text: request.text ?? '',
+        quoteKey,
+        mentions,
+        bytes: bytes.toString('base64'),
+        filename: file.name,
+        mime: file.mime,
+        presentation: file.presentation,
+      });
     } catch {
       return outcome(request, 'uncertain', { reason: 'dispatch-unconfirmed' });
     }
-    const caption = normalize(request.text ?? '');
-    const sent = await confirmNew(
+    if (sent.phase === 'before') return outcome(request, 'failed-before-dispatch', { reason: sent.reason });
+    if (sent.id !== providerKey) return outcome(request, 'uncertain', { reason: 'not-confirmed' });
+    const caption = request.text ?? '';
+    const confirmed = await confirmNew(
       chat,
       before,
-      (raw) => normalize(raw.text ?? '') === caption && raw.media !== null,
+      (raw) => (raw.text ?? '') === caption && raw.media !== null && raw.dataId === sent.id,
       signal,
     );
-    if (sent)
+    if (confirmed)
       return outcome(request, 'acknowledged', {
-        nativeId: sent.id,
-        envelope: fileEnvelope(request, sent.id, sent.ts, o.ownJid),
+        nativeId: confirmed.id,
+        envelope: fileEnvelope(request, confirmed.id, confirmed.ts, o.ownJid),
       });
-    // The caption arrived without the file: a partial outcome, never repeated.
     const partial = caption
-      ? await confirmNew(chat, before, (raw) => normalize(raw.text ?? '') === caption && raw.media === null, signal)
+      ? await confirmNew(chat, before, (raw) => (raw.text ?? '') === caption && raw.media === null, signal)
       : null;
     return outcome(request, 'uncertain', { reason: partial ? 'partial' : 'not-confirmed' });
   }

@@ -3,6 +3,8 @@
  * stays inside the provider's limits and reports its state"). `idle`, and a status that is not read yet or whose read
  * failed, draw no visible line, and neither does `no-key`. The states the user repairs in Settings (`off`, `key-refused`,
  * `unavailable`) link to the Inbox priority matching section of Settings › AI provider. `paused` names no cause: main reports it for a provider it cannot reach and for a local failure.
+ * `unavailable` on Ollama says that matching waits until Ollama is running. Only OpenRouter has a Shortlist model, so
+ * only an OpenRouter run reports `ranking` or `ranking-limit`; main clears them when the vendor changes.
  *
  * Assistive technology: a visually hidden polite live region (`role="status"`) stays mounted as long as this component,
  * empty while idle, so the first state after idle is announced too (a region inserted with its text often is not). It
@@ -33,7 +35,7 @@ function lineFor(status: PriorityMatchingStatus): Line | null {
     case 'no-key':
       return null;
     case 'ranking-limit':
-      return said('The selected reranker cannot rank this many messages in one run.', true);
+      return said('The Shortlist model cannot rank this many messages in one run.', true);
     case 'ranking':
       return said(`Ranking messages for priorities · ${status.done} of ${status.total}`);
     case 'matching':

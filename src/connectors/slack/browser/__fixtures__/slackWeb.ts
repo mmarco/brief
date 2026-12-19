@@ -30,6 +30,7 @@ export interface SlackFixtureMessage {
   ts: string;
   user: string;
   text: string;
+  blocks?: unknown[];
   thread_ts?: string;
   client_msg_id?: string;
   files?: Array<{ id: string; name: string; title: string; mimetype: string; size: number }>;
@@ -395,6 +396,7 @@ export function createSlackWebFixture(o: {
       ...(fault === 'no-ts' ? {} : { ts: m.ts }),
       user: m.user,
       text: m.text,
+      ...(m.blocks ? { blocks: m.blocks } : {}),
       team: w.team,
       ...(m.client_msg_id ? { client_msg_id: m.client_msg_id } : {}),
       ...(m.thread_ts ? { thread_ts: m.thread_ts } : {}),

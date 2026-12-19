@@ -632,8 +632,8 @@ describe('Google Calendar browser path (add-browser-session-sources task 6.1)', 
         { kind: 'google-drive', sourceAccount: account, browser } as BackfillSpec,
         env({ log: (line) => lines.push(line) }),
       ),
-    ).rejects.toMatchObject({ code: 'needs-update' });
-    expect(lines).toEqual(['[google-drive] browser run stopped: needs-update google-drive.files']);
+    ).rejects.toMatchObject({ code: 'source-needs-update' });
+    expect(lines).toEqual(['[google-drive] browser run stopped: source-needs-update google-drive.files']);
   });
 
   it('a Drive spec with browser selects the Drive browser client (task 6.3)', async () => {

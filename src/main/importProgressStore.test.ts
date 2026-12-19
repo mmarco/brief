@@ -27,6 +27,19 @@ const reading = (count: number, extra: Partial<ImportProgress> = {}): ImportProg
 ];
 
 describe('ImportProgressStore', () => {
+  it('ignores reports and settlement from an older operation in the same generation', () => {
+    const store = new ImportProgressStore();
+    store.begin({ ...run(), operationId: 'first' });
+    store.report('gmail', 'g1', reading(10), 'first');
+    store.settle('gmail', 'g1', 'failed', 'first');
+    store.begin({ ...run(), operationId: 'second' });
+    store.report('gmail', 'g1', reading(2), 'second');
+    store.report('gmail', 'g1', reading(500), 'first');
+    store.settle('gmail', 'g1', 'failed', 'first');
+    expect(store.view('gmail', 'g1')).toMatchObject({ failed: false, read: { count: 12 } });
+    store.clear('gmail', 'g1', 'first');
+    expect(store.view('gmail', 'g1')).not.toBeNull();
+  });
   it('ignores reports for an account with no import entry', () => {
     const store = new ImportProgressStore();
     store.begin(run({ importing: false }));

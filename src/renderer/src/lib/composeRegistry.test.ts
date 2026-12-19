@@ -1,6 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import {
   claimComposer,
+  registerLocalDraft,
+  localDrafts,
   composerKey,
   focusComposer,
   focusSession,
@@ -9,9 +11,25 @@ import {
   sessionHolder,
   newComposerKey,
   openComposers,
+  onFreshNewMessage,
+  startFreshNewMessage,
   type ComposerHandle,
 } from './composeRegistry';
 
+it('releases only the local draft owned by that mount', () => {
+  const a = { blocks: () => true, flush: async () => true };
+  const b = { ...a };
+  const release = registerLocalDraft(a);
+  const cleanup = registerLocalDraft(b);
+  try {
+    release();
+    release();
+    expect(localDrafts()).toEqual([b]);
+    expect(openComposers()).toEqual([]);
+  } finally {
+    cleanup();
+  }
+});
 const releases: Array<() => void> = [];
 afterEach(() => {
   while (releases.length) releases.pop()!();
@@ -104,4 +122,24 @@ it('a quiet claim and a session lookup refuse or find without focusing; focusSes
   expect(focusSession('c1')).toBe(true);
   expect(holder.focus).toHaveBeenCalledTimes(1);
   expect(focusSession('c2')).toBe(false);
+});
+
+// Value: protects=New message starts a new message after the page's message was sent; fails_when=the link only
+// focuses a composer that shows a sent message, so the user cannot write another; why_new=real sends of 2026-12-15;
+// seam=startFreshNewMessage
+it('starts a fresh New message only when the open new composer shows a sent message', () => {
+  const fresh = vi.fn();
+  releases.push(onFreshNewMessage(fresh));
+  expect(startFreshNewMessage()).toBe(false);
+  let sent = false;
+  claim(newComposerKey(), { ...handle('c1'), sent: () => sent });
+  expect(startFreshNewMessage()).toBe(false);
+  expect(fresh).not.toHaveBeenCalled();
+  sent = true;
+  expect(startFreshNewMessage()).toBe(true);
+  expect(fresh).toHaveBeenCalledTimes(1);
+  // A reply's composer that shows a sent message is not the page's new message.
+  releases.pop()!();
+  claim('reply:m1', { ...handle('c2'), sent: () => true });
+  expect(startFreshNewMessage()).toBe(false);
 });

@@ -5,3 +5,12 @@ export default { title: 'Components/Readers/Whatsapp', component: WhatsappDetail
 export const Whatsapp = {
   render: () => <WhatsappDetailView detail={readerExamples.whatsapp} onAttachment={() => {}} />,
 };
+
+export const AttachmentOnly = {
+  render: () => (
+    <WhatsappDetailView
+      detail={{ ...readerExamples.whatsapp, bodyMd: null, bodyStatus: 'source-empty' }}
+      onAttachment={() => {}}
+    />
+  ),
+};

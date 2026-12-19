@@ -23,6 +23,15 @@ function planE2ePreparation({
     env: buildEnv(env, devSwitches),
     shell: false,
   });
+  // e2e/component-gallery.spec.ts serves out/component-gallery; a package needs no gallery.
+  if (devSwitches)
+    plans.push({
+      file: process.execPath,
+      args: [path.join(root, 'scripts/build-component-gallery.mjs')],
+      cwd: root,
+      env,
+      shell: false,
+    });
   if (platform === 'darwin')
     plans.push({ file: 'bash', args: [path.join(root, 'scripts/build-dev-app.sh')], cwd: root, env, shell: false });
   return plans;

@@ -17,6 +17,7 @@
  */
 import { z } from 'zod';
 import type { Page } from '../../../shared/node/browser-session/attach';
+import { noteAuthenticatedRead } from '../../../shared/node/authenticatedRead.js';
 import { BrowserNeedsUpdateError } from '../../../shared/node/browser-session/errors';
 import type { Pacer } from '../../../shared/node/browser-session/pacing';
 import type { ProviderOriginSet } from '../../../shared/node/browser-session/providerOrigins';
@@ -171,6 +172,7 @@ export function createGoogleContactsBrowserClient(
   const now = o.now ?? Date.now;
   const app = createWebAppSession(page, {
     origin: o.origins.app.contacts,
+    signInOrigin: o.origins.signIn,
     entry: `/?authuser=${encodeURIComponent(o.account)}`,
     observe: { method: 'POST', urlIncludes: `rpcids=${GCONTACTS_LIST_RPC}` },
     account: { address: o.account, ...GOOGLE_ACCOUNT_CHIP },
@@ -218,6 +220,7 @@ export function createGoogleContactsBrowserClient(
       );
       const next = typeof answer[2] === 'string' && answer[2] ? answer[2] : null;
       if (next !== null && next === request.pageToken) throw new BrowserNeedsUpdateError('gcontacts.people');
+      noteAuthenticatedRead();
       return {
         connections,
         nextPageToken: next,

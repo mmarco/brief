@@ -1,24 +1,21 @@
 /**
  * The upgrade notice of the browser session (add-browser-session-sources D9, D17). It says which Apple sources lose the
- * records and accounts that Brief read on this Mac, before Brief removes them, and how many accounts sign in again,
- * with Repair sign-ins for all of them. Main removes nothing until Settings showed this notice
+ * records and accounts that Brief read on this Mac, before Brief removes them, and how many accounts need to sign in again.
+ * Main removes nothing until Settings shows this notice
  * (`browserUpgradeNoticeShown`). The notice stays until the user dismisses it.
  */
 import { useCallback, useEffect, useState } from 'react';
 import { Button } from '../ui/button.js';
 import { brief } from '../../lib/brief.js';
 import { useConnectorStatusChanged } from '../../lib/useConnectorStatusChanged.js';
-import { RepairSignIns, type RepairSignInsProps } from './RepairSignIns.js';
 import { appleUpgradeNoticeLines, type BrowserUpgradeNotice as Notice } from '../../../../shared/web/browserSession.js';
 
 export interface BrowserUpgradeNoticeProps {
   notice: Notice;
   onDismiss(): void;
-  /** Repair sign-ins for the accounts that sign in again (task 3.14). */
-  repair?: RepairSignInsProps | undefined;
 }
 
-export function BrowserUpgradeNotice({ notice, onDismiss, repair }: BrowserUpgradeNoticeProps): JSX.Element | null {
+export function BrowserUpgradeNotice({ notice, onDismiss }: BrowserUpgradeNoticeProps): JSX.Element | null {
   const lines = appleUpgradeNoticeLines(notice.appleSources);
   if (notice.signInAgain > 0)
     lines.push(
@@ -36,7 +33,6 @@ export function BrowserUpgradeNotice({ notice, onDismiss, repair }: BrowserUpgra
             {line}
           </p>
         ))}
-        {notice.signInAgain > 0 && repair ? <RepairSignIns {...repair} /> : null}
       </div>
       <Button type="button" variant="secondary" size="compact" onClick={onDismiss}>
         Dismiss
@@ -46,7 +42,7 @@ export function BrowserUpgradeNotice({ notice, onDismiss, repair }: BrowserUpgra
 }
 
 /** Settings' slot: reads the notice from main, records that it showed, and keeps it until the user dismisses it. */
-export function BrowserUpgradeNoticeSlot({ repair }: { repair?: RepairSignInsProps }): JSX.Element | null {
+export function BrowserUpgradeNoticeSlot(): JSX.Element | null {
   const [notice, setNotice] = useState<Notice | null>(null);
   const [dismissed, setDismissed] = useState(false);
   const read = useCallback(() => {
@@ -72,7 +68,5 @@ export function BrowserUpgradeNoticeSlot({ repair }: { repair?: RepairSignInsPro
         .then(() => brief().browserUpgradeNoticeShown())
         .catch(() => undefined);
   }, [apple]);
-  return visible && notice ? (
-    <BrowserUpgradeNotice notice={notice} onDismiss={() => setDismissed(true)} repair={repair} />
-  ) : null;
+  return visible && notice ? <BrowserUpgradeNotice notice={notice} onDismiss={() => setDismissed(true)} /> : null;
 }

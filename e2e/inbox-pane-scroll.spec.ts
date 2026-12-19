@@ -65,7 +65,7 @@ test('Inbox panes scroll independently and keep their window controls in place',
       page.getByTestId('inbox-toolbar'),
       page.locator('.inbox-pager'),
       page.locator('.reader-pane-header'),
-      page.getByTestId('reader-reply-editor').locator('textarea'),
+      page.getByTestId('reader-reply-editor').getByRole('textbox'),
     ];
     for (const control of controls) await expect(control).toBeInViewport({ ratio: 1 });
     for (const scroller of [list, history]) {

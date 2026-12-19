@@ -131,14 +131,16 @@ it('re-reads an evicted loaded history through bounded selected-message reads', 
     ids.map((id) => message(Number(id.split(':')[1]))),
   );
   await mount({ conversation }, 'older');
+  expect(state.viewportOffset).toBeUndefined();
   await act(async () => state.load('older'));
-  await act(async () => state.focus('message:070'));
+  await act(async () => state.focus('message:070', 28));
   expect(state.history?.messages).toHaveLength(50);
   await act(async () => root.unmount());
   clearChatHistoryWindows();
   root = createRoot(host);
   await mount({ conversation }, 'other');
   expect(state.history?.messages).toHaveLength(25);
+  expect(state.viewportOffset).toBeUndefined();
   await act(async () => root.unmount());
   clearChatHistoryWindows();
   root = createRoot(host);
@@ -146,6 +148,7 @@ it('re-reads an evicted loaded history through bounded selected-message reads', 
   await mount({ conversation }, 'older');
   expect(state.history?.messages).toHaveLength(50);
   expect(state.focusId).toBe('message:070');
+  expect(state.viewportOffset).toBe(28);
   expect(selected.mock.calls.every((call) => call[1].length <= 50)).toBe(true);
   const saved = visits.get('older', `chat-history:${JSON.stringify([conversation, null])}`);
   expect(saved).toBeDefined();

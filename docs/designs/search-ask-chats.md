@@ -26,6 +26,11 @@
 > below are historical. See
 > the change.
 
+> **simplify-ai-provider-settings:** Bonsai is removed. The local AI vendor is
+> the user's own Ollama at `127.0.0.1:11434` (`src/llm/providers/ollama.ts`),
+> with native tools only. The Bonsai details below are historical. See
+> the change.
+
 > **replace-ollama-ask-with-bonsai (v1.25.0.0):** Ask's local backend is now
 > Ternary Bonsai 2 27B on a `llama-server` the user runs from PrismML's
 > llama.cpp fork (`src/llm/providers/llamacpp.ts`), not Ollama. The Ollama Ask

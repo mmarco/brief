@@ -21,6 +21,7 @@
  * Re-reading the last 7 days (the driver's `since`) re-maps recent messages;
  * an unchanged one makes no revision.
  */
+import { bodyDecision } from '../../source/messageBodyRecovery';
 import { createHash } from 'node:crypto';
 import { slackBroadcastMask } from './chat-mentions';
 import { fingerprint } from '../../source/fingerprint';
@@ -56,6 +57,7 @@ export interface SlackImportTarget {
 }
 
 export interface SlackCheckpoint {
+  bodyAfter?: string;
   version: 1;
   epoch: string;
   /** A digest of the planned targets: a different plan starts over. */
@@ -69,6 +71,10 @@ export interface SlackCheckpoint {
 }
 
 export interface SlackSourcePorts {
+  repairBase?(key: string): ReturnType<typeof mapSlackMessage> | undefined;
+  bodyState?(conversation: string, ts: string): { body: string; edited_at: number | null } | undefined;
+  retryKeys?: ReadonlySet<string>;
+  repairAfter?: string;
   progress(): { checkpoint: JsonValue; sequence: number };
   /** A conversation's last page is committed: Brief's walk mark moves to `newest`. */
   conversationDone(conversationId: string, newest: string | null): void;
@@ -124,6 +130,7 @@ function parse(value: JsonValue): SlackCheckpoint | null {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return null;
   const v = value as Record<string, JsonValue>;
   if (
+    (v.bodyAfter !== undefined && typeof v.bodyAfter !== 'string') ||
     v.version !== 1 ||
     typeof v.epoch !== 'string' ||
     typeof v.plan !== 'string' ||
@@ -227,8 +234,17 @@ export class SlackSourceConnector implements Connector<SourceEnvelope> {
     const { signal, targets } = this.options;
     const plan = planOf(targets);
     let cp = parse(this.options.ports.progress().checkpoint);
+    const bodyAfter = cp?.epoch === this.options.epoch ? cp.bodyAfter : undefined;
     if (!cp || cp.epoch !== this.options.epoch || cp.plan !== plan || cp.phase === 'done')
-      cp = { version: 1, epoch: this.options.epoch, plan, index: 0, after: null, phase: 'messages' };
+      cp = {
+        ...(bodyAfter ? { bodyAfter } : {}),
+        version: 1,
+        epoch: this.options.epoch,
+        plan,
+        index: 0,
+        after: null,
+        phase: 'messages',
+      };
     let emitted: SlackCheckpoint = cp;
     yield this.emit(cp, []);
     this.committed(emitted);
@@ -248,11 +264,12 @@ export class SlackSourceConnector implements Connector<SourceEnvelope> {
           this.pageSize,
         );
         if (!rows.length) break;
+        const deferred: SetAsideItem[] = [];
         const mutations: SourceMutation[] = [];
         const restored: Array<{ kind: SetAsideKind; key: string }> = [];
         const facts: Array<{ nativeKey: string; inputHash: string; mask: number }> = [];
         for (const row of rows) {
-          const payload = mapSlackMessage(row, {
+          let payload = mapSlackMessage(row, {
             teamId: this.options.teamId,
             selfId: this.options.selfId,
             conversationId: target.conversationId,
@@ -264,7 +281,49 @@ export class SlackSourceConnector implements Connector<SourceEnvelope> {
             channelName: this.channelName,
             files: this.options.reader.files(target.conversationId, row.ts),
           });
-          if (payload) {
+          if (payload?.type === 'message') {
+            // The held view also contains later messages from earlier checks. Only the requested
+            // timestamps have fresh evidence during a retry or a repair.
+            if (this.options.ports.retryKeys && !this.options.ports.retryKeys.has(payload.nativeKey)) continue;
+            const prior = this.options.ports.bodyState?.(target.conversationId, row.ts);
+            const old = prior?.edited_at ?? 0;
+            const next = payload.editedAt ?? 0;
+            const decision = bodyDecision(
+              prior?.body,
+              payload.body,
+              next < old ? 'stale' : next === old ? 'same' : 'newer',
+              row.incomplete ? 'incomplete' : payload.body ? 'complete' : 'empty',
+              row.structured ? '' : undefined,
+            );
+            if (decision === 'reject' || decision === 'defer') {
+              if (!setAsideKeys.has(payload.nativeKey) || this.options.ports.retryKeys?.has(payload.nativeKey))
+                deferred.push({
+                  kind: 'message',
+                  key: payload.nativeKey,
+                  containerKey:
+                    row.thread_ts && row.thread_ts !== row.ts
+                      ? target.conversationId + '/' + row.thread_ts
+                      : target.conversationId,
+                  code: 'slack-message-unreadable',
+                });
+              continue;
+            }
+            if (prior && old === next && this.options.ports.retryKeys?.has(payload.nativeKey)) {
+              const base = this.options.ports.repairBase?.(payload.nativeKey);
+              if (
+                base?.type !== 'message' ||
+                base.teamId !== payload.teamId ||
+                base.threadTs !== payload.threadTs ||
+                base.sender?.userId !== payload.sender?.userId
+              )
+                continue;
+              payload = {
+                ...base,
+                body: payload.body,
+                bodyStatus: payload.bodyStatus,
+                mentionsSelf: payload.mentionsSelf,
+              };
+            }
             mutations.push({ type: 'upsert', payload });
             // A message that a read set aside before is stored now: it leaves the list in the same commit.
             if (setAsideKeys.has(payload.nativeKey)) restored.push({ kind: 'message', key: payload.nativeKey });
@@ -284,7 +343,7 @@ export class SlackSourceConnector implements Connector<SourceEnvelope> {
         }
         newest = rows[rows.length - 1]!.ts;
         cp = { ...cp, after: newest };
-        const envelope = this.emit((emitted = cp), mutations, false, { restored });
+        const envelope = this.emit((emitted = cp), mutations, false, { restored, setAside: deferred });
         this.pendingChatMentions = { batchId: envelope.batchId, facts };
         yield envelope;
         this.committed(emitted);
@@ -338,7 +397,11 @@ export class SlackSourceConnector implements Connector<SourceEnvelope> {
       this.committed(emitted);
       if (page.length < this.pageSize) break;
     }
-    cp = { ...cp, phase: 'done' };
+    cp = {
+      ...cp,
+      phase: 'done',
+      ...(this.options.ports.repairAfter ? { bodyAfter: this.options.ports.repairAfter } : {}),
+    };
     yield this.emit((emitted = cp), [], true);
   }
 

@@ -53,6 +53,29 @@ const queue = (section: 'new-senders' | 'same-person') =>
     item.kind === 'suggested-group' ? item.suggestionId : item.contactId,
   );
 
+it('counts a card match once and opens it from any member across queue pages', async () => {
+  const names = ['Maya Chen', 'Maya Lin Chen', 'Chen Maya', 'Anna Diaz', 'Diaz Anna'];
+  names.forEach((name, i) => {
+    const value = `person${i}@example.test`;
+    seedRecord(db, 'apple-contacts', String(i), {
+      edit(p) {
+        if (p.source !== 'apple-contacts') return;
+        p.displayName = p.title = name;
+        p.identifiers = [{ kind: 'email', value, normalizedValue: value, label: 'home' }];
+      },
+    });
+  });
+  await drain();
+  expect(peopleReviewCounts(db, NOW)).toMatchObject({ samePerson: 2, total: 2 });
+  const first = listPeopleReview(db, { section: 'same-person', now: NOW, limit: 1 });
+  const last = listPeopleReview(db, { section: 'same-person', now: NOW, limit: 1, cursor: first.nextCursor! });
+  expect(last.nextCursor).toBeNull();
+  const group = peopleReviewItem(db, { kind: 'name-match', id: contactOf('person2@example.test') }, NOW);
+  expect(group?.kind).toBe('name-match');
+  expect([first.items[0], last.items[0]]).toContainEqual(group);
+  expect(peopleReviewItem(db, { kind: 'name-match', id: contactOf('person0@example.test') }, NOW)).toEqual(group);
+});
+
 it('lists an Unknown person with a held incoming Direct message in the last 30 days, newest first', async () => {
   mail('recent', NOW - DAY, 'recent@example.test');
   const latest = mail('recent-2', NOW - 1_000, 'recent@example.test');

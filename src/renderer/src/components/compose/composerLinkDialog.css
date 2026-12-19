@@ -1,0 +1,37 @@
+.composer-link-dialog.brief-ui-dialog {
+  width: min(520px, calc(100vw - 32px));
+  padding: 24px;
+}
+.composer-link-dialog h2 {
+  margin: 0 32px 20px 0;
+  font-size: 22px;
+  font-weight: 650;
+}
+.composer-link-dialog form {
+  display: grid;
+  gap: 18px;
+}
+.composer-link-dialog input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: 40px;
+  padding: 8px 10px;
+  color: var(--brief-ink);
+  background: var(--brief-surface);
+  border: 1px solid var(--brief-input);
+  font: var(--brief-type-body-line);
+}
+.composer-link-dialog input:focus {
+  outline: 2px solid var(--brief-focus);
+  outline-offset: 1px;
+}
+.composer-link-dialog__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-top: 6px;
+}
+.composer-link-dialog__actions button {
+  min-width: 80px;
+}

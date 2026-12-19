@@ -7,7 +7,7 @@
  * with that composer's session (R41), so a composer also yields when another one holds the session it was given
  * (`focusSessionHolder`).
  *
- * The app-level compose guard (`ComposeGuard`) closes every registered composer before a user navigation, and its
+ * The app-level compose guard (`ComposeGuard`) checks registered editors before navigation, and its
  * status notices skip sessions a mounted composer shows itself. Window memory only: keys and handles, never text.
  */
 import type { ComposeTarget } from '../../../shared/web/emailCompose';
@@ -18,15 +18,39 @@ export interface ComposerHandle {
   focus: () => void;
   /** The session the composer holds now; null while opening or after it ended. */
   composeId: () => string | null;
-  /** Saves its fields once and ends its session: 'unsaved' when that save failed (the session stays). */
+  /** A deferred editor can hold user input before it has a session ID. */
+  hasPendingWork?: () => boolean;
+  /** Flush the draft without closing its session until navigation succeeds. */
+  prepareLeave?: () => Promise<'ready' | 'unsaved'>;
+  /** Identifies edits made while a leave decision is pending. */
+  editToken?: () => unknown;
+  /** Explicit Close and Quit also end the session after a successful save. */
   close: () => Promise<'closed' | 'unsaved'>;
   /** Ends its session without saving (Leave anyway): Gmail keeps the draft as it was last saved. */
   abandon: () => void;
   /**
-   * Whether its Send is pending (Undo, sending or accepted): a quit leaves it open while main drains that Send
+   * Whether its Send is pending (sending or accepted): a quit leaves it open while main drains that Send
    * (REV-32, D4). Absent means none is.
    */
   sendPending?: (() => boolean) | undefined;
+  /** Whether it shows a message that was sent: its work is done, and it holds no text to keep. Absent means no. */
+  sent?: (() => boolean) | undefined;
+}
+
+export interface LocalDraftCheck {
+  blocks(): boolean;
+  flush(): Promise<boolean>;
+  editToken?(): unknown;
+}
+const drafts = new Set<LocalDraftCheck>();
+export function registerLocalDraft(draft: LocalDraftCheck): () => void {
+  drafts.add(draft);
+  return () => {
+    drafts.delete(draft);
+  };
+}
+export function localDrafts(): LocalDraftCheck[] {
+  return [...drafts];
 }
 
 const owners = new Map<string, ComposerHandle>();
@@ -79,6 +103,25 @@ export function focusNewComposer(): boolean {
     return true;
   }
   return false;
+}
+
+const freshListeners = new Set<() => void>();
+/** The New message page listens here: it replaces its composer with a new one. Returns the release. */
+export function onFreshNewMessage(listener: () => void): () => void {
+  freshListeners.add(listener);
+  return () => freshListeners.delete(listener);
+}
+/**
+ * New message, asked for while the New message page is open. When its composer shows a sent message, the page starts
+ * a new message and this returns true. With a message in progress it returns false, and the caller focuses that
+ * composer as before.
+ */
+export function startFreshNewMessage(): boolean {
+  let sent = false;
+  for (const [key, handle] of owners) if (key.startsWith('new:') && handle.sent?.()) sent = true;
+  if (!sent || freshListeners.size === 0) return false;
+  for (const listener of [...freshListeners]) listener();
+  return true;
 }
 
 /** Focuses the composer other than `self` that holds session `composeId`; false when none does. */

@@ -169,7 +169,10 @@ export function ContactAskPane({
   const items = chat?.items ?? [];
   const streamingAnswer = messages.find((message) => message.status === 'streaming');
   const citationBranch = JSON.stringify(messages.map(({ id, role }) => [id, role]));
-  const citationMaps = useMemo(() => citationMapsByAnswer(messages, items), [citationBranch, items]);
+  const citationMaps = useMemo(
+    () => citationMapsByAnswer(messages, items, undefined, chat?.files),
+    [citationBranch, items, chat?.files],
+  );
 
   const turnsRef = useRef<HTMLDivElement>(null);
   const stopFollowing = useStickToBottom(

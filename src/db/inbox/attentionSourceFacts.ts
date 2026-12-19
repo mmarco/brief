@@ -63,7 +63,8 @@ export function sourceAttentionSql(source: InboxSource): {
         AND wc.mute_state='until' AND wc.mute_until>@attentionNow)`;
     }
     // Slack and Messages have no message star of their own: only a Brief star is known, else it stays unknown.
-    if (source === 'slack' || source === 'imessage') facts.messageStar = `CASE WHEN ${star}=1 THEN 1 ELSE NULL END`;
+    if (source === 'slack' || source === 'imessage' || source === 'teams')
+      facts.messageStar = `CASE WHEN ${star}=1 THEN 1 ELSE NULL END`;
   }
   return facts;
 }

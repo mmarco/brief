@@ -19,6 +19,7 @@ import { randomUUID } from 'node:crypto';
 import { observeSourceLifecycle } from '../shared/node/sourceLifecycle';
 import type { Db } from '../db';
 import { getSourceAccount, getSourceConnection } from '../db/source/sourceAccounts';
+import { observeChatRead, expireChatReads } from '../db/inbox/chatReadObservations';
 import { readSourceRecords, putSourceRecord, type SourceRecord } from '../db/source/sourceRecords';
 import { canonical, fingerprint } from '../source/fingerprint';
 import { enqueueProjection } from '../db/source/sourceProjection';
@@ -395,7 +396,22 @@ export class SourceIngestion {
             // does not clear a recorded failure.
             const committedAt = this.now();
             const items = e.type === 'batch' ? (e.setAside?.length ?? 0) + (e.restored?.length ?? 0) : 0;
+            let observed = false;
+            if (e.type === 'batch' && e.chatReads?.length) {
+              expireChatReads(this.db, e.accountId, committedAt);
+              const held = readSourceRecords(
+                this.db,
+                e.accountId,
+                e.chatReads.map((o) => o.nativeKey),
+              );
+              for (const o of e.chatReads) {
+                const record = held.get(o.nativeKey);
+                if (record && observeChatRead(this.db, e.accountId, record.id, o.read, o.observedAt, committedAt))
+                  observed = true;
+              }
+            }
             const progressed =
+              observed ||
               mutations.length > 0 ||
               items > 0 ||
               canonical(sourceCheckpoint(this.db, e.accountId, e.streamId)) !== canonical(e.checkpoint);

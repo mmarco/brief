@@ -36,7 +36,7 @@ See also: [Apple Contacts design](../designs/contact-card-source-storage.md) and
   sets aside 1 `contact` at a time. It has no container kind: an address book has no parts.
   - Each card of a card page is checked on its own. A card of another form, for example an IM entry with no user name,
     is set aside as 1 contact (`apple-contacts-card-unreadable`), and the other cards are stored. Many such cards in 1
-    read still stop the account as a changed page.
+    read pause this source as a changed page.
   - A card id that the address book lists and that the card pages do not give is set aside
     (`apple-contacts-card-missing`) when the sync token is the same before and after the read. A changed sync token
     keeps the retry of the whole read.

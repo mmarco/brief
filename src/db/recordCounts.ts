@@ -30,6 +30,7 @@ import {
   unreadWalkBounds,
   type RecordScope,
 } from './recordListing';
+import { readStateParams } from './inbox/recordReadState';
 import { unreadInboxWalks } from './inbox/inboxMembership';
 import { contactKindSql } from './contacts/contactEntityKind';
 import { civilDateAt, nextCivilDate, zonedMidnightMs } from '../shared/node/time';
@@ -84,7 +85,7 @@ function countSource(db: Db, scope: RecordScope): { from: string; filter: string
   const { where, params } = scopeTerms(db, scope);
   const bounds = unreadWalkBounds(scope);
   // Each account's `@account` is numbered; a chat walk reads that account's unread start through it.
-  const named: Record<string, unknown> = { ...bounds.named };
+  const named: Record<string, unknown> = { ...readStateParams(''), ...bounds.named };
   const walks = unreadAccounts(db, scope).flatMap((account, i) => {
     named[`account${i}`] = account.id;
     return unreadInboxWalks(account.source, { from: bounds.named.from !== undefined }).map(

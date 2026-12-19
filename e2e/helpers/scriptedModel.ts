@@ -1,14 +1,17 @@
 /**
- * A scripted model behind the llama-server wire format (complete-uat-ws06-ask-sessions D7), for tests only. Brief reaches
- * it through the existing llama-server address setting (`BRIEF_LLM_LLAMACPP_URL`) with Bonsai selected; no model stub
- * ships in the app (D57) and no product flag exists. It listens on loopback only, answers `GET /health` as ready, and
- * replies to each `POST /v1/chat/completions` with whatever the test's script returns: streamed text (optionally slow),
- * a tool call, an error status, or a held response the test releases later. It records every request Brief sends and
- * counts requests the client abandoned (Stop, a closed window), so a test can prove what reached the provider.
+ * A scripted model behind Ollama's wire format (complete-uat-ws06-ask-sessions D7, simplify-ai-provider-settings task
+ * 8.1), for tests only. Brief reaches it as the user's Ollama through the test-only `BRIEF_OLLAMA_ORIGIN` (only a build
+ * with development switches reads it, and only for a 127.0.0.1 origin) with "Ollama · this Mac" selected; no model stub
+ * ships in the app (D57). It listens on loopback only, answers Ollama's own API from e2e/helpers/ollamaStub.cjs
+ * (`/api/version`, `/api/tags`, `/api/show`, `/api/chat`; `ollama` names the installed models), and replies to each
+ * `POST /v1/chat/completions` with whatever the test's script returns: streamed text (optionally slow), a tool call, an
+ * error status, or a held response the test releases later. It records every chat request Brief sends and counts
+ * requests the client abandoned (Stop, a closed window), so a test can prove what reached the provider.
  *
  * This file imports no Playwright, so Vitest can test it (tests/scriptedModel.test.ts) and a UAT runner can reuse it.
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { createOllamaApi, type OllamaApi, type OllamaApiOptions, type OllamaStubRequest } from './ollamaStub.cjs';
 
 export interface ChatMessageWire {
   role: string;
@@ -33,7 +36,7 @@ export const text = (content: string | string[], opts: { delayMs?: number } = {}
   delayMs: opts.delayMs ?? 0,
 });
 
-/** One tool call, as llama-server streams it. */
+/** One tool call, as Ollama's OpenAI-compatible endpoint streams it. */
 export const toolCall = (name: string, args: object): Reply => ({ kind: 'tool', name, args });
 
 /** An error status with a JSON body `{ error: { message } }`, and Retry-After when given. */
@@ -64,10 +67,17 @@ export class ScriptedModel {
   private calls = 0;
   private handler: (request: ChatRequest, index: number) => Reply = () => text('Scripted answer.');
   private readonly host: string;
+  private readonly ollama: OllamaApi;
 
-  constructor(opts: { host?: string } = {}) {
+  constructor(opts: { host?: string; ollama?: OllamaApiOptions } = {}) {
     this.host = opts.host ?? '127.0.0.1';
     if (!LOOPBACK.has(this.host)) throw new Error(`ScriptedModel listens on loopback only, not ${this.host}`);
+    this.ollama = createOllamaApi(opts.ollama);
+  }
+
+  /** The requests to Ollama's own API (catalog reads, matching), apart from the chat requests in `requests`. */
+  get ollamaRequests(): readonly OllamaStubRequest[] {
+    return this.ollama.requests;
   }
 
   /** Decide each reply from the request and its zero-based index among all requests. */
@@ -93,10 +103,7 @@ export class ScriptedModel {
   }
 
   private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    if (req.method === 'GET' && req.url === '/health') {
-      res.writeHead(200, { 'content-type': 'application/json' }).end('{"status":"ok"}');
-      return;
-    }
+    if (await this.ollama.handle(req, res)) return;
     if (req.method !== 'POST' || req.url !== '/v1/chat/completions') {
       res.writeHead(404).end();
       return;

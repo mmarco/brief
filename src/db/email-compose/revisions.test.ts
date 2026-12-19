@@ -114,8 +114,8 @@ it('does not expose dispatch authorization or snapshots through the reader catal
   expect(result).toMatchObject({ id: attempt.id, state: 'prepared' });
   expect(result).not.toHaveProperty('authorizationId');
   expect(result).not.toHaveProperty('snapshot');
-  expect(consumeEmailAuthorization(db, attempt.id, attempt.authorizationId, now + 4_999)).toBe(false);
-  expect(consumeEmailAuthorization(db, attempt.id, attempt.authorizationId, now + 5_000)).toBe(true);
+  expect(consumeEmailAuthorization(db, attempt.id, attempt.authorizationId, now)).toBe(true);
+  expect(consumeEmailAuthorization(db, attempt.id, attempt.authorizationId, now)).toBe(false);
   recordEmailOutcome(db, attempt.id, { kind: 'unknown' }, now + 6_000);
   expect(() => authorizeEmailAttempt(db, draft.id, 1, now + 7_000)).toThrow('email-compose-attempt-held');
 });

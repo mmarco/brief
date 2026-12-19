@@ -14,7 +14,7 @@ import Database from 'better-sqlite3';
 import { openContactDetails } from './helpers/contactDetails';
 import { createTestProfile } from './helpers/profileOwnership';
 import { launchStockElectron } from './helpers/stockElectronLaunch';
-import { APPLE_FIXTURE_EMAIL, holdAppleCalendarBack } from './helpers/appleBrowserFixture';
+import { APPLE_FIXTURE_EMAIL, waitForAppleCalendarPause } from './helpers/appleBrowserFixture';
 import { signInInWindow } from './helpers/browserSessionWindow';
 
 /** The cards of Sam and Jo Park in the fixture iCloud Contacts: they share one home phone. */
@@ -75,7 +75,7 @@ test('Contacts cards and Messages stay independent through reimport, Delete and 
       ),
     );
     expect((await connected).status).toBe('connected');
-    await holdAppleCalendarBack(page, dir, 'apple-contacts');
+    await waitForAppleCalendarPause(page);
     const messages = await page.evaluate(() => window.brief.connectConnector('imessage'));
     expect(messages.status, `imessage: ${messages.error ?? ''}`).toBe('connected');
     const cards = async () =>

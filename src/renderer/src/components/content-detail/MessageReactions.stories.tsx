@@ -38,4 +38,14 @@ export const Unconfirmed = {
     />
   ),
 };
-export const Slack: Story = { args: { detail: readerExamples.slack } };
+export const Slack: Story = {
+  args: {
+    detail: {
+      ...readerExamples.slack,
+      reactions: [
+        { emoji: 'wave', by: ['You', 'Ada'], count: 2, self: true },
+        { emoji: 'eyes', by: ['Ben'], count: 1, self: false },
+      ],
+    },
+  },
+};

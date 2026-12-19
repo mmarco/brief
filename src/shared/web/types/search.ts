@@ -60,9 +60,12 @@ export type SearchHit = Omit<import('../ragSearch').RagHit, 'matchedBy'> & {
   place?: SearchHitPlace | null;
   /** The snippet cleaned for the row's first line: no repeated title, no trailing addresses (global Search only). */
   excerpt?: string;
+  /** A Teams message's conversation and thread root: its row opens the message there (global Search only). */
+  chatTarget?: { nativeConversationId: string; parentId: string | null };
 };
 
 export interface SearchResults {
+  files?: import('../fileIndex').FileMatch[];
   /** Each matched Contact once; a card the engine found is listed here as its Contact. */
   contacts: ContactSummary[];
   contentStatus: SearchContentStatus;

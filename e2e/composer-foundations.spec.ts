@@ -227,6 +227,13 @@ test('Slack recipient Remove and shared formatting retain input, selection, prev
     await input.press('Enter');
     const chip = page.locator('.chat-recipient-chip');
     await expect(chip).toHaveCount(1);
+    const stagedUrl = page.url();
+    await page.getByRole('link', { name: 'New message', exact: true }).click();
+    const leave = page.getByRole('alertdialog');
+    await expect(leave).toContainText('Your last changes are not saved');
+    await leave.getByRole('button', { name: 'Keep editing' }).click();
+    expect(page.url()).toBe(stagedUrl);
+    await expect(chip).toHaveCount(1);
     const remove = chip.getByRole('button');
     const hoverColor = await remove.evaluate((button) => {
       const sample = document.createElement('span');
@@ -279,10 +286,23 @@ test('Slack recipient Remove and shared formatting retain input, selection, prev
     }
     const composer = page.getByRole('region', { name: 'Message draft', exact: true });
     const body = composer.getByRole('textbox', { name: 'Message', exact: true });
-    await body.fill('hello world');
-    await body.evaluate((field: HTMLTextAreaElement) => field.setSelectionRange(0, 5));
     await composer.getByRole('button', { name: 'Bold', exact: true }).click();
-    await expect(body).toHaveValue('*hello* world');
+    await expect.soft(body).toHaveText('', { timeout: 500 });
+    await page.keyboard.type('hello');
+    await expect.soft(body.locator('strong')).toHaveText('hello', { timeout: 500 });
+    await body.fill('');
+    await body.fill('hello world');
+    await body.evaluate((field) => {
+      const text = field.firstChild!.firstChild!;
+      const range = document.createRange();
+      range.setStart(text, 0);
+      range.setEnd(text, 5);
+      window.getSelection()!.removeAllRanges();
+      window.getSelection()!.addRange(range);
+    });
+    await composer.getByRole('button', { name: 'Bold', exact: true }).click();
+    await expect(body).toHaveText('hello world');
+    await expect(composer.locator('textarea')).toHaveValue('*hello* world');
     await expect(body).toBeFocused();
     const preview = composer.getByRole('button', { name: 'Preview', exact: true });
     await preview.focus();
@@ -297,7 +317,7 @@ test('Slack recipient Remove and shared formatting retain input, selection, prev
       'consolidate-recipient-composer-pilot',
       'slack-toolbar',
     );
-    await expect(body).toHaveValue('*hello* world');
+    await expect(body).toHaveText('hello world');
     await expect
       .poll(() =>
         readonlyRows<{ body: string }>(join(owned.profileDir, 'brief.db'), 'SELECT body FROM chat_drafts').some(
@@ -307,19 +327,62 @@ test('Slack recipient Remove and shared formatting retain input, selection, prev
       .toBe(true);
     // The emoji control: first footer icon, inserts at the cursor, returns focus to the field, sends nothing.
     expect(await actionIcons(composer)).toEqual(['Emoji', 'Mention', 'Preview']);
-    await body.evaluate((field: HTMLTextAreaElement) =>
-      field.setSelectionRange(field.value.length, field.value.length),
-    );
+    await body.evaluate((field) => {
+      const range = document.createRange();
+      range.selectNodeContents(field);
+      range.collapse(false);
+      window.getSelection()!.removeAllRanges();
+      window.getSelection()!.addRange(range);
+    });
     await chooseEmoji(page, composer, 'waving', 'waving hand');
-    await expect(body).toHaveValue('*hello* world👋');
+    await expect(body).toHaveText('hello world👋');
     await expect(body).toBeFocused();
-    expect(await body.evaluate((field: HTMLTextAreaElement) => [field.selectionStart, field.selectionEnd])).toEqual([
-      15, 15,
-    ]);
+    expect(
+      await body.evaluate((field) => {
+        const selection = window.getSelection()!;
+        const range = document.createRange();
+        range.selectNodeContents(field);
+        range.setEnd(selection.anchorNode!, selection.anchorOffset);
+        return range.toString().length;
+      }),
+    ).toBe('hello world👋'.length);
     await expect
       .poll(() =>
         readonlyRows<{ body: string }>(join(owned.profileDir, 'brief.db'), 'SELECT body FROM chat_drafts').some(
           (draft) => draft.body === '*hello* world👋',
+        ),
+      )
+      .toBe(true);
+    await expect(composer.getByText(/Send only when ready/)).toHaveCount(0);
+    await body.evaluate((field) => {
+      const text = field.lastChild!.firstChild!;
+      const range = document.createRange();
+      range.setStart(text, 1);
+      range.setEnd(text, 6);
+      window.getSelection()!.removeAllRanges();
+      window.getSelection()!.addRange(range);
+    });
+    const linkButton = composer.getByRole('button', { name: 'Link', exact: true });
+    await linkButton.click();
+    const dialog = page.getByRole('dialog', { name: 'Add link' });
+    const url = dialog.getByLabel('Link', { exact: true });
+    await expect(dialog.getByLabel('Text', { exact: true })).toHaveValue('world');
+    await expect(url).toBeFocused();
+    await url.fill('javascript:alert(1)');
+    await expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled();
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(body).toBeFocused();
+    await linkButton.click();
+    await expect(dialog.getByLabel('Text', { exact: true })).toHaveValue('world');
+    await url.fill('https://example.com/guide');
+    await page.screenshot({ path: info.outputPath('add-link.png') });
+    await dialog.getByRole('button', { name: 'Save' }).click();
+    await expect(body.getByRole('link', { name: 'world' })).toHaveAttribute('title', 'https://example.com/guide');
+    await expect(body).toBeFocused();
+    await expect
+      .poll(() =>
+        readonlyRows<{ body: string }>(join(owned.profileDir, 'brief.db'), 'SELECT body FROM chat_drafts').some(
+          (draft) => draft.body.includes('[world](https://example.com/guide)'),
         ),
       )
       .toBe(true);
@@ -371,14 +434,28 @@ test('WhatsApp and iMessage composers insert a chosen emoji as draft text and se
     await openWhatsappConversation(page, whatsappAccount, FAMILY);
     const whatsapp = page.locator('.chat-composer');
     const whatsappBody = whatsapp.getByRole('textbox', { name: 'Message', exact: true });
-    // An idle, empty timeline composer keeps Mention out of its row until the person focuses it.
-    expect(await actionIcons(whatsapp)).toEqual(['Attach files', 'Emoji']);
+    expect(await actionIcons(whatsapp)).toEqual(['Attach files', 'Emoji', 'Mention']);
     await whatsappBody.focus();
     await expect.poll(() => actionIcons(whatsapp)).toEqual(['Attach files', 'Emoji', 'Mention']);
+    const top = (await whatsappBody.boundingBox())!.y;
+    await whatsapp.getByRole('button', { name: 'Italic', exact: true }).click();
+    await expect.soft(whatsappBody).toHaveText('', { timeout: 500 });
+    await page.keyboard.type('Hi');
+    await expect.soft(whatsappBody.locator('em')).toHaveText('Hi', { timeout: 500 });
+    await whatsappBody.fill('');
     await whatsappBody.fill('See you');
+    expect.soft(await whatsapp.getByText(/Review text length/).count()).toBe(0);
+    expect.soft((await whatsappBody.boundingBox())!.y).toBeCloseTo(top, 0);
     await chooseEmoji(page, whatsapp, 'waving', 'waving hand');
-    await expect(whatsappBody).toHaveValue('See you👋');
+    await expect(whatsappBody).toHaveText('See you👋');
     await expect(whatsappBody).toBeFocused();
+    await page.getByRole('link', { name: 'New message', exact: true }).click();
+    await expect(page.getByTestId('message-compose')).toBeVisible();
+    await page
+      .getByRole('button', { name: /^Back to / })
+      .first()
+      .click();
+    await expect(whatsappBody).toHaveText('See you👋');
     await expect
       .poll(() =>
         readonlyRows<{ body: string }>(join(profile, 'brief.db'), 'SELECT body FROM chat_drafts').some(
@@ -388,45 +465,99 @@ test('WhatsApp and iMessage composers insert a chosen emoji as draft text and se
       .toBe(true);
     expect(await whatsappFixture(app).sends()).toEqual([]);
 
-    expect((await page.evaluate(() => window.brief.connectConnector('imessage'))).status).toBe('connected');
+    await test.step('Check the native Messages draft', async (step) => {
+      step.skip(process.platform !== 'darwin', 'Messages requires macOS');
+      expect((await page.evaluate(() => window.brief.connectConnector('imessage'))).status).toBe('connected');
+      await expect
+        .poll(
+          () =>
+            readonlyRows<{ id: string }>(
+              join(profile, 'brief.db'),
+              "SELECT id FROM source_accounts WHERE source='imessage'",
+            ).length,
+        )
+        .toBe(1);
+      const imessageAccount = readonlyRows<{ id: string }>(
+        join(profile, 'brief.db'),
+        "SELECT id FROM source_accounts WHERE source='imessage'",
+      )[0]!.id;
+      await page.evaluate(() => {
+        location.hash = '/chat/new';
+      });
+      await page.getByLabel('Source account').selectOption(imessageAccount);
+      await page.getByRole('textbox', { name: 'New Messages address' }).fill('+14155550199');
+      await page.getByRole('combobox', { name: 'Messages service' }).selectOption('imessage');
+      await page.getByRole('button', { name: 'Continue' }).click();
+      const imessage = page.locator('.chat-composer');
+      const imessageBody = imessage.getByRole('textbox', { name: 'Message', exact: true });
+      await expect(imessageBody).toBeVisible();
+      await expect(imessage.getByRole('toolbar')).toHaveCount(0);
+      expect(await actionIcons(imessage)).toEqual(['Attach files', 'Emoji']);
+      await chooseEmoji(page, imessage, 'grinning face', 'grinning face');
+      await expect(imessageBody).toHaveValue('😀');
+      await expect(imessageBody).toBeFocused();
+      await expect
+        .poll(() =>
+          readonlyRows<{ body: string }>(
+            join(profile, 'brief.db'),
+            "SELECT body FROM chat_drafts WHERE source='imessage'",
+          ).some((draft) => draft.body === '😀'),
+        )
+        .toBe(true);
+      expect(imessageSends(imessageState)).toHaveLength(0);
+    });
+    expect(await whatsappFixture(app).sends()).toEqual([]);
+  } finally {
+    await app.close();
+    owned.cleanup();
+  }
+});
+
+test('People source choices and navigation width survive account mode changes', async () => {
+  const owned = createTestProfile();
+  const app = await electron.launch({ args: ['.', '--user-data-dir=' + owned.profileDir] });
+  try {
+    const page = await app.firstWindow();
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.getByTestId('people-menu-trigger').click();
+    await page.getByRole('button', { name: 'Manage sources' }).click();
+    const choice = page.getByRole('menuitemcheckbox', { name: 'Slack' });
+    await expect(choice).toBeVisible();
+    await expect(choice).toBeInViewport();
+    const peopleLayer = await page.getByTestId('people-menu').evaluate((el) => Number(getComputedStyle(el).zIndex));
+    expect(await page.getByRole('menu').evaluate((el) => Number(getComputedStyle(el).zIndex))).toBeGreaterThan(
+      peopleLayer,
+    );
     await expect
+      .configure({ soft: true })
       .poll(
         () =>
-          readonlyRows<{ id: string }>(
-            join(profile, 'brief.db'),
-            "SELECT id FROM source_accounts WHERE source='imessage'",
-          ).length,
-      )
-      .toBe(1);
-    const imessageAccount = readonlyRows<{ id: string }>(
-      join(profile, 'brief.db'),
-      "SELECT id FROM source_accounts WHERE source='imessage'",
-    )[0]!.id;
-    await page.evaluate(() => {
-      location.hash = '/chat/new';
-    });
-    await page.getByLabel('Source account').selectOption(imessageAccount);
-    await page.getByRole('textbox', { name: 'New Messages address' }).fill('+14155550199');
-    await page.getByRole('combobox', { name: 'Messages service' }).selectOption('imessage');
-    await page.getByRole('button', { name: 'Continue' }).click();
-    const imessage = page.locator('.chat-composer');
-    const imessageBody = imessage.getByRole('textbox', { name: 'Message', exact: true });
-    await expect(imessageBody).toBeVisible();
-    await expect(imessage.getByRole('toolbar')).toHaveCount(0);
-    expect(await actionIcons(imessage)).toEqual(['Attach files', 'Emoji']);
-    await chooseEmoji(page, imessage, 'grinning face', 'grinning face');
-    await expect(imessageBody).toHaveValue('😀');
-    await expect(imessageBody).toBeFocused();
-    await expect
-      .poll(() =>
-        readonlyRows<{ body: string }>(
-          join(profile, 'brief.db'),
-          "SELECT body FROM chat_drafts WHERE source='imessage'",
-        ).some((draft) => draft.body === '😀'),
+          choice.evaluate((el) => {
+            const b = el.getBoundingClientRect();
+            return el.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2));
+          }),
+        { timeout: 1500 },
       )
       .toBe(true);
-    expect(imessageSends(imessageState)).toHaveLength(0);
-    expect(await whatsappFixture(app).sends()).toEqual([]);
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+    for (const [mode, expand] of [
+      ['Work', true],
+      ['Personal', false],
+      ['All accounts', true],
+    ] as const) {
+      const toggle = page.getByRole('button', { name: expand ? 'Expand navigation' : 'Collapse navigation' });
+      if (await toggle.isVisible()) await toggle.click();
+      await page.getByTestId('account-mode').click();
+      await Promise.all([
+        page.waitForEvent('domcontentloaded'),
+        page.getByRole('menuitemradio', { name: mode, exact: true }).click(),
+      ]);
+      await expect(page.getByTestId('account-mode')).toHaveAccessibleName('Accounts: ' + mode);
+      await expect
+        .soft(page.getByRole('button', { name: expand ? 'Collapse navigation' : 'Expand navigation' }))
+        .toBeVisible({ timeout: 1500 });
+    }
   } finally {
     await app.close();
     owned.cleanup();

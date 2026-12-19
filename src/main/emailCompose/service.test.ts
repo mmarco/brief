@@ -4,7 +4,7 @@ import { open, type Db } from '../../db/index';
 import { activateAccount } from '../../db/source/sourceRepositoryHelpers';
 import { setSourceEnabled } from '../../db/source/sourceAccounts';
 import { insertRetentionOperation } from '../../db/source/sourceRetentionOperations';
-import { readEmailDraft } from '../../db/email-compose/drafts';
+import { createEmailDraft, readEmailDraft } from '../../db/email-compose/drafts';
 import { beginEmailOperation, heldEmailOperation } from '../../db/email-compose/operations';
 import { readEmailImportIssues } from '../../db/email-compose/importIssues';
 import {
@@ -98,21 +98,23 @@ beforeEach(() => {
   service = makeService();
 });
 function makeService(
-  cancelSend?: (id: string) => Promise<void>,
   initializeDraft?: EmailComposeDeps['initializeDraft'],
   accountFor?: EmailComposeDeps['account'],
   thread: RenderedEmail['thread'] = null,
   cleanupDraft?: EmailComposeDeps['cleanupDraft'],
   resolveTarget?: EmailComposeDeps['resolveTarget'],
+  resolveDraftOriginBinding?: EmailComposeDeps['resolveDraftOriginBinding'],
 ) {
   return new EmailComposeService({
     db: () => db,
     account: accountFor ?? (async () => account),
-    resolveTarget: resolveTarget ?? (async () => ({ account, kind: 'new', fields: { ...fields, markdown: '' } })),
+    resolveTarget:
+      resolveTarget ??
+      (async () => ({ account, kind: 'new', savePolicy: 'provider', fields: { ...fields, markdown: '' } })),
+    ...(resolveDraftOriginBinding ? { resolveDraftOriginBinding } : {}),
     provider: () => provider,
     now: Date.now,
     emit: (event) => events.push(event),
-    ...(cancelSend ? { cancelSend } : {}),
     ...(initializeDraft ? { initializeDraft } : {}),
     ...(cleanupDraft ? { cleanupDraft } : {}),
     render: async (draft): Promise<RenderedEmail> => {
@@ -135,7 +137,7 @@ function makeService(
 }
 it('starts a fresh Reply after exact Sent confirmation while retaining the prior attempt', async () => {
   await service.stop();
-  service = makeService(undefined, undefined, undefined, null, undefined, async () => ({
+  service = makeService(undefined, undefined, null, undefined, async () => ({
     account,
     kind: 'reply',
     parentRecordId: 'gmail:parent-1',
@@ -163,9 +165,248 @@ it('starts a fresh Reply after exact Sent confirmation while retaining the prior
   expect(getEmailAttempt(db, attempt.id)?.state).toBe('sent-confirmed');
   expect(readEmailDraft(db, first.composeId)?.state).toBe('active');
 });
+it('imports one active local copy and leaves its provider origin untouched on edit and discard', async () => {
+  await service.stop();
+  const origin = 'gmail:source-draft';
+  const initial = saved({
+    provider: 'gmail',
+    accountId: account.accountId,
+    generation: account.generation,
+    logicalDraftId: 'unused',
+    operationId: 'unused',
+    localRevision: 1,
+    binding: null,
+    expectedRevision: null,
+    message: {
+      from: account.address,
+      to: [fields.to],
+      cc: [],
+      bcc: [],
+      subject: fields.subject,
+      html: '<p>Hello</p>',
+      text: 'Hello',
+      semanticFingerprint: 'a'.repeat(64),
+      files: [],
+      thread: null,
+    },
+  });
+  current = initial;
+  const reads = vi.fn(async () => ({ kind: 'found' as const, snapshot: initial }));
+  provider.readDraft = reads;
+  const discards = vi.fn(async () => ({ kind: 'discarded' as const }));
+  provider.discardDraft = discards;
+  service = makeService(
+    async () => ({ snapshot: initial, fields }),
+    undefined,
+    null,
+    undefined,
+    async () => ({
+      account,
+      kind: 'draft',
+      parentRecordId: origin,
+      fields: { to: '', cc: '', bcc: '', subject: '', markdown: '' },
+    }),
+  );
+  const first = await service.open({ kind: 'draft', recordId: origin });
+  expect(readEmailDraft(db, first.composeId)).toMatchObject({
+    savePolicy: 'local',
+    originRecordId: origin,
+    originBinding: initial.binding,
+    providerSavedRevision: null,
+  });
+  const edited = await service.save(first.composeId, first.revision, { ...fields, markdown: 'Local edit' });
+  await service.flush(edited.composeId);
+  expect(calls).toHaveLength(0);
+  await service.close(edited.composeId);
+  const reopened = await service.open({ kind: 'draft', recordId: origin });
+  expect(reopened.composeId).toBe(first.composeId);
+  expect(reopened.fields.markdown).toBe('Local edit');
+  expect(reads).not.toHaveBeenCalled();
+  expect(await service.discard(reopened.composeId)).toEqual({ kind: 'discarded' });
+  expect(discards).not.toHaveBeenCalled();
+});
+it('reuses a local Gmail import after its provider message ID rotates without replacing private edits', async () => {
+  await service.stop();
+  const source = saved({
+    ...account,
+    logicalDraftId: 'unused',
+    operationId: 'unused',
+    localRevision: 1,
+    binding: null,
+    expectedRevision: null,
+    message: {
+      from: account.address,
+      to: [fields.to],
+      cc: [],
+      bcc: [],
+      subject: fields.subject,
+      html: '<p>Hello</p>',
+      text: 'Hello',
+      semanticFingerprint: 'a'.repeat(64),
+      files: [],
+      thread: null,
+    },
+  });
+  current = source;
+  const initialize = vi.fn(async () => ({ snapshot: source, fields }));
+  const originBinding = vi.fn(async () => current!.binding);
+  service = makeService(
+    initialize,
+    undefined,
+    null,
+    undefined,
+    async (target) => ({
+      account,
+      kind: 'draft',
+      parentRecordId: target.kind === 'new' ? '' : target.recordId,
+      fields,
+    }),
+    originBinding,
+  );
+  const old = await service.open({ kind: 'draft', recordId: 'gmail:old-record' });
+  const edited = await service.save(old.composeId, old.revision, { ...fields, markdown: 'Only in Brief' });
+  await service.close(edited.composeId);
+  const bindingReads = originBinding.mock.calls.length;
+  const offline = await service.open({ kind: 'draft', recordId: 'gmail:old-record' });
+  expect(offline.composeId).toBe(old.composeId);
+  expect(originBinding).toHaveBeenCalledTimes(bindingReads);
+  await service.close(offline.composeId);
+  current = {
+    ...source,
+    binding: { ...source.binding, messageId: 'rotated-message' },
+    revision: { ...source.revision, token: 'rotated-message' },
+  };
+  const next = await service.open({ kind: 'draft', recordId: 'gmail:new-record' });
+  expect(next.composeId).toBe(old.composeId);
+  expect(next.fields.markdown).toBe('Only in Brief');
+  expect(next.draftRecordId).toBe('gmail:new-record');
+  expect(readEmailDraft(db, old.composeId)?.originSnapshot?.binding).toEqual(source.binding);
+  expect(readEmailDraft(db, old.composeId)?.originBinding).toEqual(current.binding);
+  const duplicate = await service.open({ kind: 'draft', recordId: 'gmail:duplicate-record' });
+  expect(duplicate.composeId).toBe(old.composeId);
+  expect(duplicate.draftRecordId).toBe('gmail:new-record');
+  expect(initialize).toHaveBeenCalledOnce();
+  expect(calls).toHaveLength(0);
+});
+it('keeps a lossy imported copy local after explicit conversion', async () => {
+  await service.stop();
+  const origin = 'gmail:lossy-source';
+  const source = saved({
+    provider: 'gmail',
+    accountId: account.accountId,
+    generation: account.generation,
+    logicalDraftId: 'unused',
+    operationId: 'unused',
+    localRevision: 1,
+    binding: null,
+    expectedRevision: null,
+    message: {
+      from: account.address,
+      to: [fields.to],
+      cc: [],
+      bcc: [],
+      subject: fields.subject,
+      html: '<table><tr><td>Hello</td></tr></table>',
+      text: 'Hello',
+      semanticFingerprint: 'a'.repeat(64),
+      files: [],
+      thread: null,
+    },
+  });
+  service = makeService(
+    async () => ({ snapshot: source, fields, lossyFeatures: ['layout-table'] }),
+    undefined,
+    null,
+    undefined,
+    async () => ({
+      account,
+      kind: 'draft',
+      parentRecordId: origin,
+      fields: { to: '', cc: '', bcc: '', subject: '', markdown: '' },
+    }),
+  );
+  const opened = await service.open({ kind: 'draft', recordId: origin });
+  expect(opened.status.state).toBe('unsupported');
+  await service.stop();
+  service = makeService();
+  const resumed = await service.open({ kind: 'resume', composeId: opened.composeId });
+  expect(resumed.status.state).toBe('unsupported');
+  const converted = await service.resolveImport(resumed.composeId, 'convert', resumed.revision);
+  expect(converted.status.state).toBe('local');
+  await service.flush(converted.composeId);
+  expect(calls).toHaveLength(0);
+  expect(readEmailDraft(db, converted.composeId)?.originBinding).toEqual(source.binding);
+});
+it('retries an incomplete local import after restart without reopening blank content', async () => {
+  await service.stop();
+  const origin = 'gmail:interrupted-import';
+  const incomplete = createEmailDraft(db, {
+    ...account,
+    kind: 'draft',
+    savePolicy: 'local',
+    originRecordId: origin,
+    fields: { to: '', cc: '', bcc: '', subject: '', markdown: '' },
+    now: Date.now(),
+  });
+  const source = saved({
+    provider: 'gmail',
+    accountId: account.accountId,
+    generation: account.generation,
+    logicalDraftId: 'unused',
+    operationId: 'unused',
+    localRevision: 1,
+    binding: null,
+    expectedRevision: null,
+    message: {
+      from: account.address,
+      to: [fields.to],
+      cc: [],
+      bcc: [],
+      subject: fields.subject,
+      html: '<p>Hello</p>',
+      text: 'Hello',
+      semanticFingerprint: 'a'.repeat(64),
+      files: [],
+      thread: null,
+    },
+  });
+  service = makeService(
+    async () => ({ snapshot: source, fields }),
+    undefined,
+    null,
+    undefined,
+    async () => ({
+      account,
+      kind: 'draft',
+      parentRecordId: origin,
+      fields: { to: '', cc: '', bcc: '', subject: '', markdown: '' },
+    }),
+  );
+  const reopened = await service.open({ kind: 'draft', recordId: origin });
+  expect(reopened.composeId).not.toBe(incomplete.id);
+  expect(reopened.fields.markdown).toBe('Hello');
+  expect(readEmailDraft(db, incomplete.id)?.state).toBe('discarded');
+});
+it('discards a migrated local draft without reading or deleting its historical provider draft', async () => {
+  const opened = await service.open({ kind: 'new', accountId: account.accountId });
+  const edited = await service.save(opened.composeId, opened.revision, fields);
+  await service.flush(edited.composeId);
+  db.prepare("UPDATE email_compose_drafts SET save_policy='local' WHERE id=?").run(opened.composeId);
+  await service.stop();
+  const reads = vi.fn(async () => ({ kind: 'unavailable' as const, code: 'offline' }));
+  provider.readDraft = reads;
+  const discards = vi.fn(async () => ({ kind: 'discarded' as const }));
+  provider.discardDraft = discards;
+  service = makeService();
+  const resumed = await service.open({ kind: 'resume', composeId: opened.composeId });
+  expect(resumed.savePolicy).toBe('local');
+  expect(await service.discard(resumed.composeId)).toEqual({ kind: 'discarded' });
+  expect(reads).not.toHaveBeenCalled();
+  expect(discards).not.toHaveBeenCalled();
+});
 it('keeps a known saved reply candidate unacknowledged when actual threading is unproved', async () => {
   await service.stop();
-  service = makeService(undefined, undefined, undefined, {
+  service = makeService(undefined, undefined, {
     kind: 'reply',
     parentRecordId: 'parent-1',
     nativeParentId: 'native-parent',
@@ -240,7 +481,7 @@ it('acknowledges exact Gmail file bytes despite unproved gog MIME, but rejects a
 });
 it('does not acknowledge a forwarded Gmail draft when its native parent lineage is unproved', async () => {
   await service.stop();
-  service = makeService(undefined, undefined, undefined, {
+  service = makeService(undefined, undefined, {
     kind: 'forward',
     parentRecordId: 'parent-1',
     nativeParentId: 'native-parent',
@@ -417,7 +658,7 @@ it('aborts and waits for an opening initializer before shutdown', async () => {
     entered = resolve;
   });
   let signal: AbortSignal | undefined;
-  service = makeService(undefined, async (draft, _target, ...rest) => {
+  service = makeService(async (draft, _target, ...rest) => {
     signal = rest[0] as AbortSignal | undefined;
     entered(draft.id);
     await wait;
@@ -448,7 +689,7 @@ it('aborts and waits for a matching account opening during quiesce', async () =>
     entered = resolve;
   });
   let signal: AbortSignal | undefined;
-  service = makeService(undefined, async (draft, _target, ...rest) => {
+  service = makeService(async (draft, _target, ...rest) => {
     signal = rest[0] as AbortSignal | undefined;
     entered(draft.id);
     await wait;
@@ -480,7 +721,6 @@ it('preserves an uninitialized private draft and its files if retention forbids 
   });
   const cleanup = vi.fn(async () => {});
   service = makeService(
-    undefined,
     async (draft) => {
       entered(draft.id);
       await wait;
@@ -515,7 +755,7 @@ it('restores durable accepted and sent status and releases the Gmail read hold',
   service = new EmailComposeService({
     db: () => db,
     account: async () => account,
-    resolveTarget: async () => ({ account, kind: 'new', fields: { ...fields, markdown: '' } }),
+    resolveTarget: async () => ({ account, kind: 'new', savePolicy: 'provider', fields: { ...fields, markdown: '' } }),
     provider: () => provider,
     now: Date.now,
     emit: (event) => events.push(event),
@@ -562,7 +802,12 @@ it('a frozen unknown session releases the Gmail read hold while the composer sta
     new EmailComposeService({
       db: () => db,
       account: async () => account,
-      resolveTarget: async () => ({ account, kind: 'new', fields: { ...fields, markdown: '' } }),
+      resolveTarget: async () => ({
+        account,
+        kind: 'new',
+        savePolicy: 'provider',
+        fields: { ...fields, markdown: '' },
+      }),
       provider: () => provider,
       now: Date.now,
       emit: (event) => events.push(event),
@@ -730,12 +975,11 @@ function lossyService(
   const inspected = lossyImport();
   current = inspected;
   return makeService(
-    undefined,
     async () => ({ fields, snapshot: inspected, lossyFeatures: ['remote-image', 'layout-table'] }),
     undefined,
     thread,
     undefined,
-    async () => ({ account, ...target, fields: { ...fields, markdown: '' } }),
+    async () => ({ account, ...target, savePolicy: 'provider', fields: { ...fields, markdown: '' } }),
   );
 }
 const lossyTarget = { kind: 'draft' as const, recordId: 'gmail:draft-1' };
@@ -929,7 +1173,7 @@ it('creates separate preparation when a new message changes From and retains the
     ownAddresses: ['other@example.test'],
   };
   await service.stop();
-  service = makeService(undefined, undefined, async (id) => (id === account.accountId ? account : otherAccount));
+  service = makeService(undefined, async (id) => (id === account.accountId ? account : otherAccount));
   const opened = await service.open({ kind: 'new', accountId: account.accountId });
   await service.save(opened.composeId, 1, fields);
   await service.flush(opened.composeId);
@@ -954,6 +1198,24 @@ it('advances the private revision for file changes without losing the current fi
   await service.flush(opened.composeId);
   expect(calls.map((call) => call.localRevision)).toEqual([2, 3]);
 });
+
+it('keeps local attachment edits private before an explicit Send', async () => {
+  await service.stop();
+  service = makeService(undefined, undefined, null, undefined, async () => ({
+    account,
+    kind: 'new',
+    savePolicy: 'local',
+    fields,
+  }));
+  const opened = await service.open({ kind: 'new', accountId: account.accountId });
+  const commit = vi.fn();
+  const updated = await service.changeFiles(opened.composeId, opened.revision, async () => commit);
+  expect(commit).toHaveBeenCalledOnce();
+  expect(updated.revision).toBeGreaterThan(opened.revision);
+  await vi.advanceTimersByTimeAsync(3_000);
+  expect(calls).toHaveLength(0);
+  expect(service.session(opened.composeId)?.status.state).toBe('local');
+});
 it('rechecks a known uncertain candidate read-only and retains newer private edits', async () => {
   saveResult = async (input) => {
     current = saved(input);
@@ -975,7 +1237,7 @@ it('rechecks a known uncertain candidate read-only and retains newer private edi
 it('establishes private ownership before importing provider files and content', async () => {
   await service.stop();
   let ownedId = '';
-  service = makeService(undefined, async (draft) => {
+  service = makeService(async (draft) => {
     ownedId = draft.id;
     expect(readEmailDraft(db, draft.id)?.accountId).toBe(account.accountId);
     return { fields, lossyFeatures: ['remote-image'] };
@@ -989,22 +1251,16 @@ it('establishes private ownership before importing provider files and content', 
   await service.flush(opened.composeId);
   expect(calls).toHaveLength(0);
 });
-it('prepares the exact provider-saved revision for Send and cancels Undo before editing', async () => {
-  const cancelled: string[] = [];
-  await service.stop();
-  service = makeService(async (id) => {
-    cancelled.push(id);
-  });
+it('freezes the prepared revision while sending', async () => {
   const opened = await service.open({ kind: 'new', accountId: account.accountId });
   await service.save(opened.composeId, 1, fields);
   await service.prepareSend(opened.composeId, 2);
   expect(calls).toHaveLength(1);
-  service.setSendState(opened.composeId, 2, { state: 'undo', attemptId: 'attempt', sendsAt: Date.now() + 5_000 });
-  await service.save(opened.composeId, 2, { ...fields, markdown: 'Edited during Undo' });
-  expect(cancelled).toEqual([opened.composeId]);
-  expect(service.session(opened.composeId)?.status.state).toBe('local');
-  service.setSendState(opened.composeId, 2, { state: 'accepted' });
-  expect(service.session(opened.composeId)?.status.state).toBe('local');
+  service.setSendState(opened.composeId, 2, { state: 'sending' });
+  await expect(service.save(opened.composeId, 2, { ...fields, markdown: 'Edited' })).rejects.toThrow(
+    'email-compose-send-held',
+  );
+  expect(service.session(opened.composeId)?.status.state).toBe('sending');
 });
 it('rejects editing once dispatch starts, and leaves the provider check of a Send to its dispatch', async () => {
   const opened = await service.open({ kind: 'new', accountId: account.accountId });
@@ -1013,7 +1269,7 @@ it('rejects editing once dispatch starts, and leaves the provider check of a Sen
   service.setSendState(opened.composeId, 2, { state: 'sending' });
   await expect(service.save(opened.composeId, 2, { ...fields, markdown: 'Too late' })).rejects.toThrow('send-held');
   service.setSendState(opened.composeId, 2, { state: 'saved' });
-  // The Undo countdown must not wait for the account's page: the dispatch revalidates (send.test.ts, external edit).
+  // Preparation does not need the provider page. Dispatch revalidates the revision before sending.
   current = { ...current!, revision: { ...current!.revision, token: 'external' } };
   const read = vi.spyOn(provider, 'readDraft');
   await expect(service.prepareSend(opened.composeId, 2)).resolves.toBeUndefined();
@@ -1190,11 +1446,27 @@ const resolvingTargets = () =>
     prepareReplyQuote: async (markdown) => ({ kind: 'ok', markdown }),
   });
 
+// Value: protects=1 visit to New message does not leave a draft behind; fails_when=each open of an empty new message
+// creates another draft row; why_new=opening and closing the composer left empty drafts; seam=service.open and close
+it('opens the untouched new draft of the account again, and a new one after the user writes', async () => {
+  await service.stop();
+  service = makeService(undefined, undefined, null, undefined, resolvingTargets());
+  const first = await service.open({ kind: 'new', accountId: account.accountId });
+  await service.close(first.composeId);
+  const second = await service.open({ kind: 'new', accountId: account.accountId });
+  expect(second.composeId).toBe(first.composeId);
+  await service.save(second.composeId, second.revision, fields);
+  await service.close(second.composeId);
+  const third = await service.open({ kind: 'new', accountId: account.accountId });
+  expect(third.composeId).not.toBe(first.composeId);
+  expect(third.fields.markdown).toBe('');
+});
+
 // Value: protects=the reply box's mail opens addressed to the Contact, saved as the draft's first revision (D148);
 // fails_when=composeOpen drops `to` or saves it only on a later edit; seam=service.open with the real target resolver
 it('new message pre-fills To', async () => {
   await service.stop();
-  service = makeService(undefined, undefined, undefined, null, undefined, resolvingTargets());
+  service = makeService(undefined, undefined, null, undefined, resolvingTargets());
   const opened = await service.open({
     kind: 'new',
     accountId: account.accountId,
@@ -1214,7 +1486,7 @@ it('new message pre-fills To', async () => {
 // fails_when=an invalid or multi-address entry is saved; seam=service.open with the real target resolver
 it('invalid To is refused before any draft', async () => {
   await service.stop();
-  service = makeService(undefined, undefined, undefined, null, undefined, resolvingTargets());
+  service = makeService(undefined, undefined, null, undefined, resolvingTargets());
   for (const to of [['not an address'], ['a@example.test, b@example.test'], ['jonas@northwind.example', '']])
     await expect(service.open({ kind: 'new', accountId: account.accountId, to })).rejects.toThrow(
       'compose-invalid-recipient',

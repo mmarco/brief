@@ -31,6 +31,7 @@ import {
 import type { SourceEnvelope } from '../source/contract';
 import type { SlackWalkTarget, SlackWorkspaceSource } from '../connectors/slack/workspace-source';
 import { SlackHeldWorkspace } from '../connectors/slack/held-workspace';
+import { requestSlackReadYield } from './slackWorkQueue';
 import {
   createFakeWorkspaceSource,
   fakeSlackUser,
@@ -270,7 +271,9 @@ describe('messages and threads through the seam, in timestamp terms (add-browser
     const team = TEAM;
     const self = SELF;
     const ts = (hoursAgo: number): string => `${Math.floor((NOW - hoursAgo * 3_600_000) / 1000)}.000100`;
+    const readPoints: Record<string, string> = {};
     const { source, calls } = createFakeWorkspaceSource({
+      readPoints,
       self: {
         team_id: team,
         team_name: 'Fixture Co',
@@ -331,6 +334,18 @@ describe('messages and threads through the seam, in timestamp terms (add-browser
         expect(slackConversation(t.db, t.account, id)?.walked_newest).not.toBeNull();
       }
       expect(slackConversation(t.db, t.account, 'CSEAM2')?.walked_newest).toBe(ts(20));
+      readPoints.CSEAM2 = ts(20);
+      readPoints[`CSEAM2:${ts(30)}`] = ts(29);
+      await runSlackSpec(t.db, t.spec('check'), o);
+      expect(slackConversation(t.db, t.account, 'CSEAM2')?.last_read).toBe(ts(20));
+      const point = () =>
+        t.db
+          .prepare('SELECT last_read FROM slack_threads WHERE account_id=? AND conversation_id=? AND thread_ts=?')
+          .get(t.account, 'CSEAM2', ts(30));
+      expect(point()).toEqual({ last_read: ts(29) });
+      delete readPoints[`CSEAM2:${ts(30)}`];
+      await runSlackSpec(t.db, t.spec('check'), o);
+      expect(point()).toEqual({ last_read: ts(29) });
     } finally {
       t.db.close();
     }
@@ -455,6 +470,25 @@ describe('the check over the fake workspace source (ported from the Slack helper
     calls.some((c) => c.startsWith('search') && c.includes(conversation));
   const repliesRead = (calls: readonly string[], key: string): boolean =>
     calls.some((c) => c.startsWith('replies') && c.includes(key));
+
+  // Value: protects=a send imports the recent history of its one selected conversation only (messaging-polish D6);
+  // fails_when=a scoped check walks another conversation or walks a conversation down to its window start;
+  // why_new=SlackSourceSpec.conversations; seam=runSlackSpec
+  it('a scoped check walks only the asked conversation, and only its recent history', async () => {
+    const h = await ready();
+    expect((await h.run('check', { conversations: [DM] })).accountOutcomes).toBeUndefined();
+    // Still reading down to the window start: left to the ordinary check.
+    expect(h.walks).toEqual([]);
+    await h.run('check');
+    h.walks.length = 0;
+    h.tick(HOUR);
+    h.remote.messages[DM]!.push({ ts: ts(h.now()), user: SELF, text: 'Sent from Brief' });
+    h.remote.messages[CHANNEL]!.push({ ts: ts(h.now(), 200), user: ANA, text: 'Plan F' });
+    await h.run('check', { conversations: [DM] });
+    expect(h.walks.map((walk) => walk.map((target) => target.id))).toEqual([[DM]]);
+    expect(h.bodies(DM)).toContain('Sent from Brief');
+    expect(h.bodies(CHANNEL)).not.toContain('Plan F');
+  });
 
   // Ported from "walks and imports the conversations behind a refused one, succeeds, and lets the first import finish
   // once it is set aside" (679d62a89).
@@ -582,6 +616,21 @@ describe('the check over the fake workspace source (ported from the Slack helper
     expect(h.walks).toHaveLength(1);
     expect(h.bodies(CHANNEL)).toHaveLength(6);
     expect(slackConversation(h.db, h.account, CHANNEL)).toMatchObject({ reached_window: 1, import_since: null });
+  });
+
+  // Value: protects=a send does not wait for a whole Slack check; fails_when=a yield asked for during the first read
+  // of a check is seen only inside the conversation walk, so the steps between run to their end first; why_new=a real send
+  // waited 45 s behind 1 check (2026-12-15); seam=runStep with the yield request of the work queue
+  it('gives way at the next step when a yield is asked for during the first read of a check', async () => {
+    const h = await ready();
+    h.remote.onCounts = () => requestSlackReadYield(h.account);
+    expect((await h.run('check')).yielded).toBe(true);
+    expect(h.walks).toHaveLength(0);
+    delete h.remote.onCounts;
+    h.tick(30_000);
+    expect((await h.run('check')).yielded).toBeUndefined();
+    expect(h.walks).toHaveLength(1);
+    expect(slackConversation(h.db, h.account, CHANNEL)?.reached_window).toBe(1);
   });
 
   // Ported from the yield of the sync helper: a walk that yields at a page boundary keeps what it finished.

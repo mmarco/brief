@@ -69,7 +69,13 @@ const chatMessage = (row: InboxConversationRow, item: InspectionItem, index: num
 });
 
 function interaction(item: InspectionItem, contactId: string): ContactInteraction | null {
-  if (item.accountId === null || item.source === 'obsidian' || item.source === 'google-drive') return null;
+  if (
+    item.accountId === null ||
+    item.source === 'obsidian' ||
+    item.source === 'google-drive' ||
+    item.source === 'teams'
+  )
+    return null;
   const outgoing = item.direction === 'outgoing';
   return {
     recordId: item.id,

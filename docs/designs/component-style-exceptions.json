@@ -52,5 +52,35 @@
     "selector": ".brief-theme :is(.contact-conversation__stack, .chat-message--contact-actions) .chat-message-actions > .brief-ui-icon-button",
     "pattern": "toolbar-size",
     "reason": "The Contact message toolbar keeps 24px icon slots on fine pointers and 44px targets on coarse pointers."
+  },
+  {
+    "path": "src/renderer/src/components/settings/brand-account.css",
+    "selector": ".brief-theme .account-block .account-block__status .brief-ui-button--compact",
+    "pattern": "settings-mock",
+    "reason": "The account status action beside the account title is 30px high, per the approved Settings source frames of 2026-12-10 (compact-settings-source-accounts)."
+  },
+  {
+    "path": "src/renderer/src/components/settings/brand-account.css",
+    "selector": ".brief-theme .account-block__status .brief-ui-button--compact",
+    "pattern": "settings-mock",
+    "reason": "The account status action uses 11px side padding, per the approved Settings source frames of 2026-12-10 (compact-settings-source-accounts)."
+  },
+  {
+    "path": "src/renderer/src/components/settings/apple-google.css",
+    "selector": ".brief-theme [data-testid='settings-brand-google'] .account-block__status .brief-ui-button--compact",
+    "pattern": "settings-mock",
+    "reason": "The account status action on the Google page uses 7px side padding, per the approved Google Settings frame of 2026-12-10 (compact-settings-source-accounts)."
+  },
+  {
+    "path": "src/renderer/src/components/settings/provider-account-details.css",
+    "selector": ".brief-theme [data-testid='settings-brand-obsidian'] .account-block--single .account-block__actions .brief-ui-button",
+    "pattern": "text-action",
+    "reason": "Backlog (#341, compact-settings-source-accounts): the Obsidian vault row actions are Secondary compact Buttons restyled as underlined Ink text. Use InlineAction for them."
+  },
+  {
+    "path": "src/renderer/src/components/settings/provider-account-details.css",
+    "selector": ".brief-theme [data-testid='settings-brand-obsidian'] .account-block--single .account-block__actions .brief-ui-button:hover",
+    "pattern": "text-action",
+    "reason": "Backlog (#341, compact-settings-source-accounts): the hover color of the Obsidian vault row actions restyled as text. Use InlineAction for them."
   }
 ]

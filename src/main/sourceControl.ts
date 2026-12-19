@@ -3,6 +3,8 @@ import { retainedAccountRows } from './sources/retainedAccounts';
 import { accountImporting } from '../db/source/accountImporting.js';
 import { MICROSOFT_SOURCES } from '../shared/web/microsoft';
 import { SOURCE_DESCRIPTORS, SOURCE_DESCRIPTOR_KINDS } from '../shared/web/sourceDescriptors';
+import { listSourceSyncHealth } from '../db/source/sourceSyncSchedule';
+import { SOURCE_SYNC_LANE } from './sourceSyncScheduler';
 import { sourceSyncBase } from '../db/source/sourceSyncStatus';
 import { sourceSetAsideList } from '../db/source/sourceSetAsideReads';
 /**
@@ -93,6 +95,12 @@ export const CONNECTOR_IDS: readonly SourceKind[] = [...SOURCE_DESCRIPTOR_KINDS]
 );
 
 export interface SourceControlDeps {
+  verification?: Pick<import('./browser-session/verificationRuntime').VerificationRuntime, 'check' | 'evidence'>;
+  verificationFor?(
+    source: SourceKind,
+    accountKey: string,
+    accountId: string,
+  ): NonNullable<ConnectorState['accounts']>[number]['verification'];
   ctx: SourceContext;
   modules: Record<SourceKind, SourceModule>;
   coordinator: SourceSyncCoordinator;
@@ -161,9 +169,12 @@ export function createSourceControl({
   quiesceEmailAccount,
   deleteEmailAccount,
   releaseBrowserSession,
+  verification,
+  verificationFor,
 }: SourceControlDeps): SourceControl {
   const { connectorStatus, setStatus, scheduledAborts, scheduledSettlements } = ctx;
   const db = (): Db | undefined => ctx.db;
+  const sessionStart = Date.now();
   const connectEpoch = new Map<SourceKind, number>();
 
   function scheduledKey(source: string, accountId: string): string {
@@ -428,15 +439,17 @@ export function createSourceControl({
   }
 
   /** Each account row carries the set-aside counts of its status facts (make-source-imports-resilient D10). */
-  function withSetAside(state: ConnectorState, facts: SourceStatusFacts): ConnectorState {
+  function withAccountFacts(source: SourceKind, state: ConnectorState, facts: SourceStatusFacts): ConnectorState {
     const counts = (id: string) => (id ? facts[id]?.setAside : undefined);
     const accounts = state.accounts?.map((a) => {
       const setAside = counts(a.id);
-      return setAside ? { ...a, setAside } : a;
+      const verification = a.id && verificationFor?.(source, a.key, a.id);
+      return { ...a, ...(setAside && { setAside }), ...(verification && { verification }) };
     });
     const retainedAccounts = state.retainedAccounts?.map((a) => {
       const setAside = counts(a.id);
-      return setAside ? { ...a, setAside } : a;
+      const verification = a.key && a.enabled && verificationFor?.(source, a.key, a.id);
+      return { ...a, ...(setAside && { setAside }), ...(verification && { verification }) };
     });
     return {
       ...state,
@@ -455,7 +468,7 @@ export function createSourceControl({
     const out: ConnectorState[] = [];
     for (const id of CONNECTOR_IDS) {
       const state = connectorStatus.get(id) ?? { id, status: 'not-connected' as const };
-      out.push(withSetAside({ ...state, ...sourceStatus(id, facts) }, facts));
+      out.push(withAccountFacts(id, { ...state, ...sourceStatus(id, facts) }, facts));
     }
     return out;
   }
@@ -476,6 +489,18 @@ export function createSourceControl({
       // search has caught up, the import is over: its entry goes, and the row folds to its durable line.
       if (ctx.importProgress?.view(base.source, base.accountId)?.readingDone === false)
         ctx.importProgress.reconcile(base.source, base.accountId, accountImporting(open, base.source, base.accountId));
+      const evidence = verification?.evidence(base.accountId);
+      if (evidence) {
+        const denied = base.status === 'permission-required';
+        const access = denied
+          ? 'denied'
+          : base.status === 'unavailable'
+            ? 'unavailable'
+            : evidence.access === 'pending' && base.lastSuccessAt !== null && base.lastSuccessAt >= sessionStart
+              ? 'available'
+              : evidence.access;
+        live.connection = { ...evidence, access, phase: denied ? 'permission-denied' : evidence.phase };
+      }
       const progress = ctx.importProgress?.view(base.source, base.accountId);
       if (progress?.readingDone && live.projectionPending === 0) ctx.importProgress?.clear(base.source, base.accountId);
       else if (progress) live.progress = progress;
@@ -517,6 +542,27 @@ export function createSourceControl({
         const open = db();
         if (!open) throw Error('DB not open');
         return Object.fromEntries(Object.entries(history).filter(([id]) => connectedWhatsappAccount(open, id)));
+      },
+      retryRead(accountId) {
+        const open = db();
+        const queue = scheduler();
+        if (!open || !queue) return false;
+        const health = listSourceSyncHealth(open).find((row) => row.account_id === accountId);
+        if (health?.error_code !== 'source-needs-update' || health.blocked_reason !== null) return false;
+        const source = getSourceAccount(open, accountId).source;
+        if (!queue.stateFor(accountId))
+          queue.request({
+            accountId,
+            executionKey: scheduledKey(source, accountId),
+            lane: SOURCE_SYNC_LANE[source],
+            generation: health.generation,
+            priority: 'manual',
+          });
+        return true;
+      },
+      checkConnections: (id) => {
+        if (!verification) throw Error('Verification unavailable');
+        verification.check(id);
       },
       syncStatus: sourceSyncStates,
       setAside: (accountId) => {

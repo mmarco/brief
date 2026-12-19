@@ -91,7 +91,7 @@ async function render() {
   return api;
 }
 const click = async (testId: string) => {
-  const button = host.querySelector<HTMLButtonElement>(`[data-testid="${testId}"]`);
+  const button = document.querySelector<HTMLButtonElement>(`[data-testid="${testId}"]`);
   expect(button, testId).not.toBeNull();
   await act(async () => {
     button!.click();
@@ -107,6 +107,11 @@ it.each([
   [WORK, 'o2', 'me@contoso.com'],
 ])('Disconnect for %s links Microsoft’s sign-in list through openExternal', async (key, id, label) => {
   const api = await render();
+  await act(async () => {
+    const trigger = host.querySelector<HTMLButtonElement>(`[data-testid="microsoft-account-${key}-menu"]`)!;
+    trigger.focus();
+    trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  });
   await click(`disconnect-microsoft-${key}`);
   expect(host.querySelector('h2#disconnect-title')!.textContent).toBe(`Disconnect Outlook Mail for ${label}?`);
   expect(host.querySelector<HTMLInputElement>('[data-testid="delete-imported-data"]')!.checked).toBe(false);

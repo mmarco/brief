@@ -22,6 +22,8 @@ export interface GraphRecipient {
   emailAddress?: { name?: string; address?: string };
 }
 export interface GraphMessage {
+  truncatedBody?: string;
+  bodyEvidence?: 'missing' | 'truncated' | 'full';
   id: string;
   changeKey: string | null;
   conversationId: string | null;
@@ -83,6 +85,7 @@ export interface OutlookSendCheck {
   readonly to: readonly string[];
   readonly cc: readonly string[];
   readonly bcc: readonly string[];
+  readonly stillMatchesDraft?: (message: GraphMessage, attachments: readonly GraphAttachment[]) => boolean;
 }
 
 /**

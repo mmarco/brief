@@ -41,10 +41,16 @@ export interface PriorityContextSettings {
   historyEnabled: boolean;
   includeSentReplies: boolean;
   modeRevision: number;
+  teamsHistoryEnabled?: boolean;
+  teamsIncludeSentReplies?: boolean;
+  teamsModeRevision?: number;
 }
 
 export type PriorityContextSettingsPatch = Partial<
-  Pick<PriorityContextSettings, 'historyEnabled' | 'includeSentReplies'>
+  Pick<
+    PriorityContextSettings,
+    'historyEnabled' | 'includeSentReplies' | 'teamsHistoryEnabled' | 'teamsIncludeSentReplies'
+  >
 >;
 
 /**
@@ -61,7 +67,10 @@ export type PriorityMatchingStatus =
   | { state: 'paused' }
   /** The provider refused its key (401 or 403); `provider` names which, so the page can say it. */
   | { state: 'key-refused'; provider: import('../askBackends').AskBackendId }
-  /** The AI provider serves no decision models (Anthropic, Bonsai): matching sends nothing (unify-ai-provider D5). */
+  /**
+   * Matching has no model to use, and sends nothing: on Ollama, no Matching model is saved and Ollama lists none (it is
+   * not running), so matching waits for it; under the legacy rule, the provider serves no decision models (D5).
+   */
   | { state: 'unavailable'; provider: import('../askBackends').AskBackendId };
 
 export type PriorityRejection = 'limit' | 'empty' | 'too-long' | 'not-found';

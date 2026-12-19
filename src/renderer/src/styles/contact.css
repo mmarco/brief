@@ -1492,20 +1492,59 @@
   line-height: 21px;
   font-weight: 700;
 }
-a.contact-profile-card__person,
-.contact-profile-card__details a {
+.contact-profile-card__holder {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px var(--brief-space-3);
+  overflow-wrap: anywhere;
+  color: var(--brief-ink);
+}
+a.contact-profile-card__view {
+  display: inline-block;
+  justify-self: start;
+  width: fit-content;
+  /* Reserve the bold label width so short cards stay still on hover. */
+  min-inline-size: 6.75em;
+  padding-block: 2px;
+  color: var(--brief-action-hover);
+  font: var(--brief-type-small);
   text-decoration: none;
+  white-space: nowrap;
 }
-.contact-profile-card__details a {
-  color: var(--brief-voice);
+/* Find in People is the longer label: reserve its bold width the same way. */
+a.contact-profile-card__view--find {
+  min-inline-size: 8.25em;
 }
-a.contact-profile-card__person:is(:hover, :focus-visible) strong,
-.contact-profile-card__details a:is(:hover, :focus-visible) {
+a.contact-profile-card__view:is(:hover, :focus-visible) {
+  color: var(--brief-action-hover);
+  font-weight: 700;
   text-decoration: underline;
   text-underline-offset: 0.12em;
 }
-a.contact-profile-card__person:focus-visible,
-.contact-profile-card__details a:focus-visible {
+a.contact-profile-card__view:focus-visible {
   outline: 2px solid var(--brief-focus);
   outline-offset: 2px;
+}
+.brief-theme .brief-contact__name-match {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--brief-space-3);
+  padding: var(--brief-space-3) var(--brief-space-4);
+  background: var(--brief-hover);
+  color: var(--brief-ink);
+  font: var(--brief-type-small);
+}
+
+.contact-profile-inline {
+  display: contents;
+}
+
+.contact-profile-card__origin {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
 }

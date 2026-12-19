@@ -199,7 +199,7 @@ export function createIcloudSources(
     });
   }
 
-  /** The explicit import of 1 source: its walk to the end, then (Mail) the file pass. */
+  /** The explicit import of 1 source: Mail drains held files while its metadata walk runs. */
   function startImport(kind: AppleSource, accountId: string, activate: boolean): void {
     const key = runSlot(kind, accountId);
     if (ctx.runs.running(key) || ctx.runs.controller(key)) return;
@@ -207,16 +207,17 @@ export function createIcloudSources(
     ctx.runs.hold(key, abort);
     const run = (async (): Promise<void> => {
       try {
+        if (kind === 'apple-mail' && runnable(kind, accountId)) startFiles(accountId);
         let first = activate;
         for (let turn = 0; turn < 200 && !abort.signal.aborted; turn++) {
           if (!runnable(kind, accountId)) return;
           const result = await ctx.backfill(await spec(kind, accountId, { activate: first }), abort.signal, 'boot');
           first = false;
+          if (kind === 'apple-mail' && !abort.signal.aborted) startFiles(accountId);
           // A failed run is over: the row reads its outcome from the sync status (D10).
           if (result.accountOutcomes?.some((o) => o.state === 'failed')) return;
           if (!result.yielded) break;
         }
-        if (kind === 'apple-mail' && !abort.signal.aborted) startFiles(accountId);
       } catch (error) {
         if (!abort.signal.aborted) console.warn(`[${kind}] iCloud import paused:`, describeSyncError(error));
       } finally {
@@ -325,6 +326,9 @@ export function createIcloudSources(
             };
           if (!appleImportAllowed(db(), kind))
             return { state: 'blocked', reason: 'unavailable', errorCode: 'apple-removal-pending' };
+          const fileConnection = getSourceConnection(db(), accountId);
+          if (kind === 'apple-mail' && fileConnection.enabled && fileConnection.generation === _generation)
+            startFiles(accountId);
           // The schedule records the outcome of the check; the row reads it from the sync status (D10).
           const result = await ctx.backfill(
             await spec(kind, accountId),
@@ -332,7 +336,9 @@ export function createIcloudSources(
             'automatic',
             SCHEDULED_COMMITTED_PAGES,
           );
-          if (kind === 'apple-mail' && !result.yielded) startFiles(accountId);
+          const afterFiles = getSourceConnection(db(), accountId);
+          if (kind === 'apple-mail' && afterFiles.enabled && afterFiles.generation === _generation)
+            startFiles(accountId);
           return {
             state: result.yielded ? 'yielded' : 'completed',
             ...(result.accountOutcomes ? { accountOutcomes: result.accountOutcomes } : {}),

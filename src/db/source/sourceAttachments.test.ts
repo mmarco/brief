@@ -692,6 +692,12 @@ describe('conversations with a reported attachment (harmonize-inbox-view-control
       const plan = (prepare(`EXPLAIN QUERY PLAN ${statement}`).all(...binds) as Array<{ detail: string }>).map(
         (row) => row.detail,
       );
+      // A Teams message reports its files in its payload: the account's messages with files are read from
+      // migration 128's partial index, never by a walk of the account's messages.
+      if (statement.includes('FROM teams_messages m')) {
+        expect(plan[0]).toMatch(/^SEARCH m USING (COVERING )?INDEX teams_messages_files \(account_id=\?\)$/);
+        continue;
+      }
       expect(plan[0]).toBe('SCAN a');
       expect(plan.some((row) => /^SEARCH m USING INDEX \w+ \(record_id=\?\)$/.test(row))).toBe(true);
       expect(plan.filter((row) => /^SCAN m\b/.test(row))).toEqual([]);

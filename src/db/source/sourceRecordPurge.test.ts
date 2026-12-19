@@ -29,6 +29,7 @@ import {
   runRecordPurgePages,
 } from './sourceRecordPurge';
 import { recordContacts } from '../contacts/recordContacts';
+import { refreshContactNameMatchKeys } from '../contacts/contactNameMatchKeys';
 import {
   beginSourceDisconnect,
   finishSourceAccountDeletion,
@@ -44,6 +45,8 @@ import { setMailStar } from '../inbox/inboxMailStars';
 import { setMessageStar } from '../stars/messageStars';
 import { recordEmailOpen, recordImageUses } from '../email-original/emailOriginal';
 import { addPriority } from '../inbox/priorities';
+import { connectTeamsAccount, disconnectTeamsAccount } from '../teams/teamsSourceAccounts';
+import { TeamsStore } from '../teams/store';
 import { writePriorityAnswers } from '../inbox/priorityAnswers';
 
 let h: RetentionFixture | undefined;
@@ -765,6 +768,10 @@ describe('Record-bearing storage inventory', () => {
         'slack_attachments',
         'slack_messages',
         'slack_profiles',
+        // Microsoft Teams (unify-teams-shared-surfaces): the message row and its citation go with the record's
+        // content (teamsRepository.remove); a tombstone keeps the row without content and drops the citation.
+        'teams_citations',
+        'teams_messages',
         'whatsapp_attachments',
         'whatsapp_message_participants',
         'whatsapp_messages',
@@ -790,6 +797,9 @@ describe('Record-bearing storage inventory', () => {
     source_participant_identifiers: 'projection',
     contact_source_cards: 'projection',
     contact_card_identifiers: 'projection',
+    // Review's card-name keys (review-contact-name-matches): the clustering pass of the same projection step rebuilds
+    // them from eligible cards only (refreshContactNameMatchKeys), and a retired Contact or removed record cascades.
+    contact_card_match_keys: 'projection',
     source_projection_work: 'projection',
     // Ask evidence and replay: section 5 extends the purge owner (R2).
     ask_source_version_refs: 'ask-evidence',
@@ -827,6 +837,92 @@ describe('Record-bearing storage inventory', () => {
     email_compose_drafts: 'independent-draft',
   };
 
+  // Value: protects=Teams Delete and a message deleted at the provider leave no citation, priority answer or decision
+  // cache row; fails_when=a Teams message change keeps its conversation's decisions, or account Delete keeps a Teams
+  // answer; why_new=Teams (migrations 123, 124) added citation-keyed tables, and migration 128 moved the answers to the
+  // shared tables under the record; seam=disconnectTeamsAccount
+  it('removes Teams citations and their priority answers with the message and with the account Delete', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'brief-purge-teams-'));
+    const db = open(join(dir, 'brief.db'));
+    try {
+      const key = 'tenant:ada@contoso.test';
+      db.prepare(
+        "INSERT INTO microsoft_accounts(account_key,address,tenant_id,account_type,created_at,verified_at) VALUES(?,?,?,'work',0,0)",
+      ).run(key, 'ada@contoso.test', 'tenant');
+      connectTeamsAccount(db, key);
+      const store = new TeamsStore(db, key);
+      const message = (id: string, sentAt: number, body: string, deleted = false) => ({
+        id,
+        conversation: 'chat',
+        author: 'ana',
+        body,
+        sentAt,
+        revision: deleted ? 2 : 1,
+        parent: null,
+        deleted,
+        mentions: [],
+        files: [],
+        reactions: [],
+      });
+      store.commit({
+        accountKey: key,
+        stream: 'chat',
+        previous: null,
+        next: '1',
+        conversations: [{ id: 'chat', kind: 'direct', name: 'Chat' }],
+        messages: [message('m1', NOW - 2, 'first'), message('m2', NOW - 1, 'second')],
+      });
+      const citation = (id: string) =>
+        db
+          .prepare(
+            'SELECT t.citation_id FROM teams_citations t JOIN teams_messages m ON m.record_id=t.record_id WHERE m.message=?',
+          )
+          .pluck()
+          .get(id) as string | undefined;
+      const record = (id: string) =>
+        db.prepare('SELECT record_id FROM teams_messages WHERE message=?').pluck().get(id) as string;
+      const priority = addPriority(db, 1, 'Launch', NOW);
+      const answer = (recordId: string) => {
+        db.prepare(
+          `INSERT INTO inbox_priority_answers(record_id,priority_id,probability,answered_at,mode_revision,evidence_signature,
+           evidence_dependencies_json) VALUES(?,?,0.9,?,0,'sig','{"budget":4000,"turns":[]}')`,
+        ).run(recordId, priority.id, NOW);
+        db.prepare("INSERT INTO inbox_priority_decision_cache(record_id,input_key,scores_json) VALUES(?,'k','{}')").run(
+          recordId,
+        );
+      };
+      const rows = (table: string) => count(db, `SELECT count(*) n FROM ${table}`);
+
+      // A message deleted at the provider keeps its row with no payload; its citation and answers go.
+      const first = record('m1');
+      expect(citation('m1')).toBeDefined();
+      answer(first);
+      store.commit({
+        accountKey: key,
+        stream: 'chat',
+        previous: '1',
+        next: '2',
+        conversations: [],
+        messages: [message('m1', NOW - 2, '', true)],
+      });
+      expect(citation('m1')).toBeUndefined();
+      expect(count(db, 'SELECT count(*) n FROM inbox_priority_answers WHERE record_id=?', first)).toBe(0);
+      expect(count(db, 'SELECT count(*) n FROM inbox_priority_decision_cache WHERE record_id=?', first)).toBe(0);
+
+      // The account's Delete removes every remaining citation and Teams answer.
+      answer(record('m2'));
+      expect(rows('inbox_priority_answers')).toBe(1);
+      disconnectTeamsAccount(db, key, 'delete');
+      expect(rows('teams_messages')).toBe(0);
+      expect(rows('teams_citations')).toBe(0);
+      expect(rows('inbox_priority_answers')).toBe(0);
+      expect(rows('inbox_priority_decision_cache')).toBe(0);
+    } finally {
+      db.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   // Value: protects=Delete from Brief leaves the user's own reply draft as written, while its parent stops resolving
   // for compose; fails_when=a purge rewrites or drops an independent draft, or compose still opens the purged message;
   // why_new=merge of unify-email-compose (078) into retain-deleted-source-records; seam=acceptRecordDeletion
@@ -854,6 +950,30 @@ describe('Record-bearing storage inventory', () => {
     expect(emailComposeTarget(h.db, ref.recordId)).toBeNull();
     expect(runRecordPurgePages(h.db, job.id)).toMatchObject({ status: 'complete' });
     expect(readEmailDraft(h.db, draft.id)).toMatchObject({ parentRecordId: ref.recordId, revision: 1, fields });
+  });
+
+  // Value: protects=Delete from Brief leaves no card name in Review's match keys, also when the Contact stays;
+  // fails_when=the projection step withdraws the card but its contact_card_match_keys row survives;
+  // why_new=contact_card_match_keys (migration 111) joined the inventory as a projection output; seam=refreshContactNameMatchKeys
+  it("withdraws a purged card's name-match key in the projection step", async () => {
+    h = createRetentionFixture('apple-contacts', { now: clock });
+    const ref = h.deliver('a', 'card');
+    await h.drainProjection();
+    const { contact_id: contactId } = h.db
+      .prepare('SELECT contact_id FROM contact_source_cards WHERE record_id=?')
+      .get(ref.recordId) as { contact_id: string };
+    h.db.prepare('UPDATE contact_source_cards SET projected_name=? WHERE record_id=?').run('Alice Chen', ref.recordId);
+    refreshContactNameMatchKeys(h.db);
+    const keys = 'SELECT count(*) n FROM contact_card_match_keys WHERE record_id=?';
+    expect(count(h.db, keys, ref.recordId)).toBe(1);
+    // A Contact the user renamed is theirs, so it stays and no cascade from contacts removes the key.
+    h.db.prepare('UPDATE contacts SET display_name=? WHERE id=?').run('Alice', contactId);
+
+    await h.purge(ref);
+
+    expect(count(h.db, 'SELECT count(*) n FROM contact_source_cards WHERE record_id=?', ref.recordId)).toBe(0);
+    expect(count(h.db, keys, ref.recordId)).toBe(0);
+    expect(count(h.db, 'SELECT count(*) n FROM contacts WHERE id=?', contactId)).toBe(1);
   });
 
   it('classifies every table that names a source record', () => {

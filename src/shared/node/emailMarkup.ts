@@ -5,9 +5,10 @@ import remarkGfm from 'remark-gfm';
 import remarkMdx from 'remark-mdx';
 import remarkRehype from 'remark-rehype';
 import rehypeSanitize from 'rehype-sanitize';
+import rehypeParse from 'rehype-parse';
 import rehypeStringify from 'rehype-stringify';
 import type { Root as MarkdownRoot, Nodes as MarkdownNode } from 'mdast';
-import type { Root as HtmlRoot, Nodes as HtmlNode } from 'hast';
+import type { Root as HtmlRoot, Nodes as HtmlNode, Element as HtmlElement, RootContent as HtmlContent } from 'hast';
 import { EMAIL_BODY_MAX_CHARACTERS } from '../web/emailCompose';
 import { emailMarkdownIssue } from '../web/emailMarkdownPolicy';
 export { importEmailHtml } from './markdown';
@@ -149,4 +150,55 @@ export function renderEmailMarkdown(markdown: string): EmailRenderResult {
   } catch {
     return { kind: 'unsupported', reasons: ['invalid-syntax'] };
   }
+}
+
+const shapeProcessor = unified().use(rehypeParse, { fragment: true }).use(rehypeStringify);
+const rgbToHex = (_all: string, ...rgb: string[]): string =>
+  `#${rgb
+    .slice(0, 3)
+    .map((part) => Number(part).toString(16).padStart(2, '0'))
+    .join('')}`;
+const styleShape = (css: string): string =>
+  css
+    .replace(/rgb\((\d+),\s*(\d+),\s*(\d+)\)/g, rgbToHex)
+    .replace(/\b0px\b/g, '0')
+    .replace(/\s*([:;])\s*/g, '$1')
+    .replace(/;$/, '');
+/** A text node that is only a line break between tags. It shows nothing outside `pre`. */
+const lineBreakOnly = (node: HtmlContent): boolean =>
+  node.type === 'text' && !node.value.trim() && /[\r\n]/.test(node.value);
+
+/**
+ * A body without the differences that a provider's compose form adds to pasted HTML, for comparison only. Gmail puts
+ * the body in `<div dir="ltr"><div>…</div></div>`, drops or changes line breaks between tags, writes character
+ * references another way (`&amp;` for `&#x26;`) and writes `style` values in the browser's form (`margin:0px 0px
+ * 12px`, `rgb(204, 204, 204)`). Brief's own HTML has no `div`, so the wrapper is never part of a message. Elements,
+ * attributes and text are not changed: 2 bodies with the same shape show the same message. A body over the size limit
+ * has no shape, so it is equal only to itself.
+ */
+export function emailHtmlShape(html: string): string {
+  if (html.length > EMAIL_BODY_MAX_CHARACTERS) return html;
+  const root = shapeProcessor.parse(html) as HtmlRoot;
+  let top = root.children.filter((node) => !lineBreakOnly(node));
+  for (;;) {
+    const only = top.length === 1 ? top[0] : undefined;
+    if (only?.type !== 'element' || only.tagName !== 'div') break;
+    if (!Object.keys(only.properties).every((name) => name === 'dir')) break;
+    top = only.children.filter((node) => !lineBreakOnly(node));
+  }
+  root.children = top;
+  const pending: Array<{ node: HtmlRoot | HtmlElement; pre: boolean }> = [{ node: root, pre: false }];
+  let count = 0;
+  while (pending.length) {
+    const { node, pre } = pending.pop()!;
+    if (++count > 50_000) return html;
+    if (!pre) node.children = node.children.filter((child) => !lineBreakOnly(child)) as typeof node.children;
+    for (const child of node.children) {
+      if (child.type === 'text') child.value = child.value.replace(/\r\n/g, '\n');
+      if (child.type !== 'element') continue;
+      if (typeof child.properties.style === 'string') child.properties.style = styleShape(child.properties.style);
+      pending.push({ node: child, pre: pre || child.tagName === 'pre' });
+    }
+  }
+  return shapeProcessor.stringify(root);
 }

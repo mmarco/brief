@@ -24,3 +24,11 @@ export const Loading: Story = { args: { inspection: { ...Mail.args!.inspection, 
 export const ReadError: Story = {
   args: { inspection: { ...Mail.args!.inspection, detail: null, error: 'The record could not be opened.' } },
 };
+export const FailedBody: Story = {
+  args: {
+    inspection: {
+      ...Mail.args!.inspection,
+      detail: { ...readerExamples.gmail, bodyStatus: 'failed', bodyMd: null },
+    },
+  },
+};

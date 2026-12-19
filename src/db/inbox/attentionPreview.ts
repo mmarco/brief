@@ -64,7 +64,7 @@ export function attentionPreview(
    })}`,
       )
       .all({
-        ...readStateParams(id),
+        ...readStateParams(id, now),
         ...params,
         ...sender.params,
         previewStart: windowStart,

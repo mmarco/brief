@@ -15,6 +15,7 @@ export type SyncDisplayStatus =
 
 /** Metadata only: no record titles, bodies, addresses or credentials cross IPC. */
 export interface SourceSyncSnapshot {
+  connection?: ConnectionEvidence;
   accountId: string;
   source: SyncSource;
   label: string | null;
@@ -34,4 +35,23 @@ export interface SourceSyncSnapshot {
   oldestInWindow?: number;
   /** A queued operation waits behind another source's on the same queue (Apple's shared local queue). */
   waitingBehind?: SyncSource;
+}
+
+/** Opaque per-session identity. A login alone says nothing about a sibling service. */
+export interface ConnectionEvidence {
+  groupId: string;
+  generation: string;
+  phase:
+    | 'checking'
+    | 'verified'
+    | 'waiting'
+    | 'offline'
+    | 'sign-in-needed'
+    | 'permission-denied'
+    | 'needs-update'
+    | 'unavailable';
+  verifiedAt: number | null;
+  retryAt: number | null;
+  waitReason?: 'busy';
+  access: 'pending' | 'available' | 'denied' | 'unavailable';
 }

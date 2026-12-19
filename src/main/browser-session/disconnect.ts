@@ -14,8 +14,10 @@
  */
 import type { Db } from '../../db/index';
 import { browserAccounts, releaseBrowserAccount } from '../../db/browser/browserAccounts';
+import { deleteSignedInRecords } from '../../db/browser/browserSignedInRecords';
 import { completeSiteDataRemoval, pendingSiteDataRemovals } from '../../db/browser/browserSiteDataRemovals';
 import { enabledSourceAccountWithKey } from '../../db/source/sourceAccounts';
+import { teamsSourceState } from '../../db/teams/teamsSourceAccounts';
 import type { SourceKind } from '../../source/kinds';
 import { BROWSER_SOURCE_PROVIDER, type BrowserAccountKey, type BrowserProvider } from '../../shared/web/browserSession';
 import type { LazyBrowserSession } from './index';
@@ -41,7 +43,11 @@ export function browserAccountsToRelease(
   if (!provider) return [];
   const sources = providerSources(provider);
   return [...new Set(accountKeys)]
-    .filter((key) => !enabledSourceAccountWithKey(db, sources, key))
+    .filter(
+      (key) =>
+        !enabledSourceAccountWithKey(db, sources, key) &&
+        (provider !== 'microsoft' || !teamsSourceState(db, key).enabled),
+    )
     .map((accountKey) => ({ provider, accountKey }));
 }
 
@@ -79,7 +85,10 @@ export async function releaseBrowserSession(
     // The last account of all: Chrome stops and the profile goes, with every provider's site data.
     await deps.session.shutdown();
     await deleteBrowserProfileIfUnused(deps.userData, 0);
-    for (const { provider } of pendingSiteDataRemovals(db)) completeSiteDataRemoval(db, provider);
+    db.transaction(() => {
+      deleteSignedInRecords(db);
+      for (const { provider } of pendingSiteDataRemovals(db)) completeSiteDataRemoval(db, provider);
+    })();
     return;
   }
   try {

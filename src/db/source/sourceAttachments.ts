@@ -1,5 +1,5 @@
 /** Public attachment facts for Ask; source-owned tables remain the authority. */
-import { cidImageSql, outlookInlineImageSql } from './mailAttachmentPolicy';
+import { cidImageSql, outlookCopySql, outlookInlineImageSql } from './mailAttachmentPolicy';
 import type { Db } from '../index';
 import type {
   MediaKind,
@@ -14,7 +14,7 @@ import { OUTLOOK_HELD_SQL } from '../outlook-mail/outlookMail';
 import { INBOX_TABLE, inboxHeldWhere, inboxIdentitySql, type InboxAccount } from '../inbox/inboxIdentity';
 import { acquisitionRetiredSql, SOURCE_DELETED_FILE_CODE } from './sourceRecordFiles';
 import { WHATSAPP_MEDIA_EXPIRED } from '../whatsapp/whatsapp';
-import { MESSAGE_ATTACHMENT_AUTO_LIMIT } from '../../shared/web/messageAttachmentSize';
+import { automaticDownloadLimitBytesFor } from '../../shared/web/messageAttachmentSize';
 
 const mailKind = (a: string): string => `CASE
   WHEN lower(${a}.mime_type) LIKE 'image/%' THEN 'image'
@@ -45,7 +45,7 @@ const slackKind = (a: string): string => `CASE
  * image or document, and its descriptor has no MIME type.
  */
 const outlookKind = (a: string): string => `CASE WHEN ${a}.kind='reference' THEN 'other' ELSE ${mailKind(a)} END`;
-const outlookMime = (a: string): string => `CASE WHEN ${a}.kind='reference' THEN NULL ELSE ${a}.mime_type END`;
+const outlookCopy = outlookCopySql('s');
 /** Only a message in a held folder has attachment facts (D142). */
 const OUTLOOK_HELD = `EXISTS(SELECT 1 FROM outlook_mail_messages m WHERE m.record_id=a.record_id AND ${OUTLOOK_HELD_SQL})`;
 
@@ -73,11 +73,20 @@ export function attachmentKindFilterParams(kind: MediaKind): MediaKind[] {
 }
 
 /**
+ * The Inbox sources whose files Brief stores as attachment rows. A Teams message reports its files in its payload, and
+ * they open through the Teams action owner, never as a stored copy (unify-teams-shared-surfaces D6).
+ */
+export type StoredFileSource = Exclude<InboxSource, 'teams'>;
+export const isStoredFileSource = (source: InboxSource): source is StoredFileSource => source !== 'teams';
+/** A held Teams message `m` whose payload reports at least 1 file. */
+const TEAMS_REPORTED_FILES = "m.payload IS NOT NULL AND json_array_length(m.payload,'$.message.files')>0";
+
+/**
  * Per Inbox source: its attachment table, its file state table, and the rows that are attachments the source
  * reported (harmonize-inbox-view-controls D6), as the reader lists them. Mail body parts, mail images the body shows
  * in place, stickers and Slack tombstones are not.
  */
-const REPORTED_ATTACHMENTS: Record<InboxSource, { table: string; files: string; reported: string }> = {
+const REPORTED_ATTACHMENTS: Record<StoredFileSource, { table: string; files: string; reported: string }> = {
   gmail: {
     table: 'gmail_attachments',
     files: 'gmail_attachment_downloads',
@@ -118,6 +127,16 @@ export function conversationsWithAttachments(db: Db, accounts: readonly InboxAcc
   const sets = new Map(accounts.map((a) => [a.id, new Set<string>()]));
   for (const source of new Set(accounts.map((a) => a.source))) {
     const ids = accounts.filter((a) => a.source === source).map((a) => a.id);
+    if (!isStoredFileSource(source)) {
+      const reported = db
+        .prepare(
+          `SELECT DISTINCT m.account_id account,${inboxIdentitySql(source)} identity FROM ${INBOX_TABLE[source]} m
+          WHERE m.account_id IN (${ids.map(() => '?').join(',')}) AND ${TEAMS_REPORTED_FILES} AND ${inboxHeldWhere(source)}`,
+        )
+        .all(...ids) as Array<{ account: string; identity: string }>;
+      for (const row of reported) sets.get(row.account)?.add(row.identity);
+      continue;
+    }
     const { table, files, reported } = REPORTED_ATTACHMENTS[source];
     const rows = db
       .prepare(
@@ -236,7 +255,8 @@ export function readAttachmentFacts(db: Db, source: RetrievalMetadata['source'],
       // A cloud link's job starts settled as missing (outlookMail.ts), so it reads unavailable. Name only: never its link.
       rows = db
         .prepare(
-          `SELECT ${outlookKind('a')} kind,a.filename,${outlookMime('a')} mime_type,a.declared_size,s.state,s.error_code
+          `SELECT ${outlookKind('a')} kind,${outlookCopy.name} filename,
+          CASE WHEN a.kind='reference' THEN NULL ELSE ${outlookCopy.mime} END mime_type,${outlookCopy.size} declared_size,s.state,s.error_code
         FROM outlook_mail_attachments a LEFT JOIN outlook_mail_attachment_downloads s ON s.attachment_id=a.id
         WHERE a.record_id=? ORDER BY a.rowid`,
         )
@@ -264,7 +284,7 @@ export function attachmentKindSummary(facts: AttachmentFacts): AttachmentSummary
 
 export function conversationFileDownloads(
   db: Db,
-  source: InboxSource,
+  source: StoredFileSource,
   recordId: string,
 ): Array<{ id: string; filename: string }> {
   return db
@@ -275,14 +295,15 @@ export function conversationFileDownloads(
 }
 
 /** Stored file rows with the same attachment definition used by Inbox. */
-export function knowledgeAttachmentSourceSql(source: InboxSource): string {
+export function knowledgeAttachmentSourceSql(source: StoredFileSource, indexing = false): string {
   const { table, files, reported } = REPORTED_ATTACHMENTS[source];
+  const copy = source === 'outlook-mail' ? outlookCopy : undefined;
   const name =
     source === 'slack'
       ? "coalesce(nullif(a.name,''),a.title)"
       : source === 'imessage'
         ? "coalesce(nullif(a.transfer_name,''),a.filename)"
-        : 'a.filename';
+        : (copy?.name ?? 'a.filename');
   const participant = source === 'imessage' ? 'p.value' : "coalesce(nullif(p.name,''),p.value)";
   const who =
     source === 'slack'
@@ -312,7 +333,7 @@ export function knowledgeAttachmentSourceSql(source: InboxSource): string {
   const supportsOnDemand = source === 'slack' || source === 'whatsapp';
   const sizeWithheld = !supportsOnDemand
     ? `WHEN (s.state='pending' AND s.requested_at IS NULL AND
-       (a.declared_size IS NULL OR a.declared_size<0 OR a.declared_size>=${MESSAGE_ATTACHMENT_AUTO_LIMIT}))
+       (a.declared_size IS NULL OR a.declared_size<0 OR a.declared_size>=${automaticDownloadLimitBytesFor(source)}))
        OR (s.state='failed' AND s.error_code='attachment-auto-size-limit') THEN 'fetch'`
     : '';
   const expiredWhatsapp =
@@ -322,12 +343,12 @@ export function knowledgeAttachmentSourceSql(source: InboxSource): string {
     source === 'whatsapp'
       ? `(a.unavailable_at IS NOT NULL AND coalesce(s.error_code,'')<>'${WHATSAPP_MEDIA_EXPIRED}') OR `
       : unserved;
-  return `SELECT 'attachment' kind,r.id itemId,a.id attachmentId,r.kind source, r.account_id accountId,
+  return `SELECT ${indexing ? 'r.revision AS rr,c.generation AS gen,' : ''}'attachment' kind,r.id itemId,a.id attachmentId,r.kind source, r.account_id accountId,
     coalesce(sa.label,sa.account_key) accountLabel, m.timestamp timestamp,
     coalesce(nullif(${name},''),'Attachment') title, ${who} sender,
     ${conversation} detail, substr(${subject},1,300) messageSubject,
     CASE WHEN m.normalized_status IN ('ok','partial') THEN substr(m.normalized_body,1,800) END messageExcerpt,
-    a.mime_type mime, a.declared_size sizeBytes,
+    ${copy?.mime ?? 'a.mime_type'} mime, ${copy?.size ?? 'a.declared_size'} sizeBytes,
     CASE WHEN s.state IN ('downloaded','copied') THEN 'local'
       WHEN s.state='failed' AND s.error_code='attachment-auto-size-limit' AND c.enabled=1 THEN 'online'
       WHEN ${unserved}s.state IN ('unavailable','missing','failed','cancelled') OR c.enabled=0 THEN 'unavailable'
@@ -337,7 +358,8 @@ export function knowledgeAttachmentSourceSql(source: InboxSource): string {
       ${supportsOnDemand ? `WHEN s.state='on-demand'${expiredWhatsapp} THEN 'fetch'` : ''}
       ${sizeWithheld}
       WHEN s.state IN ('missing','failed','cancelled')${localOnly} THEN 'retry'
-    END activation
+      END activation,
+    CASE WHEN s.state IN ('downloaded','copied') AND length(s.digest)=64 AND s.digest NOT GLOB '*[^0-9a-f]*' THEN s.digest END contentDigest
     FROM ${table} a CROSS JOIN ${INBOX_TABLE[source]} m ON m.record_id=a.record_id
     JOIN source_records r ON r.id=m.record_id
     JOIN source_accounts sa ON sa.id=r.account_id JOIN source_connections c ON c.account_id=r.account_id

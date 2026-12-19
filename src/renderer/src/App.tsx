@@ -26,6 +26,7 @@ import { ContentPage, LegacyCardRedirect } from './pages/ContentPage.js';
 import { ContactPage } from './pages/ContactPage.js';
 import { InspectedContentPage } from './pages/InspectedContentPage.js';
 import { SavedSourcePage } from './pages/SavedSourcePage.js';
+import { SavedFilePage } from './pages/SavedFilePage.js';
 import { LegacyPeopleRedirect } from './pages/LegacyPeopleRedirect.js';
 import { InboxPage } from './pages/InboxPage.js';
 import { KnowledgePage } from './pages/KnowledgePage.js';
@@ -36,6 +37,7 @@ import { SettingsPage } from './pages/SettingsPage.js';
 import { SetupPage } from './pages/SetupPage.js';
 import { PrioritiesPage } from './pages/PrioritiesPage.js';
 import { AppShell } from './components/AppShell.js';
+import { BrowserSignInTakeoverScope } from './components/settings/BrowserSignInTakeover.js';
 import { ToastHost } from './components/ToastHost.js';
 import { ErrorBoundary } from './components/ErrorBoundary.js';
 import { ChatConversationPage } from './pages/chat/ChatConversationPage';
@@ -67,46 +69,49 @@ let router: ReturnType<typeof createHashRouter> | null = null;
 export function AppContent(): JSX.Element {
   return (
     <BootBannerProvider>
-      <BootBannerRedirect />
-      <NavigationHistoryProvider>
-        <AppShell>
-          <Routes>
-            <Route path="/chat" element={<RetiredChatRoute view="unread" />} />
-            <Route path="/chat/unread" element={<RetiredChatRoute view="unread" />} />
-            <Route path="/chat/threads" element={<RetiredChatRoute view="threads" />} />
-            <Route path="/chat/drafts" element={<RetiredChatRoute view="drafts" />} />
-            <Route path="/chat/favorites" element={<ChatFavoritesPage />} />
-            <Route path="/chat/sources" element={<ChatSourcesPage />} />
-            <Route path="/chat/new" element={<ChatComposePage />} />
-            <Route path="/chat/draft/:draftId" element={<ChatComposePage />} />
-            <Route path="/chat/conversation/:accountId/:nativeId" element={<ChatConversationPage />} />
-            <Route path="/__debug" element={<DiagnosticsRoute />} />
-            <Route path="/contacts" element={<ContactListPage />} />
-            <Route path="/attention-rules" element={<LegacyPeopleRedirect />} />
-            <Route path="/contacts/groups" element={<LegacyPeopleRedirect />} />
-            <Route path="/contacts/identities" element={<IdentitiesPage />} />
-            <Route path="/apple-contacts" element={<LegacyCardRedirect tab="apple-cards" />} />
-            <Route path="/google-contacts" element={<LegacyCardRedirect tab="google-cards" />} />
-            <Route path="/contact/:id" element={<ContactPage />} />
-            <Route path="/content" element={<ContentPage />} />
-            <Route path="/inbox" element={<InboxPage />} />
-            <Route path="/inbox/:view" element={<InboxPage />} />
-            <Route path="/knowledge" element={<KnowledgePage />} />
-            <Route path="/content/:id" element={<InspectedContentPage />} />
-            <Route path="/ask" element={<AskPage />} />
-            <Route path="/ask/:chatId" element={<AskPage />} />
-            <Route path="/ask/:chatId/sources/:itemId" element={<SavedSourcePage />} />
-            {/* A citation opened from the Assistant dock: outside /ask, so the dock stays open beside it. */}
-            <Route path="/cited/:chatId" element={<CitedSourcePage />} />
-            <Route path="/search" element={<SearchPage />} />
-            <Route path="/settings" element={<SettingsPage />} />
-            <Route path="/settings/:section" element={<SettingsPage />} />
-            <Route path="/setup" element={<SetupPage />} />
-            <Route path="*" element={<PrioritiesPage />} />
-          </Routes>
-        </AppShell>
-      </NavigationHistoryProvider>
-      <ToastHost />
+      <BrowserSignInTakeoverScope>
+        <BootBannerRedirect />
+        <NavigationHistoryProvider>
+          <AppShell>
+            <Routes>
+              <Route path="/chat" element={<RetiredChatRoute view="unread" />} />
+              <Route path="/chat/unread" element={<RetiredChatRoute view="unread" />} />
+              <Route path="/chat/threads" element={<RetiredChatRoute view="threads" />} />
+              <Route path="/chat/drafts" element={<RetiredChatRoute view="drafts" />} />
+              <Route path="/chat/favorites" element={<ChatFavoritesPage />} />
+              <Route path="/chat/sources" element={<ChatSourcesPage />} />
+              <Route path="/chat/new" element={<ChatComposePage />} />
+              <Route path="/chat/draft/:draftId" element={<ChatComposePage />} />
+              <Route path="/chat/conversation/:accountId/:nativeId" element={<ChatConversationPage />} />
+              <Route path="/__debug" element={<DiagnosticsRoute />} />
+              <Route path="/contacts" element={<ContactListPage />} />
+              <Route path="/attention-rules" element={<LegacyPeopleRedirect />} />
+              <Route path="/contacts/groups" element={<LegacyPeopleRedirect />} />
+              <Route path="/contacts/identities" element={<IdentitiesPage />} />
+              <Route path="/apple-contacts" element={<LegacyCardRedirect tab="apple-cards" />} />
+              <Route path="/google-contacts" element={<LegacyCardRedirect tab="google-cards" />} />
+              <Route path="/contact/:id" element={<ContactPage />} />
+              <Route path="/content" element={<ContentPage />} />
+              <Route path="/inbox" element={<InboxPage />} />
+              <Route path="/inbox/:view" element={<InboxPage />} />
+              <Route path="/knowledge" element={<KnowledgePage />} />
+              <Route path="/content/:id" element={<InspectedContentPage />} />
+              <Route path="/ask" element={<AskPage />} />
+              <Route path="/ask/:chatId" element={<AskPage />} />
+              <Route path="/ask/:chatId/sources/:itemId" element={<SavedSourcePage />} />
+              <Route path="/ask/:chatId/files/:fileItemId" element={<SavedFilePage />} />
+              {/* A citation opened from the Assistant dock: outside /ask, so the dock stays open beside it. */}
+              <Route path="/cited/:chatId" element={<CitedSourcePage />} />
+              <Route path="/search" element={<SearchPage />} />
+              <Route path="/settings" element={<SettingsPage />} />
+              <Route path="/settings/:section" element={<SettingsPage />} />
+              <Route path="/setup" element={<SetupPage />} />
+              <Route path="*" element={<PrioritiesPage />} />
+            </Routes>
+          </AppShell>
+        </NavigationHistoryProvider>
+        <ToastHost />
+      </BrowserSignInTakeoverScope>
     </BootBannerProvider>
   );
 }

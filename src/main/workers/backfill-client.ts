@@ -138,6 +138,7 @@ interface Watched {
 }
 
 export interface BackfillClientOptions {
+  automaticDownloads?: () => import('../../shared/web/messageAttachmentSize.js').AutomaticDownloadOverrides;
   /** Absolute path to the built `backfill-worker.js`. */
   workerPath: string;
   /** DI seam for tests. Defaults to Electron's utilityProcess.fork. */
@@ -148,6 +149,7 @@ export interface BackfillClientOptions {
     spec: BackfillSpec;
     accountOutcome?: AccountSyncOutcome;
     imports?: ImportProgressReport[];
+    authenticatedReadAt?: number;
   }) => void;
   /** Defaults to `backfillProgressDeadlineMs(process.env)`. */
   progressDeadlineMs?: number | undefined;
@@ -164,6 +166,11 @@ export interface BackfillClientOptions {
 }
 
 export class BackfillClient {
+  updateAutomaticDownloads(
+    overrides: import('../../shared/web/messageAttachmentSize.js').AutomaticDownloadOverrides,
+  ): void {
+    this.client.broadcast({ type: 'automatic-download-policy', automaticDownloads: overrides });
+  }
   private slackSends = new Map<number, (state: import('../../shared/web/slackSend').SlackSendState) => void>();
   private readonly client: UtilityClient<WorkerToMain>;
   private readonly opts: BackfillClientOptions;
@@ -221,6 +228,7 @@ export class BackfillClient {
         this.chatFiles.get(msg.id)?.(msg.progress);
         return null;
       case 'chat-files-done':
+      case 'teams-history-done':
       case 'knowledge-files-done':
       case 'imessage-send-done':
       case 'imessage-send-recovered':
@@ -238,11 +246,12 @@ export class BackfillClient {
         return { id: msg.id, value: msg.job };
       case 'progress': {
         const spec = this.runSpecs.get(msg.id);
-        if (spec && (msg.accountOutcome || msg.imports))
+        if (spec && (msg.accountOutcome || msg.imports || msg.authenticatedReadAt !== undefined))
           this.opts.onSourceProgress?.({
             spec,
             ...(msg.accountOutcome ? { accountOutcome: msg.accountOutcome } : {}),
             ...(msg.imports ? { imports: msg.imports } : {}),
+            ...(msg.authenticatedReadAt !== undefined ? { authenticatedReadAt: msg.authenticatedReadAt } : {}),
           });
         return null; // side channel, never a completion acknowledgment
       }
@@ -264,6 +273,7 @@ export class BackfillClient {
             name: msg.name,
             ...(msg.category ? { category: msg.category } : {}),
             ...(msg.code ? { code: msg.code } : {}),
+            ...(msg.recoveryOperation ? { recoveryOperation: msg.recoveryOperation } : {}),
             ...(msg.retryAfterMs !== undefined ? { retryAfterMs: msg.retryAfterMs } : {}),
             // The worker-side origin, so main's log names the frame that threw, not this one.
             ...(origin ? { origin } : {}),
@@ -304,6 +314,7 @@ export class BackfillClient {
     const { id, result } = this.client.request<BackfillResult>((reqId) => ({
       id: reqId,
       type: 'backfill',
+      automaticDownloads: this.opts.automaticDownloads?.() ?? {},
       spec,
       paths: this.opts.paths,
       windowStartMs,
@@ -329,6 +340,15 @@ export class BackfillClient {
   }
 
   /** Run one owned Knowledge file operation off the main thread. */
+  teamsHistory(work: import('./backfill-protocol').TeamsHistoryWork, signal?: AbortSignal) {
+    const { id, result } = this.client.request<import('./backfill-protocol').TeamsHistoryResult>((id) => ({
+      id,
+      type: 'teams-history',
+      paths: this.opts.paths,
+      work,
+    }));
+    return this.cancellable(id, result, signal);
+  }
   knowledgeFiles(work: KnowledgeFileWork, signal?: AbortSignal): Promise<KnowledgeFileResult> {
     const { id, result } = this.client.request<KnowledgeFileResult>((reqId) => ({
       id: reqId,

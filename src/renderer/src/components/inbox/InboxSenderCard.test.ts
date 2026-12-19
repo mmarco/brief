@@ -83,6 +83,9 @@ it('shows the Contact before the source, then attention rules and closed help', 
   expect(markup.indexOf('Gmail · Work')).toBeLessThan(markup.indexOf('Attention rules'));
   expect(markup.indexOf('Attention rules')).toBeLessThan(markup.indexOf('Always'));
   expect(markup).toContain('anna@example.test');
+  expect(markup.indexOf('Gmail')).toBeLessThan(markup.indexOf('View profile'));
+  expect(card().querySelector('a')?.textContent).not.toContain('Anna');
+  expect(card().querySelectorAll('.brief-source-logo')).toHaveLength(1);
   expect(markup).not.toContain('Show messages from Anna Lindqvist…');
   expect(card().querySelector('[role="group"]')?.getAttribute('aria-label')).toBe('Show messages from Anna Lindqvist');
   expect(pressed().map((b) => b.textContent)).toEqual(['Always']);
@@ -258,4 +261,23 @@ it('says when the attention setting is unavailable', () => {
     'The attention setting is unavailable: reader-unavailable',
   );
   expect(host.querySelector('[role="group"]')).toBeNull();
+});
+
+it.each(['gmail', 'slack', 'teams', 'whatsapp', 'outlook-mail', 'imessage'] as const)(
+  'keeps one source summary for %s even without a profile',
+  (source) => {
+    show({
+      source,
+      place: 'Work account',
+      contacts: [{ id: 'anna', displayName: 'Anna' }],
+      loadedProfile: { detail: null },
+    });
+    expect(card().querySelectorAll('.brief-source-logo')).toHaveLength(1);
+    expect(card().textContent).toContain('Work account');
+    expect(card().querySelector('a')).toBeNull();
+  },
+);
+it('omits the separator when there is no account', () => {
+  show({ place: null });
+  expect(words(card().querySelector('[data-testid="inbox-sender-card-head"]')!)).toBe('Gmail');
 });

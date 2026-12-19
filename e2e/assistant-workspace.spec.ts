@@ -50,7 +50,7 @@ test('Assistant and messaging captures the six reference states and keeps draft 
       whatsapp: (await whatsappFixture(app).sends()).length,
       slack: (await slackFixture(app).posts(SLACK_ACME.team)).length,
     });
-    await lab.selectBackend('llamacpp');
+    await lab.selectBackend('ollama');
     await expect
       .poll(() => page.evaluate(() => window.brief.composeAccounts()), { timeout: 30_000 })
       .toEqual(expect.arrayContaining([expect.objectContaining({ provider: 'gmail' })]));
@@ -117,7 +117,8 @@ test('Assistant and messaging captures the six reference states and keeps draft 
     await shot('inbox-shared-sidebar');
     const pickerBox = await sourcePicker.boundingBox();
     await sourcePicker.click();
-    await expect(page.getByRole('menuitemcheckbox', { name: /MS Teams/ })).toBeDisabled();
+    // Teams is a real source since #345: its choice shows Teams chats, so it is enabled.
+    await expect(page.getByRole('menuitemcheckbox', { name: /MS Teams/ })).toBeEnabled();
     const menuBox = await page.getByRole('menu').boundingBox();
     await shot('inbox-show-sources');
     await page.keyboard.press('Escape');
@@ -203,14 +204,14 @@ test('Assistant and messaging captures the six reference states and keeps draft 
     await body.fill('Keep this private draft');
     await newMessage.click();
     await expect(body).toBeFocused();
-    await expect(body).toHaveValue('Keep this private draft');
+    await expect(body).toHaveText('Keep this private draft');
     await sendVia.selectOption({
       label: (await sendVia.locator('option', { hasText: 'Gmail' }).first().textContent())!,
     });
     const confirm = page.getByRole('alertdialog');
     await expect(confirm).toBeVisible();
     await confirm.getByRole('button', { name: 'Keep editing' }).click();
-    await expect(body).toHaveValue('Keep this private draft');
+    await expect(body).toHaveText('Keep this private draft');
     expect(await counters()).toEqual(sendCounts);
     expect(lab.count('SELECT count(*) n FROM chat_drafts')).toBe(0);
     await body.clear();

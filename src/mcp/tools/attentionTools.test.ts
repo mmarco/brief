@@ -5,7 +5,7 @@
  * "Optional filters accept absence"): every scenario of the spec delta,
  * through the tool handlers over one profile with Gmail, Slack and Notes.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
 import { open, type Db } from '../../db/index';
 import { indexAll, seedRecord, startChatUnreadAt } from '../../db/rag/testing';
@@ -40,18 +40,23 @@ import type { ToolOutcome } from './types';
 
 let db: Db;
 beforeEach(async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(TEST_NOW);
   db = open(':memory:');
   await stepContactProjection(db, 'US');
 });
-afterEach(() => db.close());
+afterEach(() => {
+  vi.useRealTimers();
+  db.close();
+});
 
 const S = Math.floor(TEST_NOW / 1000);
 /** Minutes before the test clock (Tuesday 2026-09-22, 10:00 in New York). */
 const ago = (minutes: number) => slackTs(S - minutes * 60);
 const at = (minutes: number) => TEST_NOW - minutes * 60_000;
 const ANA = party('U1ANA', 'Ana Costa');
-/** Ask's default unread window starts at local midnight 30 days before the test clock's day (2026-08-23 in New York). */
-const DEFAULT_FROM = Date.parse('2026-08-23T04:00:00Z');
+/** Ask's default unread window starts at local midnight 30 days before the test clock's day (2026-08-24 in New York). */
+const DEFAULT_FROM = Date.parse('2026-08-24T04:00:00Z');
 const DEV = party('U2DEV', 'Dev Patel');
 
 interface Profile {
@@ -254,10 +259,12 @@ describe('Attention filters', () => {
       inbox: true,
       unread: true,
       from: DEFAULT_FROM,
-      allDayFrom: Date.parse('2026-08-23T00:00:00Z'),
-      window: { from: '2026-08-23', default: true, days: 30 },
+      allDayFrom: Date.parse('2026-08-24T00:00:00Z'),
+      to: Date.parse('2026-09-23T04:00:00Z'),
+      allDayTo: Date.parse('2026-09-23T00:00:00Z'),
+      window: { from: '2026-08-24', default: true, days: 30 },
     });
-    expect(data(out).windowNote).toMatch(/only the last 30 days were included.*another period.*pass from\/to/);
+    expect(data(out).windowNote).toMatch(/only the last 30 days were included/);
   });
 
   // Value: protects=scenario "Read choice in Brief wins" and that nothing is written; fails_when=the provider flag is read alone, or the read writes read state or a label; why_new=unread is new; seam=record_read_state
@@ -400,40 +407,36 @@ describe("Ask's default unread window", () => {
     const listed = await listRecordsTool(toolDeps(db), { sources: ['gmail'], unread: true });
     expect(ids(listed)).toEqual(['gmail:unread', 'gmail:marked']);
     expect(data(listed).scope).toMatchObject({
-      window: { from: '2026-08-23', default: true, days: 30 },
+      window: { from: '2026-08-24', default: true, days: 30 },
       from: DEFAULT_FROM,
     });
-    expect(data(listed).windowNote).toMatch(/last 30 days \(since 2026-08-23\).*user can ask for another period/);
+    expect(data(listed).windowNote).toMatch(/last 30 days \(since 2026-08-24\).*only the last 30 days were included/);
     const counted = await countRecordsTool(toolDeps(db), { groupBy: 'source', sources: ['gmail'], unread: true });
     expect(data(counted)).toMatchObject({
       total: 2,
-      scope: { window: { from: '2026-08-23', default: true, days: 30 } },
+      scope: { window: { from: '2026-08-24', default: true, days: 30 } },
       windowNote: expect.stringContaining('last 30 days'),
     });
   });
 
-  // Value: protects=a period the user names replaces the default entirely, from or to alone included; fails_when=the default still narrows a named period or is reported for it; why_new=the default is new; seam=resolveToolScope
-  it('replaces the default with the period the user names, from or to alone', async () => {
+  it('intersects both explicit bounds with the active window', async () => {
     await withBacklog();
     // "What's unread since June?"
     const sinceJune = await listRecordsTool(toolDeps(db), { sources: ['gmail'], unread: true, from: '2026-06-01' });
-    expect(ids(sinceJune)).toEqual(['gmail:unread', 'gmail:marked', 'gmail:old']);
-    expect(data(sinceJune).scope).not.toHaveProperty('window');
-    expect(data(sinceJune)).not.toHaveProperty('windowNote');
-    expect(data(sinceJune).scope).toMatchObject({ from: Date.parse('2026-06-01T04:00:00Z') });
-    // to alone: everything unread before it, however old.
-    expect(ids(await listRecordsTool(toolDeps(db), { sources: ['gmail'], unread: true, to: '2026-08-01' }))).toEqual([
-      'gmail:old',
-      'gmail:older',
-    ]);
+    expect(ids(sinceJune)).toEqual(['gmail:unread', 'gmail:marked']);
+    expect(data(sinceJune).scope).toMatchObject({ from: DEFAULT_FROM });
+    expect(data(sinceJune).windowNote).toMatch(/30/);
+    expect(ids(await listRecordsTool(toolDeps(db), { sources: ['gmail'], unread: true, to: '2026-08-01' }))).toEqual(
+      [],
+    );
     const counted = await countRecordsTool(toolDeps(db), {
       groupBy: 'source',
       sources: ['gmail'],
       unread: true,
       from: '2026-01-01',
     });
-    expect(data(counted).total).toBe(4);
-    expect(data(counted)).not.toHaveProperty('windowNote');
+    expect(data(counted).total).toBe(2);
+    expect(data(counted)).toHaveProperty('windowNote');
   });
 
   // Value: protects=a cursor binds the resolved default window (still reported on later pages), and a named period after it is a changed filter; fails_when=page two widens to the backlog; why_new=the default is new; seam=_cursor.ts defaultWindow
@@ -442,6 +445,12 @@ describe("Ask's default unread window", () => {
     const first = await listRecordsTool(toolDeps(db), { sources: ['gmail'], unread: true, limit: 1 });
     expect(ids(first)).toEqual(['gmail:unread']);
     const cursor = data(first).nextCursor as string;
+    const tomorrow = toolDeps(db);
+    const nextDay = tomorrow.now() + 86400000;
+    expect(await listRecordsTool({ ...tomorrow, now: () => nextDay }, { cursor })).toEqual({
+      ok: false,
+      error: expect.stringMatching(/unread dates changed.*start again/),
+    });
     const second = await listRecordsTool(toolDeps(db), { cursor });
     expect(ids(second)).toEqual(['gmail:marked']);
     expect(data(second).nextCursor).toBeNull();
@@ -456,8 +465,7 @@ describe("Ask's default unread window", () => {
     });
   });
 
-  // Value: protects=Ask's `unread` follows the Inbox rule, now durable for Messages/WhatsApp (D11): an unopened WhatsApp message older than 7 days but after its account's start is unread inside the 30-day default; fails_when=Ask's reads bind a rolling `now − 7 d` again; why_new=durable unread; seam=list_records/count_records -> unreadInboxWalks
-  it('unread:true counts a 10-day-old unopened WhatsApp message inside the 30-day default', async () => {
+  it('unread:true excludes a 10-day-old unverified WhatsApp message inside the 30-day default', async () => {
     await withBacklog();
     const message = seedRecord(db, 'whatsapp', 'ten-days', {
       edit: (m) => {
@@ -470,10 +478,10 @@ describe("Ask's default unread window", () => {
     startChatUnreadAt(db, message.account_id, TEST_NOW - 19 * 86_400_000);
     await indexAll(db);
     const listed = await listRecordsTool(toolDeps(db), { sources: ['whatsapp'], unread: true });
-    expect(ids(listed)).toEqual([message.id]);
+    expect(ids(listed)).toEqual([]);
     expect(data(listed).scope).toMatchObject({ window: { default: true, days: 30 } });
     const counted = await countRecordsTool(toolDeps(db), { groupBy: 'source', sources: ['whatsapp'], unread: true });
-    expect(data(counted).total).toBe(1);
+    expect(data(counted).total).toBe(0);
   });
 
   // Value: protects=only unread has a default: inbox and mentionsMe keep every date; fails_when=the window leaks into other filters; why_new=the default is new; seam=resolveToolScope

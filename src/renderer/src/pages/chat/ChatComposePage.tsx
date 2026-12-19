@@ -1,6 +1,6 @@
 import { brief } from '../../lib/brief.js';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { useParams, useSearchParams } from 'react-router-dom';
+import { useLocation, useParams, useSearchParams } from 'react-router-dom';
 import { RootLink as Link } from '../../components/NavigationLink.js';
 import { useNavigationNavigate, useOptionalNavigationHistory } from '../../lib/navigationHistoryContext.js';
 import {
@@ -12,9 +12,10 @@ import {
   type SourceConversation,
 } from '../../../../shared/web/chat';
 import { useChatState } from '../../lib/chatState';
-import { ChatComposer } from '../../components/chat/ChatComposer';
+import { ChatComposer, NewTeamsComposer, type ChatSendStarted } from '../../components/chat/ChatComposer';
+import { ConversationComposer } from '../../components/chat/ConversationComposer';
+import { TeamsConversationScope } from '../../components/chat/teamsChat';
 import { RecipientInput } from '../../components/chat/RecipientInput';
-import { ChatSourceNotice } from '../../components/chat/ChatSourceNotice';
 import { CHAT_SOURCE_LABELS } from '../../components/chat/ChatSourceSelector';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../../components/ui/dialog';
 import { Button, IconButton } from '../../components/ui/button';
@@ -23,22 +24,28 @@ import { MailComposer } from '../../components/compose/MailComposer';
 import { newMessageAccount } from '../../components/inbox/InboxComposePane';
 import { useOptionalInboxChoice } from '../../lib/inboxChoice';
 import { ComposeLeavePrompt } from '../../components/compose/ComposeLeavePrompt';
-import { claimComposer, newComposerKey } from '../../lib/composeRegistry';
+import { claimComposer, newComposerKey, onFreshNewMessage } from '../../lib/composeRegistry';
 import { rendererPlatform } from '../../lib/platform';
 import type { InspectionSummary } from '../../../../shared/web/sourceInspection';
 import type { ComposeAccount } from '../../../../shared/web/emailCompose';
 import { useSlackSend } from '../../lib/useSlackSend';
 import { useWhatsappSend } from '../../lib/useWhatsappSend';
 import { useImessageDelivery } from '../../lib/useImessageDelivery';
-import { ImessageSendControls } from '../../components/chat/ImessageSendControls';
-import { SlackSendStatus } from '../../components/chat/SlackSendStatus';
-import { WhatsappSendControls } from '../../components/chat/WhatsappSendControls';
 import type { SlackSendAttempt } from '../../../../shared/web/slackSend';
+import type { NewMessageSend } from '../../../../shared/web/newMessageSend';
+import { useNewMessageDestination } from '../../lib/useNewMessageDestination';
+import { useDraftSends } from '../../lib/useConversationSends';
+import { SentMessageStateList } from '../../components/chat/SentMessageState';
+import { DRAFTS_PANEL_ID, DraftsPanel } from '../../components/chat/DraftsPanel';
+import type { InboxOutboxRow } from '../../../../shared/web/inboxConversations';
 export function ChatComposePage({ unified = false }: { unified?: boolean }): JSX.Element {
   const { draftId } = useParams();
   const [params] = useSearchParams();
-  if (draftId) return <LocalDraftEditor key={draftId} id={draftId} />;
-  return unified || params.get('compose') === 'message' ? <MessageComposer /> : <NewChat />;
+  // One New message frame for a new message and a saved draft (messaging-polish D7). React Router keeps the element of
+  // sibling routes, so each route keys its own frame: nothing of one composition carries into the next.
+  if (draftId) return <MessageComposer key={`draft:${draftId}`} routeDraftId={draftId} />;
+  // Every New message entry opens `?compose=message`. Plain `/chat/new` (the earlier New chat page) has no entry in the app.
+  return unified || params.get('compose') === 'message' ? <MessageComposer key="new" /> : <NewChat />;
 }
 /**
  * A local chat draft's editable composer. Embedded in the Inbox reader pane (Inbox › Drafts), it drops the page
@@ -50,12 +57,24 @@ export function LocalDraftEditor({
   whatsappAccountId = null,
   flushRef,
   attachOnOpen = false,
+  newMessage = false,
+  sendOnOpen = false,
+  onSendStarted,
+  destinationStopped = false,
+  onDraftLoaded,
 }: {
   id: string;
   embedded?: boolean | undefined;
   whatsappAccountId?: string | null;
   flushRef?: { current: (() => Promise<boolean>) | null } | undefined;
   attachOnOpen?: boolean;
+  newMessage?: boolean;
+  sendOnOpen?: boolean;
+  onSendStarted?: (send: ChatSendStarted) => void;
+  /** New message: Brief stopped waiting for the conversation of the send started here. */
+  destinationStopped?: boolean;
+  /** New message: reports each read of the draft, so the frame shows the draft's account. */
+  onDraftLoaded?: ((draft: ChatDraft) => void) | undefined;
 }): JSX.Element {
   const [draft, setDraft] = useState<ChatDraft | null>(null),
     [currentDraftId, setCurrentDraftId] = useState(id),
@@ -68,8 +87,8 @@ export function LocalDraftEditor({
     [retainedAccountId, setRetainedAccountId] = useState<string | null>(null),
     [retainedWhatsappAccountId, setRetainedWhatsappAccountId] = useState<string | null>(whatsappAccountId),
     [retainedImessageAccountId, setRetainedImessageAccountId] = useState<string | null>(null),
-    [recoveryImessageAccountId, setRecoveryImessageAccountId] = useState<string | null>(null),
-    [recoveryWhatsappAccountId, setRecoveryWhatsappAccountId] = useState<string | null>(null),
+    // New message: a send started here. Once its draft completes, Brief waits for the conversation identity.
+    [sendStarted, setSendStarted] = useState<ChatSendStarted | null>(null),
     [heldAttempt, setHeldAttempt] = useState<SlackSendAttempt | null>(null),
     [restoredAttempt, setRestoredAttempt] = useState<SlackSendAttempt | null>(null),
     // Read when the dialog closes (a tick after the state): a discard sends focus to its status, anything else
@@ -80,6 +99,15 @@ export function LocalDraftEditor({
     draftRef = useRef<ChatDraft | null>(null),
     { summaries, revision } = useChatState();
   draftRef.current = draft;
+  const draftLoaded = useRef(onDraftLoaded);
+  draftLoaded.current = onDraftLoaded;
+  const requestSend = useRef<(() => Promise<void>) | null>(null);
+  const sendRequested = useRef(false);
+  useEffect(() => {
+    if (!sendOnOpen || !draft || sendRequested.current || !requestSend.current) return;
+    sendRequested.current = true;
+    void requestSend.current();
+  }, [sendOnOpen, draft]);
   const retainedDelivery = useSlackSend(id, retainedAccountId);
   const whatsappAccounts = summaries.filter(
     (summary) => summary.source === 'whatsapp' && summary.accountId && summary.phase !== 'cleanup-pending',
@@ -88,28 +116,22 @@ export function LocalDraftEditor({
     id,
     draft?.source === 'whatsapp'
       ? draft.accountId
-      : (retainedWhatsappAccountId ?? recoveryWhatsappAccountId ?? whatsappAccounts[0]?.accountId ?? null),
+      : (retainedWhatsappAccountId ?? whatsappAccounts[0]?.accountId ?? null),
   );
   const imessageAccounts = summaries.filter(
     (summary) => summary.source === 'imessage' && summary.accountId && summary.phase !== 'cleanup-pending',
   );
   const retainedImessage = useImessageDelivery({
     draft: draft?.source === 'imessage' ? draft : null,
-    accountId: retainedImessageAccountId ?? recoveryImessageAccountId ?? imessageAccounts[0]?.accountId ?? null,
+    accountId: retainedImessageAccountId ?? imessageAccounts[0]?.accountId ?? null,
     draftId: id,
   });
-  // The held conversation this page's Messages work belongs to: the draft's, or once the draft is gone, its retained
-  // batches' (one draft, one conversation). Its held name labels the composer and every later status, as the
-  // conversation page does; a direct send names its exact address instead.
-  const heldBatch = retainedImessage.batches.find((batch) => batch.target.kind === 'conversation');
+  // The held conversation of the draft's Messages work. Its held name labels the composer, as the conversation page
+  // does; a direct send names its exact address instead. Send state shows under the sent message in the conversation.
   const imessageRef =
-    draft?.source === 'imessage'
-      ? draft.nativeConversationId
-        ? { accountId: draft.accountId, nativeConversationId: draft.nativeConversationId }
-        : null
-      : !draft && heldBatch?.target.kind === 'conversation'
-        ? { accountId: heldBatch.accountId, nativeConversationId: heldBatch.target.guid }
-        : null;
+    draft?.source === 'imessage' && draft.nativeConversationId
+      ? { accountId: draft.accountId, nativeConversationId: draft.nativeConversationId }
+      : null;
   useEffect(() => {
     if (!imessageRef) {
       setImessageService(null);
@@ -148,6 +170,7 @@ export function LocalDraftEditor({
         if (!current) return;
         if (next) {
           setDraft(next);
+          draftLoaded.current?.(next);
           if (next.source === 'whatsapp') setRetainedWhatsappAccountId(next.accountId);
           if (next.source === 'imessage') setRetainedImessageAccountId(next.accountId);
           setError('');
@@ -247,135 +270,62 @@ export function LocalDraftEditor({
   };
   const Frame = embedded ? 'section' : 'main';
   const Heading = embedded ? 'h2' : 'h1';
+  // New message is one clean card (composer-controls, D8): Send via, To, the message, attachment chips and the footer
+  // with Discard and Send. The Drafts header, the source line and the conversation link stay in Inbox Drafts and on
+  // the standalone page. After Send, the card says Sending until Brief knows the conversation and opens it.
+  const sentHere = newMessage && !!sendStarted && !discarded;
+  // The sent draft completed and is gone: Sending while Brief waits for the conversation, Sent once it stops waiting.
+  const sentDraftGone = sentHere && !draft;
+  const waitingForConversation = sentDraftGone && !destinationStopped;
+  // A reopened draft (after a relaunch, or from Drafts) whose sends have no known conversation keeps their state here,
+  // so a part that needs Check, Send again or Send remaining stays in reach (chat-navigation).
+  const heldSends: ChatSendStarted | null =
+    !sentHere &&
+    draft &&
+    !draft.nativeConversationId &&
+    (draft.source === 'slack' || draft.source === 'whatsapp' || draft.source === 'imessage')
+      ? { source: draft.source, accountId: draft.accountId, draftId: draft.id, attemptId: '' }
+      : null;
+  const shownSends = (sentHere ? sendStarted : null) ?? heldSends;
+  const discardable = !completedImessageOrigin || currentDraftId !== id;
+  const discardControl = (
+    <Button ref={discardButton} variant="secondary" size="compact" onClick={() => setConfirming(true)}>
+      Discard
+    </Button>
+  );
   return (
     <Frame
       className={embedded ? 'chat-draft-embedded' : 'chat-page'}
       {...(embedded ? { 'aria-label': 'Local draft', 'data-testid': 'inbox-local-draft' } : {})}
     >
-      <header className="chat-page-header">
-        <Heading>Local draft</Heading>
-        <Link to="/inbox/drafts">Drafts & Sent</Link>
-      </header>
+      {!newMessage && (
+        <header className="chat-page-header">
+          <Heading>Local draft</Heading>
+          <Link to="/inbox/drafts">Drafts & Sent</Link>
+        </header>
+      )}
       <div className="chat-page-content">
-        {error && <p role="alert">{error}</p>}
-        {completedImessageOrigin && (
+        {error && !sentDraftGone && <p role="alert">{error}</p>}
+        {completedImessageOrigin && !sentHere && (
           <p role="status">
             Messages accepted the parts. The completed draft was removed. Check Messages for delivery status.{' '}
-            {!draft?.nativeConversationId && <Link to="/chat/new">New Messages message</Link>}
+            {!draft?.nativeConversationId && <Link to="/chat/new?compose=message">New Messages message</Link>}
           </p>
+        )}
+        {shownSends && (
+          <NewMessageSendState
+            send={shownSends}
+            progress={sentDraftGone ? (waitingForConversation ? 'sending' : 'sent') : null}
+            slackDraft={draft?.source === 'slack' ? { id: draft.id, revision: draft.revision } : null}
+          />
         )}
         {discarded && (
           <p role="status" ref={statusRef} tabIndex={-1}>
             This local draft was discarded.
           </p>
         )}
-        {(discarded || (!draft && heldAttempt)) && (
-          <SlackSendStatus
-            attempts={visibleAttempts}
-            draftId={null}
-            draftRevision={null}
-            draftVersion={0}
-            busy={retainedDelivery.busy}
-            onRetry={(attemptId) => {
-              void retainedDelivery.retry(attemptId).catch(() => {});
-            }}
-            onCheck={(attemptId) => {
-              void retainedDelivery.check(attemptId).catch(() => {});
-            }}
-            onCancel={(attemptId) => {
-              void retainedDelivery.cancel(attemptId).catch(() => {});
-            }}
-            onPrepareResend={async () => null}
-            onResend={() => {}}
-          />
-        )}
-        {!draft && CHAT_CAPABILITIES.whatsapp.sending && (
-          <WhatsappSendControls
-            batches={retainedWhatsapp.batches}
-            busy={retainedWhatsapp.busy}
-            check={(operationId) => {
-              void retainedWhatsapp.check(operationId).catch(() => {});
-            }}
-            retry={(operationId, revision) => {
-              void retainedWhatsapp.retry(operationId, revision).catch(() => {});
-            }}
-            sendRemaining={(batchId, revision) => {
-              void retainedWhatsapp.sendRemaining(batchId, revision).catch(() => {});
-            }}
-            cancel={(batchId, revision) => {
-              void retainedWhatsapp.cancel(batchId, revision).catch(() => {});
-            }}
-            repeatUncertain={(operationId, revision) => {
-              void retainedWhatsapp.repeatUncertain(operationId, revision).catch(() => {});
-            }}
-            resolveGroup={(operationId, groupJid, revision) => {
-              void retainedWhatsapp.resolveGroup(operationId, groupJid, revision).catch(() => {});
-            }}
-          />
-        )}
-        {!draft && !retainedWhatsappAccountId && whatsappAccounts.length > 1 && (
-          <label className="chat-account-select">
-            WhatsApp account for saved send status
-            <select
-              value={recoveryWhatsappAccountId ?? whatsappAccounts[0]!.accountId!}
-              onChange={(event) => setRecoveryWhatsappAccountId(event.target.value)}
-            >
-              {whatsappAccounts.map((summary) => (
-                <option key={summary.accountId!} value={summary.accountId!}>
-                  {summary.label}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
         {!draft && retainedWhatsapp.error && <p role="alert">{retainedWhatsapp.error}</p>}
-        {!draft && (
-          <ImessageSendControls
-            // The held name when the profile still holds the conversation; otherwise only the GUID identifies it.
-            destinationLabel={
-              imessageLabel &&
-              heldBatch?.target.kind === 'conversation' &&
-              imessageLabel.conversation.accountId === heldBatch.accountId &&
-              imessageLabel.conversation.nativeConversationId === heldBatch.target.guid
-                ? imessageLabel.label
-                : null
-            }
-            batches={retainedImessage.batches}
-            busy={retainedImessage.busy}
-            openMessages={retainedImessage.openMessages}
-            check={(batchId, partId) => {
-              void retainedImessage.check(batchId, partId).catch(() => {});
-            }}
-            retry={(batchId, partId, revision) => {
-              void retainedImessage.retry(batchId, partId, revision).catch(() => {});
-            }}
-            sendRemaining={(batchId, revision) => {
-              void retainedImessage.sendRemaining(batchId, revision).catch(() => {});
-            }}
-            cancel={(batchId, revision) => {
-              void retainedImessage.cancel(batchId, revision).catch(() => {});
-            }}
-            repeatUncertain={(batchId, partId, revision) => {
-              void retainedImessage.repeatUncertain(batchId, partId, revision).catch(() => {});
-            }}
-          />
-        )}
         {!draft && retainedImessage.error && <p role="alert">{retainedImessage.error}</p>}
-        {!draft && !retainedImessageAccountId && imessageAccounts.length > 1 && (
-          <label className="chat-account-select">
-            Messages account for saved send status
-            <select
-              value={recoveryImessageAccountId ?? imessageAccounts[0]!.accountId!}
-              onChange={(event) => setRecoveryImessageAccountId(event.target.value)}
-            >
-              {imessageAccounts.map((summary) => (
-                <option key={summary.accountId!} value={summary.accountId!}>
-                  {summary.label}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
         {!draft && attempt?.state === 'uncertain' && (
           <Button
             variant="secondary"
@@ -387,19 +337,19 @@ export function LocalDraftEditor({
             Restore local draft
           </Button>
         )}
-        {!draft && !error && !discarded && <p role="status">Opening draft…</p>}
+        {!draft && !error && !discarded && !sentDraftGone && <p role="status">Opening draft…</p>}
         {draft && (
           <>
-            <p>
-              {CHAT_SOURCE_LABELS[draft.source]}
-              {draft.parentId ? ' · Thread reply' : ''} ·{' '}
-              {draft.recipients.map((r) => r.label).join(', ') || draft.nativeConversationId || 'Pending conversation'}
-            </p>
-            <ChatSourceNotice
-              source={draft.source}
-              summary={summaries.find((s) => s.accountId === draft.accountId) ?? null}
-            />
-            {draft.nativeConversationId && (
+            {!newMessage && (
+              <p>
+                {CHAT_SOURCE_LABELS[draft.source]}
+                {draft.parentId ? ' · Thread reply' : ''} ·{' '}
+                {draft.recipients.map((r) => r.label).join(', ') ||
+                  draft.nativeConversationId ||
+                  'Pending conversation'}
+              </p>
+            )}
+            {!newMessage && draft.nativeConversationId && (
               <Link
                 to={conversationHref(
                   { ...draft, nativeConversationId: draft.nativeConversationId },
@@ -410,35 +360,70 @@ export function LocalDraftEditor({
                 Open conversation
               </Link>
             )}
-            <ChatComposer
-              flushRef={flushRef}
-              attachOnOpen={attachOnOpen}
-              initial={draft}
-              target={draft}
-              imessageService={imessageService}
-              conversationLabel={imessageLabel}
-              onDraftReplaced={(next) => {
-                if (next.source !== 'imessage') return;
-                setCurrentDraftId(next.id);
-                setDraft(next);
-              }}
-              reply={!!draft.parentId}
-              {...(embedded
-                ? {
-                    offerSend:
-                      (draft.source === 'slack' && !!draft.nativeConversationId) ||
-                      draft.source === 'whatsapp' ||
-                      draft.source === 'imessage',
-                  }
-                : {})}
-              {...(restoredAttempt ? { recoveredAttempt: restoredAttempt } : {})}
-            />
-            {(!completedImessageOrigin || currentDraftId !== id) && (
-              <div className="chat-draft-actions">
-                <Button ref={discardButton} variant="secondary" size="compact" onClick={() => setConfirming(true)}>
-                  Discard
-                </Button>
-              </div>
+            {draft.source === 'teams' && !draft.nativeConversationId ? (
+              // A new Teams chat's draft opens in the new-chat composer of its account (5.11).
+              <NewTeamsChatDraft draftId={draft.id} />
+            ) : draft.source === 'teams' && draft.nativeConversationId ? (
+              // A Teams draft sends only through the Teams action owner: its destination's composer, with the Teams
+              // facts of its conversation (unify-teams-shared-surfaces 5.6).
+              <TeamsConversationScope
+                conversation={{
+                  source: 'teams',
+                  accountId: draft.accountId,
+                  nativeConversationId: draft.nativeConversationId,
+                }}
+                revision={revision}
+              >
+                <ConversationComposer
+                  conversation={{
+                    source: 'teams',
+                    accountId: draft.accountId,
+                    nativeConversationId: draft.nativeConversationId,
+                  }}
+                  parent={draft.parentId ?? null}
+                  replyQuote={null}
+                  imessageService={null}
+                />
+              </TeamsConversationScope>
+            ) : (
+              <ChatComposer
+                flushRef={flushRef}
+                attachOnOpen={attachOnOpen}
+                newMessage={newMessage}
+                requestSendRef={requestSend}
+                {...(onSendStarted || newMessage
+                  ? {
+                      onSendStarted: (send: ChatSendStarted) => {
+                        if (newMessage) setSendStarted(send);
+                        onSendStarted?.(send);
+                      },
+                    }
+                  : {})}
+                {...(newMessage ? { destinationStopped } : {})}
+                {...(newMessage && discardable ? { trailing: discardControl } : {})}
+                initial={draft}
+                target={draft}
+                imessageService={imessageService}
+                conversationLabel={imessageLabel}
+                onDraftReplaced={(next) => {
+                  if (next.source !== 'imessage') return;
+                  setCurrentDraftId(next.id);
+                  setDraft(next);
+                }}
+                reply={!!draft.parentId}
+                {...(embedded
+                  ? {
+                      offerSend:
+                        (draft.source === 'slack' && !!draft.nativeConversationId) ||
+                        draft.source === 'whatsapp' ||
+                        draft.source === 'imessage',
+                    }
+                  : {})}
+                {...(restoredAttempt ? { recoveredAttempt: restoredAttempt } : {})}
+              />
+            )}
+            {discardable && (!newMessage || draft.source === 'teams') && (
+              <div className="chat-draft-actions">{discardControl}</div>
             )}
           </>
         )}
@@ -468,25 +453,136 @@ export function LocalDraftEditor({
     </Frame>
   );
 }
+/**
+ * The state of each part of the send started in New message, with Check, Retry, Send again and Send remaining. It shows
+ * while New message waits for the conversation identity, so a part that needs attention is never out of reach
+ * (chat-navigation "New destination with an unknown conversation identity").
+ */
+function NewMessageSendState({
+  send,
+  progress,
+  slackDraft,
+}: {
+  send: ChatSendStarted;
+  /**
+   * The sent draft is gone: Sending while Brief waits for the conversation, Sent once it stops waiting. Neither shows
+   * while a part is not confirmed or not sent.
+   */
+  progress: 'sending' | 'sent' | null;
+  slackDraft: { id: string; revision: number } | null;
+}): JSX.Element | null {
+  const sends = useDraftSends({ source: send.source, accountId: send.accountId, draftId: send.draftId });
+  // A part that is not confirmed or not sent says so in its own state line. The page then adds no progress line: it
+  // never claims Sending or Sent beside that state, also while Brief still waits for a new conversation.
+  const attention = sends.some((part) => part.state === 'uncertain' || part.state === 'not-sent');
+  return (
+    <>
+      {progress && !attention && <p role="status">{progress === 'sending' ? 'Sending…' : 'Sent'}</p>}
+      <SentMessageStateList sends={sends} source={send.source} accountId={send.accountId} slackDraft={slackDraft} />
+    </>
+  );
+}
 const MAIL_SOURCES = { gmail: 'Gmail', 'apple-mail': 'Apple Mail', 'outlook-mail': 'Outlook' };
 
-function MessageComposer(): JSX.Element {
+/**
+ * The last Drafts list that a read returned. Each draft switch mounts a new New message frame: the frame starts from
+ * this list, so the panel and its count never flash empty while the next read runs.
+ */
+let lastLocalDrafts: InboxOutboxRow[] | null = null;
+
+/** Every local chat draft, as Inbox › Drafts & Sent lists it (messaging-polish D7). */
+async function readLocalDrafts(): Promise<InboxOutboxRow[]> {
+  const rows: InboxOutboxRow[] = [];
+  let cursor: string | null = null;
+  for (let page = 0; page < 20; page += 1) {
+    const result = await brief().inboxDrafts({
+      choice: { kind: 'group', group: 'messaging' },
+      limit: 50,
+      ...(cursor ? { cursor } : {}),
+    });
+    rows.push(...result.rows.filter((row) => row.kind === 'local-draft' && row.draftId));
+    cursor = result.next;
+    if (!cursor) break;
+  }
+  return rows;
+}
+
+/**
+ * A reply draft belongs to an existing conversation: it was started there (it names no recipients of its own) or it
+ * quotes a message. It opens in that conversation's composer, so its target and quote stay exact (messaging-polish D7).
+ */
+function replyDraftHref(draft: ChatDraft): string | null {
+  const quote = draft.whatsappPreparation?.quote ?? null;
+  const nativeConversationId = draft.nativeConversationId ?? quote?.chatJid ?? null;
+  if (!nativeConversationId || (!quote && draft.recipients.length > 0)) return null;
+  return conversationHref(
+    { source: draft.source, accountId: draft.accountId, nativeConversationId },
+    undefined,
+    draft.parentId ?? undefined,
+  );
+}
+
+function MessageComposer({ routeDraftId }: { routeDraftId?: string | undefined } = {}): JSX.Element {
   const { summaries, revision } = useChatState();
   const history = useOptionalNavigationHistory();
   const navigate = useNavigationNavigate('root');
+  const location = useLocation();
+  // A draft chosen in the panel opens with the panel still open.
+  const [draftsOpen, setDraftsOpen] = useState(() => (location.state as { drafts?: unknown } | null)?.drafts === true);
+  // Null until a read answers: only a successful empty read shows "No drafts".
+  const [localDrafts, setLocalDrafts] = useState<InboxOutboxRow[] | null>(() => lastLocalDrafts);
+  const routeOpen = !!routeDraftId;
+  useEffect(() => {
+    let current = true;
+    // A failed read keeps the last list: it never claims that there are no drafts.
+    void readLocalDrafts().then(
+      (rows) => {
+        lastLocalDrafts = rows;
+        if (current) setLocalDrafts(rows);
+      },
+      () => {},
+    );
+    return () => {
+      current = false;
+    };
+  }, [revision]);
   const [mail, setMail] = useState<ComposeAccount[] | null>(null);
   const [mailUnavailable, setMailUnavailable] = useState(false);
-  const [choosing, setChoosing] = useState('');
+  const [teamsAccounts, setTeamsAccounts] = useState<{ key: string; address: string }[]>([]);
+  // The account chosen on a draft's address carries into the New message that replaces it.
+  const [choosing, setChoosing] = useState(() => {
+    const account = (location.state as { account?: unknown } | null)?.account;
+    return typeof account === 'string' ? account : '';
+  });
   const [draft, setDraft] = useState<ChatDraft | null>(null);
   const [attachOnOpen, setAttachOnOpen] = useState(false);
+  const [sendOnOpen, setSendOnOpen] = useState(false);
+  const [sentAttempt, setSentAttempt] = useState<NewMessageSend | null>(null);
+  /** Counts the new messages started on this page after a send: the mail composer mounts again for each one. */
+  const [fresh, setFresh] = useState(0);
+  useEffect(
+    () =>
+      onFreshNewMessage(() => {
+        setSentAttempt(null);
+        setFresh((count) => count + 1);
+      }),
+    [],
+  );
   const flushPrepared = useRef<(() => Promise<boolean>) | null>(null);
   const [editing, setEditing] = useState(false);
   const [preparing, setPreparing] = useState(false);
-  const [pending, setPending] = useState<string | null>(null);
+  // What runs when the user leaves unsaved New message text: another account or another draft.
+  const [pending, setPending] = useState<{ leave: () => void } | null>(null);
+  // Leave anyway here abandons the staged New message, the way the navigation guard's Leave anyway does. Its route
+  // change then passes the guard without a second question.
+  const abandonStaged = useRef<(() => void) | null>(null);
   const accounts = summaries.filter(
     (source) =>
       source.accountId &&
       isChatSource(source.source) &&
+      // A new Teams chat starts in NewTeamsComposer, listed from the Teams accounts below, until the shared new-chat
+      // composer takes Teams destinations.
+      source.source !== 'teams' &&
       source.enabled &&
       source.phase !== 'cleanup-pending' &&
       (source.source !== 'imessage' || rendererPlatform() === 'darwin'),
@@ -513,27 +609,63 @@ function MessageComposer(): JSX.Element {
       active = false;
     };
   }, [revision]);
+  useEffect(() => {
+    let current = true;
+    void brief()
+      .readTeamsView({})
+      .then(
+        (view) => {
+          if (current) setTeamsAccounts(view.accounts);
+        },
+        () => {
+          if (current) setTeamsAccounts([]);
+        },
+      );
+    return () => {
+      current = false;
+    };
+  }, [revision]);
   // New message prefers the mail account selected in Inbox, else the first eligible account (email-compose). The
   // composer opens only when that choice is known, so it never prepares a draft on another account first.
   const inbox = useOptionalInboxChoice(),
     choiceKnown = !inbox || inbox.loaded;
   const preferred = mail && inbox && choiceKnown ? newMessageAccount(inbox.choice, mail, []) : mail?.[0];
-  const selected = choosing || (choiceKnown ? preferred?.accountId || accounts[0]?.accountId || '' : '');
-  const email = mail?.find((item) => item.accountId === selected);
+  // A draft of the route shows its own account once read; until then no account is chosen, so no composer prepares
+  // a draft on another account.
+  const selected =
+    choosing || (routeOpen ? '' : choiceKnown ? preferred?.accountId || accounts[0]?.accountId || '' : '');
+  const email = routeOpen ? undefined : mail?.find((item) => item.accountId === selected);
   const chat = accounts.find((item) => item.accountId === selected);
+  const teams = routeOpen ? undefined : teamsAccounts.find((item) => item.key === selected);
+  // The account of a route draft that New message does not offer (a Teams draft), named rather than "unavailable".
+  const routeAccount = routeOpen ? summaries.find((item) => item.accountId === selected) : undefined;
+  const destinationStopped = useNewMessageDestination(sentAttempt, selected);
   const close = (): void => {
     if (history?.back) history.go(-1);
     else navigate('/inbox');
   };
   const activate = (accountId: string): void => {
+    if (routeOpen) {
+      // Another account leaves the draft: its address gives way to a New message on that account, so the URL matches
+      // the composer and the draft's row opens it again.
+      navigate('/chat/new?compose=message', { replace: true, state: { account: accountId, drafts: draftsOpen } });
+      return;
+    }
     setChoosing(accountId);
     setDraft(null);
     setAttachOnOpen(false);
+    setSendOnOpen(false);
+    setSentAttempt(null);
     setEditing(false);
   };
-  const changeSender = async (accountId: string): Promise<void> => {
+  /**
+   * Saves the open draft's pending text, then runs `leave`. Unsaved text that is not a draft yet asks first. When the
+   * open draft cannot save, `stay` keeps the user in the editor with its save error and offers no Leave anyway
+   * (chat-local-drafts "A chat save fails"); `ask` keeps the leave question, as Send via does on main.
+   */
+  const leaveComposer = async (leave: () => void, onSaveFailure: 'ask' | 'stay' = 'ask'): Promise<void> => {
     if (editing) {
-      setPending(accountId);
+      setPending({ leave });
       return;
     }
     if (flushPrepared.current) {
@@ -541,101 +673,208 @@ function MessageComposer(): JSX.Element {
       const saved = await flushPrepared.current().catch(() => false);
       setPreparing(false);
       if (!saved) {
-        setPending(accountId);
+        if (onSaveFailure === 'ask') setPending({ leave });
         return;
       }
     }
-    activate(accountId);
+    leave();
   };
-  const senderRow = (closeMail?: (after?: () => void) => void, busy = false): JSX.Element => (
-    <div className="message-compose__sender">
-      <label htmlFor="message-compose-account">Send via</label>
-      <div className="message-compose__select">
-        <select
-          id="message-compose-account"
-          aria-label="Send via"
-          value={selected}
-          disabled={busy || preparing || mail === null || !choiceKnown || (!mail.length && !accounts.length)}
-          onChange={(event) => {
-            const accountId = event.target.value;
-            if (closeMail) closeMail(() => activate(accountId));
-            else void changeSender(accountId);
-          }}
+  const changeSender = (accountId: string): Promise<void> => leaveComposer(() => activate(accountId));
+  const openDraftId = routeOpen ? routeDraftId : (draft?.id ?? null);
+  const openDraft = async (draftId: string): Promise<void> => {
+    const chosen = await brief()
+      .chatDraft(draftId)
+      .catch(() => null);
+    const reply = chosen ? replyDraftHref(chosen) : null;
+    if (reply) navigate(reply);
+    else navigate(`/chat/draft/${encodeURIComponent(draftId)}`, { replace: true, state: { drafts: true } });
+  };
+  // The mail composer's own close, which saves or asks about its draft before it runs what follows.
+  const closeMailRef = useRef<((after?: () => void) => void) | null>(null);
+  const chooseDraft = (row: InboxOutboxRow): void => {
+    const draftId = row.draftId;
+    if (!draftId || draftId === openDraftId) return;
+    const leave = (): void => void openDraft(draftId);
+    if (email && closeMailRef.current) closeMailRef.current(leave);
+    else void leaveComposer(leave, 'stay');
+  };
+  const senderRow = (closeMail?: (after?: () => void) => void, busy = false): JSX.Element => {
+    closeMailRef.current = closeMail ?? null;
+    return (
+      <div className="message-compose__sender">
+        <label htmlFor="message-compose-account">Send via</label>
+        <div className="message-compose__select">
+          <select
+            id="message-compose-account"
+            aria-label="Send via"
+            value={selected}
+            disabled={
+              busy ||
+              preparing ||
+              mail === null ||
+              !choiceKnown ||
+              (!mail.length && !accounts.length && !teamsAccounts.length)
+            }
+            onChange={(event) => {
+              const accountId = event.target.value;
+              if (closeMail) closeMail(() => activate(accountId));
+              else void changeSender(accountId);
+            }}
+          >
+            {!!selected && !email && !chat && !teams && (
+              <option value={selected}>
+                {routeAccount
+                  ? `${CHAT_SOURCE_LABELS[routeAccount.source as keyof typeof CHAT_SOURCE_LABELS] ?? routeAccount.source} · ${routeAccount.label}`
+                  : 'Account unavailable'}
+              </option>
+            )}
+            {!selected && (
+              <option value="">{mail === null || !choiceKnown ? 'Loading accounts…' : 'Choose an account'}</option>
+            )}
+            {mail?.map((item) => (
+              <option key={item.accountId} value={item.accountId}>
+                {MAIL_SOURCES[item.provider]} · {item.address}
+              </option>
+            ))}
+            {accounts.map((item) => (
+              <option key={item.accountId!} value={item.accountId!}>
+                {CHAT_SOURCE_LABELS[item.source as keyof typeof CHAT_SOURCE_LABELS]} · {item.label}
+              </option>
+            ))}
+            {teamsAccounts.map((item) => (
+              <option key={item.key} value={item.key}>
+                Microsoft Teams · {item.address}
+              </option>
+            ))}
+          </select>
+          <Icon name="arrow_drop_down" size={16} />
+        </div>
+        <IconButton
+          type="button"
+          size="compact"
+          variant="ghost"
+          label="Close"
+          disabled={busy || preparing}
+          onClick={() => (closeMail ? closeMail() : close())}
         >
-          {!!selected && !email && !chat && <option value={selected}>Account unavailable</option>}
-          {!selected && (
-            <option value="">{mail === null || !choiceKnown ? 'Loading accounts…' : 'Choose an account'}</option>
-          )}
-          {mail?.map((item) => (
-            <option key={item.accountId} value={item.accountId}>
-              {MAIL_SOURCES[item.provider]} · {item.address}
-            </option>
-          ))}
-          {accounts.map((item) => (
-            <option key={item.accountId!} value={item.accountId!}>
-              {CHAT_SOURCE_LABELS[item.source as keyof typeof CHAT_SOURCE_LABELS]} · {item.label}
-            </option>
-          ))}
-        </select>
-        <Icon name="arrow_drop_down" size={16} />
+          <Icon name="close" size={18} />
+        </IconButton>
       </div>
-      <IconButton
-        type="button"
-        size="compact"
-        variant="ghost"
-        label="Close"
-        disabled={busy || preparing}
-        onClick={() => (closeMail ? closeMail() : close())}
-      >
-        <Icon name="close" size={18} />
-      </IconButton>
-    </div>
-  );
+    );
+  };
+  const draftCount = localDrafts?.length ?? 0;
   return (
     <main className="message-compose" data-testid="message-compose">
-      <div className="message-compose__column">
-        <h1>New message</h1>
-        <div className="message-compose__panel">
-          {email ? (
-            <MailComposer
-              key={email.accountId}
-              placement="pane"
-              target={{ kind: 'new', accountId: email.accountId }}
-              account={email}
-              onClosed={close}
-              renderSender={senderRow}
-            />
-          ) : (
-            <>
-              {senderRow()}
-              {mail !== null &&
-                chat &&
-                (draft ? (
-                  <LocalDraftEditor id={draft.id} embedded flushRef={flushPrepared} attachOnOpen={attachOnOpen} />
-                ) : (
-                  <NewChat
-                    key={selected}
-                    message={{
-                      account: chat,
-                      onPrepared: (next, attach) => {
-                        setAttachOnOpen(attach);
-                        setEditing(false);
-                        setPreparing(false);
-                        setDraft(next);
-                      },
-                      onEditing: setEditing,
-                      onPreparing: setPreparing,
-                    }}
+      <div className={`message-compose__column${draftsOpen ? ' message-compose__column--drafts' : ''}`}>
+        <div className="message-compose__title">
+          <h1>New message</h1>
+          <Button
+            type="button"
+            variant="ghost"
+            size="compact"
+            className="message-compose__drafts"
+            aria-expanded={draftsOpen}
+            aria-controls={DRAFTS_PANEL_ID}
+            onClick={() => setDraftsOpen((open) => !open)}
+          >
+            <Icon name="draft" size={18} />
+            <span className="message-compose__drafts-label">{draftCount ? `Drafts · ${draftCount}` : 'Drafts'}</span>
+          </Button>
+        </div>
+        <div className="message-compose__layout">
+          <div className="message-compose__panel">
+            {email ? (
+              <MailComposer
+                key={`${email.accountId}:${fresh}`}
+                placement="pane"
+                target={{ kind: 'new', accountId: email.accountId }}
+                account={email}
+                onClosed={close}
+                onSendStarted={(attemptId, draftId) =>
+                  setSentAttempt({ source: email.provider, accountId: email.accountId, draftId, attemptId })
+                }
+                renderSender={senderRow}
+              />
+            ) : (
+              <>
+                {senderRow()}
+                {routeOpen && (
+                  <LocalDraftEditor
+                    key={routeDraftId}
+                    id={routeDraftId}
+                    embedded
+                    newMessage
+                    flushRef={flushPrepared}
+                    onSendStarted={setSentAttempt}
+                    destinationStopped={destinationStopped}
+                    onDraftLoaded={(loaded) => setChoosing(loaded.accountId)}
                   />
-                ))}
-              {mailUnavailable && <p role="status">Email accounts are unavailable.</p>}
-              {mail !== null && !chat && (
-                <p role="status">
-                  {selected ? 'This account is unavailable. Choose another account.' : 'No sending accounts available.'}{' '}
-                  <Link to="/settings">Settings</Link>
-                </p>
-              )}
-            </>
+                )}
+                {mail !== null && teams && (
+                  <NewTeamsComposer
+                    key={teams.key}
+                    account={teams.key}
+                    onEditing={setEditing}
+                    onPreparing={setPreparing}
+                    onConversationReady={({ accountId, nativeConversationId, messageId }) =>
+                      navigate(conversationHref({ source: 'teams', accountId, nativeConversationId }, messageId), {
+                        replace: true,
+                      })
+                    }
+                  />
+                )}
+                {mail !== null &&
+                  chat &&
+                  !routeOpen &&
+                  (draft ? (
+                    <LocalDraftEditor
+                      key={draft.id}
+                      id={draft.id}
+                      embedded
+                      newMessage
+                      sendOnOpen={sendOnOpen}
+                      flushRef={flushPrepared}
+                      attachOnOpen={attachOnOpen}
+                      onSendStarted={setSentAttempt}
+                      destinationStopped={destinationStopped}
+                    />
+                  ) : (
+                    <NewChat
+                      key={selected}
+                      message={{
+                        account: chat,
+                        onPrepared: (next, attach, send) => {
+                          setAttachOnOpen(attach);
+                          setSendOnOpen(send);
+                          setEditing(false);
+                          setPreparing(false);
+                          setDraft(next);
+                        },
+                        onEditing: setEditing,
+                        onPreparing: setPreparing,
+                        abandonRef: abandonStaged,
+                      }}
+                    />
+                  ))}
+                {mailUnavailable && <p role="status">Email accounts are unavailable.</p>}
+                {mail !== null && !chat && !teams && !routeOpen && (
+                  <p role="status">
+                    {selected
+                      ? 'This account is unavailable. Choose another account.'
+                      : 'No sending accounts available.'}{' '}
+                    <Link to="/settings">Settings</Link>
+                  </p>
+                )}
+              </>
+            )}
+          </div>
+          {draftsOpen && (
+            <DraftsPanel
+              drafts={localDrafts}
+              openDraftId={openDraftId ?? null}
+              onChoose={chooseDraft}
+              onClose={() => setDraftsOpen(false)}
+            />
           )}
         </div>
       </div>
@@ -643,7 +882,8 @@ function MessageComposer(): JSX.Element {
         open={pending !== null}
         onKeepEditing={() => setPending(null)}
         onLeave={() => {
-          if (pending !== null) activate(pending);
+          abandonStaged.current?.();
+          pending?.leave();
           setPending(null);
         }}
       />
@@ -653,15 +893,20 @@ function MessageComposer(): JSX.Element {
 
 interface MessagePreparation {
   account: InspectionSummary;
-  onPrepared: (draft: ChatDraft, attach: boolean) => void;
+  onPrepared: (draft: ChatDraft, attach: boolean, send: boolean) => void;
   onEditing: (editing: boolean) => void;
   onPreparing: (preparing: boolean) => void;
+  /** Receives the staged composer's Leave anyway (its registered `abandon`), for the page's own leave question. */
+  abandonRef?: { current: (() => void) | null };
 }
 
 function NewChat({ message }: { message?: MessagePreparation } = {}): JSX.Element {
   const { summaries } = useChatState(),
     navigate = useNavigationNavigate('root'),
-    accounts = summaries.filter((s) => s.accountId && isChatSource(s.source) && s.phase !== 'cleanup-pending'),
+    // A new Teams chat starts in NewTeamsComposer, listed from the Teams accounts below.
+    accounts = summaries.filter(
+      (s) => s.accountId && isChatSource(s.source) && s.source !== 'teams' && s.phase !== 'cleanup-pending',
+    ),
     [account, setAccount] = useState(message?.account.accountId ?? ''),
     [recipients, setRecipients] = useState<ChatRecipient[]>([]),
     [whatsappPhone, setWhatsappPhone] = useState(''),
@@ -672,44 +917,76 @@ function NewChat({ message }: { message?: MessagePreparation } = {}): JSX.Elemen
     [notice, setNotice] = useState(''),
     [busy, setBusy] = useState(false),
     [body, setBody] = useState('');
+  const [teamsAccounts, setTeamsAccounts] = useState<{ key: string; address: string }[]>([]);
   const stagedInput = useRef<HTMLTextAreaElement>(null);
   const dirty = Boolean(body || recipients.length || whatsappPhone || imessageAddress);
   const live = useRef(true);
-  const staged = useRef({ dirty, busy });
-  staged.current = { dirty, busy };
+  const staged = useRef({ dirty, busy, token: '' });
+  staged.current = {
+    dirty,
+    busy,
+    token: JSON.stringify([account, body, recipients, whatsappPhone, imessageAddress, imessageService]),
+  };
   useEffect(() => {
     message?.onEditing(dirty);
     message?.onPreparing(busy);
   }, [dirty, busy, message?.onEditing, message?.onPreparing]);
   const inMessage = message !== undefined;
+  const abandonRef = message?.abandonRef;
   useEffect(() => {
-    if (!inMessage) return;
     live.current = true;
     const key = newComposerKey();
+    // Abandoned staged work holds nothing more: a later leave check neither waits for it nor asks about it again.
+    const holds = (): boolean => live.current && (staged.current.dirty || staged.current.busy);
+    const abandon = (): void => {
+      live.current = false;
+    };
     const release = claimComposer(key, {
       focus: () => stagedInput.current?.focus(),
-      composeId: () => (staged.current.dirty || staged.current.busy ? key : null),
-      close: async () => (staged.current.dirty || staged.current.busy ? 'unsaved' : 'closed'),
-      abandon: () => {
-        live.current = false;
-      },
+      editToken: () => staged.current.token,
+      composeId: () => (holds() ? key : null),
+      close: async () => (holds() ? 'unsaved' : 'closed'),
+      abandon,
     });
+    if (abandonRef) abandonRef.current = abandon;
     return () => {
       live.current = false;
+      if (abandonRef?.current === abandon) abandonRef.current = null;
       if (release) release();
     };
-  }, [inMessage]);
+  }, [inMessage, abandonRef]);
   const selected = accounts.find((s) => s.accountId === account),
     source = selected?.source;
+  const selectedTeams = teamsAccounts.find((item) => item.key === account);
+  useEffect(() => {
+    if (message) return;
+    let current = true;
+    void brief()
+      .readTeamsView({})
+      .then(
+        (view) => {
+          if (current) setTeamsAccounts(view.accounts);
+        },
+        () => {
+          if (current) setTeamsAccounts([]);
+        },
+      );
+    return () => {
+      current = false;
+    };
+  }, [message]);
   useEffect(() => {
     if (!account && accounts[0]?.accountId) setAccount(accounts[0].accountId);
   }, [accounts.map((a) => a.accountId).join(',')]);
   const openPrepared = async (draft: ChatDraft, href: string, attach: boolean): Promise<void> => {
+    if (!live.current) return;
     if (!message) {
+      // This explicit preparation has already persisted its selected recipients.
+      staged.current.dirty = false;
+      staged.current.busy = false;
       navigate(href);
       return;
     }
-    if (!live.current) return;
     if (body.trim() && draft.body.trim()) {
       setError(
         'A draft already exists for this conversation. Clear this message or open the existing draft from Inbox.',
@@ -737,7 +1014,10 @@ function NewChat({ message }: { message?: MessagePreparation } = {}): JSX.Elemen
                 }
               : {}),
           });
-    if (live.current) message.onPrepared(updated, attach);
+    const verified = updated.source !== 'whatsapp' || !whatsappPhone.trim();
+    const send =
+      !attach && verified && !!updated.body.trim() && (updated.source !== 'slack' || !!updated.nativeConversationId);
+    if (live.current) message.onPrepared(updated, attach, send);
   };
   const start = async (attach = false): Promise<void> => {
     if (!selected?.accountId || !isChatSource(source)) return;
@@ -820,9 +1100,15 @@ function NewChat({ message }: { message?: MessagePreparation } = {}): JSX.Elemen
             Boolean(imessageService) &&
             !(imessageService === 'sms' && (imessageAddress || recipients[0]?.nativeId)?.includes('@')))
         : recipients.length > 0;
+  // New message: one line beside Send says why Send is blocked, and the chosen Messages service shows beside Send.
+  const imessageDestination = imessageAddress.trim() || recipients[0]?.nativeId || '';
+  const blockedReason =
+    message && source === 'imessage' && imessageService === 'sms' && imessageDestination.includes('@')
+      ? 'Email works with iMessage only.'
+      : null;
   const fields = (
     <div className={message ? 'message-compose__chat' : 'chat-page-content chat-new-page'}>
-      {accounts.length ? (
+      {accounts.length || teamsAccounts.length ? (
         <>
           {!message && (
             <label className="chat-account-select">
@@ -843,6 +1129,11 @@ function NewChat({ message }: { message?: MessagePreparation } = {}): JSX.Elemen
                 {accounts.map((s) => (
                   <option key={s.accountId!} value={s.accountId!}>
                     {CHAT_SOURCE_LABELS[s.source as keyof typeof CHAT_SOURCE_LABELS]} · {s.label}
+                  </option>
+                ))}
+                {teamsAccounts.map((item) => (
+                  <option key={item.key} value={item.key}>
+                    Microsoft Teams · {item.address}
                   </option>
                 ))}
               </select>
@@ -872,7 +1163,6 @@ function NewChat({ message }: { message?: MessagePreparation } = {}): JSX.Elemen
           )}
           {selected && isChatSource(source) && (
             <>
-              {!message && <ChatSourceNotice source={source} summary={selected} />}
               <div className={message ? 'message-compose__to' : undefined}>
                 {message && <span>To</span>}
                 <RecipientInput
@@ -963,9 +1253,21 @@ function NewChat({ message }: { message?: MessagePreparation } = {}): JSX.Elemen
                     </label>
                   </WhatsappOptions>
                 )}
+                {blockedReason && <span className="chat-composer__blocked">{blockedReason}</span>}
+                {message && source === 'imessage' && imessageService && recipients.length <= 1 && (
+                  <span className="chat-composer__service">{imessageService === 'sms' ? 'SMS' : 'iMessage'}</span>
+                )}
                 <Button
                   className="chat-start-draft"
-                  disabled={busy || replacement !== null || !canPrepare}
+                  disabled={
+                    busy ||
+                    replacement !== null ||
+                    !canPrepare ||
+                    (!!message &&
+                      !body.trim() &&
+                      !whatsappPhone.trim() &&
+                      !(source === 'imessage' && recipients.length > 1))
+                  }
                   onClick={() => void start()}
                 >
                   {busy
@@ -973,8 +1275,8 @@ function NewChat({ message }: { message?: MessagePreparation } = {}): JSX.Elemen
                     : source === 'imessage' && recipients.length > 1
                       ? 'Create group in Messages'
                       : message
-                        ? canPrepare
-                          ? 'Review message'
+                        ? source === 'whatsapp' && whatsappPhone.trim()
+                          ? 'Verify number'
                           : 'Send'
                         : source === 'whatsapp' || source === 'imessage'
                           ? 'Continue'
@@ -992,6 +1294,7 @@ function NewChat({ message }: { message?: MessagePreparation } = {}): JSX.Elemen
               )}
             </>
           )}
+          {selectedTeams && <NewTeamsComposer key={selectedTeams.key} account={selectedTeams.key} />}
         </>
       ) : (
         <p>
@@ -1024,4 +1327,28 @@ function WhatsappOptions({ compact, children }: { compact: boolean; children: Re
   ) : (
     <>{children}</>
   );
+}
+
+/** A new Teams chat's saved draft, opened in the new-chat composer of the Microsoft account it belongs to. */
+function NewTeamsChatDraft({ draftId }: { draftId: string }): JSX.Element {
+  const [account, setAccount] = useState<string | null | undefined>(undefined);
+  useEffect(() => {
+    let current = true;
+    void brief()
+      .getNewTeamsChatDraft({ id: draftId })
+      .then(
+        (draft) => {
+          if (current) setAccount(draft?.account ?? null);
+        },
+        () => {
+          if (current) setAccount(null);
+        },
+      );
+    return () => {
+      current = false;
+    };
+  }, [draftId]);
+  if (account === undefined) return <p role="status">Opening draft…</p>;
+  if (account === null) return <p role="alert">This draft is unavailable.</p>;
+  return <NewTeamsComposer key={draftId} account={account} draftId={draftId} />;
 }

@@ -76,6 +76,24 @@ export const Failed: Story = {
 export const WithToolActivity: Story = { args: { ...actions, message: answer, toolCalls: [call] } };
 export const PaneVariant: Story = { args: { ...actions, message: answer, variant: 'pane' } };
 
+export const LiveFilePageCitation: Story = {
+  args: {
+    ...actions,
+    message: { ...answer, content: 'The itinerary starts on page 3. {{cite:file:added%3Aitinerary:r2:3}}' },
+    titleById: new Map([['file:added%3Aitinerary:r2:3', 'Itinerary.pdf, page 3']]),
+    hrefById: new Map([['file:added%3Aitinerary:r2:3', '/knowledge?file=added%3Aitinerary&revision=r2&page=3']]),
+  },
+};
+
+export const SavedFilePageCitation: Story = {
+  args: {
+    ...actions,
+    message: { ...answer, content: 'The itinerary starts on page 3. {{cite:file:added%3Aitinerary:r2:3}}' },
+    titleById: new Map([['file:added%3Aitinerary:r2:3', 'Itinerary.pdf, page 3 (saved excerpt)']]),
+    hrefById: new Map([['file:added%3Aitinerary:r2:3', '/ask/storybook-ask/files/storybook-file-evidence']]),
+  },
+};
+
 export const ToolCallDetails: StoryObj = {
   render: () => (
     <ToolCallBlock call={call} titleFor={() => 'Atlas review'} hrefFor={() => '/content/storybook-record'} />

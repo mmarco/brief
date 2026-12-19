@@ -1,11 +1,11 @@
 /** Provider conversations. Legacy ChatView/ChatSummary continue to mean saved Ask. */
 import type { ContentContext } from './context';
-import type { InspectionDetail, InspectionSummary, RowPerson } from './sourceInspection';
+import type { InspectionDetail, InspectionSummary, RowPerson, WhatsappDetail } from './sourceInspection';
 import { SOURCE_DESCRIPTORS, SOURCE_DESCRIPTOR_KINDS } from './sourceDescriptors';
 import type { ChatRecipient, ChatSource, SourceConversationRef } from './chatRecipient';
 export type { ChatRecipient, ChatSource, SourceConversationRef } from './chatRecipient';
 
-const CHAT_SOURCE_ORDER = { slack: 0, whatsapp: 1, imessage: 2 } satisfies Record<ChatSource, number>;
+const CHAT_SOURCE_ORDER = { slack: 0, teams: 1, whatsapp: 2, imessage: 3 } satisfies Record<ChatSource, number>;
 export const CHAT_SOURCES: ChatSource[] = SOURCE_DESCRIPTOR_KINDS.filter(
   (kind): kind is ChatSource => SOURCE_DESCRIPTORS[kind].chat,
 ).sort((a, b) => CHAT_SOURCE_ORDER[a] - CHAT_SOURCE_ORDER[b]);
@@ -21,8 +21,20 @@ export const CHAT_CAPABILITIES = {
   slack: { channels: true, discussions: true, quotes: false, sending: true, reactions: true },
   whatsapp: { channels: false, discussions: false, quotes: true, sending: true, reactions: true },
   imessage: { channels: false, discussions: true, quotes: true, sending: false, reactions: false },
-} as const;
+  // Teams sends, reacts and changes read state only through its own verified action owner (teamsAction in main, with
+  // teams_attempts). Its reactions stay on the Teams entry of the toolbar, which offers only the held choices of the
+  // exact revision; the shared reaction requests have no Teams writer. Its message star is the shared Brief star.
+  teams: { channels: true, discussions: true, quotes: false, sending: true, reactions: false },
+} as const satisfies Record<ChatSource, unknown>;
 
+/**
+ * A hidden send part (messaging-polish D9). `user`: the user dismissed it. `upgrade`: it existed before conversations
+ * showed sends, so it never shows.
+ */
+export interface ChatSendDismissal {
+  operationId: string;
+  reason: 'user' | 'upgrade';
+}
 export interface SourceDiscussionRef extends SourceConversationRef {
   parentId: string;
 }
@@ -77,16 +89,28 @@ export type ChatMute =
 export function chatMuted(mute: ChatMute | undefined, now = Date.now()): boolean {
   return mute?.state === 'permanent' || (mute?.state === 'until' && mute.until > now);
 }
+export interface DmHeadingParticipant {
+  /** Exact source identity. Never infer this from the visible name. */
+  identity: string;
+  text: string;
+  contact?: { id: string; name: string | null; verified: boolean } | null;
+}
+
 export interface SourceConversation extends SourceConversationRef {
   /** Acquired native service only; null means Brief cannot authorize a send. */
   imessageService?: 'imessage' | 'sms' | null;
   label: string;
+  /** Ordered people represented by a generated DM label. Absent for custom titles and channels. */
+  headingParticipants?: DmHeadingParticipant[];
+  headingTail?: string;
   kind: 'channel' | 'private' | 'direct' | 'group';
   newest: number | null;
   count: number;
   unread: number;
   archived: boolean;
   selected: boolean;
+  /** A Teams meeting chat, listed as a group: its header names it a meeting chat. Absent for every other conversation. */
+  meeting?: true;
   /** The catalog marks the conversation gone at the source: set for Slack only today; WhatsApp/iMessage deletion shows as a missing conversation. */
   unavailable: boolean;
   enabled: boolean;
@@ -94,6 +118,14 @@ export interface SourceConversation extends SourceConversationRef {
   mute?: ChatMute;
   refusal?: { code: string; at: number };
 }
+/**
+ * A WhatsApp message as the chat reader shows it: the reader always sets the album and HD links (messaging-polish D2),
+ * null when WhatsApp gives none. Content and Ask detail leave them absent.
+ */
+export type ChatWhatsappDetail = WhatsappDetail & { albumKey: string | null; hdOfKey: string | null };
+/** The source evidence of one chat message. */
+export type ChatMessageDetail =
+  Exclude<Extract<InspectionDetail, { source: ChatSource }>, { source: 'whatsapp' }> | ChatWhatsappDetail;
 export interface ChatMessage {
   id: string;
   nativeId: string;
@@ -112,7 +144,7 @@ export interface ChatMessage {
   replyCount: number | null;
   slackThread?: SlackThreadSummary;
   /** Source-specific evidence: no fabricated universal reaction, delivery or edit facts. */
-  detail: Extract<InspectionDetail, { source: ChatSource }> | null;
+  detail: ChatMessageDetail | null;
 }
 export interface SlackThreadSummary {
   held: number;
@@ -297,7 +329,9 @@ export function validRecipient(value: ChatRecipient, account: { id: string; sour
       ? value.kind === 'slack-user' && /^U[A-Z0-9]+$/.test(value.nativeId)
       : value.source === 'imessage'
         ? value.kind === 'phone' || value.kind === 'email'
-        : value.kind === 'phone' || value.kind === 'handle')
+        : value.source === 'teams'
+          ? value.kind === 'email'
+          : value.kind === 'phone' || value.kind === 'handle')
   );
 }
 export function conversationHref(ref: SourceConversationRef, messageId?: string, parentId?: string): string {

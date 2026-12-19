@@ -1,4 +1,8 @@
 /** Source status and disclosure for the Inbox Sources popover. */
+import { brief } from '../../lib/brief';
+import type { WhatsappHistory } from '../../../../shared/web/sourceStatusMetadata';
+import { ConnectionChecks } from '../ConnectionChecks';
+import { connectionSummary } from '../../lib/connectionSummary';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { RootLink as Link } from '../NavigationLink.js';
 import type { SourceSyncSnapshot, SyncDisplayStatus, SyncSource } from '../../../../shared/web/sourceSyncStatus';
@@ -44,6 +48,10 @@ export function checkSummary(
   if (stale) return { kind: 'off', label: 'Status unavailable' };
   const live = rows.filter((row) => row.enabled && row.status !== 'disconnected');
   if (live.length === 0) return { kind: 'off', label: rows.length ? 'Disconnected' : 'No sources connected' };
+  if (live.some((row) => row.connection)) {
+    const { kind, label } = connectionSummary(live, now, stale);
+    return { kind, label };
+  }
   const problems = live.filter(isProblem);
   if (problems.length > 1) return { kind: 'err', label: `${problems.length} sources need attention` };
   const [problem] = problems;
@@ -64,6 +72,7 @@ export function checkSummary(
 
 function rowKind(row: SourceSyncSnapshot, stale: boolean): StatusMarkKind {
   if (stale || !row.enabled || row.status === 'disconnected') return 'off';
+  if (row.connection) return connectionSummary([row], 0, stale).kind;
   if (row.status === 'permission-required') return 'need';
   if (isProblem(row)) return 'err';
   if (row.status === 'idle' && row.lastSuccessAt !== null) return 'on';
@@ -135,6 +144,25 @@ export function CheckStatus({
   const needsAttention = summary.kind === 'err' || summary.kind === 'need';
 
   const [open, setOpen] = useState(false);
+  const [coverage, setCoverage] = useState<WhatsappHistory>({});
+  const whatsapp = rows.find((r) => r.source === 'whatsapp' && r.enabled);
+  useEffect(() => {
+    if (!open || !whatsapp || stale) return;
+    let active = true;
+    void brief()
+      .getWhatsappHistory()
+      .then(
+        (h) => {
+          if (active) setCoverage(h);
+        },
+        () => {
+          if (active) setCoverage({});
+        },
+      );
+    return () => {
+      active = false;
+    };
+  }, [open, whatsapp?.accountId, whatsapp?.lastSuccessAt, stale]);
   const [menuContainer, setMenuContainer] = useState<HTMLDivElement | null>(null);
   const [activeMenu, setActiveMenu] = useState<string | null>(null);
   const hovered = useRef(false);
@@ -171,6 +199,7 @@ export function CheckStatus({
 
   const status = (accountId: string): ReactNode => {
     const row = rows.find((value) => value.accountId === accountId);
+    const history = !stale && whatsapp?.accountId === accountId ? coverage[accountId] : undefined;
     const kind = row ? rowKind(row, stale) : 'off';
     const parts = row && loaded && !stale ? freshnessParts(row, at, false) : null;
     const label = !loaded
@@ -180,9 +209,18 @@ export function CheckStatus({
         : checkSummary([row], false, at).label;
     return (
       <span className="inbox-sources__status" data-kind={kind} data-testid={`freshness-${accountId}`}>
-        <span>{label}</span>
+        <span>{row?.connection && parts && row.connection.phase === 'verified' ? parts.checked : label}</span>
+        {history && history.chats > history.reached + history.exhausted ? (
+          <span className="inbox-sources__status-detail">History incomplete · Retrying automatically</span>
+        ) : null}
         {parts?.detail ? (
-          <span className="brief-visually-hidden inbox-sources__status-detail">{parts.detail}</span>
+          <span
+            className={
+              row?.connection ? 'inbox-sources__status-detail' : 'brief-visually-hidden inbox-sources__status-detail'
+            }
+          >
+            {parts.detail}
+          </span>
         ) : null}
       </span>
     );
@@ -195,7 +233,9 @@ export function CheckStatus({
   const recovery =
     loaded &&
     !stale &&
-    (!rows.length || rows.some((row) => isProblem(row) || !row.enabled || row.status === 'disconnected'));
+    (needsAttention ||
+      !rows.length ||
+      rows.some((row) => isProblem(row) || !row.enabled || row.status === 'disconnected'));
   const menuProps = (key: string): SourcesMenuProps => ({
     open: activeMenu === key,
     onOpenChange: (next) => setActiveMenu((current) => (next ? key : current === key ? null : current)),
@@ -278,6 +318,9 @@ export function CheckStatus({
         }}
       >
         <div className="inbox-sources__body">
+          {rows.some((row) => row.connection) && (
+            <ConnectionChecks rows={rows} stale={stale || rows.length < accounts.length} scoped />
+          )}
           {children({ close, dismissForNavigation, status, providerStatus, menuContainer, menuProps })}
         </div>
         {repair && (repair.candidates.length > 0 || repair.progress) ? (

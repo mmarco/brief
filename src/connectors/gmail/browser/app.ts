@@ -4,19 +4,22 @@
  * the Gmail browser writer (compose) share it. Each caller checks every request against its own call list before the
  * request starts. Header values and cookies stay in the page (`observe.ts`).
  */
+import { downloadSessions } from '../../../shared/node/browser-session/downloadSession';
 import type { Page } from '../../../shared/node/browser-session/attach';
+import { providerStartup } from '../../../shared/node/browser-session/providerStartup';
 import { BrowserNeedsUpdateError, BrowserSignInNeededError } from '../../../shared/node/browser-session/errors';
 import {
   callInPage,
   InPageCallTimeoutError,
   observeRequest,
   ObservedBodyUnchangeableError,
-  ObservedRequestGoneError,
+  RequestNotObservedError,
   type InPageResponse,
   type ObservedRequest,
   type RequestChange,
 } from '../../../shared/node/browser-session/observe';
-import type { Pacer } from '../../../shared/node/browser-session/pacing';
+import { pacedRequest, type Pacer } from '../../../shared/node/browser-session/pacing';
+import { AppPageUnavailableError } from '../../../shared/node/browser-session/webApp';
 import type { ProviderOriginSet } from '../../../shared/node/browser-session/providerOrigins';
 import { classifyResponse, parseShape, type SignedOutSignals } from '../../../shared/node/browser-session/shape';
 import { googleAccountKey } from '../../../source/accountKeys';
@@ -72,7 +75,7 @@ export interface GmailAppSession {
   /** The details of threads by their sync ids (`fd`, the request form of the web app's own detail calls). */
   threads(syncThreadIds: readonly string[]): Promise<unknown>;
   /** The raw RFC 822 bytes of one message. */
-  raw(id: string): Promise<Buffer>;
+  raw(id: string, use?: 'attachment'): Promise<Buffer>;
 }
 
 const SIGNED_OUT: SignedOutSignals = { statuses: [401] };
@@ -89,12 +92,15 @@ interface AppSession {
   list?: Promise<ObservedRequest> | undefined;
 }
 
+const downloads = downloadSessions<AppSession>();
+
 interface RawResult {
   status: number;
   url: string;
   type: string;
   body: string;
 }
+type RawFailure = { failureClass: 'fetch' | 'body' | 'page' };
 
 const onOrigin = (url: string, origin: string): boolean => {
   try {
@@ -156,13 +162,20 @@ export function rawVerdict(
 export function createGmailAppSession(page: Page, o: GmailAppOptions): GmailAppSession {
   let session: Promise<AppSession> | null = null;
 
+  function checkAppOrigin(origin: string): void {
+    if (onOrigin(page.url(), origin)) return;
+    if (onOrigin(page.url(), o.origins.signIn)) throw new BrowserSignInNeededError();
+    throw new GmailApiError(0, null, o.what);
+  }
+
   async function load(): Promise<AppSession> {
     const origin = o.origins.app.mail;
     if (!origin) throw new BrowserNeedsUpdateError('gmail.origins');
     const path = o.account ? `/mail/u/?authuser=${encodeURIComponent(o.account)}` : '/mail/u/0/';
     o.assertCall('GET', path);
     o.beforeRequest?.();
-    await o.pacer.beforeRequest(o.signal);
+    using _request = await pacedRequest(o.pacer, o.signal);
+    const startup = providerStartup(o.signal);
     let observed: ObservedRequest;
     try {
       observed = await observeRequest(
@@ -170,20 +183,32 @@ export function createGmailAppSession(page: Page, o: GmailAppOptions): GmailAppS
         { method: 'POST', urlIncludes: '/sync/u/', ...(o.observeTimeoutMs ? { timeoutMs: o.observeTimeoutMs } : {}) },
         async () => {
           try {
-            await page.goto(`${origin}${path}`, { waitUntil: 'domcontentloaded' });
+            await startup.navigate(page, `${origin}${path}`);
           } catch (error) {
             if (isAbort(error, o.signal)) throw error;
             throw new GmailApiError(0, null, o.what);
           }
           // Google sends a signed-out visitor to its sign-in page.
-          if (!onOrigin(page.url(), origin)) throw new BrowserSignInNeededError();
+          checkAppOrigin(origin);
         },
         o.signal,
+        startup,
       );
     } catch (error) {
       if (error instanceof BrowserSignInNeededError || error instanceof GmailApiError || isAbort(error, o.signal))
         throw error;
-      if (!onOrigin(page.url(), origin)) throw new BrowserSignInNeededError();
+      checkAppOrigin(origin);
+      if (error instanceof RequestNotObservedError) {
+        // A loaded page can expose an incompatible identity structure even when it never starts sync.
+        const malformed = await page
+          .evaluate(() => {
+            const globals = (globalThis as { GLOBALS?: unknown }).GLOBALS;
+            return globals !== undefined && !Array.isArray(globals);
+          })
+          .catch(() => false);
+        o.signal.throwIfAborted();
+        if (!malformed) throw new AppPageUnavailableError('App request not observed');
+      }
       throw new BrowserNeedsUpdateError('gmail.app');
     }
     const globals = await page
@@ -213,7 +238,7 @@ export function createGmailAppSession(page: Page, o: GmailAppOptions): GmailAppS
       const path = `/sync/u/${app.user}/i/bv`;
       o.assertCall('POST', path);
       o.beforeRequest?.();
-      await o.pacer.beforeRequest(o.signal);
+      using _request = await pacedRequest(o.pacer, o.signal);
       const nothing = `rfc822msgid:brief-${Date.now().toString(36)}@brief.invalid`;
       try {
         return await observeRequest(
@@ -225,7 +250,8 @@ export function createGmailAppSession(page: Page, o: GmailAppOptions): GmailAppS
         );
       } catch (error) {
         if (isAbort(error, o.signal)) throw error;
-        if (!onOrigin(page.url(), app.origin)) throw new BrowserSignInNeededError();
+        checkAppOrigin(app.origin);
+        if (error instanceof RequestNotObservedError) throw new AppPageUnavailableError('List request not observed');
         throw new BrowserNeedsUpdateError('gmail.list');
       }
     })().catch((error: unknown) => {
@@ -255,7 +281,7 @@ export function createGmailAppSession(page: Page, o: GmailAppOptions): GmailAppS
       const path = `/sync/u/${app.user}/i/${kind}`;
       o.assertCall('POST', path, change.json);
       o.beforeRequest?.();
-      await o.pacer.beforeRequest(o.signal);
+      using _request = await pacedRequest(o.pacer, o.signal);
       let response: InPageResponse;
       try {
         response = await callInPage(page, observed, { path, method: 'POST', ...change }, { signal: o.signal });
@@ -268,7 +294,6 @@ export function createGmailAppSession(page: Page, o: GmailAppOptions): GmailAppS
         // account's page for twice the limit.
         if (error instanceof InPageCallTimeoutError) throw new GmailApiError(0, null, o.what);
         if (attempt < Math.min(2, attempts) && !(error instanceof Error && error.name === 'AbortError')) continue;
-        if (error instanceof ObservedRequestGoneError) throw new BrowserNeedsUpdateError('gmail.app');
         throw new GmailApiError(0, null, o.what);
       }
       const verdict = classifyResponse(response, SIGNED_OUT);
@@ -306,11 +331,20 @@ export function createGmailAppSession(page: Page, o: GmailAppOptions): GmailAppS
     send('fd', { json: [syncThreadIds.map((id) => [id, 1, null, null, 1]), 2] });
 
   /** The raw message bytes, through the page's own cookies. Nothing is decoded in the page. */
-  async function rawMessage(id: string): Promise<Buffer> {
+  async function rawMessage(id: string, use?: 'attachment'): Promise<Buffer> {
     requireSource(GMAIL_ID_RE.test(id), 'invalid-gmail-id');
+    const account = use === 'attachment' ? o.account : undefined;
+    if (account && !session) {
+      const previous = downloads.take(page, account, o.origins.app.mail);
+      if (previous) session = Promise.resolve(previous);
+    }
     for (let attempt = 1; ; attempt++) {
       o.signal.throwIfAborted();
       const app = await open();
+      if (account) {
+        checkAppOrigin(app.origin);
+        await assertAccount();
+      }
       const query = new URLSearchParams({
         ui: '2',
         ik: app.ik,
@@ -323,11 +357,16 @@ export function createGmailAppSession(page: Page, o: GmailAppOptions): GmailAppS
       const path = `/mail/u/${app.user}/?${query.toString()}&zw`;
       o.assertCall('GET', path);
       o.beforeRequest?.();
-      await o.pacer.beforeRequest(o.signal);
+      using _request = await pacedRequest(o.pacer, o.signal);
       const result = await page
-        .evaluate(async (url: string): Promise<RawResult | null> => {
+        .evaluate(async (url: string): Promise<RawResult | RawFailure> => {
+          let response: Response;
           try {
-            const response = await fetch(url, { credentials: 'include' });
+            response = await fetch(url, { credentials: 'include' });
+          } catch {
+            return { failureClass: 'fetch' };
+          }
+          try {
             const bytes = new Uint8Array(await response.arrayBuffer());
             let binary = '';
             for (let i = 0; i < bytes.length; i += 0x8000)
@@ -339,14 +378,15 @@ export function createGmailAppSession(page: Page, o: GmailAppOptions): GmailAppS
               body: btoa(binary),
             };
           } catch {
-            return null;
+            return { failureClass: 'body' };
           }
         }, `${app.origin}${path}`)
-        .catch(() => null);
-      if (result === null) {
+        .catch((): RawFailure => ({ failureClass: 'page' }));
+      o.signal.throwIfAborted();
+      if ('failureClass' in result) {
         session = null;
         if (attempt < 2) continue;
-        throw new GmailApiError(0, null, o.what);
+        throw Object.assign(new GmailApiError(0, null, o.what), { failureClass: result.failureClass });
       }
       const signInOrigin = (() => {
         try {
@@ -373,6 +413,7 @@ export function createGmailAppSession(page: Page, o: GmailAppOptions): GmailAppS
       // A message that Gmail no longer returns: no proof of deletion (D5a).
       if (verdict === 'absent') throw new GmailSourceAbsentError();
       o.pacer.succeeded();
+      if (account) downloads.remember(page, account, o.signal, app);
       return Buffer.from(result.body, 'base64');
     }
   }

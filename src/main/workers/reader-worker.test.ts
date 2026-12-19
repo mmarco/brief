@@ -221,6 +221,9 @@ it('answers each read exactly as the direct call does', () => {
       ['chatDiscussionState', [{ ...conversation, parentId: 'chat-one' }]],
       ['chatRecordTarget', [message.id]],
       ['chatNativeRecord', [conversation, 'chat-one']],
+      // unify-teams-shared-surfaces: an earlier Teams link resolves to the shared conversation (none held here).
+      ['teamsConversationLink', [{ accountId: 'no-teams', nativeConversationId: 'chat', message: null }]],
+      ['readTeamsView', [{}]],
       ['listChatConversations', [{ scope }]],
       ['listRecentChatDirects', [scope, 0]],
       ['readChatHistory', [{ conversation }]],
@@ -238,6 +241,11 @@ it('answers each read exactly as the direct call does', () => {
       ],
       ['prepareChatDraftRecipients', [READS.chatRecipientSuggestions(writer, 'imessage', message.account_id, '555')]],
       ['listChatReadJobs', []],
+      // A new message's destination: no batch is held for this send, so both calls answer `stopped`.
+      [
+        'newMessageDestination',
+        [{ source: 'imessage', accountId: message.account_id, draftId: 'absent', attemptId: 'absent' }],
+      ],
     ];
     const cases: Array<[ReadName, unknown[], unknown]> = [
       ...(
@@ -256,6 +264,7 @@ it('answers each read exactly as the direct call does', () => {
           ['listImessageBatches', [{ accountId: 'absent', limit: 50 }]],
           ['getWhatsappOperation', ['absent', 'absent']],
           ['listWhatsappBatches', [{ accountId: 'absent', limit: 50 }]],
+          ['listDismissedChatSends', [{ source: 'whatsapp', operationIds: ['absent'] }]],
           ['slackMentionSuggestions', [{ accountId: slackMessage.account_id, query: '' }]],
           ['slackEmojiCatalog', [{ accountId: slackMessage.account_id }]],
           ['emailComposeDraft', ['absent']],

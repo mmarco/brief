@@ -59,6 +59,8 @@ export interface InboxConversationRow {
   targetId: string;
   /** Whether the target is unread, by the rule `unreadCount` counts with (an older message may be unread while it is not). */
   targetUnread: boolean;
+  /** Timestamp of the actual read target when the preview differs. */
+  targetTimestamp?: number | null;
   messageCount: number;
   unreadCount: number;
   /** The conversation's stars, source and Brief (`[]` when none), in every view (consolidate-inbox-filters). */
@@ -345,9 +347,13 @@ export interface InboxOutboxRow {
   timestamp: number;
   /** Opens the reader for sent rows. */
   conversation: InboxConversationRef | null;
+  /** A Teams draft whose send is pending (in flight or uncertain): the row shows "Send status unknown". */
+  pending?: true;
 }
+/** A row of Drafts or Sent. Teams drafts and sent messages are ordinary rows (unify-teams-shared-surfaces 5.6). */
+export type OutboxEntry = InboxOutboxRow;
 export interface InboxOutboxPage {
-  rows: InboxOutboxRow[];
+  rows: OutboxEntry[];
   total: number;
   next: string | null;
 }

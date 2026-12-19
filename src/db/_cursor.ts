@@ -51,6 +51,7 @@ export interface ListScope extends RagScope {
   mentionsMe?: boolean;
   /** `from` is Ask's default unread window (src/mcp/tools/scope.ts), not a date the model gave. */
   defaultWindow?: boolean;
+  unreadDay?: string;
 }
 
 /**
@@ -86,6 +87,7 @@ export function canonicalListScope(scope: ListScope): ListScope {
     ...(scope.mediaKind ? { mediaKind: scope.mediaKind } : {}),
     ...(scope.inbox === true || scope.unread === true ? { inbox: true } : {}),
     ...(scope.unread === true ? { unread: true } : {}),
+    ...(scope.unreadDay ? { unreadDay: scope.unreadDay } : {}),
     ...(scope.mentionsMe === true ? { mentionsMe: true } : {}),
     ...(scope.defaultWindow === true && scope.from !== undefined ? { defaultWindow: true } : {}),
   };
@@ -218,6 +220,7 @@ export function decodeScopedListCursor(cursor: string): ScopedListCursor {
     throw new MalformedCursorError(cursor);
   if (s.replyThreadKey !== undefined && (typeof s.replyThreadKey !== 'string' || !s.replyThreadKey))
     throw new MalformedCursorError(cursor);
+  if (s.unreadDay !== undefined && typeof s.unreadDay !== 'string') throw new MalformedCursorError(cursor);
   for (const key of ['inbox', 'unread', 'mentionsMe', 'defaultWindow'])
     if (s[key] !== undefined && s[key] !== true) throw new MalformedCursorError(cursor);
   const scope = canonicalListScope(s as ListScope);

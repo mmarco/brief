@@ -48,7 +48,7 @@ describe('document text', () => {
       ])
         expect(text, record.kind).not.toContain(raw);
     }
-    expect(SOURCE_KINDS).toHaveLength(13);
+    expect(SOURCE_KINDS).toHaveLength(14);
   });
 
   // Value: protects=a Slack record's indexed text (and so every snippet and excerpt) names its parties and never shows a raw `slack:<team>:<user>` handle; fails_when=handles are rendered as words; why_new=live-run finding on add-slack-source; seam=indexFields
@@ -102,7 +102,7 @@ describe('document text', () => {
       },
     });
     await indexAll(db);
-    expect(db.prepare('SELECT count(*) n FROM rag_documents').get()).toEqual({ n: 15 });
+    expect(db.prepare('SELECT count(*) n FROM rag_documents').get()).toEqual({ n: 16 });
     expect(ids('15555550199').sort()).toEqual(['apple-contacts:twin', 'google-contacts:twin']);
   });
 });
@@ -192,7 +192,7 @@ describe('indexing', () => {
     rebuildRagIndex(db);
     expect(db.prepare('SELECT count(*) n FROM rag_documents').get()).toEqual({ n: 0 });
     await indexAll(db);
-    expect(db.prepare('SELECT count(*) n FROM rag_documents').get()).toEqual({ n: 13 });
+    expect(db.prepare('SELECT count(*) n FROM rag_documents').get()).toEqual({ n: 14 });
     expect(db.prepare('SELECT * FROM source_records ORDER BY id').all()).toEqual(sources);
   });
 });

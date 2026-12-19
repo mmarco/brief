@@ -49,9 +49,15 @@ const settle = () =>
 
 /** Open the dialog from `scope`, confirm it through the keyboard-reachable button, and let everything settle. */
 export async function confirmDeleteFromBrief(scope: ParentNode): Promise<void> {
-  const trigger = [...scope.querySelectorAll('button')].find((b) => b.textContent === 'Delete from Brief');
-  if (!trigger) throw new Error('No Delete from Brief control');
-  await act(async () => trigger.click());
+  const trigger = scope.querySelector<HTMLButtonElement>('[data-testid="record-more"]');
+  if (!trigger) throw new Error('No record menu');
+  await act(async () => {
+    trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  });
+  await settle();
+  const deletion = document.querySelector<HTMLElement>('[data-testid="source-record-delete"]');
+  if (!deletion) throw new Error('No Delete from Brief control');
+  await act(async () => deletion.click());
   await settle();
   const confirm = document.querySelector<HTMLButtonElement>('[data-testid="source-record-delete-confirm"]');
   if (!confirm) throw new Error('No confirmation');

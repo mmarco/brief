@@ -42,10 +42,24 @@ function connect(account: BrowserAccountKey, source: 'gmail' | 'google-calendar'
   return row.id;
 }
 
+function completedRead(accountId: string): SyncRunResult {
+  return {
+    state: 'completed',
+    accountOutcomes: [
+      {
+        accountId,
+        generation: getSourceConnection(db, accountId).generation,
+        state: 'completed',
+        recoveryOperation: 'fixture.list',
+      },
+    ],
+  };
+}
+
 function harness(
   read: BrowserCheckRead,
   extra: Partial<BrowserUpdateCheckDeps> = {},
-  runSource: (accountId: string) => Promise<SyncRunResult> = async () => ({ state: 'completed' }),
+  runSource: (accountId: string) => Promise<SyncRunResult> = async (id) => completedRead(id),
 ) {
   const clock = new FakeClock();
   const reads: BrowserAccountKey[] = [];
@@ -310,7 +324,7 @@ describe('the read of the source that stopped the account (add-browser-session-s
       {},
       async (accountId) => {
         during.push([browserAccountState(db, ada), inBrowserCheck(accountId)]);
-        return { state: 'completed' };
+        return completedRead(accountId);
       },
     );
 
@@ -326,7 +340,85 @@ describe('the read of the source that stopped the account (add-browser-session-s
     expect(h.changes()).toBe(1);
   });
 
-  it('counts a run that read its pages and yielded as a pass', async () => {
+  it('releases Calendar when the legacy Gmail stop is proven to be a reader failure', async () => {
+    const { gmail, calendar } = stoppedByGmail();
+    const h = harness(
+      async () => 'connected',
+      {},
+      async () => ({
+        state: 'failed',
+        errorCode: 'source-needs-update',
+        recoveryOperation: 'gmail.detail',
+      }),
+    );
+    expect(await h.check.checkAccount(ada)).toBe('connected');
+    expect(errorCodes()).toEqual({ [gmail]: 'source-needs-update', [calendar]: null });
+    expect(h.runs).toEqual([gmail]);
+    expect(h.resumed).toEqual([ada]);
+  });
+
+  it('releases a legacy stop only once both recorded causes have resolved or been reclassified', async () => {
+    const { gmail, calendar } = stoppedByGmail();
+    block(calendar, 'unavailable', 'needs-update');
+    const both = harness(
+      async () => 'connected',
+      {},
+      async (id) =>
+        id === gmail
+          ? { state: 'failed', errorCode: 'source-needs-update', recoveryOperation: 'gmail.listSourceThreads' }
+          : completedRead(id),
+    );
+    expect(await both.check.checkAccount(ada)).toBe('connected');
+    expect(new Set(both.runs)).toEqual(new Set([gmail, calendar]));
+    expect(errorCodes()).toEqual({ [gmail]: 'source-needs-update', [calendar]: null });
+  });
+
+  it('resumes WhatsApp after a verified sync yields with more chats due', async () => {
+    const id = connect(number, 'whatsapp');
+    setBrowserAccountState(db, number, 'needs-update', 1);
+    recordBrowserStopSource(db, id, 'needs-update');
+    const h = harness(
+      async () => 'connected',
+      {},
+      async () => ({
+        state: 'yielded',
+        accountOutcomes: [
+          {
+            accountId: id,
+            generation: getSourceConnection(db, id).generation,
+            state: 'yielded',
+            recoveryOperation: 'whatsapp.sync',
+          },
+        ],
+      }),
+    );
+    expect(await h.check.checkAccount(number)).toBe('connected');
+    expect(h.runs).toEqual([id]);
+    expect(h.resumed).toEqual([number]);
+  });
+
+  it('releases siblings after a validated mailbox page yields with more history to import', async () => {
+    const { gmail, calendar } = stoppedByGmail();
+    const h = harness(
+      async () => 'connected',
+      {},
+      async () => ({
+        state: 'yielded',
+        accountOutcomes: [
+          {
+            accountId: gmail,
+            generation: getSourceConnection(db, gmail).generation,
+            state: 'yielded',
+            recoveryOperation: 'gmail.mailboxPage',
+          },
+        ],
+      }),
+    );
+    expect(await h.check.checkAccount(ada)).toBe('connected');
+    expect(errorCodes()).toEqual({ [gmail]: null, [calendar]: null });
+  });
+
+  it('retains the legacy stop when the reader yields without a read', async () => {
     stoppedByGmail();
     const h = harness(
       async () => 'connected',
@@ -334,7 +426,7 @@ describe('the read of the source that stopped the account (add-browser-session-s
       async () => ({ state: 'yielded' }),
     );
 
-    expect(await h.check.checkAccount(ada)).toBe('connected');
+    expect(await h.check.checkAccount(ada)).toBe('needs-update');
   });
 
   it('keeps needs-update and sends nothing when the stopping source stops again', async () => {

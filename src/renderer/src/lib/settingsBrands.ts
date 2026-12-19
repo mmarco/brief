@@ -1,3 +1,4 @@
+import { connectionSummary, syncDelayed } from './connectionSummary';
 /**
  * Settings by brand, then account, then app (tighten-manuscript-design,
  * specs/settings-brand-accounts). A pure view model over the status Settings
@@ -38,7 +39,7 @@ import {
   isBrowserSource,
 } from '../../../shared/web/browserSession.js';
 import { relativeTime } from './relativeTime.js';
-import { rowFailure } from '../../../shared/web/sourceFailureCodes.js';
+import { isAccountAuthenticationFailure, rowFailure } from '../../../shared/web/sourceFailureCodes.js';
 import { failureReason, setAsideFragment } from '../../../shared/web/sourceFailureCopy.js';
 import { isConfirmedLegacySourceAccount } from '../../../shared/web/legacySourceAccount.js';
 import type { SetAsideKind } from '../../../shared/web/setAsideKinds.js';
@@ -63,6 +64,7 @@ function settingsNoun(source: SourceKind, noun: string): string {
 export const BRIEF_SECTIONS = [
   { id: 'general', label: 'Preferences' },
   { id: 'search-and-assistant', label: 'Search and Assistant' },
+  { id: 'automatic-downloads', label: 'Automatic downloads' },
   // refresh-people-and-suggest-groups D3: automatic Group suggestions and their own instructions.
   { id: 'people', label: 'People' },
 ] as const;
@@ -203,6 +205,8 @@ function accountTitle(source: SourceKind, label: string, key: string): string {
       return 'Google account';
     case 'outlook-mail':
       return 'Outlook account';
+    case 'teams':
+      return 'Microsoft work account';
     case 'whatsapp':
       return 'WhatsApp number';
     case 'obsidian':
@@ -236,11 +240,111 @@ export function accountGroupSummary(
   return urgent ? `${total} · ${urgent.text.replace(/ · .*/, '')}` : total;
 }
 
+/** The source index has one row per brand. Count held identities once and keep device access separate. */
+export function brandIndexSummary(
+  brand: BrandView,
+  syncStatuses: readonly SourceSyncSnapshot[] = [],
+): BrandView['summary'] {
+  const blocks = brand.blocks.filter(
+    (block) => brand.id !== 'apple' || block.apps.some((app) => app.source !== 'imessage'),
+  );
+  const [one, many] = accountNouns(brand.id);
+  const total = blocks.length ? plural(blocks.length, one, many) : '';
+  const kept = blocks.filter((block) =>
+    block.apps
+      .filter((app) => !app.synthetic)
+      .every(
+        (app) => app.account?.state === 'disconnected-retained' || (app.retained !== null && !app.retained.enabled),
+      ),
+  ).length;
+  const withCount = (text: string): string => (total ? `${total} · ${text}` : text);
+  const statuses = brand.statuses;
+  const apps = [...brand.mac, ...brand.blocks.flatMap((block) => block.apps)].filter((app) => !app.synthetic);
+  const syncFor = (app: AppEntry): SourceSyncSnapshot | null =>
+    syncStatuses.find((row) => row.source === app.source && row.accountId === (app.account?.id ?? app.retained?.id)) ??
+    null;
+  const connections = brand.blocks.map((block) => {
+    const sync = syncStatuses.filter((row) =>
+      block.members.some((member) => member.source === row.source && member.accountId === row.accountId),
+    );
+    return accountConnection({ apps: block.apps, sync });
+  });
+  const snapshots = apps.map(syncFor).filter((row) => row !== null);
+  if (snapshots.some((row) => row.connection)) {
+    const summary = connectionSummary(snapshots, Date.now(), false);
+    if (connections.some((c) => c.state === 'needs-update'))
+      return { kind: 'err', text: withCount('Brief needs an update') };
+    if (connections.some((c) => c.state === 'sign-in-needed'))
+      return { kind: 'need', text: withCount('Sign-in needed') };
+    if (summary.kind === 'need') return { kind: 'need', text: withCount('Needs attention') };
+    if (summary.checking) return { kind: 'busy', text: withCount('Checking connection') };
+    if (summary.confirmed < summary.total)
+      return {
+        kind: 'off',
+        text: withCount(
+          snapshots.some((s) => s.connection?.phase === 'offline') ? 'Offline' : 'Retrying automatically',
+        ),
+      };
+    if (summary.delayed) return { kind: 'busy', text: withCount('Sync delayed') };
+  }
+  const importFailure = apps.map((app) => importStatus(app, syncFor(app))).find((status) => status?.kind === 'err');
+  if (importFailure) return { kind: 'err', text: withCount('Import stopped') };
+  if (connections.some((connection) => connection.state === 'needs-update'))
+    return { kind: 'err', text: withCount('Brief needs an update') };
+  const failed =
+    statuses.some((row) => row.status === 'error') ||
+    apps.some(
+      (app) =>
+        appStatus(app).kind === 'err' &&
+        app.account?.state !== 'reconnect-needed' &&
+        app.account?.state !== 'unavailable' &&
+        app.account?.state !== 'replaced',
+    );
+  if (failed)
+    return { kind: 'err', text: withCount(brand.summary.kind === 'err' ? brand.summary.text : 'Source failed') };
+  const deniedRow = statuses.find((row) => row.status === 'permission-denied');
+  const denied =
+    apps.find((app) => app.account?.state === 'permission-denied')?.source ??
+    (deniedRow && isDescriptorSource(deniedRow.id) ? deniedRow.id : undefined);
+  if (denied) return { kind: 'need', text: withCount(permissionNeed(denied)) };
+  if (apps.some((app) => app.account && ['reconnect-needed', 'replaced', 'unavailable'].includes(app.account.state)))
+    return {
+      kind: 'err',
+      text: withCount(brand.summary.kind === 'err' ? brand.summary.text : reconnectText(brand.id)),
+    };
+  const signIns = connections.filter((connection) => connection.state === 'sign-in-needed').length;
+  if (signIns) return { kind: 'need', text: withCount(`${signIns} ${signIns === 1 ? 'needs' : 'need'} sign-in`) };
+  if (connections.some((connection) => connection.state === 'temporarily-unavailable'))
+    return { kind: 'off', text: withCount('Temporarily unavailable') };
+  if (connections.some((connection) => connection.state === 'checking'))
+    return { kind: 'busy', text: withCount('Checking connection') };
+  if (brand.summary.kind === 'busy' && /pending/i.test(brand.summary.text))
+    return { kind: 'busy', text: withCount(brand.summary.text) };
+  const paused = brand.blocks.filter((block) => block.apps.some((app) => app.account?.slack?.pausedUntil)).length;
+  if (paused) return { kind: 'busy', text: withCount(`${paused} paused by Slack`) };
+  const importing = brand.blocks.filter((block) => block.apps.some((app) => app.account?.state === 'importing')).length;
+  if (importing) return { kind: 'busy', text: withCount(`${importing} importing`) };
+  if (kept) {
+    const connected = blocks.length - kept;
+    const active = connected ? `${connected} ${brand.id === 'whatsapp' ? 'linked' : 'connected'} · ` : '';
+    return { kind: connected ? 'on' : 'off', text: `${active}${kept} kept` };
+  }
+  if (total) return { kind: 'on', text: total };
+  return brand.summary;
+}
+
 /**
  * The failure code of a sync row that stops its import (make-source-imports-resilient D10): the shared rule `rowFailure`.
  * The status read gives only a current failure, and a run that failed with an item code is stuck too (review M6).
  */
-function currentFailure(row: SourceSyncSnapshot | null | undefined): string | null {
+function currentFailure(entry: AppEntry, row: SourceSyncSnapshot | null | undefined): string | null {
+  if (
+    (entry.account?.verification || entry.retained?.verification) &&
+    row?.status === 'reconnect-required' &&
+    isAccountAuthenticationFailure(row.errorCode)
+  )
+    return null;
+  if (row && syncDelayed(row)) return null;
   return rowFailure(row?.errorCode);
 }
 
@@ -269,7 +373,7 @@ export function appStatus(entry: AppEntry, row?: SourceSyncSnapshot | null): { k
   }
   if (entry.account) {
     const a =
-      entry.account.state === 'interrupted' && row && currentFailure(row) === null
+      entry.account.state === 'interrupted' && row && currentFailure(entry, row) === null
         ? { ...entry.account, state: 'connected' as const }
         : entry.account;
     if (isBrowserNeedState(a.state)) {
@@ -287,6 +391,7 @@ export function appStatus(entry: AppEntry, row?: SourceSyncSnapshot | null): { k
         noun = GOOGLE_COUNT_NOUN[entry.source];
         break;
       case 'outlook-mail':
+      case 'teams':
         words = MICROSOFT_ACCOUNT_STATE[a.state] ?? a.state;
         noun = 'messages';
         break;
@@ -386,7 +491,7 @@ function slowReasonText(source: SourceKind, reason: SlowReason): string {
     case 'provider-paused':
       return 'Slack paused Brief for a few minutes; it resumes by itself';
     case 'waiting-on-phone':
-      return 'Waiting for your phone to send history';
+      return 'Checking older WhatsApp messages';
     default:
       return assertNever(reason);
   }
@@ -406,9 +511,9 @@ function stoppedForUser(entry: AppEntry, row: SourceSyncSnapshot): boolean {
   return (
     state === 'reconnect-needed' ||
     state === 'permission-denied' ||
-    row.status === 'reconnect-required' ||
+    (row.status === 'reconnect-required' && !entry.account?.verification && !entry.retained?.verification) ||
     row.status === 'permission-required' ||
-    currentFailure(row) !== null
+    currentFailure(entry, row) !== null
   );
 }
 
@@ -426,12 +531,13 @@ export function importStatus(
   if (!row) return null;
   if (entry.account && ['sign-in-needed', 'sign-in-again', 'reconnect-needed'].includes(entry.account.state))
     return null;
+  if (syncDelayed(row)) return { kind: 'busy', text: 'Sync delayed' };
   if (row.waitingBehind) return { kind: 'off', text: `Waiting · starts after ${appName(row.waitingBehind)}` };
   const p = row.progress;
   if (p) {
     const held = count(heldCount(entry, p), settingsNoun(entry.source, p.read.noun));
     if (p.failed && stoppedForUser(entry, row))
-      return { kind: 'err', text: `${stoppedText(currentFailure(row))} · ${held} kept` };
+      return { kind: 'err', text: `${stoppedText(currentFailure(entry, row))} · ${held} kept` };
     if (p.readingDone) return { kind: 'busy', text: `Preparing search · ${held}` };
     if (p.step === 'listing')
       return {
@@ -446,7 +552,7 @@ export function importStatus(
     return { kind: 'busy', text: `Importing · ${held} so far${back}` };
   }
   // A current failure of the account or the source stops the import (D10), also with no import entry (a restart).
-  const failure = currentFailure(row);
+  const failure = currentFailure(entry, row);
   // A Mac store's row (iMessage) has no account state: an enabled store that is not waiting for a permission tells.
   const quiet = entry.account
     ? STATES_WITHOUT_FAILURE.includes(entry.account.state)
@@ -482,6 +588,7 @@ export function importEntryView(entry: AppEntry, row: SourceSyncSnapshot, now: n
     },
   ];
   const listNoun = p.listed?.noun ? settingsNoun(entry.source, p.listed.noun) : LISTING[entry.source];
+  const progressTotalNoun = listNoun ?? (entry.source === 'obsidian' ? noun : null);
   if (listNoun)
     steps.push({
       label: `Listing ${listNoun}`,
@@ -491,8 +598,8 @@ export function importEntryView(entry: AppEntry, row: SourceSyncSnapshot, now: n
   steps.push({
     label: `Reading ${noun}`,
     state: p.readingDone ? 'done' : p.step === 'listing' ? 'next' : p.failed ? 'failed' : 'now',
-    ...(p.of && p.of.total > 0 && listNoun
-      ? { detail: `${p.of.done.toLocaleString()} of ${count(p.of.total, listNoun)}` }
+    ...(p.of && p.of.total > 0 && progressTotalNoun
+      ? { detail: `${p.of.done.toLocaleString()} of ${count(p.of.total, progressTotalNoun)}` }
       : {}),
   });
   steps.push({
@@ -559,7 +666,16 @@ export const ACCOUNT_BLOCK_ACTION_NAMES = {
  * permission); its `reason` holds the words that its app row uses.
  */
 export type AccountConnectionState =
-  'connected' | 'sign-in-needed' | 'needs-update' | 'signed-in' | 'kept' | 'deleting' | 'paused' | 'unavailable';
+  | 'connected'
+  | 'checking'
+  | 'temporarily-unavailable'
+  | 'sign-in-needed'
+  | 'needs-update'
+  | 'signed-in'
+  | 'kept'
+  | 'deleting'
+  | 'paused'
+  | 'unavailable';
 /** The 1 action of the connection status line. */
 export type AccountConnectionAction = 'sign-in-again' | 'check-again' | 'connect';
 
@@ -642,9 +758,20 @@ export function accountConnection(row: AccountConnectionRow): AccountConnection 
     return blocked ? { state: 'unavailable', checkedAt, action: null, reason: unavailableReason(blocked) } : null;
   };
   if (browser) {
-    if (states.includes('sign-in') || row.sync.some((s) => s.status === 'reconnect-required'))
-      return { state: 'sign-in-needed', checkedAt, action: 'sign-in-again' };
+    if (states.includes('sign-in')) return { state: 'sign-in-needed', checkedAt, action: 'sign-in-again' };
     if (states.includes('update')) return { state: 'needs-update', checkedAt, action: 'check-again' };
+    const evidence = row.sync.find((s) => s.connection)?.connection;
+    if (evidence?.phase === 'sign-in-needed') return { state: 'sign-in-needed', checkedAt, action: 'sign-in-again' };
+    if (evidence?.phase === 'needs-update') return { state: 'needs-update', checkedAt, action: 'check-again' };
+    if (evidence?.phase === 'checking') return { state: 'checking', checkedAt, action: null };
+    if (evidence && ['waiting', 'offline', 'unavailable'].includes(evidence.phase))
+      return { state: 'temporarily-unavailable', checkedAt, action: null };
+    if (evidence?.phase === 'verified') return { state: 'connected', checkedAt: evidence.verifiedAt, action: null };
+    const verification = apps.map((app) => app.account?.verification ?? app.retained?.verification).find(Boolean);
+    if (verification === 'checking') return { state: 'checking', checkedAt, action: null };
+    if (verification === 'unavailable') return { state: 'temporarily-unavailable', checkedAt, action: null };
+    if (!verification && row.sync.some((s) => s.status === 'reconnect-required'))
+      return { state: 'sign-in-needed', checkedAt, action: 'sign-in-again' };
     if (states.includes('on')) return { state: 'connected', checkedAt, action: null };
     const other = notOn();
     if (other) return other;
@@ -689,6 +816,10 @@ export function accountConnectionLine(
     }
   })();
   switch (connection.state) {
+    case 'checking':
+      return { kind: 'busy', text: 'Checking connection.', actionLabel };
+    case 'temporarily-unavailable':
+      return { kind: 'off', text: 'Temporarily unavailable.', actionLabel };
     case 'connected': {
       const word = whatsapp ? 'Linked' : 'Connected';
       const checked = connection.checkedAt === null ? '' : ` ${checkedPhrase(connection.checkedAt, now, 'Checked')}.`;
@@ -834,6 +965,7 @@ function permissionNeed(source: SourceKind): string {
     case 'google-contacts':
     case 'google-drive':
     case 'outlook-mail':
+    case 'teams':
     case 'whatsapp':
     case 'slack':
       return 'Access needed';
@@ -986,195 +1118,208 @@ export function brandViews(statuses: readonly ConnectorState[], platform: Platfo
   const byId = new Map(statuses.map((s) => visibleStatus(s)).map((s) => [s.id, s]));
   return SOURCE_BRANDS.filter((brand) =>
     brand.apps.some((app) => platformCapabilities(platform).sources.includes(app.source)),
-  ).map((brand) => {
-    const rows = brand.apps
-      .map((app) => byId.get(app.source))
-      .filter((s): s is ConnectorState & { id: SourceKind } => s !== undefined && isDescriptorSource(s.id));
-    const blocks: AccountBlock[] = [];
-    const mac: AppEntry[] = [];
-    switch (brand.id) {
-      case 'google': {
-        const keys: string[] = [];
-        for (const row of rows)
-          for (const account of row.accounts ?? []) if (!keys.includes(account.key)) keys.push(account.key);
-        for (const key of keys) {
-          const apps = rows.map((row) => {
-            const actual = row.accounts?.find((a) => a.key === key);
-            const account = actual ??
-              // A source with no entry for a held account is not imported for it: Connect turns it on.
-              { id: '', key, label: key, count: 0, state: 'available' as const };
-            return {
-              source: row.id,
-              app: settingsAppName(row.id),
-              state: row,
-              account,
-              retained: null,
-              synthetic: !actual,
-            };
-          });
-          const label = accountTitle(
-            apps[0]!.source,
-            apps.find((app) => app.account?.label)?.account?.label ?? key,
-            key,
-          );
-          blocks.push({
-            key: accountGroupKey('google', apps[0]!.source, key, apps[0]!.account!.id),
-            title: label,
-            detail: accountDetailLine(
-              'Google account',
-              apps.map((app) => app.account!),
-            ),
-            apps,
-            members: apps.flatMap((app) =>
-              app.account?.id ? [{ source: app.source, accountId: app.account.id }] : [],
-            ),
-            summary: { kind: 'off', text: 'Not connected' },
-            pending: [],
-          });
-        }
-        break;
-      }
-      case 'apple': {
-        for (const row of rows)
-          mac.push({ source: row.id, app: settingsAppName(row.id), state: row, account: null, retained: null });
-        for (const row of rows) {
-          const entries: AppEntry[] = [
-            ...(row.accounts ?? []).map((account) => ({
-              source: row.id,
-              app: settingsAppName(row.id),
-              state: row,
-              account,
-              retained: null,
-            })),
-            ...(row.retainedAccounts ?? []).map((retained) => ({
-              source: row.id,
-              app: settingsAppName(row.id),
-              state: row,
-              account: null,
-              retained,
-            })),
-          ];
-          for (const entry of entries) {
-            const identity = entry.account ?? entry.retained!;
-            const key = accountGroupKey('apple', row.id, identity.key ?? '', identity.id);
-            let block = blocks.find((existing) => existing.key === key);
-            if (!block) {
-              block = {
-                key,
-                title: accountTitle(row.id, identity.label, identity.key ?? identity.id),
-                detail: `${entry.app} account`,
-                pending: [],
-                apps: [],
-                members: [],
-                summary: { kind: 'off', text: 'Not connected' },
-              };
-              blocks.push(block);
-            }
-            block.apps.push(entry);
-            if (identity.id) block.members.push({ source: row.id, accountId: identity.id });
-          }
-        }
-        // The Apple Account's block lists every iCloud app, as a Google account does: an iCloud app with no account
-        // (its data was deleted) gets a not-imported row, whose Connect turns it on again.
-        const account = blocks.find((block) =>
-          block.apps.some(
-            (app) =>
-              isBrowserSource(app.source) &&
-              app.account &&
-              !['available', 'disconnected-retained', 'cleanup-pending'].includes(app.account.state),
-          ),
-        );
-        const identity = account?.apps.find((app) => app.account)?.account;
-        if (account && identity) {
+  )
+    .sort(
+      (a, b) =>
+        ['apple', 'google', 'microsoft', 'whatsapp', 'slack', 'obsidian'].indexOf(a.id) -
+        ['apple', 'google', 'microsoft', 'whatsapp', 'slack', 'obsidian'].indexOf(b.id),
+    )
+    .map((brand) => {
+      const rows = brand.apps
+        .map((app) => byId.get(app.source))
+        .filter((s): s is ConnectorState & { id: SourceKind } => s !== undefined && isDescriptorSource(s.id));
+      const blocks: AccountBlock[] = [];
+      const mac: AppEntry[] = [];
+      switch (brand.id) {
+        case 'google': {
+          const keys: string[] = [];
           for (const row of rows)
-            if (isBrowserSource(row.id) && !row.accounts?.length && !row.retainedAccounts?.length)
-              account.apps.push({
+            for (const account of row.accounts ?? []) if (!keys.includes(account.key)) keys.push(account.key);
+          for (const key of keys) {
+            const apps = rows.map((row) => {
+              const actual = row.accounts?.find((a) => a.key === key);
+              const account = actual ??
+                // A source with no entry for a held account is not imported for it: Connect turns it on.
+                { id: '', key, label: key, count: 0, state: 'available' as const };
+              return {
                 source: row.id,
                 app: settingsAppName(row.id),
                 state: row,
-                account: { id: '', key: identity.key, label: identity.label, count: 0, state: 'available' },
+                account,
                 retained: null,
-                synthetic: true,
-              });
-          // The iCloud apps come in the order of DESIGN.md: Mail, Contacts, Calendar, Notes.
-          const order: string[] = [...BROWSER_APPLE_SOURCES, ...rows.map((row) => row.id)];
-          account.apps.sort((a, b) => order.indexOf(a.source) - order.indexOf(b.source));
+                synthetic: !actual,
+              };
+            });
+            const label = accountTitle(
+              apps[0]!.source,
+              apps.find((app) => app.account?.label)?.account?.label ?? key,
+              key,
+            );
+            blocks.push({
+              key: accountGroupKey('google', apps[0]!.source, key, apps[0]!.account!.id),
+              title: label,
+              detail: accountDetailLine(
+                'Google account',
+                apps.map((app) => app.account!),
+              ),
+              apps,
+              members: apps.flatMap((app) =>
+                app.account?.id ? [{ source: app.source, accountId: app.account.id }] : [],
+              ),
+              summary: { kind: 'off', text: 'Not connected' },
+              pending: [],
+            });
+          }
+          break;
         }
-        break;
-      }
-      case 'microsoft': {
-        for (const row of rows)
-          for (const account of row.accounts ?? []) {
-            blocks.push({
-              key: accountGroupKey('microsoft', row.id, account.key, account.id),
-              title: accountTitle(row.id, account.label, account.key),
-              detail: microsoftDetail(account),
-              apps: [{ source: row.id, app: settingsAppName(row.id), state: row, account, retained: null }],
-              members: account.id ? [{ source: row.id, accountId: account.id }] : [],
-              summary: { kind: 'off', text: 'Not connected' },
-              pending: [],
-            });
+        case 'apple': {
+          for (const row of rows)
+            mac.push({ source: row.id, app: settingsAppName(row.id), state: row, account: null, retained: null });
+          for (const row of rows) {
+            const entries: AppEntry[] = [
+              ...(row.accounts ?? []).map((account) => ({
+                source: row.id,
+                app: settingsAppName(row.id),
+                state: row,
+                account,
+                retained: null,
+              })),
+              ...(row.retainedAccounts ?? []).map((retained) => ({
+                source: row.id,
+                app: settingsAppName(row.id),
+                state: row,
+                account: null,
+                retained,
+              })),
+            ];
+            for (const entry of entries) {
+              const identity = entry.account ?? entry.retained!;
+              const key = accountGroupKey('apple', row.id, identity.key ?? '', identity.id);
+              let block = blocks.find((existing) => existing.key === key);
+              if (!block) {
+                block = {
+                  key,
+                  title: accountTitle(row.id, identity.label, identity.key ?? identity.id),
+                  detail: `${entry.app} account`,
+                  pending: [],
+                  apps: [],
+                  members: [],
+                  summary: { kind: 'off', text: 'Not connected' },
+                };
+                blocks.push(block);
+              }
+              block.apps.push(entry);
+              if (identity.id) block.members.push({ source: row.id, accountId: identity.id });
+            }
           }
-        break;
-      }
-      case 'whatsapp':
-      case 'obsidian':
-      case 'slack': {
-        for (const row of rows)
-          for (const account of row.accounts ?? []) {
-            blocks.push({
-              key: accountGroupKey(brand.id, row.id, account.key, account.id),
-              title: accountTitle(row.id, account.label, account.key),
-              detail: singleBrandDetail(row.id, account),
-              apps: [{ source: row.id, app: settingsAppName(row.id), state: row, account, retained: null }],
-              members: account.id ? [{ source: row.id, accountId: account.id }] : [],
-              summary: { kind: 'off', text: 'Not connected' },
-              pending: [],
-            });
-          }
-        break;
-      }
-      default:
-        assertNever(brand);
-    }
-    // Each pending operation has one home: the block holding one of its
-    // accounts, else (Apple) the row of Messages in This Mac, else the brand page.
-    const pending: PendingEntry[] = [];
-    for (const row of rows)
-      for (const op of row.pendingRetention ?? []) {
-        const block = blocks.find((b) =>
-          b.apps.some(
-            (app) => app.source === row.id && op.accountIds.includes(app.account?.id || app.retained?.id || '\u0000'),
-          ),
-        );
-        // An iCloud app has no row in This Mac: its operation goes to the brand page.
-        const macRow = mac.find((entry) => entry.source === row.id && !isBrowserSource(row.id));
-        if (block) block.pending.push({ source: row.id, op });
-        else if (macRow) (macRow.pending ??= []).push({ source: row.id, op });
-        else pending.push({ source: row.id, op });
-      }
-    for (const block of blocks) block.summary = blockSummary(block);
-    const entries = [...mac, ...blocks.flatMap((b) => b.apps)];
-    return {
-      id: brand.id,
-      label: brand.label,
-      statuses: rows,
-      mac,
-      blocks,
-      pending,
-      summary: summarise(brand.id, rows, entries, blocks),
-      ...(brand.id === 'apple'
-        ? {
-            deviceSummary: summarise(
-              'apple',
-              [],
-              mac.filter((app) => !app.state.accounts?.length),
-              [],
+          // The Apple Account's block lists every iCloud app, as a Google account does: an iCloud app with no account
+          // (its data was deleted) gets a not-imported row, whose Connect turns it on again.
+          const account = blocks.find((block) =>
+            block.apps.some(
+              (app) =>
+                isBrowserSource(app.source) &&
+                app.account &&
+                !['available', 'disconnected-retained', 'cleanup-pending'].includes(app.account.state),
             ),
+          );
+          const identity = account?.apps.find((app) => app.account)?.account;
+          if (account && identity) {
+            for (const row of rows)
+              if (isBrowserSource(row.id) && !row.accounts?.length && !row.retainedAccounts?.length)
+                account.apps.push({
+                  source: row.id,
+                  app: settingsAppName(row.id),
+                  state: row,
+                  account: { id: '', key: identity.key, label: identity.label, count: 0, state: 'available' },
+                  retained: null,
+                  synthetic: true,
+                });
+            // The account page reads Mail, Calendar, Contacts, then Notes.
+            const order: string[] = [
+              'apple-mail',
+              'apple-calendar',
+              'apple-contacts',
+              'apple-notes',
+              ...BROWSER_APPLE_SOURCES,
+              ...rows.map((row) => row.id),
+            ];
+            account.apps.sort((a, b) => order.indexOf(a.source) - order.indexOf(b.source));
           }
-        : {}),
-    };
-  });
+          break;
+        }
+        case 'microsoft': {
+          for (const row of rows)
+            for (const account of row.accounts ?? []) {
+              blocks.push({
+                key: accountGroupKey('microsoft', row.id, account.key, account.id),
+                title: accountTitle(row.id, account.label, account.key),
+                detail: microsoftDetail(account),
+                apps: [{ source: row.id, app: settingsAppName(row.id), state: row, account, retained: null }],
+                members: account.id ? [{ source: row.id, accountId: account.id }] : [],
+                summary: { kind: 'off', text: 'Not connected' },
+                pending: [],
+              });
+            }
+          break;
+        }
+        case 'whatsapp':
+        case 'obsidian':
+        case 'slack': {
+          for (const row of rows)
+            for (const account of row.accounts ?? []) {
+              blocks.push({
+                key: accountGroupKey(brand.id, row.id, account.key, account.id),
+                title: accountTitle(row.id, account.label, account.key),
+                detail: singleBrandDetail(row.id, account),
+                apps: [{ source: row.id, app: settingsAppName(row.id), state: row, account, retained: null }],
+                members: account.id ? [{ source: row.id, accountId: account.id }] : [],
+                summary: { kind: 'off', text: 'Not connected' },
+                pending: [],
+              });
+            }
+          break;
+        }
+        default:
+          assertNever(brand);
+      }
+      // Each pending operation has one home: the block holding one of its
+      // accounts, else (Apple) the row of Messages in This Mac, else the brand page.
+      const pending: PendingEntry[] = [];
+      for (const row of rows)
+        for (const op of row.pendingRetention ?? []) {
+          const block = blocks.find((b) =>
+            b.apps.some(
+              (app) => app.source === row.id && op.accountIds.includes(app.account?.id || app.retained?.id || '\u0000'),
+            ),
+          );
+          // An iCloud app has no row in This Mac: its operation goes to the brand page.
+          const macRow = mac.find((entry) => entry.source === row.id && !isBrowserSource(row.id));
+          if (block) block.pending.push({ source: row.id, op });
+          else if (macRow) (macRow.pending ??= []).push({ source: row.id, op });
+          else pending.push({ source: row.id, op });
+        }
+      for (const block of blocks) block.summary = blockSummary(block);
+      const entries = [...mac, ...blocks.flatMap((b) => b.apps)];
+      return {
+        id: brand.id,
+        label: brand.label,
+        statuses: rows,
+        mac,
+        blocks,
+        pending,
+        summary: summarise(brand.id, rows, entries, blocks),
+        ...(brand.id === 'apple'
+          ? {
+              deviceSummary: summarise(
+                'apple',
+                [],
+                mac.filter((app) => !app.state.accounts?.length),
+                [],
+              ),
+            }
+          : {}),
+      };
+    });
 }
 
 /** A Microsoft account's Small line: personal, or work with its organization's domain. */
@@ -1193,6 +1338,7 @@ function singleBrandDetail(source: SourceKind, account: Account): string {
     case 'whatsapp':
     case 'gmail':
     case 'outlook-mail':
+    case 'teams':
     case 'apple-mail':
     case 'imessage':
     case 'apple-notes':

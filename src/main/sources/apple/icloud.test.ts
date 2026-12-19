@@ -18,6 +18,7 @@ import { existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { open, type Db } from '../../../db/index';
 import { appleMailCleanupPage, queueAppleMailPathCleanup } from '../../../db/apple/appleMailFiles';
+import * as appleMailFiles from '../../../db/apple/appleMailFiles';
 import { browserAccountState, setBrowserAccountState } from '../../../db/browser/browserAccounts';
 import { markUpgradeStep } from '../../../db/browser/browserUpgradeSteps';
 import { getSourceConnection, setSourceEnabled, sourceAccountIds } from '../../../db/source/sourceAccounts';
@@ -114,6 +115,30 @@ afterEach(() => {
 afterAll(() => rmSync(userData, { recursive: true, force: true }));
 
 describe('the Apple connection on the browser path', () => {
+  it('starts eligible Apple Mail files before its metadata walk settles', async () => {
+    removalDone();
+    const pending = vi.spyOn(appleMailFiles, 'pendingAppleMailFile').mockReturnValue({ id: 'held-file' } as never);
+    let release: () => void = () => {};
+    answer = (spec) =>
+      spec.kind === 'apple-mail' && spec.sourceModel.step !== 'files'
+        ? new Promise((resolve) => {
+            release = () => resolve({ batchesProcessed: 1, contentSeen: 0, contactsSeen: 0, durationMs: 1 });
+          })
+        : Promise.resolve({ batchesProcessed: 1, contentSeen: 0, contactsSeen: 0, durationMs: 1 });
+    results.push({ kind: 'signed-in', identity: { provider: 'apple', accountKey: ADA, label: ADA, tenant: null } });
+    const icloud = createIcloudSources(context(), port, worker);
+    try {
+      await icloud.module('apple-mail').connect();
+      await vi.waitFor(() =>
+        expect(specs.some((s) => s.kind === 'apple-mail' && s.sourceModel.step === 'files')).toBe(true),
+      );
+      expect(runs.keys('apple-mail:').some((key) => !key.includes(':files:'))).toBe(true);
+    } finally {
+      release();
+      pending.mockRestore();
+      await settled();
+    }
+  });
   it('connects the 4 Apple sources with 1 sign-in, each keyed by the Apple Account', async () => {
     removalDone();
     results.push({ kind: 'signed-in', identity: { provider: 'apple', accountKey: ADA, label: ADA, tenant: null } });

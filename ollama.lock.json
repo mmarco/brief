@@ -8,5 +8,16 @@
   "platform": "darwin",
   "archive": "tar.gz",
   "binaryRelativePath": "ollama",
+  "artifacts": {
+    "win32-arm64": {
+      "target": "win32-arm64",
+      "archive": "zip",
+      "url": "https://github.com/ollama/ollama/releases/download/v0.23.2/ollama-windows-arm64.zip",
+      "archiveSha256": "3ff9d6279cc375ad1c80eba64e69e6cb15103772f58c19fb0ff7ad49efdc6229",
+      "binaryRelativePath": "ollama.exe",
+      "executableSha256": "5525b3ad29cdfaeca48788c29b938ba08aa7bdcaa14193bd783e8fa3393fa3de",
+      "executableOnly": true
+    }
+  },
   "skipEnv": "BRIEF_SKIP_OLLAMA_INSTALL"
 }

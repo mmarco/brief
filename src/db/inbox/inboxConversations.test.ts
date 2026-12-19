@@ -38,8 +38,11 @@ import {
 } from './priorities';
 import { writePriorityAnswers } from './priorityAnswers';
 import { setConversationAttention } from './attentionConversationRules';
-import { setConversationDone } from './conversationDone';
+import { setConversationDone, undoConversationDone } from './conversationDone';
+import { markVisibleChatRecords } from '../chat/chatReadJobs';
 import type { Priority } from '../../shared/web/types/priorities';
+import { commitTeamsPage, teamsRecordId, teamsTestMessage } from '../testing/teams';
+import { setMessageStar } from '../stars/messageStars';
 let db: Db;
 beforeEach(() => {
   db = open(':memory:');
@@ -427,7 +430,7 @@ it('finds exact neighbors in a long group without returning a target list', () =
 });
 
 // Value: protects=complete-uat-ws02 D5: grouped generations and unread state no longer move with time, and do move when an account's start does; fails_when=time leaks back into the generation, or the start is left out of it; why_new=durable unread replaces the aging window; seam=injected now
-it('keeps grouped generations and native chat unread state as time passes, and follows the account start', () => {
+it('expires grouped unread state and changes generation without a commit', () => {
   for (const source of ['imessage', 'whatsapp'] as const) {
     const aging = seedRecord(db, source, 'aging', {
       edit: (p) => {
@@ -440,13 +443,13 @@ it('keeps grouped generations and native chat unread state as time passes, and f
     const before = listInboxConversations(db, { source, limit: 50 }, 100 + CHAT_UNREAD_SEED_MS);
     const after = listInboxConversations(db, { source, limit: 50 }, 101 + CHAT_UNREAD_SEED_MS + 30 * 86_400_000);
     expect(before.messageCount).toBe(1);
-    expect(before.rows[0]?.unreadCount).toBe(1);
-    expect(after.rows[0]?.unreadCount).toBe(1);
-    expect(after.generation).toBe(before.generation);
+    expect(before.rows[0]?.unreadCount).toBe(source === 'imessage' ? 1 : 0);
+    expect(after.rows[0]?.unreadCount).toBe(0);
+    expect(after.generation).not.toBe(before.generation);
     expect(
       listInboxConversations(db, { source, unread: true, limit: 50 }, 101 + CHAT_UNREAD_SEED_MS + 30 * 86_400_000)
         .conversationCount,
-    ).toBe(1);
+    ).toBe(0);
     // A later start (not a production path: starts never move) is a committed change the generation follows.
     startChatUnreadAt(db, aging.account_id, 101);
     const moved = listInboxConversations(db, { source, limit: 50 }, 102);
@@ -610,7 +613,7 @@ it('snapshots exactly the Unread list’s messages under the choice, in bounded 
   // Exactly the unread messages the Unread list counts: the same ids, not only the same number.
   expect([...ids].sort()).toEqual([...unread].sort());
   expect(ids.length).toBe(listInboxConversations(db, { limit: 50, unread: true }, now).messageCount);
-  expect(ids.length).toBe(inboxAccountCounts(db, { unread: true }).reduce((n, c) => n + c.count, 0));
+  expect(ids.length).toBe(inboxAccountCounts(db, { unread: true }, now).reduce((n, c) => n + c.count, 0));
   // Ordered by (account id, record id), so a page boundary inside an account resumes after its last id.
   const order = ids.map((id) => [db.prepare('SELECT account_id FROM source_records WHERE id=?').pluck().get(id), id]);
   expect(order).toEqual([...order].sort((a, b) => (`${a[0]}\u0000${a[1]}` < `${b[0]}\u0000${b[1]}` ? -1 : 1)));
@@ -1681,4 +1684,156 @@ it('keeps a muted conversation with a match out of Needs your attention and out 
   ]);
   const mutedPage = listInboxConversations(db, { mode: 'prioritized', bucket: 'muted', limit: 50 }, now);
   expect(grouped(mutedPage.rows)).toEqual([[muted.chat, null]]);
+});
+
+// unify-teams-shared-surfaces 5.2: Teams conversations are rows of the one Inbox list (inbox-conversations delta).
+const TEAMS_KEY = 'tenant:alex@example.org';
+const day = Date.UTC(2026, 11, 14);
+const at = (hours: number, minutes: number) => day + (hours * 60 + minutes) * 60_000;
+
+// Value: protects=one sort across Slack, Teams and Gmail; fails_when=Teams is not an Inbox source or sorts apart;
+// why_new=inbox-conversations delta "Newest first across sources"; seam=none
+it('lists Slack, Teams and Gmail conversations newest first in one list', () => {
+  const slackTime = at(9, 50);
+  seedRecord(db, 'slack', 'slack-late', {
+    edit: (p) => {
+      if (p.source === 'slack' && p.type === 'message') {
+        p.conversationId = 'D1';
+        p.ts = `${slackTime / 1000}.000000`;
+        p.nativeKey = `message:D1:${p.ts}`;
+        p.timestamp = slackTime;
+      }
+    },
+  });
+  commitTeamsPage(db, TEAMS_KEY, {
+    conversations: [{ kind: 'direct', id: 'dm', name: 'Mina Torres' }],
+    messages: [teamsTestMessage('dm', 'hello', at(9, 15))],
+  });
+  seedRecord(db, 'gmail', 'mail', {
+    edit: (p) => {
+      if (p.source === 'gmail') p.timestamp = at(8, 16);
+    },
+  });
+  const rows = listInboxConversations(db, { limit: 25, sort: 'newest' }, now).rows;
+  expect(rows.map((row) => row.conversation.source)).toEqual(['slack', 'teams', 'gmail']);
+  expect(rows[1]?.representative).toMatchObject({ source: 'teams', preview: 'message hello', label: 'Mina Torres' });
+});
+
+// Value: protects=one pager over every source; fails_when=Teams rows page apart from the others; why_new=inbox-conversations
+// delta "One pager"; seam=none
+it('pages 30 conversations of several sources, 6 of them Teams, under one cursor and one total', () => {
+  for (let i = 0; i < 24; i++) messages(`chat-${i}`, `chat-${i}`, at(7, i));
+  commitTeamsPage(db, TEAMS_KEY, {
+    conversations: Array.from({ length: 6 }, (_, i) => ({
+      kind: 'direct' as const,
+      id: `dm-${i}`,
+      name: `Person ${i}`,
+    })),
+    messages: Array.from({ length: 6 }, (_, i) => teamsTestMessage(`dm-${i}`, `m-${i}`, at(8, i))),
+  });
+  const first = listInboxConversations(db, { limit: 25 }, now);
+  expect(first.rows).toHaveLength(25);
+  expect(first.conversationCount).toBe(30);
+  expect(first.rows.slice(0, 6).every((row) => row.conversation.source === 'teams')).toBe(true);
+  const second = listInboxConversations(db, { limit: 25, cursor: first.nextCursor! }, now);
+  expect(second.rows).toHaveLength(5);
+  expect(second.nextCursor).toBeNull();
+  expect(new Set([...first.rows, ...second.rows].map((row) => row.key)).size).toBe(30);
+});
+
+// Value: protects=a Teams row's counts, star and filters, and the preview after a deletion; fails_when=the Teams entries of
+// PROVIDER_UNREAD_SQL, SOURCE_STAR_ORIGIN, REPORTED_ATTACHMENTS or the representative are missing or wrong;
+// why_new=unify-teams-shared-surfaces 5.2; seam=none
+it('gives a Teams row its counts, star and filters, and previews the newest remaining message', () => {
+  const now = at(12, 0);
+  const account = commitTeamsPage(db, TEAMS_KEY, {
+    conversations: [
+      { kind: 'group', id: 'files', name: 'Launch crew' },
+      { kind: 'direct', id: 'plain', name: 'Mina Torres' },
+    ],
+    messages: [
+      teamsTestMessage('files', 'old', at(9, 0), { read: true, files: [{ id: 'f1', name: 'plan.pdf' }] }),
+      teamsTestMessage('files', 'unread', at(9, 5), { read: false }),
+      // Teams reported no read state: the message is not unread.
+      teamsTestMessage('files', 'unknown', at(9, 10)),
+      teamsTestMessage('plain', 'only', at(8, 0), { read: true }),
+    ],
+  });
+  setMessageStar(db, teamsRecordId(db, TEAMS_KEY, 'files', 'old'), true, false, now);
+  const row = (scope: InboxConversationScope = {}) =>
+    listInboxConversations(db, { limit: 25, ...scope }, now).rows.find((r) => r.conversation.identity.id === 'files');
+  expect(row()).toMatchObject({
+    conversation: { source: 'teams', accountId: account, identity: { kind: 'native', id: 'files' } },
+    messageCount: 3,
+    unreadCount: 1,
+    starred: true,
+    stars: ['brief'],
+    targetId: teamsRecordId(db, TEAMS_KEY, 'files', 'unknown'),
+  });
+  expect(row()?.representative).toMatchObject({ preview: 'message unknown', unread: false, label: 'Launch crew' });
+  // Attachments: only the conversation whose message reports a file.
+  expect(listInboxConversations(db, { limit: 25, attachments: true }, now).rows.map((r) => r.key)).toEqual([
+    row()!.key,
+  ]);
+  // Unread: only the conversation with an unread message.
+  expect(listInboxConversations(db, { limit: 25, unread: true }, now).rows.map((r) => r.key)).toEqual([row()!.key]);
+  // Date bounds: the conversation whose messages are all earlier leaves.
+  expect(
+    listInboxConversations(db, { limit: 25, dateBounds: { from: at(8, 30), before: at(10, 0) } }, now).rows.map(
+      (r) => r.conversation.identity.id,
+    ),
+  ).toEqual(['files']);
+  // People: a Contact with no Teams identity lists no Teams conversation.
+  const contact = db
+    .prepare("INSERT INTO contacts(id,display_name,created_at,updated_at) VALUES('c1','Ana',0,0) RETURNING id")
+    .pluck()
+    .get() as string;
+  expect(listInboxConversations(db, { limit: 25, contactId: contact }, now).rows).toEqual([]);
+  // Teams deletes the newest message: the row previews the newest remaining one.
+  commitTeamsPage(db, TEAMS_KEY, {
+    conversations: [{ kind: 'group', id: 'files', name: 'Launch crew' }],
+    messages: [teamsTestMessage('files', 'unknown', at(9, 10), { deleted: true, revision: 2 })],
+  });
+  expect(row()).toMatchObject({ messageCount: 2, targetId: teamsRecordId(db, TEAMS_KEY, 'files', 'unread') });
+  expect(row()?.representative.preview).toBe('message unread');
+});
+
+// Value: protects=Brief's own read, star and done choices apply to Teams through the shared owners, never through a
+// Teams action; fails_when=a Teams record cannot take a record_read_state choice, a Teams star is missing from Starred or
+// Done does not hide the conversation; why_new=unify-teams-shared-surfaces 5.3; seam=none
+it('keeps Mark unread, stars and Done of a Teams conversation in Brief', () => {
+  const now = at(12, 0);
+  const account = commitTeamsPage(db, TEAMS_KEY, {
+    conversations: [{ kind: 'direct', id: 'dm', name: 'Mina Torres' }],
+    messages: [
+      teamsTestMessage('dm', 'first', at(9, 0), { read: true }),
+      teamsTestMessage('dm', 'second', at(9, 5), { read: true }),
+    ],
+  });
+  const ref = { source: 'teams' as const, accountId: account, identity: { kind: 'native' as const, id: 'dm' } };
+  const unread = () => inboxFilterCounts(db, now).find((row) => row.source === 'teams');
+  expect(listInboxConversations(db, { limit: 25, unread: true }, now).rows).toEqual([]);
+  // Mark unread from the row: a local choice on the newest message, and no Teams action.
+  expect(markVisibleChatRecords(db, [teamsRecordId(db, TEAMS_KEY, 'dm', 'second')], false, now)).toEqual([account]);
+  expect(db.prepare('SELECT read FROM record_read_state').pluck().all()).toEqual([0]);
+  expect(listInboxConversations(db, { limit: 25, unread: true }, now).rows.map((r) => r.key)).toEqual([
+    inboxConversationKey(ref),
+  ]);
+  expect(unread()).toMatchObject({ unread: 1 });
+  expect(db.prepare('SELECT count(*) FROM teams_attempts').pluck().get()).toBe(0);
+  // A message star lists the conversation once in Starred.
+  setMessageStar(db, teamsRecordId(db, TEAMS_KEY, 'dm', 'first'), true, false, now);
+  setMessageStar(db, teamsRecordId(db, TEAMS_KEY, 'dm', 'second'), true, false, now);
+  const starred = listInboxConversations(db, { limit: 25, view: 'starred' }, now);
+  expect(starred.rows.map((r) => r.key)).toEqual([inboxConversationKey(ref)]);
+  expect(starred.rows[0]).toMatchObject({ starred: true, stars: ['brief'] });
+  // Done hides the waiting conversation from Needs your attention, and undo restores it.
+  setConversationAttention(db, ref, 'always', now);
+  const waiting = () =>
+    listInboxConversations(db, { limit: 25, mode: 'prioritized', bucket: 'attention' }, now).rows.map((r) => r.key);
+  expect(waiting()).toEqual([inboxConversationKey(ref)]);
+  setConversationDone(db, ref, at(9, 5), now);
+  expect(waiting()).toEqual([]);
+  undoConversationDone(db, ref, now);
+  expect(waiting()).toEqual([inboxConversationKey(ref)]);
 });

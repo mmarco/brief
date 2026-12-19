@@ -87,6 +87,7 @@ beforeEach(async () => {
     markup: {
       render: async (_id, _revision, markdown) => renderEmailMarkdown(markdown),
       import: async () => ({ markdown: '', lossyFeatures: [] }),
+      shape: async (html) => html,
       dispose: async () => {
         disposed++;
       },
@@ -126,16 +127,38 @@ it('routes neutral operations through formatted private state and one explicit S
     markdown: '**Formatted**',
   });
   await runtime.operations.flush(edited.composeId);
-  expect(current?.message.html).toContain('<strong>Formatted</strong>');
-  expect(current?.message.text).toContain('Formatted');
+  expect(current).toBeNull();
   expect(sends).toBe(0);
   const pending = await runtime.operations.send(edited.composeId, edited.revision);
-  expect(pending.status.state).toBe('undo');
+  expect(pending.status.state).toBe('sending');
   await vi.advanceTimersByTimeAsync(5_000);
+  expect(current?.message.html).toContain('<strong>Formatted</strong>');
+  expect(current?.message.text).toContain('Formatted');
   expect(runtime.service.session(edited.composeId)?.status.state).toBe('accepted');
   expect(sends).toBe(1);
   await runtime.operations.checkSent(edited.composeId);
   expect(sends).toBe(1);
+});
+
+it('stages a new message only on explicit Send without a timed delay', async () => {
+  const draft = await sendable();
+  expect(saves).toBe(0);
+  expect(current).toBeNull();
+  const pending = await runtime.operations.send(draft.composeId, draft.revision);
+  expect(pending.status.state).toBe('sending');
+  expect(pending.sendAttemptId).toBe(latestEmailAttemptForDraft(db, draft.composeId)?.id);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(saves).toBe(1);
+  expect(sends).toBe(1);
+});
+it('keeps a local draft without staging until explicit Send', async () => {
+  const draft = await sendable();
+  await vi.advanceTimersByTimeAsync(6_000);
+  expect(saves).toBe(0);
+  expect(sends).toBe(0);
+  expect(await runtime.operations.close(draft.composeId)).toMatchObject({ kind: 'closed' });
+  const reopened = await runtime.operations.open({ kind: 'resume', composeId: draft.composeId });
+  expect(reopened.fields.markdown).toBe('Body');
 });
 it('promotes a bounded account-scoped acquired Sent receipt without another Send', async () => {
   provider.dispatch = async () => {
@@ -172,6 +195,16 @@ it('promotes a bounded account-scoped acquired Sent receipt without another Send
   expect(runtime.service.session(edited.composeId)?.status.state).toBe('sent');
 });
 it('routes uncertain save checks to exact read-only recovery without a Send attempt', async () => {
+  await runtime.stop();
+  runtime = createEmailComposeRuntime({
+    ...options,
+    resolveTarget: async () => ({
+      account,
+      kind: 'new',
+      savePolicy: 'provider',
+      fields: { to: '', cc: '', bcc: '', subject: '', markdown: '' },
+    }),
+  });
   const save = provider.saveDraft;
   provider.saveDraft = async (input, signal) => {
     const result = await save(input, signal);
@@ -219,7 +252,7 @@ it('asks for acquisition before each scheduled Gmail check until the account is 
   runtime = createEmailComposeRuntime({ ...options, requestAcquisition: (composeId) => requested.push(composeId) });
   const edited = await sendable();
   await runtime.operations.send(edited.composeId, edited.revision);
-  await vi.advanceTimersByTimeAsync(5_000);
+  await vi.advanceTimersByTimeAsync(0);
   expect(runtime.service.session(edited.composeId)?.status.state).toBe('accepted');
   await vi.advanceTimersByTimeAsync(3_000);
   expect(requested).toEqual([edited.composeId, edited.composeId]);
@@ -245,15 +278,7 @@ it('stop drains pending sends before stopping', async () => {
     await stopSender(accountId);
   });
   await runtime.operations.send(edited.composeId, edited.revision);
-  let stopped = false;
-  const stopping = runtime.stop().then(() => {
-    stopped = true;
-  });
-  await vi.advanceTimersByTimeAsync(2_000);
-  expect(stopped).toBe(false);
-  expect(sends).toBe(0);
-  await vi.advanceTimersByTimeAsync(3_000);
-  await stopping;
+  await runtime.stop();
   expect(sends).toBe(1);
   expect(order).toEqual(['drain', 'drained', 'stop']);
   expect(latestEmailAttemptForDraft(db, edited.composeId)?.state).toBe('accepted');
@@ -280,7 +305,7 @@ it('quit without a window still drains a pending send', async () => {
 });
 // Value: protects=REV-32/D4 for a Send clicked just before Quit (WS-08 final review I3): a Send request that reached
 // main before the drain began counts as pending while its provider flush runs, so the drain admits it, keeps
-// the quit waiting, and it reaches its Undo countdown (with the quitting note) and dispatches exactly once;
+// the quit waiting, and it reaches sending (with the quitting note) and dispatches exactly once;
 // fails_when=the drain refuses or cancels the in-flight request (the old silent cancel), quits before it dispatches, or
 // dispatches it twice; why_new=WS-08 final I3 (replaces the refused-and-cancelled pin); seam=operations.send → sender
 it('a Send clicked while quit begins is admitted and dispatches once', async () => {
@@ -305,9 +330,7 @@ it('a Send clicked while quit begins is admitted and dispatches once', async () 
   expect(stopped).toBe(false);
   release();
   const pending = await sending;
-  expect(pending.status).toMatchObject({ state: 'undo', quitting: true });
-  expect(sends).toBe(0);
-  await vi.advanceTimersByTimeAsync(5_000);
+  expect(pending.status).toMatchObject({ state: 'sending', quitting: true });
   await stopping;
   expect(stopped).toBe(true);
   expect(sends).toBe(1);
@@ -353,11 +376,8 @@ it('a Send arriving after the drain began is recorded Not sent', async () => {
   expect(sends).toBe(1);
 });
 // Value: protects=the owner decision of 2026-12-08 (TODOS.md P2, removal review 17.13): a Send of a provider-saved
-// draft starts its 5 s Undo at once, also while another write holds the account's page; only the dispatch waits for the
-// page, revalidates and dispatches once; fails_when=the Send reads the provider before its countdown starts (the Undo
-// waits for the page), the dispatch skips its revalidation, or it dispatches before the page is free;
-// why_new=owner decision 2026-12-08; seam=operations.send → providerFor
-it('a Send starts its Undo at once while the account page is busy and waits for the page only at dispatch', async () => {
+// draft can enter sending while the provider is busy. Only dispatch needs the page.
+it('a Send starts preparation at once while the account page is busy and waits for the page only at dispatch', async () => {
   await runtime.stop();
   // The account's page: another write (the check after an unconfirmed send) holds it until free() runs.
   let busy: Promise<void> | null = null;
@@ -381,11 +401,11 @@ it('a Send starts its Undo at once while the account page is busy and waits for 
   try {
     await vi.advanceTimersByTimeAsync(0);
     const pending = await Promise.race([sending, Promise.resolve(null)]);
-    expect(pending?.status.state).toBe('undo');
+    expect(pending?.status.state).toBe('sending');
     expect(reads).toBe(0);
     await vi.advanceTimersByTimeAsync(5_000);
     expect(sends).toBe(0);
-    expect(latestEmailAttemptForDraft(db, edited.composeId)?.state).toBe('prepared');
+    expect(latestEmailAttemptForDraft(db, edited.composeId)?.state).toBe('dispatching');
   } finally {
     busy = null;
     free();

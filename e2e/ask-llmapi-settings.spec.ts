@@ -3,25 +3,26 @@
  * its dropdown and hint render, the choice survives a relaunch, and with no
  * LLMAPI_API_KEY Ask refuses the question (complete-uat-ws06-ask-sessions,
  * REV-24): no chat is created and nothing is sent to llmapi.ai, Anthropic or
- * llama-server.
+ * an Ollama.
  *
  * Stock Electron, so the env reaches main directly: an empty LLMAPI_API_KEY
  * wins over the .env main loads (loadEnvFile never overrides a set key), and
- * llama-server points at a dead port, which a refused question never reaches.
+ * the test Ollama address is a dead port, which a refused question never reaches.
  * The dropdown reads llmapi.ai's public list, which needs no key; offline it
  * says the list is unavailable, and either state passes.
  *
- * Priority matching has independent OpenRouter reranker and classifier routes.
- * The identity key cipher and priority fixture keep these checks inside an
- * isolated profile without a provider send.
+ * Priority matching runs on the one AI vendor (simplify-ai-provider-settings
+ * D1, D8): its Matching model, OpenRouter's Shortlist model, the vendor's own
+ * saved key and one consent. The identity key cipher and priority fixture keep
+ * these checks inside an isolated profile without a provider send.
  */
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DEFAULT_LLMAPI_MODEL } from '../src/shared/web/types';
+import { DEFAULT_LLMAPI_MODEL, DEFAULT_MATCHING_MODELS } from '../src/shared/web/types';
 
-const ENV = { LLMAPI_API_KEY: '', BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1' };
+const ENV = { LLMAPI_API_KEY: '', BRIEF_OLLAMA_ORIGIN: 'http://127.0.0.1:1' };
 
 async function boot(
   userDataDir: string,
@@ -49,10 +50,11 @@ test('LLM API is chosen in Settings, persists, and without its key refuses the q
     await page.evaluate(() => {
       location.hash = '/settings/ask';
     });
-    const backend = page.getByTestId('ai-ask-backend');
-    await expect(backend).toHaveValue('anthropic');
-    await backend.selectOption('llmapi');
-    await expect(backend).toHaveValue('llmapi');
+    // A fresh profile starts on OpenRouter (simplify-ai-provider-settings).
+    await expect(page.getByTestId('ai-ask-backend-openrouter')).toHaveAttribute('aria-pressed', 'true');
+    await page.getByTestId('ai-ask-backend-llmapi').click();
+    await page.getByTestId('ai-activate-vendor').click();
+    await expect(page.getByTestId('ai-ask-backend-llmapi')).toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByTestId('ai-ask-backend-hint')).toContainText('llmapi.ai');
     await expect(page.getByTestId('ai-ask-backend-hint')).toContainText("llmapi.ai and the model's provider");
     const model = page.getByTestId('ai-ask-llmapi-model');
@@ -73,14 +75,18 @@ test('LLM API is chosen in Settings, persists, and without its key refuses the q
     await page.evaluate(() => {
       location.hash = '/settings/ask';
     });
-    await expect(page.getByTestId('ai-ask-backend')).toHaveValue('llmapi');
+    await expect(page.getByTestId('ai-ask-backend-llmapi')).toHaveAttribute('aria-pressed', 'true');
 
     // No key: Settings says so, and the question is refused before any chat or request.
     await expect(page.getByTestId('ai-ask-key-status')).toHaveAttribute('data-status', 'missing');
-    // Ask's missing LLM API key does not change the two independent matching destinations.
-    await expect(page.getByTestId('ai-reranker-provider')).toHaveValue('openrouter');
-    await expect(page.getByTestId('ai-classifier-provider')).toHaveValue('openrouter');
-    await expect(page.getByTestId('ai-priority-consent')).not.toBeChecked();
+    // Matching runs on the same vendor: LLM API's Matching model, no Shortlist model, and the one consent, which a
+    // fresh profile starts with on (D7). Without the saved key matching still waits.
+    await expect(page.getByTestId('ai-matching-model').locator('option').first()).toHaveText(
+      `${DEFAULT_MATCHING_MODELS.llmapi} (default)`,
+    );
+    await expect(page.getByTestId('ai-shortlist-model')).toHaveCount(0);
+    await expect(page.getByTestId('ai-priority-consent')).toBeChecked();
+    await expect(page.getByTestId('ai-priority-needs-key')).toBeVisible();
     const refusal = await page.evaluate(async () => {
       try {
         await window.brief.askSend({ chatId: null, parentMessageId: null, question: 'What is on my calendar?' });
@@ -130,6 +136,8 @@ test('an LLM API effort is saved with its model, shown after a relaunch, and cle
     const effort = page.getByTestId('ai-ask-llmapi-effort');
     await expect(effort).toHaveValue('none', { timeout: 15_000 });
     await page.getByTestId('ai-ask-llmapi-model').selectOption('');
+    await page.getByTestId('ai-provider-save').click();
+    await expect(page.getByTestId('ai-provider-save')).toBeDisabled();
     await expect
       .poll(async () => (await page.evaluate(() => window.brief.getLlmSettings())).ask.efforts.llmapi)
       .toBeNull();
@@ -139,7 +147,7 @@ test('an LLM API effort is saved with its model, shown after a relaunch, and cle
   }
 });
 
-test('priority matching keeps independent routes and waits for saved OpenRouter key and two-stage consent', async () => {
+test('priority matching follows the one vendor and waits for its saved key and consent', async () => {
   test.setTimeout(120_000);
   const dir = mkdtempSync(join(tmpdir(), 'brief-priority-switch-'));
   const profile = join(dir, 'profile');
@@ -152,6 +160,7 @@ test('priority matching keeps independent routes and waits for saved OpenRouter 
     BRIEF_ASK_KEYS_FIXTURE: '1',
     BRIEF_PRIORITY_MATCH_FIXTURE: fixture,
   };
+  const settings = (page: Page) => page.evaluate(() => window.brief.getLlmSettings());
   let app: ElectronApplication | undefined;
   try {
     let page: Page;
@@ -159,83 +168,91 @@ test('priority matching keeps independent routes and waits for saved OpenRouter 
     await page.evaluate(() => {
       location.hash = '/settings/search-and-assistant?tab=ai-provider';
     });
-    const backend = page.getByTestId('ai-ask-backend');
-    await expect(backend).toHaveValue('anthropic');
-    await expect(page.getByTestId('ai-reranker-provider')).toHaveValue('openrouter');
-    await expect(page.getByTestId('ai-reranker-model')).toHaveValue('mongodb/rerank-2.5-lite');
-    await expect(page.getByTestId('ai-classifier-kind')).toHaveValue('decision');
-    await expect(page.getByTestId('ai-classifier-provider')).toHaveValue('openrouter');
-    await expect(page.getByTestId('ai-classifier-model')).toHaveValue('~typesafe/jev-latest');
-    await expect(page.getByTestId('ai-priority-consent')).not.toBeChecked();
-    await expect(page.getByTestId('ai-priority-needs-key')).toContainText(
-      'Environment keys do not start background matching.',
+    // A fresh profile: OpenRouter, its Shortlist and Matching defaults, and consent on (D7).
+    await expect(page.getByTestId('ai-ask-backend-openrouter')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByTestId('ai-shortlist-model')).toHaveValue('');
+    await expect(page.getByTestId('ai-shortlist-model').locator('option').first()).toHaveText(
+      'Voyage 2.5 Lite (default)',
     );
-    await expect(page.getByTestId('ai-priority-paused')).toBeVisible();
+    await expect(page.getByTestId('ai-matching-model')).toHaveValue('');
+    await expect(page.getByTestId('ai-matching-model').locator('option').first()).toHaveText(
+      `${DEFAULT_MATCHING_MODELS.openrouter.id} (default)`,
+    );
+    await expect(page.getByTestId('ai-priority-consent')).toBeChecked();
+    // An environment key never starts background matching.
+    await expect(page.getByTestId('ai-ask-key-status')).toHaveAttribute('data-status', 'environment');
+    await expect(page.getByTestId('ai-priority-needs-key')).toContainText(
+      "A key from Brief's environment does not start background matching.",
+    );
     expect((await page.evaluate(() => window.brief.getAskBackendReadiness())).keyStatus.openrouter).toBe('environment');
 
-    // Ask's route changes alone. The matching stages and their consent stay as saved.
-    await backend.selectOption('llmapi');
-    await expect(backend).toHaveValue('llmapi');
-    expect(await page.evaluate(() => window.brief.getLlmSettings())).toMatchObject({
-      ask: { backend: 'llmapi' },
-      priorityReranker: { provider: 'openrouter', model: 'mongodb/rerank-2.5-lite' },
-      priorityClassifier: { provider: 'openrouter', kind: 'decision', model: '~typesafe/jev-latest' },
-      priorityMatchingConsent: false,
-    });
+    // A vendor change keeps consent (D8): the disclosure names the new destination, and OpenRouter's Shortlist goes.
+    await page.getByTestId('ai-ask-backend-llmapi').click();
+    await page.getByTestId('ai-activate-vendor').click();
+    await expect(page.getByTestId('ai-ask-backend-llmapi')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByTestId('ai-shortlist-model')).toHaveCount(0);
+    await expect(page.getByTestId('ai-priority-matching-disclosure')).toContainText(
+      "llmapi.ai and the model's provider",
+    );
+    expect(await settings(page)).toMatchObject({ ask: { backend: 'llmapi' }, priorityMatchingConsent: true });
+    await page.getByTestId('ai-ask-backend-openrouter').click();
+    await page.getByTestId('ai-activate-vendor').click();
+    await expect(page.getByTestId('ai-shortlist-model')).toBeVisible();
+    await expect(page.getByTestId('ai-priority-matching-disclosure')).toContainText(
+      'The shortlist model ranks messages first',
+    );
 
-    // A saved key by itself cannot authorize the new background flow.
+    // The vendor's own key, saved in Settings, is the one key matching uses; it never reaches the window.
     const key = 'e2e-saved-openrouter-key-not-real';
-    await page.getByTestId('ai-matching-openrouter-key-input').fill(key);
-    await page.getByTestId('ai-matching-openrouter-key-save').click();
-    await expect(page.getByTestId('ai-matching-openrouter-key-status')).toHaveText('Key saved');
+    await page.getByTestId('ai-ask-key-input').fill(key);
+    await page.getByTestId('ai-provider-save').click();
+    await expect(page.getByTestId('ai-ask-key-status')).toHaveText('Key saved');
     expect(await page.evaluate(() => document.body.innerHTML)).not.toContain(key);
     expect((await page.evaluate(() => window.brief.getAskBackendReadiness())).keyStatus.openrouter).toBe('saved');
-    expect((await page.evaluate(() => window.brief.getLlmSettings())).priorityMatchingConsent).toBe(false);
-    await expect(page.getByTestId('ai-priority-paused')).toBeVisible();
+    await expect(page.getByTestId('ai-priority-needs-key')).toHaveCount(0);
 
-    // Consent names both destinations. A new destination remains a draft until Apply.
-    await expect(page.getByTestId('ai-priority-matching-disclosure')).toContainText('The reranker sends');
-    await expect(page.getByTestId('ai-priority-matching-disclosure')).toContainText('The classifier sends');
-    // The box shows the stored value: it turns on when main returns the saved settings, not at the click. Playwright's
-    // check() reads the state at once after its click, so it races that save.
-    await page.getByTestId('ai-priority-consent').click();
-    await expect(page.getByTestId('ai-priority-consent')).toBeChecked();
-    await expect
-      .poll(async () => (await page.evaluate(() => window.brief.getLlmSettings())).priorityMatchingConsent)
-      .toBe(true);
-    await page.getByTestId('ai-classifier-provider').selectOption('llmapi');
-    await expect(page.getByTestId('ai-classifier-pending')).toBeVisible();
-    expect((await page.evaluate(() => window.brief.getLlmSettings())).priorityClassifier.provider).toBe('openrouter');
-    await page.getByTestId('ai-classifier-pending').getByRole('button', { name: 'Cancel' }).click();
-    await expect(page.getByTestId('ai-classifier-provider')).toHaveValue('openrouter');
+    // Only Save applies consent to background matching.
+    const consent = page.getByTestId('ai-priority-consent');
+    await consent.click();
+    await page.getByTestId('ai-provider-save').click();
+    await expect(page.getByTestId('ai-provider-save')).toBeDisabled();
+    await expect(consent).not.toBeChecked();
+    await expect(page.getByTestId('ai-priority-paused')).toBeVisible();
+    await expect.poll(async () => (await settings(page)).priorityMatchingConsent).toBe(false);
+    await consent.click();
+    await page.getByTestId('ai-provider-save').click();
+    await expect(page.getByTestId('ai-provider-save')).toBeDisabled();
+    await expect(consent).toBeChecked();
+    await expect.poll(async () => (await settings(page)).priorityMatchingConsent).toBe(true);
 
     const toggle = page.getByTestId('ai-priority-matching-switch');
     await expect(toggle).toBeChecked();
     await toggle.click();
+    await page.getByTestId('ai-provider-save').click();
+    await expect(page.getByTestId('ai-provider-save')).toBeDisabled();
     await expect(toggle).not.toBeChecked();
-    await expect
-      .poll(async () => (await page.evaluate(() => window.brief.getLlmSettings())).priorityMatching)
-      .toBe(false);
+    await expect.poll(async () => (await settings(page)).priorityMatching).toBe(false);
     await app.close();
     app = undefined;
 
-    // The independent routes, consent and switch survive a relaunch.
+    // The vendor, consent and switch survive a relaunch.
     ({ app, page } = await boot(profile, env));
     await page.evaluate(() => {
       location.hash = '/settings/search-and-assistant?tab=inbox-priority-matching';
     });
     await expect(page.getByRole('tab', { name: 'AI provider' })).toHaveAttribute('aria-selected', 'true');
-    await expect(page.getByTestId('ai-ask-backend')).toHaveValue('llmapi');
-    await expect(page.getByTestId('ai-classifier-provider')).toHaveValue('openrouter');
+    await expect(page.getByTestId('ai-ask-backend-openrouter')).toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByTestId('ai-priority-consent')).toBeChecked();
     await expect(page.getByTestId('ai-priority-matching-switch')).not.toBeChecked();
 
     // Removing the saved key leaves only the environment key, which cannot start matching.
-    await page.getByTestId('ai-matching-openrouter-key-remove').click();
-    await expect(page.getByTestId('ai-matching-openrouter-key-status')).toHaveAttribute('data-status', 'environment');
+    await page.getByTestId('ai-ask-key-remove').click();
+    await page.getByTestId('ai-key-confirm').click();
+    await page.getByTestId('ai-provider-save').click();
+    await expect(page.getByTestId('ai-ask-key-status')).toHaveAttribute('data-status', 'environment');
     await expect(page.getByTestId('ai-priority-needs-key')).toBeVisible();
-    expect((await page.evaluate(() => window.brief.getLlmSettings())).priorityMatchingConsent).toBe(true);
-    expect((await page.evaluate(() => window.brief.getLlmSettings())).priorityMatching).toBe(false);
+    expect((await settings(page)).priorityMatchingConsent).toBe(true);
+    expect((await settings(page)).priorityMatching).toBe(false);
   } finally {
     await app?.close();
     rmSync(dir, { recursive: true, force: true });

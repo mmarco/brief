@@ -15,3 +15,27 @@ export const Outlook = {
     <OutlookMailDetailView detail={readerExamples.outlook} onAttachment={() => {}} onOpenExternal={() => {}} />
   ),
 };
+export const OutlookItemPreview = {
+  render: () => (
+    <OutlookMailDetailView
+      detail={{
+        ...readerExamples.outlook,
+        attachments: [
+          {
+            id: 'item-preview',
+            filename: 'Outlook preview - Planning notes.txt',
+            kind: 'item',
+            mimeType: 'text/plain',
+            size: 1035,
+            bytes: 1035,
+            state: 'downloaded',
+            error: null,
+            link: null,
+          },
+        ],
+      }}
+      onAttachment={() => {}}
+      onOpenExternal={() => {}}
+    />
+  ),
+};

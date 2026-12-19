@@ -3,29 +3,31 @@
  * user's go-ahead). Read-only for the normal profile: a consistent backup of
  * its brief.db goes into an OWNED temp profile, launched through the shared
  * Brief-Dev bundle, where migration 031 applies. One question goes to Claude
- * (the key comes from .env, which main loads) and one to the local default
- * model, Bonsai on the llama-server the user runs (docs/BUILD.md); the test
- * skips when that server does not answer. Only aggregates are printed: no
+ * (the key comes from .env, which main loads) and one to the user's own
+ * Ollama at the standard address, on its newest installed model that can use
+ * tools (simplify-ai-provider-settings D4); the test skips when Ollama does
+ * not answer. Only aggregates are printed: no
  * questions' answers, names, identifiers or record text.
  *
  * A second test (add-llmapi-ask-backend) asks one question through LLM API
  * (the user's Settings selection, read from their preferences.json; the
  * shipped default when none is saved) over the same kind of copy, taken with
  * VACUUM INTO so a running Brief-Dev cannot stall it; it needs no
- * llama-server. Real records go to llmapi.ai and the model's upstream: the
+ * Ollama. Real records go to llmapi.ai and the model's upstream: the
  * user authorized this on 2026-09-25 (CLAUDE.md, "Real-cloud test
  * authorization").
  */
 import { test, expect, type Page } from '@playwright/test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { launchServices } from './helpers/launchServices';
 import { REAL_PROFILE_DB, vacuumCopyOfRealProfile } from './helpers/realProfileCopy';
 import { livePrefsPath, llmapiSelection } from '../scripts/lib/askBench';
+import { cleanUpSpec, removeTempDir } from './helpers/specCleanup';
 
-async function ask(page: Page, backend: 'anthropic' | 'llmapi' | 'llamacpp', question: string, timeoutMs: number) {
+async function ask(page: Page, backend: 'anthropic' | 'llmapi' | 'ollama', question: string, timeoutMs: number) {
   const started = Date.now();
   return page.evaluate(
     async ({ backend, question, timeoutMs, started }) => {
@@ -75,19 +77,20 @@ async function ask(page: Page, backend: 'anthropic' | 'llmapi' | 'llamacpp', que
   );
 }
 
-const LLAMACPP_URL = process.env.BRIEF_LLM_LLAMACPP_URL ?? 'http://127.0.0.1:8080';
-async function llamaServerUp(): Promise<boolean> {
+/** The standard address of the user's own Ollama (src/main/localOllama.ts OLLAMA_ORIGIN); Brief never starts it. */
+const OLLAMA_URL = 'http://127.0.0.1:11434';
+async function ollamaUp(): Promise<boolean> {
   try {
-    return (await fetch(`${LLAMACPP_URL}/health`, { signal: AbortSignal.timeout(2_000) })).status === 200;
+    return (await fetch(`${OLLAMA_URL}/api/version`, { signal: AbortSignal.timeout(2_000) })).status === 200;
   } catch {
     return false;
   }
 }
 
-test('tool-driven Ask answers over a copy of the real profile on Claude and on local Bonsai', async () => {
+test('tool-driven Ask answers over a copy of the real profile on Claude and on the local Ollama', async () => {
   test.skip(process.env.BRIEF_REAL_TOOL_ASK_QA !== '1', 'opt-in real-data check');
-  test.skip(!(await llamaServerUp()), `llama-server is not answering at ${LLAMACPP_URL}`);
-  // Bonsai on an M1 Pro took up to ~18 min for one answer (replace-ollama-ask-with-bonsai).
+  test.skip(!(await ollamaUp()), `Ollama is not answering at ${OLLAMA_URL}`);
+  // A local model on an M1 Pro took up to ~18 min for one answer (replace-ollama-ask-with-bonsai).
   test.setTimeout(2_100_000);
   const dir = mkdtempSync(join(tmpdir(), 'brief-real-tool-ask-'));
   const original = new Database(join(homedir(), 'Library', 'Application Support', 'Brief', 'brief.db'), {
@@ -95,6 +98,7 @@ test('tool-driven Ask answers over a copy of the real profile on Claude and on l
     fileMustExist: true,
   });
   let app: Awaited<ReturnType<typeof launchServices>> | undefined;
+  let failed = false;
   try {
     const copyStarted = Date.now();
     await original.backup(join(dir, 'brief.db'));
@@ -118,7 +122,7 @@ test('tool-driven Ask answers over a copy of the real profile on Claude and on l
       300_000,
     );
     console.log('[qa-real-tool-ask claude]', JSON.stringify(claude));
-    const local = await ask(page, 'llamacpp', 'What meetings are on my calendar this week? Cite them.', 1_500_000);
+    const local = await ask(page, 'ollama', 'What meetings are on my calendar this week? Cite them.', 1_500_000);
     console.log('[qa-real-tool-ask local]', JSON.stringify(local));
     console.log(
       '[qa-real-tool-ask profile]',
@@ -144,9 +148,15 @@ test('tool-driven Ask answers over a copy of the real profile on Claude and on l
     }
     expect(claude).toMatchObject({ provider: 'anthropic', tier: 1, downgrade: null });
     expect(local).toMatchObject({ provider: 'local', tier: 0 });
+  } catch (error) {
+    failed = true;
+    throw error;
   } finally {
-    await app?.close();
-    rmSync(dir, { recursive: true, force: true });
+    await cleanUpSpec(
+      failed,
+      () => app?.close(),
+      () => removeTempDir(dir),
+    );
   }
 });
 
@@ -156,6 +166,7 @@ test('tool-driven Ask answers over a copy of the real profile through LLM API', 
   const dir = mkdtempSync(join(tmpdir(), 'brief-real-tool-ask-llmapi-'));
   const source = REAL_PROFILE_DB;
   let app: Awaited<ReturnType<typeof launchServices>> | undefined;
+  let failed = false;
   try {
     // VACUUM INTO reads one snapshot, so the live app's writes cannot restart it (unlike backup()).
     const { copyMs } = vacuumCopyOfRealProfile(dir, source);
@@ -189,8 +200,14 @@ test('tool-driven Ask answers over a copy of the real profile through LLM API', 
     expect(gateway.tools.length, 'llmapi called no tool').toBeGreaterThan(0);
     expect(gateway.citedReceived, 'llmapi kept a citation it never received').toBe(true);
     expect(gateway).toMatchObject({ provider: 'llmapi', tier: 1, downgrade: null, modelId: selection.modelId });
+  } catch (error) {
+    failed = true;
+    throw error;
   } finally {
-    await app?.close();
-    rmSync(dir, { recursive: true, force: true });
+    await cleanUpSpec(
+      failed,
+      () => app?.close(),
+      () => removeTempDir(dir),
+    );
   }
 });

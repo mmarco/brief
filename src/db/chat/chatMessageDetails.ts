@@ -35,7 +35,7 @@ export function attachChatDetails(db: Db, conversation: SourceConversation, mess
     : new Map<string, ChatReactionRow[]>();
   const facts = grouped<ChatFactsRow>(
     db,
-    `SELECT record_id,body_format bodyFormat,normalized_status bodyStatus,${details.factsExtraSql} FROM ${adapter.table} WHERE record_id IN ($IDS)`,
+    `SELECT record_id,${details.bodyFormatSql ?? 'body_format'} bodyFormat,normalized_status bodyStatus,${details.factsExtraSql} FROM ${adapter.table} WHERE record_id IN ($IDS)`,
     ids,
   );
   const prepared = details.prepareSlackReactions(db, account.id, facts);

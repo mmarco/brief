@@ -70,15 +70,15 @@ it('lists Brief pages, then the brands, each linking to its section', () => {
   expect(links.map((a) => a.getAttribute('href'))).toEqual([
     '/settings/general',
     '/settings/search-and-assistant?tab=search',
+    '/settings/automatic-downloads',
     '/settings/people',
     '/contacts?view=attention',
-    '/settings/apple',
     '/settings/apple',
     '/settings/google',
     '/settings/microsoft',
     '/settings/whatsapp',
-    '/settings/obsidian',
     '/settings/slack',
+    '/settings/obsidian',
     '/content',
   ]);
   expect(host.querySelector('[aria-current="page"]')?.getAttribute('href')).toBe('/settings/google');
@@ -107,7 +107,7 @@ it('moves between items with Up and Down', () => {
   expect(document.activeElement).toBe(links[links.length - 1]);
 });
 
-it('opens a status on tap without navigating and exposes the failure only on its account', async () => {
+it('opens a brand status on tap without navigating and summarizes its affected accounts', async () => {
   const accounts = brandViews([
     {
       id: 'gmail',
@@ -130,9 +130,11 @@ it('opens a status on tap without navigating and exposes the failure only on its
       ),
     );
   show('current');
-  const row = host.querySelector<HTMLAnchorElement>('a[href*="second%40example.com"]')!.parentElement!;
-  expect(row.querySelector('small')?.textContent).toMatch(/Gmail/);
-  expect(host.querySelector('a[href*="first%40example.com"]')?.parentElement?.querySelector('small')).toBeNull();
+  const row = host.querySelector('[data-testid="settings-section-google"]')!.parentElement!;
+  expect(host.querySelectorAll('[data-testid="settings-section-google"]')).toHaveLength(1);
+  expect(row.querySelector('small')?.textContent).toContain('2 accounts');
+  expect(row.querySelector('small')?.textContent).toContain('needs sign-in');
+  expect(host.querySelector('a[href*="second%40example.com"]')).toBeNull();
   const mark = row.querySelector('button')!;
   await act(async () => mark.click());
   expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('Gmail');
@@ -143,7 +145,45 @@ it('opens a status on tap without navigating and exposes the failure only on its
   expect(mark.getAttribute('aria-label')).toContain('Status unavailable');
 });
 
-it('starts multiple accounts expanded and lets a keyboard user collapse them while the urgent state remains visible', () => {
+it('names a current import failure on the status control and explains it in the tooltip', async () => {
+  const accounts = brandViews([
+    {
+      id: 'outlook-mail',
+      status: 'connected',
+      accounts: [{ id: 'one', key: 'one@example.com', label: 'One', count: 2, state: 'connected' }],
+    },
+  ]);
+  const sync: SourceSyncSnapshot = {
+    source: 'outlook-mail',
+    accountId: 'one',
+    label: null,
+    enabled: true,
+    status: 'waiting-to-retry',
+    lastAttemptAt: null,
+    lastSuccessAt: null,
+    nextEligibleAt: null,
+    errorCode: 'outlook-mail-conversation-unavailable',
+    filePending: 0,
+    fileFailed: 0,
+    projectionPending: 0,
+    projectionFailed: 0,
+  };
+  act(() =>
+    root.render(
+      React.createElement(
+        MemoryRouter,
+        null,
+        React.createElement(SettingsList, { current: 'general', brands: accounts, syncStatuses: [sync] }),
+      ),
+    ),
+  );
+  const mark = host.querySelector<HTMLButtonElement>('[data-testid="settings-summary-microsoft"]')!;
+  expect(mark.getAttribute('aria-label')).toBe('Show Microsoft status: 1 account · Import stopped');
+  await act(async () => mark.click());
+  expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('Import stopped');
+});
+
+it('keeps multiple accounts summarized in one selected brand row', () => {
   const accounts = brandViews([
     {
       id: 'outlook-mail',
@@ -163,20 +203,15 @@ it('starts multiple accounts expanded and lets a keyboard user collapse them whi
       ),
     ),
   );
-  const toggle = host.querySelector<HTMLButtonElement>('[data-testid="settings-list-accounts-microsoft-toggle"]')!;
-  expect(toggle.getAttribute('aria-expanded')).toBe('true');
-  expect(host.querySelector('a[href*="two%40example.com"]')).not.toBeNull();
-  toggle.focus();
-  act(() => toggle.click());
-  expect(toggle.getAttribute('aria-expanded')).toBe('false');
-  expect(document.activeElement).toBe(toggle);
-  expect(host.querySelector('a[href*="two%40example.com"]')).toBeNull();
-  expect(toggle.textContent).toContain('2 accounts');
-  expect(toggle.textContent).toContain('Sign-in needed');
-  expect(host.querySelector(`#${toggle.getAttribute('aria-controls')}`)).not.toBeNull();
+  const row = host.querySelector<HTMLAnchorElement>('[data-testid="settings-section-microsoft"]')!;
+  expect(row.getAttribute('href')).toBe('/settings/microsoft');
+  expect(row.getAttribute('aria-current')).toBe('page');
+  expect(row.textContent).toContain('2 accounts');
+  expect(row.textContent).toContain('needs sign-in');
+  expect(host.querySelectorAll('.settings-list__row--account')).toHaveLength(0);
 });
 
-it('keeps a deep-linked account selected across collapse and reopen', () => {
+it('keeps the brand selected for a deep-linked account', () => {
   const accounts = brandViews([
     {
       id: 'outlook-mail',
@@ -197,20 +232,11 @@ it('keeps a deep-linked account selected across collapse and reopen', () => {
       ),
     ),
   );
-  const toggle = host.querySelector<HTMLButtonElement>('[data-testid="settings-list-accounts-microsoft-toggle"]')!;
   const selected = host.querySelector<HTMLAnchorElement>('a[aria-current="page"]')!;
-  expect(selected.getAttribute('href')).toContain(encodeURIComponent(key));
-  act(() => toggle.click());
-  expect(host.querySelector<HTMLAnchorElement>('a[aria-current="page"]')?.getAttribute('href')).toBe(
-    '/settings/microsoft',
-  );
-  act(() => toggle.click());
-  expect(host.querySelector<HTMLAnchorElement>('a[aria-current="page"]')?.getAttribute('href')).toContain(
-    encodeURIComponent(key),
-  );
+  expect(selected.getAttribute('href')).toBe('/settings/microsoft');
 });
 
-it('groups one iCloud account with Messages on this Mac in the Settings index', () => {
+it('summarizes one iCloud account and Messages on this Mac in the Apple row', () => {
   const accounts = brandViews([
     {
       id: 'apple-mail',
@@ -232,14 +258,12 @@ it('groups one iCloud account with Messages on this Mac in the Settings index', 
       ),
     ),
   );
-  const toggle = host.querySelector<HTMLButtonElement>('[data-testid="settings-list-accounts-apple-toggle"]')!;
-  expect(toggle.textContent).toContain('2 accounts');
-  expect(host.querySelectorAll('.settings-list__row--account a')).toHaveLength(3);
-  act(() => toggle.click());
-  expect(host.querySelectorAll('.settings-list__row--account a')).toHaveLength(1);
+  const row = host.querySelector<HTMLAnchorElement>('[data-testid="settings-section-apple"]')!;
+  expect(row.textContent).toContain('1 account');
+  expect(host.querySelectorAll('.settings-list__row--account')).toHaveLength(0);
 });
 
-it('keeps a sync-reported lost sign-in visible when accounts collapse', () => {
+it('keeps a sync-reported lost sign-in visible in the brand row', () => {
   const accounts = brandViews([
     {
       id: 'outlook-mail',
@@ -274,16 +298,11 @@ it('keeps a sync-reported lost sign-in visible when accounts collapse', () => {
       ),
     ),
   );
-  const toggle = host.querySelector<HTMLButtonElement>('[data-testid="settings-list-accounts-microsoft-toggle"]')!;
-  act(() => toggle.click());
-  expect(toggle.textContent).toContain('Sign-in needed');
+  const row = host.querySelector<HTMLAnchorElement>('[data-testid="settings-section-microsoft"]')!;
+  expect(row.textContent).toContain('needs sign-in');
 });
 
-// Value: protects=Repair sign-ins is offered with the count beside the accounts, and each account keeps its own way to
-// Reconnect (add-browser-session-sources D17); fails_when=the action or its count is missing, or an account row goes;
-// why_new=task 3.14; seam=none
-it('offers Repair sign-ins with the count, and each account still opens its page with Reconnect', () => {
-  // Spec: scenario "Repair is offered with a count".
+it('keeps sign-in status and brand links without group repair in the index', () => {
   const account = (key: string, state: 'sign-in-needed' | 'sign-in-again') => ({
     id: `${key}#id`,
     key,
@@ -299,19 +318,6 @@ it('offers Repair sign-ins with the count, and each account still opens its page
     },
     { id: 'slack', status: 'connected', accounts: [account('slack:T1:U1', 'sign-in-again')] },
   ]);
-  const candidates = [
-    {
-      account: { provider: 'google', accountKey: 'ada@example.com' },
-      label: 'ada@example.com',
-      state: 'sign-in-needed',
-    },
-    {
-      account: { provider: 'google', accountKey: 'carol@example.com' },
-      label: 'carol@example.com',
-      state: 'sign-in-needed',
-    },
-    { account: { provider: 'slack', accountKey: 'slack:T1:U1' }, label: 'Team', state: 'sign-in-again' },
-  ] as const;
   act(() =>
     root.render(
       React.createElement(
@@ -320,17 +326,13 @@ it('offers Repair sign-ins with the count, and each account still opens its page
         React.createElement(SettingsList, {
           current: 'google',
           brands: needing,
-          repair: { candidates, progress: null, onStart: () => undefined },
         }),
       ),
     ),
   );
-  expect(host.querySelector('[data-testid="repair-sign-ins-start"]')?.textContent).toBe('Repair sign-ins (3)');
+  expect(host.querySelector('[data-testid="repair-sign-ins"]')).toBeNull();
   const hrefs = [...host.querySelectorAll('a')].map((a) => a.getAttribute('href'));
-  for (const key of ['ada@example.com', 'carol@example.com', 'slack:T1:U1'])
-    expect(
-      hrefs.some((href) => href?.endsWith(`?account=${encodeURIComponent(`key:${key}`)}`)),
-      key,
-    ).toBe(true);
-  expect(host.textContent).toContain('Sign-in needed');
+  expect(hrefs).toContain('/settings/google');
+  expect(hrefs).toContain('/settings/slack');
+  expect(host.textContent).toContain('needs sign-in');
 });

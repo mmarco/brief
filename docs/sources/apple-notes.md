@@ -38,8 +38,8 @@ See also: [Apple Notes design](../designs/notes-source-storage.md) (it records t
     `ENCRYPTED_BYTES`, and a body asset that iCloud refuses set that note aside (`apple-notes-note-unreadable`). A body
     asset that answers 5xx after the retries sets it aside as `apple-notes-note-unavailable`. The page commits with the
     other notes and the sync token after it.
-  - Many notes of another form stop the account. 5 dead note bodies in a row end the run as `icloud-unavailable`. A zone
-    answer or a folder of another form still stops the account.
+  - Many notes of another form pause Apple Notes. 5 dead note bodies in a row end the run as `icloud-unavailable`. A zone
+    answer or a folder of another form pauses this source.
   - Retry unit: a record lookup. A note that reads is stored and leaves the list. A key that iCloud no longer finds
     leaves the list and deletes nothing.
   - A failed run no longer writes the error phase. The phase stays importing or complete.

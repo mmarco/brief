@@ -2,6 +2,24 @@
 
 See also: [Contact management](designs/contact-management.md).
 
+## Open a profile from a conversation
+
+Hover over a resolved name or move focus to it. Choose **View profile**. A shared identity has one link per available Contact. Every person name in a conversation opens this card: senders, recipients, quoted senders and the title of a direct conversation. A name that no Contact holds opens the no-Contact card. The card shows the recorded identifier, the source's suggested name as "~ name", the source, the group or channel name in a group or channel, and **Find in People**. A Teams party has no no-Contact card, because Teams records a member ID and not an identity that a person can read. A Slack party shows its profile name as the identifier, because its recorded identity `slack:<team>:<user>` is an internal ID. People search matches that stored identity through its handle words, so **Find in People** searches it. A Slack app or bot, or a Slack party with no profile name, has no no-Contact card. **Find in People** opens a People search for the identifier, or for the stored identity when the card shows a name (`/contacts?query=<value>&status=all`). It does not create or change a Contact. Message prose and group or channel titles do not open a card.
+
+The navigation entry carries the source and account. Select the only eligible direct destination for that Contact on that account. If there is no unique match, use the saved choice or the most recent eligible channel. Only a manual switch changes the saved choice.
+
+## Teams participants
+
+Conversation details lists the people observed in saved messages and member information. This list can be incomplete. A name alone cannot link a person to a Contact. A verified email must belong to the observed participant in the same account and conversation. Brief links the address to a single visible Contact and excludes shared or ambiguous addresses. The live reader has not established this evidence.
+
+A Teams sender resolves to a Contact through the shared Contact projection, as a Slack sender does (unify-teams-shared-surfaces, design decision 10). `contactProjection.ts` has no Teams branch. The retrieval read of a Teams message gives its parties (`teamsMessageParties`, `src/db/teams/teamsRepository.ts`):
+
+- The sender of a received message is the verified email of that member in that conversation. The sender of your own message is the work address of the account, marked `self`.
+- A message in a direct, group or meeting chat also has the other verified members as `to` parties. A received chat message also has you as a `self` recipient. A channel message has only the sender.
+- A member without a verified email is no party. A display name or a native Teams ID never becomes an identity.
+
+A verified address that no identity holds becomes an identity and a Contact, as a Slack handle does. When the verified email of a member changes, `TeamsStore.commit` puts the held messages of that member back in the projection queue. In a chat, all held messages of the conversation go back in the queue. The Contact recipe does not change for this. Migration 127 puts each live Teams message in the projection queue once, and the new Teams account is walked as a new account. The other sources are not walked again.
+
 ## Recognition and name review
 
 Known status is separate from Person/Service and from having a usable name.
@@ -173,10 +191,8 @@ a card with no address still has one). Rules:
   The Inbox sender card leads with the Contact profile. For 1 editable Contact, it shows an Attention rules area with
   Reset beside the heading only for an explicit override. A shared identity offers each holder's profile but no
   editable attention control; a matched priority can still appear.
-  The shared profile hover card makes an available Contact's avatar, name and identity one profile link. It has no
-  separate View profile text. Hover or keyboard focus underlines only the name. A known unavailable profile has no
-  link. Shared holders keep separate links from their existing references, without more profile reads. The same card
-  serves selected Search and Ask mentions, Assistant answers and resolved message participants.
+  In a Contact preview, only **View profile** opens the profile. In the no-Contact card, only **Find in People** navigates. Hover or keyboard focus makes the link bold, blue and underlined. The avatar and identity stay plain. An unavailable profile has no link. Shared holders keep separate links from their existing references, without more profile reads. The same card
+  serves selected Search and Ask mentions, Assistant answers, message senders, recipients and quoted senders, and the title of a direct conversation.
   Conversation stars and group chats never become Contact Groups.
   Apple/Google Contact Groups retain native account-scoped IDs and read-only
   source membership, name and deletion; their local attention preference remains
@@ -207,11 +223,10 @@ a card with no address still has one). Rules:
   contexts are not rewritten: a re-delivery reclassifies
   (`gstack-shortcut(dec-5184deb9)`).
 - **Consolidation evidence, strongest first:** the user's merge or attach,
-  identities on one card, the same normalized value, and the same folded name
-  of at least two tokens supplied by qualifying current contact/profile cards,
-  not generic and not on a service. An observed sender/attendee name is never
-  consolidation evidence. Nothing
-  else merges — no fuzzy, nickname, domain or semantic match. **A phone on two
+  identities on one card, the same normalized value and historical name links
+  preserved by migration 111. Brief keeps these links across rebuilds and
+  reimports. New card names can suggest a merge only. Sender and attendee
+  names never join Contacts. **A phone on two
   cards merges them only when their first names agree** (user decision
   2026-10-07, narrowing 2026-09-22; titles such as Dr. ignored,
   `cardFirstName`): "Anna Maria Lopez" and "Anna Lopez" are one person, the
@@ -383,18 +398,21 @@ a card with no address still has one). Rules:
 
 ## People: three tabs (restructure-people-three-tabs)
 
-People is one route, `/contacts`, with 3 tabs: **Review**, **Attention rules** and **All contacts**
+People is one route, `/contacts`, with 3 tabs: **All contacts**, **Review** and **Attention rules**
 (`view=review|attention|all`). `rules=people|messages` names the Attention rules view, `list=people|groups` the All
 contacts list, and `focus=contact:<id>|group:<id>` the item that Manage attention opened (`pages/peopleLocation.ts`).
-An address with a scope and no `view` opens All contacts. An address with no `view` and no scope opens Review only when
-the cached review count is known and more than 0. The earlier addresses `/attention-rules`, `/contacts/groups`,
+People starts on All contacts even when decisions wait. **Review matches** on a Contact opens
+Review with that Contact's group in focus. The earlier addresses `/attention-rules`, `/contacts/groups`,
 `view=favorites`, `view=groups` and `status=unknown` are replaced by their current address.
 
 - **Review** (`peopleReview.ts`, reader lane): one queue with 3 sections.
   - *New senders*: an Unknown Contact of kind person, not hidden, with no personal attention choice and with a held
     incoming Direct message in the last 30 days.
   - *Possibly the same person*: an Unknown Contact whose undismissed suggested name is the name of exactly 1 Known
-    person. An item is in 1 section only.
+    person, or a group of people with similar names on eligible cards. Each group counts once.
+    Brief compares normalized names, reversed names and names with an omitted middle name.
+    It excludes generic names and Services. Select two or more Contacts and confirm the merge.
+    Only the selection merges. Keep all separate dismisses the current group. Skip writes nothing.
   - *Suggested group*: the pending Group suggestions.
   - A new sender has 4 answers, each an existing write: approve the name (and add to a Group), move the identity to
     an existing Contact, set the kind to service, or store a personal Never choice. Skip writes nothing. Undo covers

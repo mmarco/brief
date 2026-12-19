@@ -6,6 +6,7 @@ import { it, expect, vi, afterEach } from 'vitest';
 import { AskThreadPane } from './AskThreadPane';
 import { setBriefForTests } from '../../lib/brief';
 import { clearInboxWindows } from '../../lib/useInboxWindow';
+import { teamsMessage } from '../../../preview/data/chatExamples';
 vi.mock('react-virtuoso', async () => {
   const React = await import('react');
   return {
@@ -205,4 +206,42 @@ it('leaves a cited Slack original’s Thread closed when Ask opens it', async ()
   expect(host.querySelectorAll('.inbox-discussion')).toHaveLength(0);
   expect(history).not.toHaveBeenCalledWith(expect.objectContaining({ parentId: 'root' }));
   expect(host.querySelector('button.inbox-reply-toggle')?.textContent).toContain('1 reply');
+});
+
+it('replaces the loading title with the saved Teams conversation when a citation resolves', async () => {
+  setBriefForTests({
+    resolveAskThreadTarget: async () => ({
+      kind: 'teams',
+      target: {
+        account: 'a',
+        conversation: 'c',
+        name: 'Launch',
+        message: 'p',
+        parent: null,
+        revision: 1,
+        messages: [{ id: 'p', author: 'Maya', body: 'Thursday', sentAt: 1, replies: 0, files: [], reactions: [] }],
+        conversationRef: { source: 'teams', accountId: 'teams-a', nativeConversationId: 'c' },
+        history: [teamsMessage({ id: 'record-p', nativeId: 'p', bodyMd: 'Thursday' })],
+        recordId: 'record-p',
+      },
+    }),
+  });
+  host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+  await act(async () =>
+    root!.render(
+      React.createElement(
+        MemoryRouter,
+        {},
+        React.createElement(AskThreadPane, {
+          selection: { chatId: 'chat', itemId: 'copy', headMessageId: 'head' },
+          onSelect: vi.fn(),
+          onClose: vi.fn(),
+        }),
+      ),
+    ),
+  );
+  expect(host.textContent).toContain('Thursday');
+  expect(host.textContent).not.toContain('Loading conversation');
 });

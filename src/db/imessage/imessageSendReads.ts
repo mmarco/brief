@@ -18,7 +18,18 @@ export function listImessageBatches(db: Db, query: ImessageBatchQuery): Imessage
       `SELECT id,created_at FROM imessage_send_batches
     WHERE account_id=?
       AND (? IS NULL OR draft_id=?)
-      AND (? IS NULL OR json_extract(snapshot_json,'$.target.guid')=?)
+      AND (? IS NULL OR json_extract(snapshot_json,'$.target.guid')=? OR (
+        -- A send to a new direct recipient belongs to the direct conversation whose one other handle is its exact
+        -- normalized address, on the same account and service (messaging-polish D4).
+        json_extract(snapshot_json,'$.target.kind')='direct' AND EXISTS (
+          SELECT 1 FROM imessage_chats c
+          WHERE c.account_id=imessage_send_batches.account_id AND c.chat_guid=? AND c.is_group=0
+            AND LOWER(c.service)=json_extract(snapshot_json,'$.service')
+            AND (SELECT COUNT(*) FROM imessage_chat_members m
+              WHERE m.account_id=c.account_id AND m.chat_guid=c.chat_guid)=1
+            AND EXISTS (SELECT 1 FROM imessage_chat_members m
+              WHERE m.account_id=c.account_id AND m.chat_guid=c.chat_guid
+                AND m.value=json_extract(snapshot_json,'$.target.address')))))
       AND (? IS NULL OR created_at<? OR (created_at=? AND id<?))
     ORDER BY created_at DESC,id DESC LIMIT ?`,
     )
@@ -26,6 +37,7 @@ export function listImessageBatches(db: Db, query: ImessageBatchQuery): Imessage
       accountId,
       draftId ?? null,
       draftId ?? null,
+      conversationGuid ?? null,
       conversationGuid ?? null,
       conversationGuid ?? null,
       timestamp,

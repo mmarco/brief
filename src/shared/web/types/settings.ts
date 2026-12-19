@@ -43,6 +43,8 @@ export type ConnectorAccountState =
   /** Browser session (D9): an account connected before the browser session, after the upgrade. */
   | 'sign-in-again';
 
+export type AccountVerificationStatus = 'checking' | 'unavailable' | 'verified';
+
 export interface ConnectorState {
   id: string;
   status: ConnectorStatus;
@@ -86,6 +88,7 @@ export interface ConnectorState {
     count: number;
     enabled: boolean;
     cleanup: 'pending' | null;
+    verification?: AccountVerificationStatus;
     /** The items and parts that the account's runs set aside, by kind (make-source-imports-resilient D10). */
     setAside?: Partial<Record<SetAsideKind, number>>;
   }>;
@@ -102,6 +105,8 @@ export interface ConnectorState {
     label: string;
     count: number;
     state: ConnectorAccountState;
+    /** Live browser identity evidence for this enabled account in the current launch. */
+    verification?: AccountVerificationStatus;
     /** The items and parts that the account's runs set aside, by kind (make-source-imports-resilient D10). */
     setAside?: Partial<Record<SetAsideKind, number>>;
     /** What went wrong, for an interrupted or reconnect-needed account. */
@@ -150,6 +155,7 @@ export interface ConnectorState {
 export type TccCategory = 'full_disk_access' | 'automation';
 
 export interface Preferences {
+  automaticDownloads?: import('../messageAttachmentSize').AutomaticDownloadOverrides;
   permissions: Record<TccCategory, PermissionState>;
   /**
    * One-shot flag set by the renderer just before requesting an
@@ -229,13 +235,6 @@ export interface SetupState {
 export type SetupPatch = Partial<Pick<SetupState, 'status' | 'checked' | 'importWindow' | 'startedFrom'>>;
 
 /**
- * The ONE local model (user decision 2026-09-25, replace-ollama-ask-with-bonsai):
- * the llama.cpp Ask backend's default, and what a no-key Ask downgrade runs.
- * Ternary Bonsai 2 27B replaced qwen2.5:14b on Ollama; it runs only on
- * PrismML's llama.cpp fork, which the user starts (docs/BUILD.md).
- */
-export const DEFAULT_LOCAL_MODEL = 'Ternary-Bonsai-2-27B';
-/**
  * The Claude backend's default model (D54): what the question box names when no Claude model is saved, and what
  * the route runs (`DEFAULT_T1_MODEL`, src/llm/askRoute.ts). `BRIEF_LLM_MODEL_T1` overrides it in the route only
  * (refine-contact-ask-presentation D5).
@@ -265,21 +264,57 @@ export const DEFAULT_OPENROUTER_MODEL = 'nvidia/nemotron-3.5-lightning:free';
  * benchmarked through the gateway. It is sent with reasoning effort `none`, as that pair is.
  */
 export const DEFAULT_OPENAI_MODEL = 'gpt-6-sol';
+
+/** How a Matching model answers: the decision format, or structured chat (simplify-ai-provider-settings D1, D3). */
+export type MatchingKind = 'decision' | 'chat';
+
+/**
+ * OpenRouter's saved Matching model. OpenRouter lists both kinds, so the kind is stored with the model: a saved model
+ * that the merged list no longer holds keeps the last kind that Brief knew (D1).
+ */
+export interface OpenRouterMatchingModel {
+  id: string;
+  kind: MatchingKind;
+}
+
+/**
+ * The Matching model each vendor uses when none is saved (D1). Ollama has none: main picks the most recently modified
+ * installed model that can return structured answers (D4).
+ */
+export const DEFAULT_MATCHING_MODELS: {
+  openrouter: OpenRouterMatchingModel;
+  anthropic: string;
+  openai: string;
+  ollama: null;
+  llmapi: string;
+} = {
+  openrouter: { id: '~typesafe/jev-latest', kind: 'decision' },
+  anthropic: 'claude-sonnet-5',
+  openai: 'gpt-6-luna',
+  ollama: null,
+  llmapi: 'jev-latest',
+};
+
+/** OpenRouter's Shortlist model when none is saved: Voyage 2.5 Lite (D1). */
+export const DEFAULT_SHORTLIST_MODEL = 'mongodb/rerank-2.5-lite';
+
 export const DEFAULT_LLM_SETTINGS: LlmSettings = {
   ask: {
     backend: 'openrouter',
-    models: { anthropic: null, llmapi: null, openrouter: null, openai: null, llamacpp: null },
+    models: { openrouter: null, anthropic: null, openai: null, ollama: null, llmapi: null },
     efforts: { llmapi: null },
     systemPrompt: DEFAULT_ASK_SYSTEM_PROMPT,
   },
   priorityMatching: true,
   decisionModels: { llmapi: null, openrouter: null, openai: null },
-  priorityReranker: { provider: 'openrouter', model: 'mongodb/rerank-2.5-lite' },
-  priorityClassifier: { provider: 'openrouter', kind: 'decision', model: '~typesafe/jev-latest' },
-  priorityMatchingConsent: false,
+  matchingModels: { openrouter: null, anthropic: null, openai: null, ollama: null, llmapi: null },
+  shortlistModel: null,
+  // A fresh profile starts with consent given (D7); an upgraded one keeps its stored value (D9).
+  priorityMatchingConsent: true,
 };
 
 export const DEFAULT_PREFERENCES: Preferences = {
+  automaticDownloads: {},
   permissions: {
     full_disk_access: 'unprompted',
     automation: 'unprompted',
@@ -296,7 +331,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
 /**
  * Where an answer came from, as a message records it (D74). 'anthropic' and
  * 'llmapi' (the llmapi.ai gateway, add-llmapi-ask-backend) are Tier 1,
- * 'local' is Tier 0 (llama.cpp, Bonsai).
+ * 'local' is Tier 0 (Ollama on this Mac; earlier answers: llama.cpp, Bonsai).
  */
 export type LlmProviderId = 'anthropic' | 'llmapi' | 'openrouter' | 'openai' | 'local';
 
@@ -309,7 +344,10 @@ export type LlmFeatureId = 'ask';
  */
 export interface AskFeatureSettings {
   backend: import('../askBackends').AskBackendId;
-  /** null = that backend's default model (claude-sonnet-5 / DEFAULT_LLMAPI_MODEL / DEFAULT_LOCAL_MODEL). */
+  /**
+   * null = that backend's default model (claude-sonnet-5 / DEFAULT_LLMAPI_MODEL / …; on Ollama the most recently
+   * modified installed model that can use tools).
+   */
   models: Record<import('../askBackends').AskBackendId, string | null>;
   /**
    * PREFS_VERSION 17: the LLM API reasoning effort for the saved model. null =
@@ -319,25 +357,38 @@ export interface AskFeatureSettings {
   efforts: { llmapi: import('../askBackends').LlmapiEffort | null };
   /** Editable in Settings; DEFAULT_ASK_SYSTEM_PROMPT restores it. */
   systemPrompt: string;
-  /** A saved backend this build does not know; Settings notes it, Ask uses Claude. */
+  /** A saved backend this build does not know; Settings notes it, Ask uses OpenRouter, the default vendor. */
   unavailableBackend?: string;
 }
 
 export interface LlmSettings {
   ask: AskFeatureSettings;
   /**
-   * The Priority matching switch (PREFS_VERSION 21): on by default. The two routes, saved keys and disclosure
-   * acceptance also gate background sends.
+   * The Priority matching switch (PREFS_VERSION 21): on by default. The vendor's saved key and disclosure acceptance
+   * also gate background sends.
    */
   priorityMatching: boolean;
   /**
-   * PREFS_VERSION 22: legacy per-provider decision choices. A v22 explicit choice migrates to priorityClassifier.
+   * PREFS_VERSION 22: legacy per-provider decision choices, read only for migration.
    */
   decisionModels: Record<import('../decisionProviders').DecisionProviderId, string | null>;
-  /** The rank stage and classifier use independent routes. */
-  priorityReranker: PriorityRerankerRoute;
-  priorityClassifier: PriorityClassifierRoute;
-  /** Acceptance of the two-stage background disclosure. Upgrade starts false. */
+  /**
+   * PREFS_VERSION 24 (simplify-ai-provider-settings D1): the Matching model for each vendor. null = that vendor's
+   * default (DEFAULT_MATCHING_MODELS). OpenRouter stores the kind with the model.
+   */
+  matchingModels: {
+    openrouter: OpenRouterMatchingModel | null;
+    anthropic: string | null;
+    openai: string | null;
+    ollama: string | null;
+    llmapi: string | null;
+  };
+  /** PREFS_VERSION 24: OpenRouter's Shortlist model. null = DEFAULT_SHORTLIST_MODEL. */
+  shortlistModel: string | null;
+  /**
+   * Acceptance of the background matching disclosure. A fresh profile starts true (D7); a vendor change keeps it
+   * (D8). Ollama ignores it.
+   */
   priorityMatchingConsent: boolean;
 }
 
@@ -364,9 +415,10 @@ export interface PriorityRerankerRoute {
   model: string;
 }
 
+/** The classifier stage main runs, derived from the vendor and its Matching model (matchingRoutes). */
 export type PriorityClassifierRoute =
   | { provider: import('../decisionProviders').DecisionProviderId; kind: 'decision'; model: string }
-  | { provider: 'openrouter' | 'anthropic'; kind: 'chat'; model: string };
+  | { provider: 'openrouter' | 'anthropic' | 'ollama'; kind: 'chat'; model: string };
 
 /** One Settings save: each feature patches on its own; Ask's models per backend. */
 export interface LlmSettingsPatch {
@@ -376,8 +428,10 @@ export interface LlmSettingsPatch {
   };
   priorityMatching?: boolean;
   decisionModels?: Partial<LlmSettings['decisionModels']>;
-  priorityReranker?: PriorityRerankerRoute;
-  priorityClassifier?: PriorityClassifierRoute;
+  /** Each named vendor's Matching model; null = back to that vendor's default. */
+  matchingModels?: Partial<LlmSettings['matchingModels']>;
+  /** null = back to DEFAULT_SHORTLIST_MODEL. */
+  shortlistModel?: string | null;
   priorityMatchingConsent?: boolean;
 }
 

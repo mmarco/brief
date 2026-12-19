@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { localOllamaRequest, ollamaOrigin, OLLAMA_ORIGIN, setOllamaOrigin } from './localOllama';
+import { localOllamaRequest, ollamaOrigin, OLLAMA_ORIGIN, setOllamaOrigin, userOllamaOrigin } from './localOllama';
 
 class Coded extends Error {}
 const fail = (code: string) => new Coded(code);
@@ -143,5 +143,24 @@ describe('localOllamaRequest', () => {
     }
     expect(transport).not.toHaveBeenCalled();
     expect(ollamaOrigin()).toBe(OLLAMA_ORIGIN);
+  });
+});
+
+describe('userOllamaOrigin (BRIEF_OLLAMA_ORIGIN, test builds only)', () => {
+  const stub = 'http://127.0.0.1:43210';
+  it('is the standard address without the override', () => {
+    expect(userOllamaOrigin({}, true)).toBe(OLLAMA_ORIGIN);
+    expect(userOllamaOrigin({ BRIEF_OLLAMA_ORIGIN: '  ' }, true)).toBe(OLLAMA_ORIGIN);
+  });
+  it('uses a loopback override in a build with development switches', () => {
+    expect(userOllamaOrigin({ BRIEF_OLLAMA_ORIGIN: stub }, true)).toBe(stub);
+  });
+  it('ignores the override in a build without development switches', () => {
+    expect(userOllamaOrigin({ BRIEF_OLLAMA_ORIGIN: stub }, false)).toBe(OLLAMA_ORIGIN);
+    expect(userOllamaOrigin({ BRIEF_OLLAMA_ORIGIN: 'http://10.0.0.5:11434' }, false)).toBe(OLLAMA_ORIGIN);
+  });
+  it('refuses an override that is not a 127.0.0.1 http origin, so a test never reaches a real Ollama', () => {
+    for (const value of ['http://10.0.0.5:11434', 'http://localhost:43210', 'https://127.0.0.1:43210', `${stub}/api`])
+      expect(() => userOllamaOrigin({ BRIEF_OLLAMA_ORIGIN: value }, true)).toThrow('invalid-ollama-origin');
   });
 });

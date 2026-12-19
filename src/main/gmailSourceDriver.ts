@@ -6,12 +6,12 @@ import type { Db } from '../db';
 import { getSourceConnection } from '../db/source/sourceAccounts';
 import { getSourceAccount } from '../db/source/sourceAccounts';
 import { publishGmailThreadMutes } from '../db/gmail/gmailThreadMutes';
-import { budgetAndBarriers, runExclusive, runSourceStream } from '../index/sourceStream';
+import { budgetAndBarriers, runMailStep, runSourceStream } from '../index/sourceStream';
 import { hydrateDownloadedBodies } from './sourceBodies';
 import { sourceCheckpoint } from '../db/source/sourceSync';
 import { setAsidePorts } from '../db/source/sourceSetAside';
 import { readSourceRecords } from '../db/source/sourceRecords';
-import { gmailRepository } from '../db/gmail/gmail';
+import { gmailInboxReadPage, gmailRepository } from '../db/gmail/gmail';
 import { gmailDraftMessagesGone } from '../db/email-compose/goneDraftEvidence';
 import { GmailSourceConnector, GMAIL_SOURCE_STREAM } from '../connectors/gmail/source-connector';
 import { gmailMailboxKey } from '../source/accountKeys';
@@ -42,7 +42,7 @@ export function runGmailSource(
   account: GmailSourceAccount,
   opts: GmailDriverOptions,
 ): Promise<GmailRunResult> {
-  return runExclusive(db, account.id, 'gmail-import-already-running', async () => {
+  return runMailStep(db, account.id, opts.step, 'gmail-import-already-running', async () => {
     const start = Date.now();
     try {
       return await importGmailSource(db, client, account, opts);
@@ -127,6 +127,8 @@ async function importGmailSource(
                   .filter((r) => r.state === 'live')
                   .map((r) => r.native_key),
               ),
+            inboxPage: (after, limit, lower) =>
+              gmailInboxReadPage(db, account.id, after, limit, opts.now?.() ?? Date.now(), lower),
             retainedPage: (after, limit) =>
               gmailRepository
                 .enumerateScope(db, account.id, { kind: 'account' }, after, limit)

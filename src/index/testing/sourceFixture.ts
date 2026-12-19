@@ -2,7 +2,13 @@
 import type { Db } from '../../db';
 import { type SourceRecord } from '../../db/source/sourceRecords';
 import { canonical } from '../../source/fingerprint';
-import { requireSource, type SourceKind, type SourcePayload, type SnapshotScope } from '../../source/contract';
+import {
+  requireSource,
+  teamsSourcePayload,
+  type SourceKind,
+  type SourcePayload,
+  type SnapshotScope,
+} from '../../source/contract';
 import type { SourceRepository, StoredSource } from '../../db/source/sourceRepository';
 import { createHash } from 'node:crypto';
 import { allDayKey } from '../../shared/web/allDayDate';
@@ -296,6 +302,24 @@ export function fixturePayload(nativeKey = 'a', source: SourceKind = 'gmail'): S
         reactions: [],
       };
     }
+    case 'teams':
+      // A Teams direct message from Ana, keyed by the fixture key.
+      return teamsSourcePayload(
+        { id: '19:fixture-direct', kind: 'direct', teamId: null, name: 'Ana' },
+        {
+          id: nativeKey,
+          conversation: '19:fixture-direct',
+          author: 'member-ana',
+          body: base.body,
+          sentAt: base.timestamp,
+          revision: 1,
+          parent: null,
+          deleted: false,
+          mentions: [],
+          files: [],
+          reactions: [],
+        },
+      );
     case 'google-contacts':
       return {
         ...base,

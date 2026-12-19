@@ -21,6 +21,7 @@ export const SETUP_SOURCE_LINES: Record<SourceKind, string> = {
   'google-contacts': 'Saved Google contacts. Uses the same Google sign-in.',
   'google-drive': 'Names and details of Drive files, not their contents. Uses the same Google sign-in.',
   'outlook-mail': 'Email from a Microsoft account. Needs a Microsoft sign-in in Chrome.',
+  teams: 'Chats and channels you choose in Microsoft Teams. Uses the same Microsoft work sign-in.',
   slack: 'Conversations you choose in a Slack workspace. Needs a Slack sign-in in Chrome.',
   whatsapp: 'Direct and group chats. Needs a code scanned with your phone in Chrome.',
   obsidian: 'Notes in an Obsidian vault. Needs you to choose the vault folder.',

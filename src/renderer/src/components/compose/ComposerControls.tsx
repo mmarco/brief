@@ -19,7 +19,7 @@ export type ComposerControl = {
    */
   wrap?: ((button: JSX.Element) => JSX.Element) | undefined;
 };
-export type ComposerSource = 'gmail' | 'outlook-mail' | 'apple-mail' | 'slack' | 'whatsapp' | 'imessage';
+export type ComposerSource = 'gmail' | 'outlook-mail' | 'apple-mail' | 'slack' | 'teams' | 'whatsapp' | 'imessage';
 export type ComposerAction = 'attach' | 'emoji' | 'mention' | 'preview';
 export type ComposerControlId = ComposerMark | ComposerAction;
 
@@ -66,6 +66,9 @@ export function composerControlSet(
       };
     case 'imessage':
       return { format: [], actions: ['attach', 'emoji'] };
+    // Teams sends plain text only (docs/sources/teams.md).
+    case 'teams':
+      return { format: [], actions: ['emoji'] };
     case 'gmail':
     case 'outlook-mail':
     case 'apple-mail':

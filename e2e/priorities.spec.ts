@@ -44,7 +44,7 @@ function environment(profile: Profile): Record<string, string> {
     BRIEF_PRIORITY_MATCH_FIXTURE: fixture,
     LLMAPI_API_KEY: '',
     ANTHROPIC_API_KEY: '',
-    BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
+    BRIEF_OLLAMA_ORIGIN: 'http://127.0.0.1:1',
   };
 }
 

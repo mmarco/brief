@@ -1,3 +1,4 @@
+import type { BrowserFeature } from '../../../shared/web/browserFeatures';
 /**
  * The iCloud Mail compose writer in main (add-browser-session-sources task 10.4). Each write runs in the Apple
  * Account's page under the account's page lease, so it waits while a visible sign-in holds every lease and never runs
@@ -19,6 +20,7 @@ export interface AppleComposePort {
     accountKey: string,
     run: (page: Page, origins: ProviderOriginSet) => Promise<T>,
     signal: AbortSignal,
+    feature: BrowserFeature,
   ): Promise<T>;
   /** The account's browser state, or null for an account with no browser session. */
   state(accountKey: string): BrowserAccountState | null;
@@ -51,7 +53,10 @@ export function icloudBrowserComposeWriter(
   accountKey: string,
   signal: AbortSignal,
 ): IcloudComposeWriter {
-  const run = async <T>(write: (writer: IcloudComposeWriter) => Promise<T>): Promise<T> => {
+  const run = async <T>(
+    write: (writer: IcloudComposeWriter) => Promise<T>,
+    feature: BrowserFeature = 'apple-mail.draft',
+  ): Promise<T> => {
     if (port.state(accountKey) !== 'connected') throw new BrowserSignInNeededError();
     try {
       return await port.withAccountPage(
@@ -68,6 +73,7 @@ export function icloudBrowserComposeWriter(
             }),
           ),
         signal,
+        feature,
       );
     } catch (error) {
       throw pageUnavailable(error) ?? error;
@@ -79,7 +85,7 @@ export function icloudBrowserComposeWriter(
     saveDraft: (fields, opts) => run((w) => w.saveDraft(fields, opts)),
     raw: (uid) => run((w) => w.raw(uid)),
     discard: (uid) => run((w) => w.discard(uid)),
-    send: (uid, expected) => run((w) => w.send(uid, expected)),
+    send: (uid, expected) => run((w) => w.send(uid, expected), 'apple-mail.send'),
     sentUid: (messageId, since) => run((w) => w.sentUid(messageId, since)),
   };
 }

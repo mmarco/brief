@@ -9,8 +9,8 @@ import { seedRetainedAppleFixtures } from './helpers/retainedAppleFixtures';
  * finds it).
  *
  * Ask runs for real (askSend → the tool loop → Brief's MCP tools → saved evidence → replay) against a scripted
- * OpenAI-compatible server on loopback, reached through the existing llama-server address setting
- * (BRIEF_LLM_LLAMACPP_URL). No model stub ships in the app (D57) and no product flag is added: the scripted server lives
+ * OpenAI-compatible server on loopback, reached as the user's Ollama through the test-only BRIEF_OLLAMA_ORIGIN. No
+ * model stub ships in the app (D57) and no product flag is added: the scripted server lives
  * in this test process only. It answers like a model that searches, reads the record and quotes it, and it records
  * every request Brief sends, so the test can prove what reached the provider after Delete from Brief.
  *
@@ -55,7 +55,7 @@ const SIBLING_PATH = 'Projects/Ledger sibling.md';
 const note = (phrase: string): string => `# Lifecycle note\n\nThe ${KEYWORD} plan: ${phrase} at nine.\n`;
 
 /**
- * A scripted model behind the llama-server wire format (e2e/helpers/scriptedModel.ts): a tool request searches for the
+ * A scripted model behind Ollama's wire format (e2e/helpers/scriptedModel.ts): a tool request searches for the
  * keyword, reads the target record when the search returned it, then answers by quoting whichever known phrase the
  * tool results actually carried (and the Deleted at source label when a tool gave it). It never invents text.
  */
@@ -168,7 +168,7 @@ function harness(dir: string, model: ScriptedModel) {
         ANTHROPIC_API_KEY: '',
         LLMAPI_API_KEY: '',
         BRIEF_OBSIDIAN_FIXTURE: vault,
-        BRIEF_LLM_LLAMACPP_URL: model.url,
+        BRIEF_OLLAMA_ORIGIN: model.url,
       },
     });
     page = await app.firstWindow();
@@ -206,7 +206,7 @@ function harness(dir: string, model: ScriptedModel) {
     question: string,
     follow?: { chatId: string; parentMessageId: string },
   ): Promise<{ chatId: string; messageId: string; content: string; status: string }> => {
-    await page.evaluate(() => window.brief.setLlmSettings({ ask: { backend: 'llamacpp' } }));
+    await page.evaluate(() => window.brief.setLlmSettings({ ask: { backend: 'ollama' } }));
     const sent = await page.evaluate(
       (a) =>
         window.brief.askSend({
@@ -348,13 +348,14 @@ test.describe('retained source record lifecycle (Obsidian fixture, scripted Ask 
       await page.evaluate((rid) => {
         location.hash = `#/content/${encodeURIComponent(rid)}`;
       }, id);
+      await page.getByTestId('record-more').click();
       await page.getByTestId('source-record-delete').click();
       const dialog = page.getByTestId('source-record-delete-dialog');
       await expect(dialog.getByTestId('source-record-delete-scope')).toContainText('2 retained versions');
       await expect(dialog).toContainText('Saved questions and answers remain');
       await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
       await expect(dialog).toHaveCount(0);
-      await expect(page.getByTestId('source-record-delete')).toBeFocused();
+      await expect(page.getByTestId('record-more')).toBeFocused();
       expect(await h.hitState(id)).toBe('deleted-at-source');
       expect(h.one<{ state: string }>('SELECT state FROM source_record_lifecycle WHERE record_id=?', id)?.state).toBe(
         'deleted-at-source',
@@ -366,6 +367,7 @@ test.describe('retained source record lifecycle (Obsidian fixture, scripted Ask 
       const prose = (await Promise.all([a1, a2, a3].map((a) => h.chat(a.chatId)))).map((v) =>
         v!.messages.map((m) => [m.id, m.content]),
       );
+      await page.getByTestId('record-more').click();
       await page.getByTestId('source-record-delete').click();
       await dialog.getByTestId('source-record-delete-confirm').click();
       await expect(page.getByRole('heading', { level: 1, name: 'Deleted from Brief' })).toBeFocused();
@@ -591,7 +593,7 @@ test('Ask sends the next meeting per series, an explicit schedule, and historica
       return toolCall('calendar_range', { from, to, title: 'Cedar' });
     });
     const page = await lab.launch();
-    await lab.selectBackend('llamacpp');
+    await lab.selectBackend('ollama');
     await expect
       .poll(() => lab.count("SELECT count(*) n FROM rag_documents WHERE kind='apple-calendar'"), { timeout: 30_000 })
       .toBe(3);

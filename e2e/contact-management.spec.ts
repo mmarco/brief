@@ -41,7 +41,7 @@ test('creates, describes, shares, groups and deletes Contacts, and keeps all of 
     BRIEF_IMESSAGE_FIXTURE: '1',
     IMSG_STUB_SCENARIO: 'shared-landline',
     BRIEF_IMSG_BINARY: resolve('seeds/imsg-fixture/imsg-stub.sh'),
-    BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
+    BRIEF_OLLAMA_ORIGIN: 'http://127.0.0.1:1',
   };
   let app: Awaited<ReturnType<typeof launchStockElectron>> | undefined;
   const read = <T>(sql: string, ...args: unknown[]): T => {
@@ -520,7 +520,7 @@ test.describe('stale Contact corrections (WS-04 3.6)', () => {
       decisions: (): number => read<{ n: number }>('SELECT count(*) n FROM contact_decisions')?.n ?? 0,
       launch: async (): Promise<Page> => {
         app = await launchStockElectron(dir, {
-          BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
+          BRIEF_OLLAMA_ORIGIN: 'http://127.0.0.1:1',
           ...env,
         });
         const page = await app.firstWindow();

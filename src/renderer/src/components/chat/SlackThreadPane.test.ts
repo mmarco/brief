@@ -10,6 +10,27 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { setBriefForTests } from '../../lib/brief.js';
 
 vi.mock('../../lib/chatState', () => ({ useChatState: () => ({ revision: 0 }) }));
+// The thread history renders each send it is given with its state, as ChatHistoryList does under a pending reply.
+vi.mock('./ChatHistoryList', async () => {
+  const { createElement } = await import('react');
+  return {
+    ChatHistoryList: (props: {
+      inThread?: boolean;
+      sends?: Array<{ partId: string }>;
+      renderSendState?: (send: { partId: string }) => unknown;
+    }) =>
+      createElement(
+        'div',
+        { 'data-testid': 'thread-history', 'data-in-thread': String(!!props.inThread) },
+        (props.sends ?? []).map((send) =>
+          createElement('div', { key: send.partId, 'data-send': send.partId }, props.renderSendState?.(send) as never),
+        ),
+      ),
+  };
+});
+import { PaneMediaPreview } from '../content-detail/PaneMediaPreview';
+import { MessageMediaStrip } from '../content-detail/MessageMediaStrip';
+vi.mock('../content-detail/PaneGallery', () => ({ PaneGallery: () => null }));
 import { SlackThreadPane } from './SlackThreadPane';
 
 let root: Root, host: HTMLDivElement;
@@ -118,4 +139,106 @@ it('a dropped close does not take focus when the pane goes later', async () => {
   elsewhere.focus();
   await act(async () => removePane!());
   expect(document.activeElement).toBe(elsewhere);
+});
+
+// Final review I2: an uncertain thread reply keeps Check and Send again under the reply in the thread pane.
+it("shows the delivery state and recovery of the thread's own sends under the replies", async () => {
+  const attempt = (id: string, parentId: string | null) => ({
+    id,
+    accountId: 'S',
+    generation: 1,
+    teamId: 'T',
+    selfId: 'U',
+    draftId: parentId ? '00000000-0000-4000-8000-0000000000d1' : '00000000-0000-4000-8000-0000000000d2',
+    draftRevision: 1,
+    predecessorId: null,
+    nativeConversationId: 'C',
+    parentId,
+    body: 'Thread reply',
+    composition: null,
+    payload: '{}',
+    payloadDigest: 'd',
+    clientMessageId: 'c',
+    state: 'uncertain',
+    error: null,
+    retryAfter: null,
+    receipt: null,
+    published: false,
+    createdAt: 10,
+    updatedAt: 10,
+  });
+  const threadDraft = {
+    id: '00000000-0000-4000-8000-0000000000d1',
+    source: 'slack',
+    accountId: 'S',
+    nativeConversationId: 'C',
+    parentId: 'root',
+    recipients: [],
+    body: 'Thread reply',
+    revision: 1,
+    createdAt: 1,
+    updatedAt: 1,
+    files: [],
+  };
+  const chatDraftForConversation = vi.fn(async (_ref: unknown, parent: string | null) =>
+    parent === 'root' ? threadDraft : null,
+  );
+  setBriefForTests({
+    chatDiscussionState: vi.fn(async () => ({ followed: false })),
+    slackSendAttempts: vi.fn(async () => ({
+      items: [attempt('reply', 'root'), attempt('main', null)],
+      nextCursor: null,
+    })),
+    dismissedChatSends: vi.fn(async () => []),
+    chatDraft: vi.fn(async (id: string) => (id === threadDraft.id ? threadDraft : null)),
+    chatDraftForConversation,
+    onSlackSendChanged: () => () => {},
+    onWhatsappSendChanged: () => () => {},
+    onImessageSendChanged: () => () => {},
+  } as never);
+  await act(async () =>
+    root.render(
+      React.createElement(SlackThreadPane, { conversation, parentId: 'root', composer: null, onClose: () => {} }),
+    ),
+  );
+  for (let i = 0; i < 6; i++) await act(async () => Promise.resolve());
+  const history = host.querySelector('[data-testid="thread-history"]')!;
+  expect(history.getAttribute('data-in-thread')).toBe('true');
+  expect([...history.querySelectorAll('[data-send]')].map((node) => node.getAttribute('data-send'))).toEqual(['reply']);
+  expect(history.textContent).toContain('Not confirmed by Slack');
+  // The reply still blocks its thread draft: Check and Send again stay, and Dismiss is not offered (I1).
+  expect([...history.querySelectorAll('button')].map((button) => button.textContent)).toEqual(['Check', 'Send again…']);
+  expect(chatDraftForConversation).toHaveBeenCalledWith(conversation, 'root');
+});
+
+it('covers only a separate Slack thread and consumes Escape before the thread', async () => {
+  const close = vi.fn();
+  await act(async () =>
+    root.render(
+      React.createElement(PaneMediaPreview, {
+        readerKey: 'conversation',
+        children: React.createElement(SlackThreadPane, {
+          conversation,
+          parentId: 'root',
+          history: React.createElement(MessageMediaStrip, {
+            accountId: 'S',
+            recordId: 'r',
+            files: [{ id: 'f', filename: 'photo.png', state: 'downloaded', mimeType: 'image/png' }],
+            onPreview: vi.fn(),
+          }),
+          composer: null,
+          onClose: close,
+        }),
+      }),
+    ),
+  );
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Preview photo.png"]')!.click());
+  expect(host.querySelector('aside [data-testid="pane-media-preview"]')).toBeTruthy();
+  act(() => {
+    document.activeElement!.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+    );
+  });
+  expect(close).not.toHaveBeenCalled();
+  expect(host.querySelector('[data-testid="pane-media-preview"]')).toBeNull();
 });

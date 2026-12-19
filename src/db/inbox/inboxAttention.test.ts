@@ -1349,7 +1349,7 @@ describe('waiting edge cases (Review focus)', () => {
     expect(grouped(true)).toMatchObject({ conversationCount: 1, messageCount: 1 });
     expect(grouped(true).rows).toMatchObject([{ messageCount: 1, targetId: caughtUnread }]);
     // Reading changes the unread count without a provider write and keeps the section.
-    setRecordRead(db, waitingUnread, true, 1);
+    setRecordRead(db, waitingUnread, true, at(20) * 1000 + 1);
     expect(sections('gmail', undefined, true).attention).toEqual([]);
     expect(sections('gmail').attention).toEqual([waitingUnread, waitingRead].sort());
   });
@@ -1453,10 +1453,10 @@ describe.each(['gmail', 'whatsapp', 'slack'] as const)('Done marks and the three
     const first = f.incoming('m1', 10, 'direct');
     await drain();
     setContactAttention(db, f.contact('ana'), 'always', 1);
-    setRecordRead(db, first, false, 2);
+    setRecordRead(db, first, false, at(20) * 1000 + 2);
     expect(sections(source, accountOf(source), true).attention).toEqual([first]);
     expect(counts(source, true)).toMatchObject({ count: 1 });
-    setRecordRead(db, first, true, 3);
+    setRecordRead(db, first, true, at(20) * 1000 + 3);
     expect(sections(source, accountOf(source), true).attention).toEqual([]);
     expect(counts(source, true)).toMatchObject({ count: 0, caughtUp: 0 });
     expect(sections(source)).toEqual({ ...none, attention: [first] });

@@ -1,3 +1,4 @@
+import { teamsFixture, teamsPageFixture, teamsHistoryFixture } from './sources/microsoft/testing/teamsFixture';
 import type { RowSummaryWording } from '../shared/web/types/priorities';
 /**
  * The dev fixtures (BRIEF_*_FIXTURE), in one place (task 13.3): the only
@@ -174,6 +175,7 @@ async function startBrowserFixtures(
   gmailStatePath: string | null = null,
   /** `BRIEF_CONTACTS_FIXTURE=groups`: the fixture iCloud Contacts also holds 2 contact groups and their cards. */
   contactGroups = false,
+  googleSignedIn = false,
 ): Promise<BrowserFixtures> {
   // Loaded on first use: the test Chromium module loads playwright-core, which main does not load at boot.
   const [
@@ -208,6 +210,7 @@ async function startBrowserFixtures(
   const executablePath = testChromiumPath();
   // The test plays the user: it completes or ends a sign-in through `__briefBrowserFixture` in main.
   const signIn = createSignInFixture({ pagesDir: join(cwd, 'src/shared/node/browser-session/testing/pages/sign-in') });
+  if (googleSignedIn) signIn.complete('google', { email: BROWSER_GMAIL_FIXTURE_EMAIL, name: 'Fixture User' });
   /** Google's signed-in accounts in its own order: the index is the `/u/<n>/` number (tasks 6.7, 6.8). */
   const googleAccounts = () =>
     signIn
@@ -457,6 +460,8 @@ async function startBrowserFixtures(
           (request.app === 'drive' || request.app === 'docs' || request.app === 'driveDownload')
         )
           return drive.route(request);
+        if (request.provider === 'microsoft' && request.app === 'teams' && request.method === 'GET')
+          return teamsPageFixture(microsoftAccounts());
         if (request.provider === 'microsoft' && request.app === 'mail') {
           while (outlookGate && request.method === 'POST' && outlookHeld(request.path)) {
             outlookWaiting += 1;
@@ -640,6 +645,12 @@ async function startBrowserFixtures(
 export function createDevFixtures(env: NodeJS.ProcessEnv = process.env): DevFixtures {
   let browserFixtures: Promise<BrowserFixtures> | null = null;
   return {
+    teamsHistory: (profile) =>
+      env.BRIEF_TEAMS_FIXTURE === profile && env.BRIEF_OUTLOOK_MAIL_FIXTURE === '1' && isAbsolute(profile)
+        ? teamsHistoryFixture
+        : undefined,
+    teamsActions: (profile) =>
+      env.BRIEF_TEAMS_FIXTURE === profile && isAbsolute(profile) && profile.length > 1 ? teamsFixture() : undefined,
     gmailComposeOutcomes: () => gmailComposeOutcomes(env),
     messagesLauncher: (userData, kind) =>
       env.BRIEF_IMESSAGE_FIXTURE === '1'
@@ -687,25 +698,12 @@ export function createDevFixtures(env: NodeJS.ProcessEnv = process.env): DevFixt
         return results;
       };
     },
-    localAskModelFixture: () => {
-      const path = env.BRIEF_LOCAL_ASK_MODEL_FIXTURE;
-      if (!path || !isAbsolute(path)) return null;
-      try {
-        const f = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
-        const text = (k: string): string | null => (typeof f[k] === 'string' ? (f[k] as string) : null);
-        const [url, sha256, binaryPath, documentedPath] = ['url', 'sha256', 'binaryPath', 'documentedPath'].map(text);
-        if (!url || !sha256 || !binaryPath || !documentedPath || typeof f.bytes !== 'number') return null;
-        const externalUrl = text('externalUrl');
-        return { url, sha256, bytes: f.bytes, binaryPath, documentedPath, ...(externalUrl ? { externalUrl } : {}) };
-      } catch {
-        return null;
-      }
-    },
     browserFixtures: () => {
       browserFixtures ??= startBrowserFixtures(
         process.cwd(),
         gmailFixtureStatePath(env),
         env.BRIEF_CONTACTS_FIXTURE === 'groups',
+        env.BRIEF_GMAIL_FIXTURE === 'signed-in',
       ).catch((error: unknown) => {
         browserFixtures = null;
         throw error;

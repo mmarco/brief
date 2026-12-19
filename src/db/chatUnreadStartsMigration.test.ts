@@ -73,7 +73,8 @@ it('gives every existing chat account an upgrade start that freezes the unread s
   const before = Math.floor(Date.now() / 1000) * 1000;
   expect(applyMigrations(old, MIGRATIONS)).toEqual([
     81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107,
-    108, 109,
+    108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130,
+    131, 132,
   ]);
   const after = Math.floor(Date.now() / 1000) * 1000;
   const rows = old

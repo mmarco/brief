@@ -16,14 +16,14 @@ import {
   sweepChatReadJobs,
 } from './chatReadJobs';
 let db: Db;
-const now = Date.UTC(2026, 9, 1);
+const now = 1_700_001_000_000;
 beforeEach(() => {
   db = open(':memory:');
 });
 afterEach(() => db.close());
 /** The unread candidate messages of a scope, as a Mark read job snapshots them. */
 function unread(scope: { sources: Array<'slack' | 'whatsapp' | 'imessage'>; accountIds: string[] }) {
-  const { sql, params } = chatUnreadCandidates(db, scope);
+  const { sql, params } = chatUnreadCandidates(db, scope, now);
   return db.prepare(`SELECT id,source,nativeConversationId FROM (${sql}) ORDER BY id`).all(params) as Array<{
     id: string;
     source: string;
@@ -186,10 +186,15 @@ it('marks a whole conversation snapshot, including unshown messages, without cha
 it('explicit unread is one live-record choice and refuses stale targets instead of claiming success', () => {
   const message = seedRecord(db, 'imessage', 'outgoing', {
       edit: (p) => {
+        p.timestamp = now;
         if (p.source === 'imessage') p.direction = 'outgoing';
       },
     }),
-    other = seedRecord(db, 'imessage', 'other');
+    other = seedRecord(db, 'imessage', 'other', {
+      edit: (p) => {
+        p.timestamp = now;
+      },
+    });
   const before = db.prepare('SELECT * FROM imessage_messages').all();
   markVisibleChatRecords(db, [message.id], false, now);
   markVisibleChatRecords(db, [message.id], false, now + 1);

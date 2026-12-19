@@ -29,7 +29,7 @@ import {
   priorityGroupsInUse,
   priorityState,
 } from './priorities';
-import { UNREAD_SQL } from './recordReadState';
+import { readStateParams, UNREAD_SQL } from './recordReadState';
 import {
   inboxConversationGeneration,
   inboxConversationRows,
@@ -69,7 +69,7 @@ function doneCte(
     AND ${listWhere(source, filter)} AND ${accountHeldWhere(source)}${where}),
   c AS MATERIALIZED (SELECT kind,identity,min(grp) grp,count(*) messageCount,coalesce(sum(unread),0) unreadCount
     FROM d GROUP BY kind,identity)`,
-    params: { ...filter.params, account: account.id, resetAt: priorityState(db).resetAt },
+    params: { ...filter.params, ...readStateParams(account.id, now), resetAt: priorityState(db).resetAt },
   };
 }
 
@@ -171,6 +171,7 @@ export function listPriorityDoneConversations(
       representativeId: string;
       targetId: string;
       targetUnread: number;
+      targetTimestamp: number | null;
       messageCount: number;
       unreadCount: number;
       accountId: string;
@@ -191,7 +192,7 @@ export function listPriorityDoneConversations(
   r AS MATERIALIZED (SELECT g.*,${inboxRepresentativeSql(source)} representativeId FROM g),
   o AS (SELECT r.*,${inboxTimeSql(source)} timestamp,${inboxMicroSql(source)} micro,
     json_array(@source,@account,r.kind,r.identity) key FROM r JOIN ${INBOX_TABLE[source]} m ON m.record_id=r.representativeId)
-  SELECT o.*,(SELECT d.unread FROM d WHERE d.id=o.targetId) targetUnread,@source source,@account accountId FROM o ${after}
+  SELECT o.*,(SELECT d.t FROM d WHERE d.id=o.targetId) targetTimestamp,(SELECT d.unread FROM d WHERE d.id=o.targetId) targetUnread,@source source,@account accountId FROM o ${after}
   ORDER BY timestamp DESC,micro DESC,key DESC LIMIT @limit`,
         )
         .all({
@@ -213,6 +214,7 @@ export function listPriorityDoneConversations(
       representativeId: h.representativeId,
       targetId: h.targetId,
       targetUnread: h.targetUnread === 1,
+      targetTimestamp: h.targetTimestamp,
       messageCount: h.messageCount,
       unreadCount: h.unreadCount,
       priorityGroup: group,

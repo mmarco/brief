@@ -181,3 +181,24 @@ A WhatsApp reaction SHALL target a held live message by its chat, its message id
 #### Scenario: Waiting for a running check
 - **WHEN** the user reacts while a WhatsApp check holds the account's store
 - **THEN** the reaction stays pending and is dispatched after the check releases the store
+
+### Requirement: Blue reaction outlines
+
+Emoji reaction borders in every source and host, including read-only reactions, SHALL use the theme blue accent in both themes. Ownership and availability SHALL remain distinguishable.
+
+#### Scenario: Compare reactions
+- **WHEN** the user views their own reaction beside another reaction
+- **THEN** the outlines are blue and the selected fill stays distinct
+- **AND** read-only reactions retain their restrictions
+
+### Requirement: Exact WhatsApp reaction confirmation
+
+Brief SHALL use WA-JS exclusively in the existing leased WhatsApp session. Brief SHALL add, replace or remove a reaction only on the authorized exact message and verify the signed-in user’s resulting reaction. No other browser or alternate writer is permitted.
+
+#### Scenario: Confirmation is missing
+- **WHEN** a dispatched operation loses its response
+- **THEN** Brief reports uncertainty and checks provider state without issuing a second write
+
+#### Scenario: Target mismatch
+- **WHEN** the page identity or recipient differs from the authorized request
+- **THEN** Brief refuses before sending anything

@@ -10,7 +10,7 @@ import type {
 import type { InspectionSummary } from '../../../shared/web/sourceInspection';
 import type { RecipientWitness } from '../../../shared/web/chatRecipient';
 export type { RecipientWitness } from '../../../shared/web/chatRecipient';
-import type { RecordContacts } from '../../contacts/recordContacts';
+import type { RecordContacts, DmHeadingData } from '../../contacts/recordContacts';
 import type { ChatDetailAdapter } from './detailTypes';
 import type { MessageAttentionType } from '../../../shared/web/attention';
 
@@ -26,6 +26,8 @@ export interface ChatCatalogRow {
   mute_until?: number | null;
   display_name?: string;
   identifier?: string;
+  /** Teams: 1 for a meeting chat. */
+  meeting?: number;
 }
 export interface ThreadRootRow {
   nativeConversationId: string;
@@ -106,7 +108,13 @@ export interface ChatSourceAdapter {
   threadCompareOrder(a: ThreadMember, b: ThreadMember): number;
   descriptorSql: string;
   descriptorUsesParties: boolean;
-  descriptorLabel(db: Db, ref: SourceConversationRef, row: ChatCatalogRow, parties: RecordContacts | undefined): string;
+  descriptorLabel(
+    db: Db,
+    ref: SourceConversationRef,
+    row: ChatCatalogRow,
+    parties: RecordContacts | undefined,
+    heading: DmHeadingData,
+  ): string;
   descriptorMute(row: ChatCatalogRow): ChatMute;
   historyMainClause(excludeReplies: boolean): string;
   historyCursorValid(order: string): boolean;

@@ -51,6 +51,19 @@ export async function runExclusive<T>(db: Db, accountId: string, busyCode: strin
   }
 }
 
+// Mail transfers and metadata own separate queues. A combined import must hold both.
+export function runMailStep<T>(
+  db: Db,
+  account: string,
+  step: 'metadata' | 'files' | undefined,
+  busy: string,
+  work: () => Promise<T>,
+): Promise<T> {
+  const files = () => runExclusive(db, 'mail-files:' + account, busy, work);
+  if (step === 'files') return files();
+  return runExclusive(db, account, busy, step === 'metadata' ? work : files);
+}
+
 /** What a walk hands back; each driver builds its own result from it. */
 export interface SourceStreamResult {
   batchesProcessed: number;

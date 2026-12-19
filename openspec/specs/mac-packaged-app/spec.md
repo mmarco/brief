@@ -6,10 +6,10 @@ Let the owner install Brief on another Mac from a packaged app that carries ever
 ## Requirements
 
 ### Requirement: An installable packaged Mac build
-The project SHALL produce, from one documented command on an Apple Silicon Mac, a DMG containing `Brief.app` (bundle ID `com.briefapp.app`). The app SHALL open on another Apple Silicon Mac without Node, npm, a repository checkout or a `.env` file. It SHALL contain every helper the Mac sources and models use (imsg, gog, wacli, slacrawl, the reader-media tools, the Ollama runtime and the Bonsai `llama-server`), each at its pinned, sha256-verified version. It SHALL also contain the native SQLite, sqlite-vec and Apple Contacts bindings in a loadable form. Building the DMG SHALL NOT rebuild, re-sign or move the dev bundle at `$HOME/Library/Application Support/Brief-Dev/Brief-Dev.app`.
+The project SHALL produce, from one documented command on an Apple Silicon Mac, a DMG containing `Brief.app` (bundle ID `com.briefapp.app`). The app SHALL open on another Apple Silicon Mac without Node, npm, a repository checkout or a `.env` file. It SHALL contain every helper the Mac sources and models use (imsg, gog, wacli, slacrawl, the reader-media tools and the Ollama runtime that Search uses), each at its pinned, sha256-verified version. It SHALL also contain the native SQLite, sqlite-vec and Apple Contacts bindings in a loadable form. Building the DMG SHALL NOT rebuild, re-sign or move the dev bundle at `$HOME/Library/Application Support/Brief-Dev/Brief-Dev.app`.
 
 #### Scenario: Fresh Mac
-- **WHEN** the owner copies the DMG to a Mac that has never had Brief, Node, Ollama or llama.cpp, and opens `Brief.app` after approving it once in System Settings › Privacy & Security
+- **WHEN** the owner copies the DMG to a Mac that has never had Brief, Node or Ollama, and opens `Brief.app` after approving it once in System Settings › Privacy & Security
 - **THEN** Brief opens to the Setup page with an empty profile, and Settings shows every source's helper as available
 
 #### Scenario: Apple Contacts binding

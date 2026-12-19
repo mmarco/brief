@@ -13,6 +13,8 @@ function rows<T>(profile: string, sql: string, ...args: unknown[]): T[] {
     db.close();
   }
 }
+/** A staged attachment chip shows its short size once its private copy is ready (messaging-polish D8). */
+const READY_SIZE = /\d (?:B|KB|MB|GB)/;
 function sends(path: string): Array<{ params: Record<string, unknown> }> {
   return existsSync(path)
     ? (JSON.parse(readFileSync(path, 'utf8')) as { sends: Array<{ params: Record<string, unknown> }> }).sends
@@ -57,7 +59,7 @@ test('typed SMS needs explicit service, email rejects SMS, and restart does not 
     await page.getByRole('button', { name: 'Continue' }).click();
     const body = `Fixture SMS ${Date.now()}`;
     await page.getByRole('textbox', { name: 'Message', exact: true }).fill(body);
-    await expect(page.getByRole('region', { name: 'Messages send preview' })).toContainText('+14155550199');
+    await expect(page.locator('.chat-imessage-destination')).toContainText('+14155550199');
     expect(sends(state)).toHaveLength(0);
     await page.getByRole('button', { name: 'Send', exact: true }).click();
     await expect.poll(() => sends(state).length, { timeout: 30_000 }).toBe(1);
@@ -67,9 +69,7 @@ test('typed SMS needs explicit service, email rejects SMS, and restart does not 
       service: 'sms',
       transport: 'applescript',
     });
-    await expect(page.getByRole('region', { name: 'Messages delivery status' })).toContainText(
-      /Accepted by Messages|In message history/,
-    );
+    await expect(page.locator('.chat-composer__status')).toContainText(/Accepted by Messages|In message history/);
     await app.close();
     app = await launch();
     page = await app.firstWindow();
@@ -143,12 +143,10 @@ test('existing group sends text then a separate file, and a later file-only revi
       dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] });
     }, file);
     await page.getByRole('button', { name: 'Attach files', exact: true }).click();
-    await expect(page.locator('.chat-draft-files')).toContainText('Ready', { timeout: 30_000 });
+    await expect(page.locator('.chat-draft-files')).toContainText(READY_SIZE, { timeout: 30_000 });
     const body = `Family fixture ${Date.now()}`;
     await page.getByRole('textbox', { name: 'Message', exact: true }).fill(body);
-    const preview = page.getByRole('region', { name: 'Messages send preview' });
-    await expect(preview).toContainText('Text · separate message');
-    await expect(preview).toContainText('separate.txt · separate message');
+    await expect(page.locator('.chat-draft-files')).toContainText('separate.txt');
     await page.getByRole('button', { name: 'Send', exact: true }).click();
     await expect.poll(() => sends(state).length, { timeout: 30_000 }).toBe(2);
     expect(sends(state).map(({ params }) => ('text' in params ? 'text' : 'file'))).toEqual(['text', 'file']);
@@ -160,15 +158,17 @@ test('existing group sends text then a separate file, and a later file-only revi
     ).toEqual(['text', 'file']);
     await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toHaveValue('');
     await expect(page.locator('.chat-draft-files')).toHaveCount(0);
+    // The conversation shows the sent text at once: the send itself, or the imported message once it arrives.
+    await expect(page.getByTestId('chat-history')).toContainText(body, { timeout: 30_000 });
     const secondFile = join(realpathSync(profile), 'file-only.txt');
     writeFileSync(secondFile, 'Second test-owned attachment\n');
     await app.evaluate(({ dialog }, path) => {
       dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] });
     }, secondFile);
     await page.getByRole('button', { name: 'Attach files', exact: true }).click();
-    await expect(page.locator('.chat-draft-files')).toContainText('Ready', { timeout: 30_000 });
-    await expect(preview).not.toContainText('Text · separate message');
-    await expect(preview).toContainText('file-only.txt · separate message');
+    await expect(page.locator('.chat-draft-files')).toContainText(READY_SIZE, { timeout: 30_000 });
+    await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toHaveValue('');
+    await expect(page.locator('.chat-draft-files')).toContainText('file-only.txt');
     await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeEnabled();
     await page.getByRole('button', { name: 'Send', exact: true }).click();
     await expect.poll(() => sends(state).length, { timeout: 30_000 }).toBe(3);

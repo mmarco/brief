@@ -1,4 +1,4 @@
-/** Each desktop window starts with the icon rail. Only the People list preference persists on this device. */
+/** New windows start with the icon rail. Reloads keep the width for this window. Only the People list preference persists on this device. */
 import { useSyncExternalStore } from 'react';
 
 export interface NavigationLayout {
@@ -7,6 +7,7 @@ export interface NavigationLayout {
 }
 
 type Key = keyof NavigationLayout;
+const RAIL_KEY = 'brief.navigation.collapsed';
 const PEOPLE_KEY = 'brief.navigation.peopleOpen';
 const DEFAULTS: NavigationLayout = { collapsed: true, peopleOpen: true };
 const CHANGE_EVENT = 'brief:navigation-layout-change';
@@ -15,9 +16,9 @@ let session: Partial<NavigationLayout> = {};
 function read(key: Key): boolean {
   const chosen = session[key];
   if (chosen !== undefined) return chosen;
-  if (key === 'collapsed') return DEFAULTS.collapsed;
   try {
-    const stored = window.localStorage.getItem(PEOPLE_KEY);
+    const stored =
+      key === 'collapsed' ? window.sessionStorage.getItem(RAIL_KEY) : window.localStorage.getItem(PEOPLE_KEY);
     if (stored === 'true') return true;
     if (stored === 'false') return false;
   } catch {
@@ -30,6 +31,7 @@ function write(key: Key, value: boolean): void {
   session = { ...session, [key]: value };
   try {
     if (key === 'peopleOpen') window.localStorage.setItem(PEOPLE_KEY, String(value));
+    else window.sessionStorage.setItem(RAIL_KEY, String(value));
   } catch {
     /* The window's choice still holds. */
   }
@@ -64,6 +66,7 @@ export function setPeopleOpen(open: boolean): void {
 }
 
 /** Tests only: forget this window's choices. */
-export function resetNavigationLayoutForTests(): void {
+export function resetNavigationLayoutForTests(reload = false): void {
   session = {};
+  if (!reload) window.sessionStorage.removeItem(RAIL_KEY);
 }

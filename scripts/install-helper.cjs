@@ -91,7 +91,6 @@ const KNOWN_HELPERS = {
   imsg: { legacySkipEnv: 'BRIEF_SKIP_IMSG_INSTALL' },
   'reader-media': { legacySkipEnv: null },
   ollama: { legacySkipEnv: null },
-  'llama-prism': { legacySkipEnv: null },
 };
 
 function log(name, msg) {
@@ -182,6 +181,15 @@ async function installOne(name) {
     }
   }
 
+  if (name === 'ollama' && process.platform === 'win32' && process.arch === 'arm64') {
+    const { selectArtifact } = require('./windows/helper-artifact.cjs');
+    const artifact = selectArtifact(lock, process);
+    if (!artifact.available) throw Error(artifact.reason);
+    const { installWindowsPayload } = require('./windows/helper-install.cjs');
+    await installWindowsPayload({ root: REPO_ROOT, name, artifact, downloadFile });
+    log(name, 'verified Windows ARM64 runtime ' + lock.version);
+    return;
+  }
   const wantPlatform = lock.platform || 'darwin';
   if (
     process.platform !== wantPlatform &&

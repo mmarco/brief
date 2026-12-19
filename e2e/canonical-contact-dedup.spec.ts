@@ -16,7 +16,53 @@ import { launchStockElectron } from './helpers/stockElectronLaunch';
  * fixture's default six, suggests a name for a sender no card holds. Together they cover a shared identity, a person
  * with no card, and the user's merge and split.
  */
-const env = { BRIEF_GMAIL_FIXTURE: '1', BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1' };
+const env = { BRIEF_GMAIL_FIXTURE: '1', BRIEF_OLLAMA_ORIGIN: 'http://127.0.0.1:1' };
+
+test('a Contact opens its grouped review and only the confirmed selection merges', async () => {
+  test.setTimeout(120_000);
+  const profile = createTestProfile();
+  let app: Awaited<ReturnType<typeof launchStockElectron>> | undefined;
+  try {
+    await seedRetainedAppleFixtures(profile.profileDir, { contacts: true, nameMatches: true });
+    app = await launchStockElectron(profile.profileDir, env);
+    const page = await app.firstWindow();
+    await page.waitForFunction(() => !!window.brief);
+    const matches = () =>
+      page.evaluate(async () =>
+        (await window.brief.listPeopleReview({ section: 'same-person', limit: 50 })).items.find(
+          (item) => item.kind === 'name-match',
+        ),
+      );
+    await expect.poll(async () => (await matches())?.candidates.length).toBe(3);
+    const member = (await matches())!.candidates[2]!;
+    await page.evaluate((id) => {
+      location.hash = '/contact/' + encodeURIComponent(id);
+    }, member.contactId);
+    await page.getByTestId('contact-review-matches').click();
+    await expect(page.getByRole('tab', { name: /^Review/ })).toHaveAttribute('aria-selected', 'true');
+    const rows = page.getByTestId('review-name-match-candidate');
+    await expect(rows).toHaveCount(3);
+    await expect(page.getByTestId('review-name-match-preview')).toBeDisabled();
+    for (const address of ['alice@example.com', 'alice.lin@example.org'])
+      await rows.filter({ hasText: address }).getByRole('checkbox').check();
+    await page.getByTestId('review-name-match-preview').click();
+    await expect(page.getByTestId('review-name-match-confirm')).toBeVisible();
+    expect((await matches())?.candidates).toHaveLength(3);
+    await page.getByTestId('review-name-match-confirm').click();
+    await expect.poll(async () => (await matches())?.candidates.length, { timeout: 30_000 }).toBe(2);
+    expect((await matches())?.candidates.some((c) => c.identifier === 'alice.reversed@example.org')).toBe(true);
+    await page.evaluate(() => {
+      location.hash = '/contacts';
+    });
+    await expect(page.getByRole('tab', { name: 'All contacts' })).toHaveAttribute('aria-selected', 'true');
+    await page.getByRole('tab', { name: /^Review/ }).click();
+    await page.getByTestId('review-name-match-dismiss').click();
+    await expect.poll(matches).toBeUndefined();
+  } finally {
+    await app?.close();
+    profile.cleanup();
+  }
+});
 
 test('keeps cards that share only a phone as two people holding it, keeps card-less senders, and obeys the user', async () => {
   test.setTimeout(240_000);

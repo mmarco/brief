@@ -36,7 +36,7 @@ import {
   type SourceFileJobs,
 } from './sourceFileStore';
 import type { SourceFileProgressOptions } from './sourceFileProgress';
-import { MESSAGE_ATTACHMENT_AUTO_LIMIT } from '../../shared/web/messageAttachmentSize';
+import { automaticDownloadLimitBytesFor } from '../../shared/web/messageAttachmentSize';
 
 /** The shared port, with Slack's explicit requests before automatic small files. */
 export function slackFileJobs(db: Db, now: () => number = Date.now): SourceFileJobs<SlackFileJob> {
@@ -84,6 +84,7 @@ async function download(
   tempPath: string,
   pace: SlackPace,
   signal: AbortSignal,
+  automaticLimit: number,
 ): Promise<void> {
   requireSource(job.downloadable === 1, SLACK_FILE_NOT_DOWNLOADABLE);
   const staging = `${tempPath}${STAGING}`;
@@ -102,7 +103,7 @@ async function download(
     requireSource(written?.isFile() && !written.isSymbolicLink(), 'slack-helper-failed');
     signal.throwIfAborted();
     requireSource(
-      job.requested_at !== null || (written?.size ?? Infinity) < MESSAGE_ATTACHMENT_AUTO_LIMIT,
+      job.requested_at !== null || (written?.size ?? Infinity) < automaticLimit,
       'attachment-auto-size-limit',
     );
     await rename(target, tempPath);
@@ -145,11 +146,11 @@ export async function downloadSlackFiles(
       {
         cancelledCode: 'download-cancelled',
         failedCode: 'download-failed',
-        automaticLimitBytes: MESSAGE_ATTACHMENT_AUTO_LIMIT,
+        automaticLimitBytes: () => automaticDownloadLimitBytesFor('slack'),
         ...(maxJobs === undefined ? {} : { maxJobs }),
         progressOptions: { ...progress, idleMs: SLACK_DOWNLOAD_IDLE_MS, stat: slackDownloadSize },
         acquire: async (job, tempPath, abortSignal) => {
-          await download(client, job, tempPath, pace, abortSignal);
+          await download(client, job, tempPath, pace, abortSignal, automaticDownloadLimitBytesFor('slack'));
           failedInARow = 0;
         },
         // Offline, the session lost or the workspace paused: every other download would fail the same way. 1 file that

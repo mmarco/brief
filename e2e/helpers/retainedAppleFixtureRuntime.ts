@@ -7,6 +7,7 @@ import { createChatWithFirstTurn, insertAssistantMessage, finishAssistantMessage
 import { existsSync, realpathSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { open, type Db } from '../../src/db';
+import { runAppleLocalRemoval } from '../../src/main/browser-session/appleUpgrade';
 import { disconnectSource, type RetentionPorts } from '../../src/main/sourceRetention';
 import { activateImessage, IMESSAGE_FIXTURE_STORE } from '../../src/db/imessage/imessageAccounts';
 import { ensureSourceAccount } from '../../src/db/source/sourceAccounts';
@@ -14,7 +15,11 @@ import { createImessageFixture } from '../../src/connectors/imessage/test-fixtur
 import type { ImsgFixtureScenario } from '../../src/connectors/imessage/fixture-core.mjs';
 import { ImsgClient } from '../../src/connectors/imessage/imsg-client';
 import { runImessageSource } from '../../src/main/imessageSourceDriver';
-import { seedLocalAppleContacts } from '../../src/main/testing/appleContactsSeed';
+import {
+  seedLocalAppleContacts,
+  importLocalAppleContacts,
+  LOCAL_CONTACTS_CARDS,
+} from '../../src/main/testing/appleContactsSeed';
 import { seedLocalAppleMail, type LocalMailMessage } from '../../src/main/testing/appleMailSeed';
 import { stepContactProjection } from '../../src/db/contacts/contactProjection';
 import { fixturePayload } from '../../src/index/testing/sourceFixture';
@@ -28,7 +33,9 @@ type FixtureOptions = {
   imessage?: boolean;
   imessageScenario?: ImsgFixtureScenario;
   contacts?: boolean;
+  nameMatches?: boolean;
   appleMail?: boolean;
+  afterAppleUpgrade?: boolean;
   upcomingContactEvents?: boolean;
   eventTitles?: string[];
   eventSeriesIds?: (string | null)[];
@@ -208,9 +215,38 @@ export async function seedRetainedAppleFixtures(profile: string, options: Fixtur
     if (db.prepare("SELECT 1 FROM source_accounts WHERE source IN ('imessage','apple-contacts') LIMIT 1").get())
       throw Error('retained-fixture-already-seeded');
     const signal = new AbortController().signal;
+    // Exercise retained readers in a fresh, already upgraded fixture. No source exists at upgrade time.
+    if (options.afterAppleUpgrade) {
+      await runAppleLocalRemoval({
+        db,
+        now: () => options.now ?? Date.now(),
+        noticeShown: async () => {
+          throw Error('unexpected-existing-apple-account');
+        },
+        retry: async () => {
+          throw Error('unexpected-apple-retention-operation');
+        },
+      });
+    }
     if (options.imessage) await seedMessages(db, profile, options, attachmentsRoot, signal);
     if (options.appleMail) await seedMail(db, profile, options.now ?? Date.now());
-    if (options.contacts) seedLocalAppleContacts(db);
+    if (options.contacts) {
+      const account = seedLocalAppleContacts(db);
+      if (options.nameMatches) {
+        const alice = LOCAL_CONTACTS_CARDS.find((c) => c.identifier === 'FIXTURE-ALICE')!;
+        importLocalAppleContacts(
+          db,
+          account.id,
+          undefined,
+          ['lin', 'reversed'].map((variant) => ({
+            ...alice,
+            identifier: 'FIXTURE-ALICE-' + variant,
+            ...(variant === 'lin' ? { middleName: 'Lin' } : { givenName: 'Chen', familyName: 'Alice' }),
+            emailAddresses: [{ label: 'home', value: `alice.${variant}@example.org` }],
+          })),
+        );
+      }
+    }
     if (options.upcomingContactEvents)
       seedUpcomingContactEvents(db, options.now ?? Date.now(), options.eventTitles, options.eventSeriesIds);
     for (const { question, timestamp } of options.savedChats ?? []) {

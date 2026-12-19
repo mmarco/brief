@@ -99,6 +99,14 @@ describe('People three tabs contract (restructure-people-three-tabs D3, D6-D8)',
     expect(list.safeParse([{ section: 'new-senders', limit: 5, cursor: 'x'.repeat(513) }]).success).toBe(false);
     expect(list.safeParse([{ section: 'new-senders', limit: 5, now: 1 }]).success).toBe(false);
     const item = REQUESTS.peopleReviewItem.args;
+    expect(item.safeParse([{ kind: 'name-match', id: 'c2' }]).success).toBe(true);
+    const decide = REQUESTS.decideContactNameMatch.args;
+    const group = { contactId: 'c1', revision: 'rev', action: 'merge', selected: ['c2', 'c3'] };
+    expect(decide.safeParse([group]).success).toBe(true);
+    expect(decide.safeParse([{ ...group, selected: ['c1'] }]).success).toBe(false);
+    expect(decide.safeParse([{ ...group, selected: ['c1', 'c1'] }]).success).toBe(false);
+    expect(decide.safeParse([{ ...group, action: 'dismiss' }]).success).toBe(false);
+    expect(decide.safeParse([{ ...group, action: 'dismiss', selected: [] }]).success).toBe(true);
     expect(item.safeParse([{ kind: 'contact', id: 'c1' }]).success).toBe(true);
     expect(item.safeParse([{ kind: 'suggestion', id: 's1' }]).success).toBe(true);
     expect(item.safeParse([{ kind: 'group', id: 'g1' }]).success).toBe(false);

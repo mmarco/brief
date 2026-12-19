@@ -30,6 +30,7 @@ export interface WhatsappFixtureMessage {
   senderName?: string;
   at: number;
   text?: string;
+  offscreen?: boolean;
 }
 
 /** A send or upload that reached the fixture WhatsApp Web. */
@@ -133,15 +134,17 @@ export async function pairWhatsappFixture<T>(
   start: () => Promise<T>,
   o: { number?: string; beforePairing?: () => Promise<unknown> } = {},
 ): Promise<T> {
-  const started = start();
   // Brief starts Chrome on the resolved profile path (on macOS the temporary folder is behind a link).
-  await signInInWindow(realpathSync(profileDir), async () => {
-    await o.beforePairing?.();
-    await app.evaluate((_electron, n) => {
-      (globalThis as unknown as InMain).__briefBrowserFixture.complete('whatsapp', { number: n });
-    }, o.number ?? NUMBER);
-  });
-  return started;
+  const [result] = await Promise.all([
+    start(),
+    signInInWindow(realpathSync(profileDir), async () => {
+      await o.beforePairing?.();
+      await app.evaluate((_electron, n) => {
+        (globalThis as unknown as InMain).__briefBrowserFixture.complete('whatsapp', { number: n });
+      }, o.number ?? NUMBER);
+    }),
+  ]);
+  return result;
 }
 
 /** Add WhatsApp account through main's Connect, then wait for Ana's chat; returns the account id. */
@@ -205,5 +208,10 @@ export async function attachFiles(app: ElectronApplication, page: Page, files: s
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: paths });
   }, files);
   await page.getByRole('button', { name: 'Attach files', exact: true }).click();
-  await expect(page.locator('.chat-draft-files')).toContainText('Ready', { timeout: 30_000 });
+  // A ready chip shows the file's short size, such as "22 B" (messaging-polish D8).
+  for (const file of files)
+    await expect(page.locator('.chat-draft-file').filter({ hasText: file.split(/[\\/]/).pop()! })).toContainText(
+      /\d (?:B|KB|MB|GB)/,
+      { timeout: 30_000 },
+    );
 }

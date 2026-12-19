@@ -45,7 +45,7 @@ export function chatScopeAccounts(db: Db, scope: ChatScope): Array<SourceAccount
   if (!Array.isArray(scope.sources) || !Array.isArray(scope.accountIds) || scope.sources.some((s) => !isChatSource(s)))
     throw new Error('invalid-chat-scope');
   if (
-    scope.sources.length > 3 ||
+    scope.sources.length > CHAT_SOURCES.length ||
     scope.accountIds.length > 100 ||
     scope.accountIds.some((id) => typeof id !== 'string' || !id || id.length > 512)
   )
@@ -105,6 +105,7 @@ export function getChatNavigation(db: Db): ChatNavigationState {
   if (!row) return { mode: 'brief', sources: [...CHAT_SOURCES], accountIds: [], hiddenAccountIds: [] };
   return resolveChatNavigation(db, {
     mode: row.mode,
+    // An earlier profile saved its Teams visibility as a 'teams' entry here: it reads as Teams selected.
     sources: arrayOfStrings(row.sources_json).filter(isChatSource),
     hiddenAccountIds: arrayOfStrings(row.hidden_accounts_json),
   });
@@ -114,7 +115,7 @@ export function setChatNavigation(db: Db, choice: ChatNavigationChoice): ChatNav
   if (
     !Array.isArray(choice.sources) ||
     !Array.isArray(choice.hiddenAccountIds) ||
-    choice.sources.length > 3 ||
+    choice.sources.length > CHAT_SOURCES.length ||
     choice.sources.some((s) => !isChatSource(s)) ||
     choice.hiddenAccountIds.length > 100 ||
     choice.hiddenAccountIds.some((id) => typeof id !== 'string' || !id || id.length > 512)

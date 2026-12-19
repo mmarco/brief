@@ -7,15 +7,15 @@
   padding: 0;
 }
 
-.message-reaction-chip {
+.message-reactions .message-reaction-chip {
   display: inline-flex;
   min-height: 26px;
   align-items: center;
   gap: 4px;
   padding: 2px 8px;
-  border: 1px solid var(--brief-outline);
-  border-radius: 999px;
-  background: var(--brief-paper);
+  border: 1px solid var(--brief-action-hover);
+  border-radius: 4px;
+  background: var(--brief-surface);
   color: var(--brief-ink);
   font: var(--brief-type-small);
   font-variant-numeric: tabular-nums;
@@ -92,7 +92,7 @@
 /* The user's own reaction controls on a live Slack or WhatsApp message (add-emoji-reactions-and-picker D6). The chip
    keeps its look; only these marks are added. Emoji are content: Brief's own marks are bundled icons. */
 .message-reaction-chip[data-own] {
-  border-color: var(--brief-action);
+  background: var(--brief-hover);
 }
 
 .message-reaction-chip[data-request] {

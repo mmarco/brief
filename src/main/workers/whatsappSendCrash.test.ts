@@ -606,7 +606,8 @@ it('on the browser path, a send whose page answer is lost is uncertain, is never
     };
     const context = { ...setup.context, browser: pageSpec };
     const options = {
-      withPage: ((spec, run, signal) => withWorkerAccountPage(spec, run, signal, pageLease())) as NonNullable<
+      withPage: ((spec, run, signal) =>
+        withWorkerAccountPage({ ...spec, feature: 'whatsapp.send' }, run, signal, pageLease())) as NonNullable<
         WhatsappSendWorkerOptions['withPage']
       >,
       browserPort: () => port,
@@ -654,7 +655,8 @@ it('on the browser path, a send is confirmed from the page', async () => {
       },
     };
     const sent = await runWhatsappSendWorker(db, work, context, {
-      withPage: (spec, run, signal) => withWorkerAccountPage(spec, run, signal, pageLease()),
+      withPage: (spec, run, signal) =>
+        withWorkerAccountPage({ ...spec, feature: 'whatsapp.send' }, run, signal, pageLease()),
       browserPort: () => port,
     });
     expect(sent).toMatchObject({ state: 'sent', nativeMessageId: '3EB0PAGE0001' });
@@ -698,7 +700,8 @@ it('on the browser path, a send whose account page is refused before its claim f
       },
     };
     const refused = await runWhatsappSendWorker(db, work, context, {
-      withPage: (spec, run, signal) => withWorkerAccountPage(spec, run, signal, pageLease({ deny: true })),
+      withPage: (spec, run, signal) =>
+        withWorkerAccountPage({ ...spec, feature: 'whatsapp.send' }, run, signal, pageLease({ deny: true })),
       browserPort: () => port,
     });
     expect(refused).toMatchObject({ state: 'failed-before-dispatch', errorCode: 'sign-in-needed' });
@@ -706,7 +709,8 @@ it('on the browser path, a send whose account page is refused before its claim f
     // The same authority never sends; Retry after Reconnect makes a successor that does.
     await expect(
       runWhatsappSendWorker(db, work, context, {
-        withPage: (spec, run, signal) => withWorkerAccountPage(spec, run, signal, pageLease()),
+        withPage: (spec, run, signal) =>
+          withWorkerAccountPage({ ...spec, feature: 'whatsapp.send' }, run, signal, pageLease()),
         browserPort: () => port,
       }),
     ).rejects.toThrow();
@@ -726,7 +730,8 @@ it('on the browser path, a send whose account page is refused before its claim f
       { action: 'execute', operationId: successor, authorizationId: whatsappPreparedAuthorization(db, successor)! },
       context,
       {
-        withPage: (spec, run, signal) => withWorkerAccountPage(spec, run, signal, pageLease()),
+        withPage: (spec, run, signal) =>
+          withWorkerAccountPage({ ...spec, feature: 'whatsapp.send' }, run, signal, pageLease()),
         browserPort: () => port,
       },
     );

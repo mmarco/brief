@@ -2,7 +2,7 @@
   flex: none;
   min-height: 72px;
   padding: 12px 16px;
-  background: var(--brief-paper);
+  background: var(--brief-surface);
 }
 
 .chat-conversation-page--thread .chat-thread-pane {
@@ -18,7 +18,7 @@
 .chat-conversation-page--thread .chat-conversation-main > .chat-conversation-header {
   min-height: 88px;
   padding: 12px 24px;
-  background: var(--brief-paper);
+  background: var(--brief-surface);
 }
 
 .chat-thread-pane > .chat-history--bounded-thread {

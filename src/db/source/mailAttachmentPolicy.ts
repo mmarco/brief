@@ -11,3 +11,16 @@ export const cidImageSql = (a: string): string =>
 
 export const mailBodyOrInlineSql = `(a.body_format IS NOT NULL OR ${cidImageSql('a')})`;
 export const outlookInlineImageSql = `(a.kind='file' AND ${cidImageSql('a')})`;
+
+export const OUTLOOK_PREVIEW_PREFIX = 'Outlook preview - ';
+/** Only local presentation uses the published preview name. Keep the source attachment row unchanged. */
+export function outlookCopySql(job: 'd' | 's') {
+  const localName = `substr(${job}.relative_path,length(${job}.account_id)+2)`;
+  const preview = `(a.kind='item' AND ${job}.state='downloaded' AND ${job}.fingerprint=a.fingerprint
+    AND ${localName} GLOB '${OUTLOOK_PREVIEW_PREFIX}*.txt')`;
+  return {
+    name: `CASE WHEN ${preview} THEN ${localName} ELSE a.filename END`,
+    mime: `CASE WHEN ${preview} THEN 'text/plain' ELSE a.mime_type END`,
+    size: `CASE WHEN ${preview} THEN ${job}.byte_count ELSE a.declared_size END`,
+  };
+}

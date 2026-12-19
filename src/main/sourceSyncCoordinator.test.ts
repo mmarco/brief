@@ -231,7 +231,7 @@ describe('source run coordinator', () => {
     // Whatever Apple Account the run reads, it is the store's one key.
     expect(mail('me@icloud.example')).toEqual({
       key: storeExecutionKey('apple-mail'),
-      lane: 'local',
+      lane: 'mail-files:apple-mail-store',
     });
     expect(mail('other@icloud.example').key).toBe(storeExecutionKey('apple-mail'));
     expect(notes).toEqual({ key: storeExecutionKey('apple-notes'), lane: 'local' });
@@ -342,7 +342,8 @@ describe('obsidian lane (add-obsidian-source D95)', () => {
 describe('one lane owner (one-owner-for-sync-lanes)', () => {
   // Only the fields backfillExecutionKey reads; the Record makes a new kind add a spec here.
   const sourceAccount = { id: 'acct', key: 'k', generation: 1 };
-  const minimal: Record<SourceKind, BackfillSpec> = {
+  // Teams history runs as TeamsHistoryWork, not as a backfill spec (backfill-protocol.ts).
+  const minimal: Record<Exclude<SourceKind, 'teams'>, BackfillSpec> = {
     gmail: { kind: 'gmail', sourceAccount } as BackfillSpec,
     'google-calendar': { kind: 'google-calendar', sourceAccount } as BackfillSpec,
     'google-contacts': { kind: 'google-contacts', sourceAccount } as BackfillSpec,
@@ -357,19 +358,23 @@ describe('one lane owner (one-owner-for-sync-lanes)', () => {
     slack: { kind: 'slack', sourceAccount, step: 'check' } as BackfillSpec,
     'outlook-mail': { kind: 'outlook-mail', sourceAccount } as BackfillSpec,
   };
-  it.each([...SOURCE_KINDS])('runs a %s spec on the lane the table gives that kind', (kind) => {
-    expect(backfillExecutionKey(minimal[kind]).lane).toBe(laneQueue(SOURCE_SYNC_LANE[kind], 'acct'));
-  });
+  it.each(SOURCE_KINDS.filter((kind) => kind !== 'teams'))(
+    'runs a %s spec on the lane the table gives that kind',
+    (kind) => {
+      expect(backfillExecutionKey(minimal[kind]).lane).toBe(laneQueue(SOURCE_SYNC_LANE[kind], 'acct'));
+    },
+  );
   it('runs a Google Drive check on its own google queue, per app and account', () => {
     expect(backfillExecutionKey(minimal['google-drive'])).toEqual({ key: 'google-drive:acct', lane: 'google:acct' });
   });
-  it('Gmail metadata and files of one account still serialize', async () => {
+  it('downloads on a dedicated mail lane while metadata continues', async () => {
     const owner = new SourceSyncCoordinator();
     const metadata = { kind: 'gmail', sourceAccount: { id: 'g', key: 'g', generation: 1 } } as BackfillSpec;
     const files = { ...metadata, step: 'files' } as BackfillSpec;
     const a = backfillExecutionKey(metadata);
     const b = backfillExecutionKey(files);
-    expect(a).toEqual(b);
+    expect(a.key).toEqual(b.key);
+    expect(a.lane).not.toEqual(b.lane);
     let release: () => void = () => {};
     const order: string[] = [];
     const first = owner.run(
@@ -389,10 +394,10 @@ describe('one lane owner (one-owner-for-sync-lanes)', () => {
       order.push('files');
     });
     await Promise.resolve();
-    expect(order).toEqual([]);
+    expect(order).toEqual(['files']);
     release();
     await Promise.all([first, second]);
-    expect(order).toEqual(['metadata', 'files']);
+    expect(order).toEqual(['files', 'metadata']);
   });
   it('runs Slack downloads and Free up space on the slack-files lane, beside its checks (add-slack-source)', () => {
     expect(backfillExecutionKey(minimal.slack)).toEqual({ key: 'slack:acct', lane: 'slack:acct' });
@@ -535,9 +540,12 @@ describe('Microsoft accounts share one lane (add-microsoft-outlook-mail)', () =>
     },
   });
 
-  it("puts every Outlook account's operations in the one 'microsoft' queue, never Google's", () => {
+  it('keeps Outlook file batches separate from Microsoft metadata', () => {
     expect(backfillExecutionKey(spec('a'))).toEqual({ key: 'outlook-mail:a', lane: 'microsoft' });
-    expect(backfillExecutionKey(spec('b', 'files'))).toEqual({ key: 'outlook-mail:b', lane: 'microsoft' });
+    expect(backfillExecutionKey(spec('b', 'files'))).toEqual({
+      key: 'outlook-mail:b',
+      lane: 'mail-files:outlook-mail:b',
+    });
     for (const s of [spec('a'), spec('b', 'metadata'), spec('c', 'files')])
       expect(backfillExecutionKey(s).lane).not.toBe('google');
   });

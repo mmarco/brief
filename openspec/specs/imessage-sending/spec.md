@@ -8,7 +8,7 @@ Let the user send reviewed text and files through Messages from Brief, with expl
 
 ### Requirement: Sending requires explicit current saved preparation
 
-Brief SHALL allow explicit Send or Cmd/Ctrl+Enter from eligible iMessage conversation and Inbox draft composers. It SHALL save the current revision before authorizing immutable text, target, service and ordered file parts. Ordinary Enter SHALL insert a newline; input-method composition SHALL not trigger sending. Repeated acceptance of the same account/draft/revision SHALL return the same operation without another dispatch. Changing preparation while saving or validating SHALL require review of the new revision. Mounting, typing, navigation, Reply, import, reconnect and relaunch SHALL never authorize sending. Personal, work and ambiguous contexts SHALL use the same sending rules.
+Brief SHALL allow explicit Send or Cmd/Ctrl+Enter from eligible iMessage New message, conversation and Inbox draft composers. It SHALL save the current revision before authorizing immutable text, target, service and ordered file parts. Ordinary Enter SHALL insert a newline; input-method composition SHALL not trigger sending. Repeated acceptance of the same account/draft/revision SHALL return the same operation without another dispatch. If preparation changes while Brief saves or validates it, the changed revision SHALL require a new Send action. Mounting, typing, navigation, Reply, import, reconnect and relaunch SHALL never authorize sending. Personal, work and ambiguous contexts SHALL use the same sending rules.
 
 #### Scenario: Duplicate Send while saving
 
@@ -52,7 +52,7 @@ Existing direct and group sends SHALL use the selected account's native conversa
 #### Scenario: Status after Send names the conversation
 
 - **WHEN** a send to a named group or a held direct conversation is accepted, uncertain or partly sent
-- **THEN** its status panel names that conversation as the composer header did, not by its internal identifier, and the service is shown as Unknown when it is not known
+- **THEN** Brief opens that conversation, which names it as the composer did, not by its internal identifier, and the state under the sent message shows the service, or Unknown when it is not known
 
 ### Requirement: Only the current live Messages store can send
 
@@ -89,7 +89,7 @@ Outbound files SHALL use verified private chooser copies identified by stored ID
 
 ### Requirement: Multipart sends expose partial outcomes
 
-A reviewed batch SHALL send its nonempty text first, followed by one operation for each selected file in displayed order. The preview SHALL explain that these are separate messages. Execution SHALL stop on a failed or uncertain part, lifecycle change or interruption. Acknowledged parts SHALL never be silently repeated. Remaining parts SHALL require explicit Send remaining after interruption; cancellation SHALL stop only unstarted work. Completing a batch SHALL clear only the sent draft revision, preserving newer edits.
+A reviewed batch SHALL send its nonempty text first, followed by one operation for each selected file in displayed order. The conversation SHALL show each part as its own sent message with its own state, as Messages does; the composer SHALL NOT show a preview of the parts. Execution SHALL stop on a failed or uncertain part, lifecycle change or interruption. Acknowledged parts SHALL never be silently repeated. Remaining parts SHALL require explicit Send remaining, shown under the last sent part in the conversation, after interruption; cancellation SHALL stop only unstarted work. Completing a batch SHALL clear only the sent draft revision, preserving newer edits.
 
 Send remaining SHALL authorize and dispatch only two kinds of part: parts never handed to the Messages helper, and parts Brief proved it stopped before handing them to the helper (Not sent). It SHALL leave accepted, in-history, uncertain, dispatching and cancelled parts untouched, and SHALL not wait on an uncertain earlier part. A part becomes uncertain once its request may have reached the helper, including a helper error reported after handoff. Such a part is repeated only through the separate duplicate-risk action.
 
@@ -112,6 +112,10 @@ Send remaining SHALL authorize and dispatch only two kinds of part: parts never 
 
 - **WHEN** a part showed Not sent because Brief's own check failed before handoff, and the user chooses Send remaining
 - **THEN** that part is dispatched with new authority together with never-attempted parts, and no uncertain part is included
+
+#### Scenario: Send a new Messages message with files
+- **WHEN** the composer shows an eligible destination, selected service and ready file parts, and the user presses Send
+- **THEN** Brief authorizes the saved batch from that action and processes the displayed parts in order
 
 ### Requirement: Acceptance and history observation are distinct
 

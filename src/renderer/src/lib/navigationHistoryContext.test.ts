@@ -6,6 +6,7 @@ import { MemoryRouter, Router, createPath, useLocation, useNavigate, type Naviga
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   NavigationHistoryProvider,
+  useHistoryTraversalGate,
   useNavigationHistory,
   useNavigationVisitState,
   useNavigationNavigate,
@@ -22,7 +23,10 @@ let root: Root;
 let host: HTMLDivElement;
 let nativeNavigate: ReturnType<typeof useNavigate>;
 
+let check: (() => Promise<boolean>) | undefined;
+const gate = { blocks: () => !!check, confirm: () => check!() };
 function Probe(): null {
+  useHistoryTraversalGate(gate);
   controller = useNavigationHistory();
   location = useLocation();
   nativeNavigate = useNavigate();
@@ -54,10 +58,98 @@ afterEach(async () => {
   await act(async () => {
     root.unmount();
   });
+  check = undefined;
   host.remove();
 });
 
 describe('NavigationHistoryProvider', () => {
+  it('keeps the source visit and forward branch until one guarded move succeeds', async () => {
+    await act(async () => controller.navigate('/content/b', { intent: 'drilldown' }));
+    await act(async () => controller.go(-1));
+    await act(async () => draft[1]('private'));
+    const id = controller.visitId;
+    let answer!: (choice: boolean) => void;
+    let calls = 0;
+    check = () =>
+      new Promise((resolve) => {
+        calls++;
+        answer = resolve;
+      });
+    await act(async () => {
+      controller.navigate('/ask/question', { intent: 'root' });
+      controller.go(1);
+    });
+    expect(controller.visitId).toBe(id);
+    expect(controller.forward?.href).toBe('/content/b');
+    expect(calls).toBe(1);
+    await act(async () => answer(false));
+    await act(async () => controller.navigate('/chat/new', { intent: 'drilldown' }));
+    await act(async () => controller.setLabel('Updated'));
+    expect(location.pathname).toBe('/ask/question');
+    expect(draft[0]).toBe('private');
+    await act(async () => controller.navigate('/contacts', { intent: 'root' }));
+    expect(calls).toBe(2);
+    await act(async () => answer(true));
+    expect(location.pathname).toBe('/chat/new');
+    expect(controller.back?.id).toBe(id);
+    expect(controller.forward).toBeNull();
+  });
+  it('rejects stale approval after a native move and lets incidental updates through', async () => {
+    let answer!: (choice: boolean) => void;
+    check = () =>
+      new Promise((resolve) => {
+        answer = resolve;
+      });
+    await act(async () => controller.navigate('/ask/question?view=1', { intent: 'update' }));
+    expect(location.search).toBe('?view=1');
+    await act(async () => controller.navigate('/contacts', { intent: 'root' }));
+    await act(async () => nativeNavigate('/content/other'));
+    await act(async () => answer(true));
+    expect(location.pathname).toBe('/content/other');
+  });
+  it('retains the first approval until a delayed route arrives and releases a failed push', async () => {
+    const pushes: Array<() => void> = [];
+    let fail = true;
+    function SlowRouter() {
+      const [route, setRoute] = React.useState({
+        pathname: '/inbox',
+        search: '',
+        hash: '',
+        key: 'start',
+        state: null as unknown,
+      });
+      const navigator: Navigator = {
+        createHref: (to) => (typeof to === 'string' ? to : createPath(to)),
+        push: (to, state) => {
+          if (fail) throw Error('failed push');
+          pushes.push(() =>
+            setRoute({ ...route, pathname: typeof to === 'string' ? to : to.pathname!, state, key: 'next' }),
+          );
+        },
+        replace: () => {},
+        go: () => {},
+      };
+      return React.createElement(
+        Router,
+        { navigator, location: route },
+        React.createElement(NavigationHistoryProvider, null, React.createElement(Probe)),
+      );
+    }
+    await act(async () => root.render(React.createElement(SlowRouter)));
+    const id = controller.visitId;
+    check = async () => true;
+    await act(async () => controller.navigate('/failed', { intent: 'root' }));
+    expect(controller.visitId).toBe(id);
+    fail = false;
+    await act(async () => controller.navigate('/contacts', { intent: 'drilldown' }));
+    await act(async () => controller.navigate('/settings', { intent: 'root' }));
+    expect(pushes).toHaveLength(1);
+    expect(controller.visitId).toBe(id);
+    await act(async () => pushes[0]!());
+    expect(controller.back?.id).toBe(id);
+    expect(location.pathname).toBe('/contacts');
+  });
+
   it('starts a new root for an external POP that reuses the router location key', async () => {
     let changeHashRoute: (href: string) => void = () => {};
     function SameKeyRouter(): JSX.Element {

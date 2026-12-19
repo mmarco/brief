@@ -1,11 +1,14 @@
+import { connectTeamsAccount } from '../src/db/teams/teamsSourceAccounts';
 /** Option C against all three source fixture ports, on an owned temporary profile only. */
 import { test, expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test';
 import { writeFileSync, readFileSync, unlinkSync, existsSync, cpSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { TeamsStore } from '../src/db/teams/store';
+import type { Db } from '../src/db';
 import Database from 'better-sqlite3';
 import { conversationHref, type ChatSource } from '../src/shared/web/chat';
 import { holdRequest } from './helpers/heldRequest';
-import { chooseInboxSource, closeSenderCard, openInboxFilter, openSenderCard } from './helpers/inbox';
+import { chooseInboxSource, closeSenderCard, openInboxFilter, openInboxSources, openSenderCard } from './helpers/inbox';
 import { acquiredMediaRecord, publishMediaFixture } from './helpers/mediaFixtures';
 import { captureFinder, finderPaths } from './helpers/attachmentNames';
 import { createTestProfile } from './helpers/profileOwnership';
@@ -33,6 +36,396 @@ const fixtureEnv = (profile: string, originals: string) => ({
   BRIEF_IMESSAGE_FIXTURE: '1',
   IMSG_STUB_NOW: anchor,
   IMSG_STUB_ATTACHMENTS_ROOT: originals,
+});
+test('Teams saved channel messages open the original thread and return to its post', async ({}, info) => {
+  const owned = createTestProfile();
+  const profile = owned.profileDir;
+  let app: FixtureApplication | undefined;
+  try {
+    const originals = join(profile, 'Attachments');
+    cpSync(resolve('seeds/imsg-fixture/attachments'), originals, { recursive: true });
+    await seedRetainedAppleFixtures(profile, {
+      imessage: true,
+      contacts: true,
+      attachmentsRoot: originals,
+      now: Number(anchor),
+    });
+    const env = fixtureEnv(profile, originals);
+    app =
+      process.platform === 'win32'
+        ? await launchServices(profile, env)
+        : await electron.launch({ args: ['.', '--user-data-dir=' + profile], env });
+    const page = await app.firstWindow();
+    await page.waitForFunction(() => !!window.brief);
+    await page.setViewportSize({ width: 1440, height: 920 });
+    const db = new Database(join(profile, 'brief.db'), { fileMustExist: true });
+    try {
+      const key = '72f988bf-86f1-41af-91ab-2d7cd011db47:alex@example.org';
+      db.prepare("INSERT INTO microsoft_accounts VALUES(?,?,?,'work',null,0,0)").run(
+        key,
+        'alex@example.org',
+        key.split(':')[0],
+      );
+      db.prepare("INSERT INTO browser_accounts VALUES('microsoft',?,'connected',null,0,0)").run(key);
+      const store = new TeamsStore(db as Db, key);
+      const post = {
+        id: 'post',
+        conversation: 'design',
+        author: 'mina',
+        body: 'How should we organize the interview notes?',
+        sentAt: Number(anchor) - 3600000,
+        revision: 1,
+        parent: null,
+        deleted: false,
+        mentions: [],
+        files: [],
+        reactions: [{ actor: 'alex', emoji: '👍' }],
+      };
+      store.commit({
+        accountKey: key,
+        stream: 'design',
+        previous: null,
+        next: '1',
+        conversations: [
+          { kind: 'direct', id: 'dm', name: 'Mina Torres' },
+          {
+            kind: 'channel',
+            teamId: 'work',
+            private: true,
+            id: 'design',
+            name: 'Product design',
+            members: [
+              { id: 'mina', name: 'Mina Torres' },
+              { id: 'alex', name: 'Alex Rivera' },
+            ],
+          },
+        ],
+        messages: [
+          { ...post, id: 'second', sentAt: post.sentAt - 1, body: 'Next steps', reactions: [] },
+          post,
+          {
+            ...post,
+            id: 'reply',
+            author: 'alex',
+            own: true,
+            parent: 'post',
+            sentAt: post.sentAt + 60000,
+            body: 'Let’s group them by task.',
+            reactions: [],
+          },
+        ],
+      });
+    } finally {
+      db.close();
+    }
+    await page.getByRole('button', { name: 'Expand navigation', exact: true }).click();
+    await page.getByRole('button', { name: 'Manage sources', exact: true }).first().click();
+    const source = page.getByRole('menuitemcheckbox', { name: 'MS Teams' });
+    if ((await source.getAttribute('aria-checked')) === 'true') await source.click();
+    await expect(source).not.toBeChecked();
+    await expect(page.getByRole('link', { name: /Product design/, includeHidden: true })).toHaveCount(0);
+    await source.click();
+    await expect(source).toBeChecked();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog', { name: 'Microsoft Teams' })).toHaveCount(0);
+    await page
+      .getByRole('link', { name: /Product design/ })
+      .first()
+      .click();
+    const history = page.getByRole('region', { name: 'Conversation messages' });
+    // unify-teams-shared-surfaces task 4.5: Teams opens in the shared reader. Its header holds the conversation
+    // controls and its thread pane is the shared one.
+    const header = page.locator('.chat-conversation-header');
+    const chatThread = page.getByRole('complementary', { name: 'Thread', exact: true });
+    const summary = history.getByRole('button', { name: /Open Thread/ });
+    await expect(header.getByText(/Private channel/)).toBeVisible();
+    await expect(history.getByText('Let’s group them by task.')).toHaveCount(0);
+    await page.screenshot({ path: info.outputPath('teams-channel.png') });
+    const details = header.getByRole('button', { name: 'Conversation details' });
+    await details.click();
+    const people = page.getByRole('dialog', { name: 'Conversation details' });
+    await expect(people).toContainText('Full roster unavailable');
+    await expect(people).toContainText('Mina Torres');
+    await people.getByText('Never', { exact: true }).click();
+    await expect(people.getByText('Reset', { exact: true })).toBeVisible();
+    await people.getByText('Reset', { exact: true }).click();
+    await expect(people.getByText('No conversation rule')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(details).toBeFocused();
+    await header.getByRole('button', { name: 'Add favorite' }).click();
+    await expect(header.getByRole('button', { name: 'Remove favorite' })).toBeVisible();
+    const postDraft = history.getByRole('textbox', { name: 'New channel post' });
+    await postDraft.fill('Post draft');
+    await expect(history.getByText(/Saved in Brief/)).toBeVisible();
+    await summary.click();
+    const replyDraft = page.getByRole('textbox', { name: 'Reply in thread' });
+    await expect(replyDraft).toHaveValue('');
+    await replyDraft.fill('Reply draft');
+    await page.getByRole('link', { name: 'New message', exact: true }).click();
+    await expect(page.getByTestId('message-compose')).toBeVisible();
+    await page
+      .getByRole('button', { name: /^Back to / })
+      .first()
+      .click();
+    await expect(replyDraft).toHaveValue('Reply draft');
+    await expect(chatThread.getByText(/Saved in Brief/)).toBeVisible();
+    await expect(postDraft).toBeVisible();
+    await expect(postDraft).toHaveValue('Post draft');
+    await expect(chatThread.getByText('Let’s group them by task.')).toBeVisible();
+    await expect(history).toBeVisible();
+    await page.screenshot({ path: info.outputPath('teams-thread.png') });
+    const other = await page.evaluate(async () =>
+      (await window.brief.chatConversations({ scope: { sources: ['imessage'], accountIds: [] } })).items.find(
+        (row) => row.count > 0,
+      ),
+    );
+    await page
+      .locator('a[href="#' + conversationHref(other!) + '"]')
+      .first()
+      .click();
+    await expect(page.locator('.chat-conversation-header h1')).toHaveText(other!.label);
+    await expect(chatThread).toBeHidden();
+    // Rail shortcuts start a new trail. A search result is a drill-down.
+    const trail = page.getByTestId('navigation-history');
+    await expect(trail.getByRole('button', { name: 'Back', exact: true })).toBeDisabled();
+    await page
+      .getByRole('link', { name: /Product design/ })
+      .first()
+      .click();
+    await summary.click();
+    await expect(replyDraft).toHaveValue('Reply draft');
+    await page.setViewportSize({ width: 860, height: 800 });
+    await expect(history).toBeHidden();
+    await chatThread.getByRole('button', { name: 'Close thread' }).click();
+    await expect(summary).toBeFocused();
+    await expect(postDraft).toHaveValue('Post draft');
+    await page.setViewportSize({ width: 1440, height: 920 });
+    await page.getByRole('button', { name: 'Show all conversations' }).first().click();
+    await page
+      .getByRole('link', { name: /Mina Torres/ })
+      .first()
+      .click();
+    await expect(history.getByText('No imported messages in this conversation window.')).toBeVisible();
+    await page.evaluate(() => {
+      window.location.hash = '/search?q=group&in=messages';
+    });
+    // unify-teams-shared-surfaces task 5.8: Search lists the Teams message once, as a shared record row, and opens
+    // the exact reply in its thread.
+    const hit = page.locator('a[data-source="teams"]').filter({ hasText: 'group them by task' });
+    await expect(hit).toHaveCount(1);
+    await hit.click();
+    await expect(replyDraft).toHaveValue('Reply draft');
+    await expect(chatThread.locator('.chat-message--current')).toContainText('Let’s group them by task.');
+    await trail.getByRole('button', { name: /^Back to / }).click();
+    await expect(hit).toBeVisible();
+    await trail.getByRole('button', { name: /^Forward to / }).click();
+    await expect(replyDraft).toHaveValue('Reply draft');
+    await expect(chatThread.locator('.chat-message--current')).toContainText('Let’s group them by task.');
+    await expect(history.getByText('How should we organize the interview notes?')).toBeVisible();
+    // The shared thread pane follows a Teams discussion as it follows a Slack one (WS-03 D3). The user replied in this
+    // discussion, so Threads lists it and the pane offers Unfollow. Follow restores it for the Threads step below.
+    await chatThread.getByRole('button', { name: 'Unfollow', exact: true }).click();
+    await expect(chatThread.getByRole('button', { name: 'Follow', exact: true })).toBeVisible();
+    await chatThread.getByRole('button', { name: 'Follow', exact: true }).click();
+    await expect(chatThread.getByRole('button', { name: 'Unfollow', exact: true })).toBeVisible();
+    // unify-teams-shared-surfaces 5.6: Inbox shows Teams through its shared lists and reader. Drafts lists the reply
+    // draft as an ordinary local draft, which opens in the Teams composer of its thread.
+    await page.evaluate(() => {
+      window.location.hash = '/inbox/drafts';
+    });
+    const outbox = page.getByTestId('inbox-outbox-list');
+    await outbox.getByTestId('inbox-row').filter({ hasText: 'Reply draft' }).click();
+    const localDraft = page.getByTestId('inbox-local-draft');
+    const draftReply = localDraft.getByRole('textbox', { name: 'Reply in thread' });
+    await expect(draftReply).toHaveValue('Reply draft');
+    await localDraft.getByRole('button', { name: 'Discard draft' }).click();
+    await expect(draftReply).toHaveValue('');
+    // Threads lists the discussion the user replied in as a card of the shared feed.
+    await page.evaluate(() => {
+      window.location.hash = '/inbox/threads';
+    });
+    const card = page.getByTestId('chat-thread-card').filter({ hasText: 'Product design' });
+    await expect(card).toContainText('How should we organize the interview notes?');
+    await page.screenshot({ path: info.outputPath('teams-inbox-thread.png') });
+    // Sent lists the user's reply as an ordinary row; it opens in the shared reader, in its thread.
+    await page.evaluate(() => {
+      window.location.hash = '/inbox/sent';
+    });
+    await outbox.getByTestId('inbox-row').filter({ hasText: 'group them by task' }).click();
+    const inboxThread = page.getByTestId('inbox-page').getByRole('complementary', { name: 'Thread', exact: true });
+    const sentReply = inboxThread.locator('[data-chat-record]').filter({ hasText: 'Let’s group them by task.' });
+    await expect(sentReply).toBeVisible();
+    // The shared Star keeps a Brief star of the reply; Starred lists its conversation once.
+    await sentReply.hover();
+    await sentReply.getByRole('button', { name: 'Star', exact: true }).click();
+    await expect(sentReply.getByRole('button', { name: 'Star', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await page.evaluate(() => {
+      location.hash = '/inbox/starred';
+    });
+    const starredRow = page.getByTestId('inbox-row').filter({ hasText: 'Product design' });
+    await expect(starredRow).toHaveCount(1);
+    // Mentions bring the channel's posts into the one Standard list, with one pager.
+    const more = new Database(join(profile, 'brief.db'), { fileMustExist: true });
+    try {
+      const key = '72f988bf-86f1-41af-91ab-2d7cd011db47:alex@example.org';
+      new TeamsStore(more as Db, key).commit({
+        accountKey: key,
+        stream: 'mentions',
+        previous: null,
+        next: '1',
+        conversations: [],
+        messages: Array.from({ length: 50 }, (_, i) => ({
+          id: 'mention-' + i,
+          conversation: 'design',
+          author: 'mina',
+          body: 'Review ' + i,
+          sentAt: Number(anchor) + i,
+          revision: 1,
+          parent: null,
+          deleted: false,
+          mentionsSelf: true,
+          mentions: [],
+          files: [],
+          reactions: [],
+        })),
+      });
+    } finally {
+      more.close();
+    }
+    await page.evaluate(() => {
+      window.location.hash = '/inbox?mode=standard';
+    });
+    const standard = page.getByTestId('inbox-list');
+    const teamsStandardRow = standard.getByTestId('inbox-row').filter({ hasText: 'Review 49' });
+    await expect(teamsStandardRow).toBeVisible();
+    await expect(page.getByTestId('teams-inbox-list')).toHaveCount(0);
+    expect((await standard.boundingBox())?.height ?? 0).toBeGreaterThan(0);
+    // The Teams row opens in the shared reader, and Close reader returns to the Inbox list with the row in view.
+    await teamsStandardRow.click();
+    const frame = page.getByTestId('conversation-reader-frame');
+    await expect(frame).toBeVisible();
+    await frame.getByTestId('inbox-close-reader').click();
+    // The frame stays in the two-pane layout; the open conversation and its Close control go (as inbox-conversations checks).
+    await expect(page.getByTestId('inbox-close-reader')).toHaveCount(0);
+    await expect(teamsStandardRow).toBeVisible();
+  } finally {
+    await app?.close();
+    owned.cleanup();
+  }
+});
+
+test('Teams controlled message actions stay in their original chat, post or reply', async () => {
+  const owned = createTestProfile();
+  let app: FixtureApplication | undefined;
+  try {
+    const profile = owned.profileDir;
+    const env = { ...process.env, BRIEF_TEAMS_FIXTURE: profile };
+    app =
+      process.platform === 'win32'
+        ? await launchServices(profile, env)
+        : await electron.launch({ args: ['.', '--user-data-dir=' + profile], env });
+    const page = await app.firstWindow();
+    await page.waitForFunction(() => !!window.brief);
+    const db = new Database(join(profile, 'brief.db'), { fileMustExist: true });
+    const account = '72f988bf-86f1-41af-91ab-2d7cd011db47:alex@example.org';
+    try {
+      db.prepare("INSERT INTO microsoft_accounts VALUES(?,?,?,'work',null,0,0)").run(
+        account,
+        'alex@example.org',
+        account.split(':')[0],
+      );
+      db.prepare("INSERT INTO browser_accounts VALUES('microsoft',?,'connected',null,0,0)").run(account);
+      connectTeamsAccount(db as Db, account);
+      const post = {
+        id: 'post',
+        conversation: 'design',
+        author: 'alex',
+        body: 'Initial',
+        sentAt: 1,
+        revision: 1,
+        parent: null,
+        own: true,
+        deleted: false,
+        mentions: [],
+        files: [],
+        reactions: [],
+      };
+      new TeamsStore(db as Db, account).commit({
+        accountKey: account,
+        stream: 'design',
+        previous: null,
+        next: '1',
+        conversations: [
+          { kind: 'direct', id: 'dm', name: 'Mina' },
+          { kind: 'channel', teamId: 'work', id: 'design', name: 'Product design' },
+        ],
+        messages: [post, { ...post, id: 'reply', parent: 'post' }, { ...post, id: 'note', conversation: 'dm' }],
+      });
+      const outcomes = await page.evaluate(async (account) => {
+        const api = window.brief;
+        const results: string[] = [];
+        const perform = async (
+          action: import('../src/shared/web/teamsActions').TeamsAction,
+          draft?: { version: number; generation: number },
+          newChat?: { id: string; revision: number },
+        ) =>
+          results.push(
+            await api.teamsAction({
+              accountKey: account,
+              attempt: 'fx-' + results.length,
+              action,
+              ...(draft ? { draft } : {}),
+              ...(newChat ? { newChat } : {}),
+            }),
+          );
+        for (const dest of [
+          { conversation: 'dm', root: null },
+          { conversation: 'design', teamId: 'work', root: 'post' },
+          { conversation: 'design', teamId: 'work', root: null },
+        ] as const) {
+          const { conversation, root } = dest;
+          const fresh = await api.getTeamsDraft({ account, conversation, root });
+          const { version, generation } = await api.saveTeamsDraft({ ...fresh, body: 'New message' });
+          await perform(
+            { kind: 'send', ...dest, body: 'New message', mentions: [], files: [] },
+            { version, generation },
+          );
+          const message = conversation === 'dm' ? 'note' : root ? 'reply' : 'post';
+          const target =
+            conversation === 'dm' ? { conversation, message, revision: 1 } : { ...dest, message, revision: 1 };
+          if (conversation === 'dm') {
+            for (const emoji of ['👍', null])
+              await perform({ kind: 'reaction', conversation, message, revision: 1, emoji });
+            await perform({ kind: 'read', conversation, read: true });
+          }
+          await perform({ kind: 'edit', ...target, body: 'Edited message' });
+          await perform({ kind: 'delete', ...target, confirmed: true });
+        }
+        // A new chat's first send names its saved draft (unify-teams-shared-surfaces 5.11).
+        const people = (await api.getTeamsRecipients(account)).filter((p) => p.id === 'mina' || p.id === 'ada');
+        const newChat = await api.saveNewTeamsChatDraft({
+          account,
+          id: null,
+          revision: 0,
+          body: 'First message',
+          recipients: ['mina', 'ada'].map((id) => people.find((p) => p.id === id) ?? { id, name: id }),
+        });
+        await perform(
+          { kind: 'start', recipients: ['mina', 'ada'], body: 'First message', mentions: [], files: [] },
+          undefined,
+          { id: newChat.id!, revision: newChat.revision },
+        );
+        return results;
+      }, account);
+      expect(outcomes).toEqual(Array(13).fill('confirmed'));
+      expect(db.prepare("SELECT count(*) FROM teams_attempts WHERE state='confirmed'").pluck().get()).toBe(13);
+    } finally {
+      db.close();
+    }
+  } finally {
+    await app?.close();
+    owned.cleanup();
+  }
 });
 test('Option C: three sources, native history, local catch-up, favorites, recipient drafts, files, relaunch and retention', async ({}, info) => {
   test.setTimeout(600_000);
@@ -83,8 +476,11 @@ test('Option C: three sources, native history, local catch-up, favorites, recipi
     // The retired Chat Unread address opens Inbox Unread (consolidate-inbox-filters), whose coverage names the gap.
     await route(page, '/chat/unread');
     await expect(page).toHaveURL(/#\/inbox\/unread/);
-    if (process.platform === 'win32') await expect(page.getByTestId('inbox-row').first()).toBeVisible();
-    else await expect(page.getByText('No mail or messages source is connected.')).toBeVisible();
+    if (process.platform === 'win32') {
+      // The retained Messages fixture is in the initially collapsed information section.
+      await page.getByRole('button', { name: /For your information/i, expanded: false }).click();
+      await expect(page.getByTestId('inbox-row').first()).toBeVisible();
+    } else await expect(page.getByText('No mail or messages source is connected.')).toBeVisible();
     await page.screenshot({
       animations: 'disabled',
       path: info.outputPath(
@@ -149,7 +545,7 @@ test('Option C: three sources, native history, local catch-up, favorites, recipi
     ).toEqual(['Priorities', 'Inbox', 'Knowledge', 'People']);
     // The rail's source selector narrows the rail only; Inbox Unread keeps its own source choice.
     await page.getByRole('button', { name: 'Manage sources', exact: true }).first().click();
-    await expect(page.getByRole('menuitemcheckbox', { name: /MS Teams/ })).toBeDisabled();
+    await expect(page.getByRole('menuitemcheckbox', { name: 'MS Teams' })).toBeVisible();
     await page.getByRole('menuitem', { name: 'Show none' }).click();
     await page.keyboard.press('Escape');
     await expect(peopleList.getByText('No recent conversations in this selection.')).toBeVisible();
@@ -174,7 +570,7 @@ test('Option C: three sources, native history, local catch-up, favorites, recipi
     expect(await page.locator('.chat-source-menu').evaluate((el) => el.getBoundingClientRect().width)).toBe(200);
     expect(await page.getByRole('menuitemcheckbox').allTextContents()).toEqual([
       'Slackcheck',
-      'MS TeamsSoon',
+      'MS Teamscheck',
       'WhatsAppcheck',
       'iMessagecheck',
     ]);
@@ -450,6 +846,18 @@ test('Option C: three sources, native history, local catch-up, favorites, recipi
     await route(page, conversationHref(thread.conversation, undefined, thread.parentId));
     await expect(page.getByTestId('chat-thread-history')).toBeVisible();
     await expect(page.getByRole('textbox', { name: 'Reply message' })).toBeVisible();
+    const reaction = page.locator('.chat-page .message-reaction-chip').first();
+    await expect(reaction).toBeVisible();
+    const blue = () =>
+      reaction.evaluate((el) => {
+        const probe = document.createElement('span');
+        probe.style.color = 'var(--brief-action-hover)';
+        el.append(probe);
+        const color = getComputedStyle(probe).color;
+        probe.remove();
+        return color;
+      });
+    await expect(reaction).toHaveCSS('border-top-color', await blue());
     await page.getByRole('textbox', { name: 'Reply message' }).fill('Durable native thread reply');
     await expect(
       page.getByRole('complementary', { name: 'Thread', exact: true }).locator('.chat-composer__status'),
@@ -459,9 +867,14 @@ test('Option C: three sources, native history, local catch-up, favorites, recipi
     // (refine-dock-citations-and-inbox-controls D5, v1.87). The Thread keeps the canonical thread and the saved text.
     const latestReply = page.getByTestId('chat-thread-history').locator('[data-chat-record]').last();
     await latestReply.hover();
+    const actionIcons = latestReply.locator('.chat-message-actions button .brief-icon');
+    await expect.poll(() => actionIcons.count()).toBeGreaterThanOrEqual(3);
+    expect(
+      await actionIcons.evaluateAll((nodes) => new Set(nodes.map((node) => getComputedStyle(node).fontSize)).size),
+    ).toBe(1);
     await expect(latestReply.getByRole('button', { name: 'Show more', exact: true })).toBeVisible();
     await expect(latestReply.getByRole('button', { name: 'Reply', exact: true })).toHaveCount(0);
-    await expect(page.getByRole('textbox', { name: 'Reply message' })).toHaveValue('Durable native thread reply');
+    await expect(page.getByRole('textbox', { name: 'Reply message' })).toHaveText('Durable native thread reply');
     expect(new URL(page.url()).hash).toContain(`parent=${encodeURIComponent(thread.parentId)}`);
     expect(n('SELECT count(*) n FROM slack_send_attempts')).toBe(attemptsBeforeReply);
     const providerFollowBefore = n('SELECT count(*) n FROM slack_threads WHERE subscribed=1');
@@ -484,6 +897,7 @@ test('Option C: three sources, native history, local catch-up, favorites, recipi
     expect(
       await page.getByRole('textbox', { name: 'Reply message' }).evaluate((el) => getComputedStyle(el).backgroundColor),
     ).not.toBe('rgb(255, 255, 255)');
+    await expect(reaction).toHaveCSS('border-top-color', await blue());
     await page.screenshot({ animations: 'disabled', path: info.outputPath('option-c-thread-dark.png') });
     await page.evaluate(() => {
       localStorage.setItem('brief.appearance', 'light');
@@ -501,13 +915,26 @@ test('Option C: three sources, native history, local catch-up, favorites, recipi
     await expect(page.getByRole('button', { name: 'Attach files', exact: true })).toHaveCount(0);
     await route(page, conversationHref(wa));
     await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeVisible();
+    await expect
+      .poll(async () => (await page.getByTestId('chat-history').boundingBox())?.width ?? 0)
+      .toBeGreaterThan(1000);
+    const outgoing = page.getByTestId('chat-history').locator('.chat-message--outgoing').last();
+    await outgoing.hover();
+    const tools = outgoing.locator('.chat-message-actions');
+    await expect(tools).toHaveCSS('opacity', '1');
+    const bounds = (await tools.boundingBox())!;
+    expect(bounds.x + bounds.width).toBeLessThanOrEqual(
+      (await outgoing.locator('.chat-message__bubble').boundingBox())!.x,
+    );
+    await page.screenshot({ animations: 'disabled', path: info.outputPath('expanded-whatsapp.png') });
     const stagedSource = join(profile, 'chosen-original.txt');
     writeFileSync(stagedSource, 'Actual private draft bytes\n');
     await app!.evaluate(({ dialog }, path) => {
       dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] });
     }, stagedSource);
     await page.getByRole('button', { name: 'Attach files', exact: true }).click();
-    await expect(page.locator('.chat-draft-files')).toContainText('Ready', { timeout: 30000 });
+    // A ready chip shows the file's short size, such as "27 B" (messaging-polish D8).
+    await expect(page.locator('.chat-draft-files')).toContainText(/\d (?:B|KB|MB|GB)/, { timeout: 30000 });
     const staged = all<{ path: string }>("SELECT relative_path path FROM chat_draft_files WHERE state='ready'")[0]!
       .path;
     expect(readFileSync(join(profile, 'chat-draft-files', staged), 'utf8')).toBe('Actual private draft bytes\n');
@@ -596,6 +1023,10 @@ test('Option C: three sources, native history, local catch-up, favorites, recipi
     await route(page, conversationHref({ ...wa, nativeConversationId: quoted.chat }, quoted.id));
     await expect(page.locator(`[data-chat-record="${quoted.id}"] blockquote button`)).toBeVisible();
     await expect(page.locator(`[data-chat-record="${quoted.id}"] .reader-discussion`)).toHaveCount(0);
+    // A person card opens after the pointer rests on a name and closes when it leaves. Playwright's pointer does not
+    // move by itself, so move it off every name first: an open card must not cover the quote.
+    await page.mouse.move(0, 0);
+    await expect(page.locator('.contact-profile-card')).toHaveCount(0);
     await page.locator(`[data-chat-record="${quoted.id}"] blockquote button`).click();
     await expect.poll(() => page.evaluate(() => location.hash)).not.toContain(encodeURIComponent(quoted.id));
     const replied = all<{ id: string; chat: string; parent: string }>(
@@ -625,12 +1056,17 @@ test('Option C: three sources, native history, local catch-up, favorites, recipi
     // Threads, and Drafts & Sent, are Inbox views under the Sources choice (consolidate-inbox-filters,
     // streamline-inbox-controls).
     await route(page, '/inbox/threads');
-    await chooseInboxSource(page, /^All sources/);
+    // Check all connections can show its tooltip over All sources when the popover opens.
+    const allSources = async () => {
+      const panel = await openInboxSources(page);
+      await panel.getByRole('button', { name: /^All sources/ }).press('Enter');
+    };
+    await allSources();
     await expect(page.locator('.chat-list-card').first()).toBeVisible();
     await page.screenshot({ animations: 'disabled', path: info.outputPath('option-c-threads-desktop.png') });
     await chooseInboxSource(page, /^WhatsApp/);
     await expect(page.getByText('WhatsApp replies are quotes. Read them within the conversation.')).toBeVisible();
-    await chooseInboxSource(page, /^All sources/);
+    await allSources();
     await route(page, '/inbox/drafts');
     const outbox = page.getByTestId('inbox-outbox-list').getByTestId('inbox-row');
     await expect(outbox.filter({ hasText: 'Durable native thread reply' })).toBeVisible();
@@ -731,15 +1167,25 @@ test('Option C: three sources, native history, local catch-up, favorites, recipi
         expect(await audio.evaluate((a: HTMLAudioElement) => a.paused)).toBe(true);
       } else
         await expect
-          .poll(() => row.locator('.yarl__slide_current img').evaluate((i: HTMLImageElement) => i.naturalWidth), {
-            timeout: 30000,
-          })
+          .poll(
+            () =>
+              page
+                .getByTestId('pane-media-preview')
+                .locator('.yarl__slide_current img')
+                .evaluate((i: HTMLImageElement) => i.naturalWidth),
+            {
+              timeout: 30000,
+            },
+          )
           .toBe(128);
       const destination = join(profile, `export-${source}`);
       await app!.evaluate(({ dialog }, file) => {
         dialog.showSaveDialog = async () => ({ canceled: false, filePath: file });
       }, destination);
-      await row.getByRole('button', { name: 'Save a copy', exact: true }).first().click();
+      if (source === 'imessage') {
+        await page.getByTestId('pane-media-preview').getByRole('button', { name: 'File actions' }).click();
+        await page.getByRole('menuitem', { name: 'Save a copy', exact: true }).click();
+      } else await row.getByRole('button', { name: 'Save a copy', exact: true }).first().click();
       await expect.poll(() => existsSync(destination)).toBe(true);
       expect(readFileSync(destination)).toEqual(readFileSync(join(profile, 'source-files', source, record.path)));
       await page.screenshot({ animations: 'disabled', path: info.outputPath(`option-c-${source}-media.png`) });
@@ -812,7 +1258,7 @@ test('Option C: three sources, native history, local catch-up, favorites, recipi
     const drafts = page.getByTestId('inbox-outbox-list').getByTestId('inbox-row'),
       localDraft = page.getByTestId('inbox-local-draft');
     await drafts.filter({ hasText: 'Durable native thread reply' }).click();
-    await expect(localDraft.getByRole('textbox', { name: 'Reply message' })).toHaveValue('Durable native thread reply');
+    await expect(localDraft.getByRole('textbox', { name: 'Reply message' })).toHaveText('Durable native thread reply');
     // The Slack draft keeps its file across the relaunch, and so does the WhatsApp draft.
     await expect(localDraft.locator('.chat-draft-files')).toContainText('slack-thread-original.txt');
     expect(existsSync(join(profile, 'chat-draft-files', slackStaged))).toBe(true);
@@ -1133,7 +1579,7 @@ test('clearing the last shown account deselects its source, and selecting the so
     await expect(account).not.toBeChecked();
     await expect
       .poll(() => page.evaluate(() => window.brief.chatNavigation()))
-      .toMatchObject({ sources: ['slack', 'whatsapp'], accountIds: [], hiddenAccountIds: [] });
+      .toMatchObject({ sources: ['slack', 'teams', 'whatsapp'], accountIds: [], hiddenAccountIds: [] });
     await expect(directs.locator('a.chat-rail-row')).toHaveCount(0);
 
     await page.locator('.chat-page-header').getByRole('button', { name: 'Manage sources', exact: true }).click();
@@ -1142,7 +1588,7 @@ test('clearing the last shown account deselects its source, and selecting the so
     await expect(account).toBeChecked();
     await expect
       .poll(() => page.evaluate(() => window.brief.chatNavigation()))
-      .toMatchObject({ sources: ['slack', 'whatsapp', 'imessage'], accountIds: [], hiddenAccountIds: [] });
+      .toMatchObject({ sources: ['slack', 'teams', 'whatsapp', 'imessage'], accountIds: [], hiddenAccountIds: [] });
     await expect(directs.locator('a.chat-rail-row').first()).toBeVisible({ timeout: 30000 });
   } finally {
     await app?.close();

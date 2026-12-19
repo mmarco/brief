@@ -716,7 +716,7 @@
 .brief-theme .inline-mail-reply .mail-composer__send {
   margin-left: auto;
 }
-.brief-theme .brief-inbox__reader-pane:has(.inline-mail-reply) .mail-reader__body {
+.brief-theme .brief-inbox__reader-pane:has(.inline-mail-reply) .mail-reader__body:not(:has(.email-original)) {
   max-width: 68ch;
   font: var(--brief-type-body);
 }

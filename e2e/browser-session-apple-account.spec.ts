@@ -7,9 +7,7 @@
  *     the fixture page server, which serves iCloud Mail, Contacts and Notes on the Apple app host.
  *
  * 1 sign-in connects the 4 sources, and Mail and Contacts import. An unread message stays unread. Apple Calendar has no
- * fixture (D10, D11): its run finds no calendar service on the fixture host, so the shared Apple Account reads "Brief
- * needs an update" and the 4 sources stop, as a changed iCloud page stops them. iCloud Notes is tested in Vitest
- * (`src/connectors/apple-notes/browser`). Check again keeps that state, because the Calendar read still fails (D7).
+ * fixture. Its missing service pauses the Calendar reader while the account stays connected.
  * Disconnect of 1 Apple source stops the 4 as 1 group. Spec: browser-session-sources scenarios "Connect Apple Account"
  * and "The identity parses but the changed page does not", source-disconnect-retention "Group Disconnect is accepted
  * atomically".
@@ -19,11 +17,13 @@ import Database from 'better-sqlite3';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { createTestProfile } from './helpers/profileOwnership';
-import { signInInWindow } from './helpers/browserSessionWindow';
+import { expectFeaturePages, signInInWindow } from './helpers/browserSessionWindow';
 
 const ADDRESS = 'fixture-user@icloud.com';
 const APPLE = ['apple-mail', 'apple-contacts', 'apple-calendar', 'apple-notes'] as const;
 const CHECK_MS = 120_000;
+
+test.skip(process.platform !== 'darwin', 'Apple account acquisition requires macOS');
 
 interface FixtureControl {
   complete(provider: string, who: { email: string }): void;
@@ -105,11 +105,16 @@ test('1 Apple sign-in connects the 4 Apple sources, and 1 Disconnect stops the 4
     // 1. Connect Apple Mail: the user signs in once in the visible window, then closes it. The fixture control exists
     // once the browser session started.
     const connected = page.evaluate(() => window.brief.connectConnector('apple-mail'));
+    void connected.catch(() => undefined);
+    const takeover = page.getByTestId('browser-sign-in-takeover');
+    await expect(takeover.getByRole('heading')).toHaveText('Finish signing in', { timeout: 60_000 });
+    await expect(takeover).toContainText('Sign in to your Apple Account in Chrome.');
     await signInInWindow(profile.profileDir, async () => {
       unreadBefore = await unseen();
       await running.evaluate((_e, email) => globalThis.__briefBrowserFixture!.complete('apple', { email }), ADDRESS);
     });
     expect((await connected).error).toBeUndefined();
+    await expect(takeover).toHaveCount(0);
     expect(unreadBefore).toBeGreaterThan(0);
 
     // 2. The 4 sources have 1 account each, keyed by the Apple Account, and Mail and Contacts import.
@@ -127,18 +132,18 @@ test('1 Apple sign-in connects the 4 Apple sources, and 1 Disconnect stops the 4
     expect(await unseen()).toBe(unreadBefore);
     expect(await running.evaluate(() => globalThis.__briefBrowserFixture!.icloud.mail.writes())).toEqual([]);
 
-    // 4. Apple Calendar finds no calendar service on the fixture host: the 1 Apple Account needs an update, and the
-    // calendar stores nothing.
-    await expect.poll(() => read(profile.profileDir).apple, { timeout: CHECK_MS }).toEqual(['needs-update']);
-    expect(read(profile.profileDir).live['apple-calendar']).toBe(0);
-    // Check again reads the identity, then runs the read of Apple Calendar, which stopped the account (D7). That read
-    // still finds no calendar service, so the account keeps "Brief needs an update" and does not show connected.
+    // The missing Calendar service leaves the other readers and the shared sign-in available.
     const calendar = calendarAccount(profile.profileDir);
-    expect(await page.evaluate((id) => window.brief.checkBrowserAccount('apple-calendar', id), calendar)).toBe(
-      'needs-update',
-    );
-    expect(read(profile.profileDir).apple).toEqual(['needs-update']);
+    const calendarHealth = () =>
+      page.evaluate(
+        async (id) => (await window.brief.listSourceSyncStatus()).find((row) => row.accountId === id),
+        calendar,
+      );
+    await expect.poll(calendarHealth, { timeout: CHECK_MS }).toMatchObject({ errorCode: 'source-needs-update' });
+    await expectFeaturePages(profile.profileDir, 6);
+    expect(read(profile.profileDir).apple).toEqual(['connected']);
     expect(read(profile.profileDir).live['apple-calendar']).toBe(0);
+    expect(await page.evaluate((id) => window.brief.retrySourceRead(id), calendar)).toBe(true);
 
     // 5. Disconnect of 1 Apple source stops the 4 as 1 group, and keeps their records.
     const state = await page.evaluate(() => window.brief.disconnectConnector('apple-contacts', { retention: 'keep' }));

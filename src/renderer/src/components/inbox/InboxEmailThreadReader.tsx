@@ -1,3 +1,4 @@
+import { ContactOrigin } from '../NavigationLink';
 import { createPortal } from 'react-dom';
 import {
   ReaderMailActionsContext,
@@ -32,7 +33,11 @@ import { MailEnvelopeInHeaderContext } from '../content-detail/MailDetail';
 
 export function InboxEmailThreadReader(props: InboxReaderProps | ConversationReaderProps): JSX.Element {
   const reader = useConversationReaderProps(props);
-  return <EmailWindow key={JSON.stringify([reader.sessionKey, reader.selection])} {...reader} />;
+  return (
+    <ContactOrigin.Provider value={reader.selection.conversation ?? null}>
+      <EmailWindow key={JSON.stringify([reader.sessionKey, reader.selection])} {...reader} />
+    </ContactOrigin.Provider>
+  );
 }
 function EmailWindow({
   sessionKey,
@@ -133,6 +138,8 @@ function EmailWindow({
   const messageActions = (row: InspectionItem, header = false) =>
     isMailActionSource(mailSource) ? (
       <MailMessageActions
+        timestamp={row.timestamp}
+        localDelete={{ title: row.title }}
         recordId={row.id}
         source={mailSource}
         shortcut={header && starShortcut}
@@ -440,6 +447,7 @@ function EmailBody({
     headingCallback.current?.({
       recordId,
       mail: {
+        origin: { source: detail.source, accountId: detail.accountId },
         participants: detail.participants,
         accountAddress: 'accountAddress' in detail ? (detail.accountAddress ?? null) : null,
       },

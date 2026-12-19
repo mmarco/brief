@@ -64,7 +64,7 @@ function environment(profile: Profile): Record<string, string> {
     BRIEF_GMAIL_FIXTURE: '1',
     LLMAPI_API_KEY: '',
     ANTHROPIC_API_KEY: '',
-    BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
+    BRIEF_OLLAMA_ORIGIN: 'http://127.0.0.1:1',
   };
 }
 
@@ -950,15 +950,17 @@ run('return from Priorities shows committed rows while the matcher checks the re
     await expect(page.getByText(/^Matching [0-9,]+ of /)).toBeVisible();
     await expect(band(page, CONTRACT)).toBeVisible({ timeout: MATCH_MS });
     await expect(page.getByText(/^Matching [0-9,]+ of /)).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Sort: Unread', exact: true })).toBeVisible();
+    // Prioritized groups default to newest first (v1.109.0.0, inbox-filters "Newest").
+    await expect(page.getByRole('button', { name: 'Sort: Newest', exact: true })).toBeVisible();
     const row = attentionList(page).locator('.inbox-row__subject').first();
     await expect(row).toBeVisible({ timeout: MATCH_MS });
     const subject = (await row.innerText()).trim();
     await page.evaluate(async () => {
       const observed = (window as unknown as { rankedMatchingStates: string[] }).rankedMatchingStates;
       observed.length = 0;
+      // A new Matching model on the same vendor (simplify-ai-provider-settings D1) starts ranking again.
       await window.brief.setLlmSettings({
-        priorityClassifier: { provider: 'openrouter', kind: 'chat', model: 'openai/gpt-oss-120b' },
+        matchingModels: { openrouter: { id: 'openai/gpt-oss-120b', kind: 'chat' } },
       });
     });
     await expect(subjectIs(page, subject).first()).toBeVisible();

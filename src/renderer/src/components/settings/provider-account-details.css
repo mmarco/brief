@@ -1,0 +1,238 @@
+/* Compact metadata and controls that belong to the Microsoft and Obsidian pages. */
+.brief-theme
+  [data-testid='settings-brand-microsoft']
+  .account-block--single
+  .settings-app:not(.settings-app--teams)
+  .settings-app__summary
+  > .settings-app__name,
+.brief-theme
+  [data-testid='settings-brand-microsoft']
+  .account-block--single
+  .settings-app:not(.settings-app--teams)
+  .settings-app__summary
+  .brief-status-mark__square {
+  display: none;
+}
+
+.brief-theme
+  [data-testid='settings-brand-microsoft']
+  .account-block--single
+  .settings-app__summary
+  .brief-status-mark__label,
+.brief-theme
+  [data-testid='settings-brand-obsidian']
+  .account-block--single[data-connection='connected']
+  .settings-app__summary
+  .brief-status-mark__label {
+  color: var(--brief-muted);
+  font: var(--brief-type-small);
+}
+
+.brief-theme [data-testid='settings-brand-microsoft'] .account-block--single {
+  padding-bottom: 0;
+}
+
+.brief-theme [data-testid='settings-brand-microsoft'] .account-block--single .settings-app {
+  padding-bottom: 4px;
+}
+
+.brief-theme [data-testid='settings-brand-microsoft'] .settings-app--teams {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 0;
+  border-top: 1px solid var(--brief-outline);
+}
+
+.brief-theme [data-testid='settings-brand-microsoft'] .settings-app--teams .settings-app__name,
+.brief-theme [data-testid='settings-brand-microsoft'] .settings-app--teams .brief-status-mark__square {
+  display: initial;
+}
+
+.brief-theme [data-testid='settings-brand-microsoft'] .settings-app--teams .settings-app__main {
+  flex: 1;
+  min-width: 0;
+}
+
+.teams-import-choices__rows {
+  display: grid;
+  max-height: 320px;
+  overflow: auto;
+  gap: 8px;
+}
+
+.teams-import-choices__rows label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.brief-theme [data-testid='settings-brand-microsoft'] > .account-block + .settings-connect-group {
+  margin-top: 14px;
+}
+
+.brief-theme [data-testid='settings-brand-microsoft'] > .account-block + .account-block {
+  margin-top: 8px;
+}
+
+@media (min-width: 1200px) {
+  .brief-theme [data-testid='settings-brand-microsoft'] > .account-block + .account-block {
+    margin-top: 10px;
+  }
+
+  .brief-theme
+    [data-testid='settings-brand-microsoft']
+    .account-block[data-connection='sign-in-needed']
+    .account-block__status {
+    margin-left: 6px;
+  }
+}
+
+.brief-theme
+  [data-testid='settings-brand-obsidian']
+  .account-block--single[data-connection='connected']
+  .settings-app__summary
+  .brief-status-mark__square {
+  display: none;
+}
+
+.brief-theme [data-testid='settings-brand-obsidian'] .account-block--single .account-block__actions .brief-ui-button {
+  min-height: 0;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--brief-ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.brief-theme
+  [data-testid='settings-brand-obsidian']
+  .account-block--single
+  .account-block__actions
+  .brief-ui-button:hover {
+  color: var(--brief-brand-text);
+}
+
+.brief-theme
+  [data-testid='settings-brand-obsidian']
+  .account-block--single:has(.settings-import)
+  .settings-app__summary {
+  position: static;
+  width: auto;
+  height: auto;
+  overflow: visible;
+  clip-path: none;
+}
+
+.brief-theme [data-testid='settings-brand-obsidian'] > .account-block--single:not(:has(.settings-import)) {
+  padding-bottom: 12px;
+}
+
+.brief-theme [data-testid='settings-brand-obsidian'] [data-testid='settings-obsidian-new'] {
+  row-gap: 12px;
+  padding: 16px 12px 12px;
+}
+
+.brief-theme [data-testid='settings-brand-microsoft'] .account-block--single .settings-app.settings-app--teams,
+.brief-theme .setup-page .settings-app.settings-app--teams {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 12px;
+}
+.brief-theme .settings-app.settings-app--teams .settings-app__main {
+  display: contents;
+}
+.brief-theme .settings-app.settings-app--teams .settings-app__summary {
+  grid-column: 2;
+  grid-row: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.brief-theme .settings-app.settings-app--teams .settings-app__actions {
+  grid-column: 3;
+  grid-row: 1;
+  align-self: start;
+}
+.brief-theme .settings-app.settings-app--teams .settings-note,
+.brief-theme .settings-app.settings-app--teams .settings-app__main > button {
+  grid-column: 2/-1;
+  justify-self: start;
+}
+.brief-theme .settings-app.settings-app--teams .teams-inline-settings {
+  grid-column: 1/-1;
+  width: 100%;
+}
+@media (max-width: 960px) {
+  .brief-theme .settings-app.settings-app--teams .settings-app__actions {
+    grid-column: 2/-1;
+    grid-row: auto;
+    flex-wrap: wrap;
+  }
+}
+
+.teams-inline-settings {
+  flex-basis: 100%;
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 16px 0;
+  line-height: 1.5;
+}
+.teams-inline-settings h3 {
+  font: var(--brief-type-heading, 20px Georgia);
+  margin: 0 0 8px;
+}
+.teams-inline-settings .teams-import-choices__rows {
+  gap: 0;
+  margin-block: 16px;
+  background: var(--brief-surface);
+  border: 1px solid var(--brief-outline);
+}
+.teams-inline-settings .teams-import-choices__rows label {
+  padding: 12px 16px;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.teams-inline-settings .teams-import-choices__rows label + label {
+  border-top: 1px solid var(--brief-outline);
+}
+.teams-inline-settings small {
+  display: block;
+  color: var(--brief-muted);
+  font: var(--brief-type-small);
+}
+.teams-inline-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0;
+}
+
+.teams-catalog-search {
+  display: flex;
+  gap: var(--brief-space-2);
+  align-items: center;
+  background: var(--brief-surface);
+  border: 1px solid var(--brief-outline);
+  padding: var(--brief-space-2) var(--brief-space-3);
+}
+.teams-catalog-search input {
+  min-width: 0;
+  flex: 1;
+  color: inherit;
+  font: inherit;
+  border: 0;
+  background: transparent;
+}
+.teams-inline-settings .teams-import-choices__rows label {
+  display: flex;
+  align-items: center;
+}
+.teams-inline-settings .teams-import-choices__rows input[type='checkbox'] {
+  order: 1;
+  margin-inline-start: auto;
+}

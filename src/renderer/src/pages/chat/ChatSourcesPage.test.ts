@@ -67,7 +67,11 @@ it('ticks the shown accounts, and hides the account the user clears', async () =
   expect(box('Globex').checked).toBe(false);
   expect(box('+1 555 0100').checked).toBe(true);
   await act(async () => box('+1 555 0100').click());
-  expect(save).toHaveBeenCalledWith({ mode: 'chat', sources: ['slack', 'whatsapp'], hiddenAccountIds: ['s2', 'w1'] });
+  expect(save).toHaveBeenCalledWith({
+    mode: 'chat',
+    sources: ['slack', 'whatsapp'],
+    hiddenAccountIds: ['s2', 'w1'],
+  });
 });
 it('shows what main answers when the last shown account of a source is cleared', async () => {
   // Main deselects a source whose accounts are all hidden and drops their ids (D3).
@@ -76,7 +80,11 @@ it('shows what main answers when the last shown account of a source is cleared',
     (choice) => ({ mode: choice.mode, sources: ['whatsapp'], accountIds: [], hiddenAccountIds: [] }),
   );
   await act(async () => box('Acme').click());
-  expect(save).toHaveBeenCalledWith({ mode: 'chat', sources: ['slack', 'whatsapp'], hiddenAccountIds: ['s2', 's1'] });
+  expect(save).toHaveBeenCalledWith({
+    mode: 'chat',
+    sources: ['slack', 'whatsapp'],
+    hiddenAccountIds: ['s2', 's1'],
+  });
   expect(box('Acme').checked).toBe(false);
   expect(box('Globex').checked).toBe(false);
   expect(box('+1 555 0100').checked).toBe(true);
@@ -87,7 +95,11 @@ it('a tick on an account of a source that is not selected shows only that accoun
     accountIds: ['s2', 'w1'],
   }));
   await act(async () => box('Globex').click());
-  expect(save).toHaveBeenCalledWith({ mode: 'chat', sources: ['whatsapp', 'slack'], hiddenAccountIds: ['s1'] });
+  expect(save).toHaveBeenCalledWith({
+    mode: 'chat',
+    sources: ['whatsapp', 'slack'],
+    hiddenAccountIds: ['s1'],
+  });
   expect(box('Globex').checked).toBe(true);
   expect(box('Acme').checked).toBe(false);
 });

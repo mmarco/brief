@@ -1,6 +1,6 @@
 /**
  * Which runtime child an earlier Brief run left behind (self-contained-mac-install D4, D5): when Brief spawns the
- * bundled Ollama or llama-server it writes `<userData>/run/<name>.json` = `{ pid, binaryPath, startedAt }`, and removes
+ * bundled Ollama it writes `<userData>/run/<name>.json` = `{ pid, binaryPath, startedAt }`, and removes
  * it when that child exits. A record still there at the next spawn means Brief crashed or was force-quit with its
  * child running.
  *
@@ -17,7 +17,7 @@ import { join } from 'node:path';
 
 export interface OwnedChildRecordDeps {
   userData: string;
-  /** The record's file name under `<userData>/run/`, e.g. `ollama` or `llama-server`. */
+  /** The record's file name under `<userData>/run/`, e.g. `ollama`. An old `llama-server` record is not read. */
   name: string;
   /** The executable Brief spawns; an orphan must be running exactly this file. */
   binaryPath: string;

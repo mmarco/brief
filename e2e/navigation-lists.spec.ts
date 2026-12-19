@@ -66,7 +66,7 @@ test('filtered Search and a Contact conversation restore the result, message tab
       BRIEF_GMAIL_FIXTURE: '1',
       BRIEF_IMESSAGE_FIXTURE: '1',
       BRIEF_IMSG_BINARY: resolve('seeds/imsg-fixture/imsg-stub.sh'),
-      BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
+      BRIEF_OLLAMA_ORIGIN: 'http://127.0.0.1:1',
     };
     app =
       process.platform === 'win32'
@@ -166,7 +166,7 @@ test('Chat keeps an older loaded window across Open record and local Reply', asy
       env: {
         ...process.env,
         BRIEF_SLACK_FIXTURE: '1',
-        BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
+        BRIEF_OLLAMA_ORIGIN: 'http://127.0.0.1:1',
       },
     });
     const page = await app.firstWindow();
@@ -289,7 +289,7 @@ test('Inbox keeps an expanded older reply window through record and Reply drill-
       env: {
         ...process.env,
         BRIEF_SLACK_FIXTURE: '1',
-        BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
+        BRIEF_OLLAMA_ORIGIN: 'http://127.0.0.1:1',
       },
     });
     const page = await app.firstWindow();

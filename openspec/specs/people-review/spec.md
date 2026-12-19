@@ -11,7 +11,7 @@ People SHALL have a Review tab with 3 sections in this order: New senders, Possi
 
 Queue membership SHALL be:
 
-- **Possibly the same person:** an Unknown Contact with a current name suggestion that the existing name-link rule matches to exactly 1 Known Contact.
+- **Possibly the same person:** an Unknown Contact with a current name suggestion that the existing name-link rule matches to exactly 1 Known Contact, or one group of eligible people with matching card names.
 - **New senders:** an Unknown Contact of kind person that is not hidden, has no personal attention choice, has 1 or more held incoming Direct messages in the last 30 days, and is not in the section above.
 - **Suggested group:** a pending Group suggestion.
 
@@ -74,7 +74,7 @@ Keys A, S, V and M SHALL select the 4 answers when focus is not in a text field 
 
 ### Requirement: Duplicate and suggested Group items use their existing reviews
 
-A Possibly the same person item SHALL show the 2 Contacts, the reason for the match with its source, and the level that will apply after a link. It SHALL offer The same person and Different people. The same person SHALL link through the existing name-link confirmation. Different people SHALL dismiss the suggestion so that the item does not return for the same evidence.
+An Unknown sender in Possibly the same person SHALL show the 2 Contacts, the reason for the match with its source, and the level that will apply after a link. It SHALL offer The same person and Different people. The same person SHALL link through the existing name-link confirmation. Different people SHALL dismiss the suggestion so that the item does not return for the same evidence.
 
 A Suggested group item SHALL open the existing Group suggestion review in the Review pane, with the same edit, create and dismiss behavior as before this change.
 
@@ -129,3 +129,18 @@ When the queue is empty, Review SHALL say that no decisions wait and SHALL offer
 #### Scenario: Read failure
 - **WHEN** the queue read fails
 - **THEN** Review shows the failure with Retry, and Attention rules and All contacts open as usual
+
+### Requirement: Review similar card names together
+Brief SHALL suggest normalized multiword personal card names, including reversed order or an omitted middle name. It SHALL exclude generic names, Services, message-only names, nicknames and fuzzy spelling. People and Contact profiles SHALL open the same group with source, identifier and reason for comparison. Skip SHALL write nothing. Keep separate SHALL dismiss the current group.
+
+#### Scenario: Select part of a group
+- **WHEN** the user selects two of four candidates and confirms
+- **THEN** only the selected Contacts merge and the others stay separate
+
+#### Scenario: A candidate changes
+- **WHEN** a reviewed selection is stale or no longer available
+- **THEN** Brief refuses the change without partial writes and offers a fresh review
+
+#### Scenario: A split rules out one pair
+- **WHEN** two Contacts that the user split both match a third Contact
+- **THEN** Review offers each eligible pair separately and never groups the split pair together

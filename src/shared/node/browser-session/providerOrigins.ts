@@ -65,7 +65,11 @@ export const PROVIDER_ORIGINS: Readonly<Record<BrowserProvider, ProviderOriginSe
     signIn: 'https://login.microsoftonline.com',
     // Outlook on the web moved to `outlook.cloud.microsoft` (seen 2026-12-06): `outlook.office.com/mail/` redirects
     // there, so the old host stays an alias of the app.
-    app: { mail: 'https://outlook.cloud.microsoft', personalMail: 'https://outlook.live.com' },
+    app: {
+      mail: 'https://outlook.cloud.microsoft',
+      personalMail: 'https://outlook.live.com',
+      teams: 'https://teams.cloud.microsoft',
+    },
     appAliases: { mail: ['https://outlook.office.com'] },
     siteDataDomains: [
       'microsoftonline.com',

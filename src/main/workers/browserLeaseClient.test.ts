@@ -1,3 +1,4 @@
+import { currentTurns } from '../../shared/node/browser-session/requestTurns';
 import { describe, expect, it } from 'vitest';
 import type { AttachedBrowser, Page } from '../../shared/node/browser-session/attach';
 import type { BrowserSessionSpec, MainLeaseMessage, WorkerLeaseMessage } from './backfill-protocol';
@@ -10,7 +11,8 @@ import {
   type BrowserLeasePort,
 } from './browserLeaseClient';
 
-const SPEC: BrowserSessionSpec = {
+const SPEC: BrowserSessionSpec & { feature: 'gmail.sync' } = {
+  feature: 'gmail.sync',
   endpoint: 'ws://127.0.0.1:9/devtools/browser/spec',
   account: { provider: 'google', accountKey: 'me@example.test' },
   origins: { signIn: 'http://127.0.0.1:1', app: { mail: 'http://127.0.0.1:2' }, siteDataDomains: ['127.0.0.1'] },
@@ -69,6 +71,7 @@ describe('withWorkerAccountPage over the message port', () => {
     await flush();
     const request = main.lastRequest();
     expect(request.account).toEqual(SPEC.account);
+    expect(request.feature).toBe('gmail.sync');
     main.answer({
       type: 'browser-lease-grant',
       requestId: request.requestId,
@@ -426,4 +429,31 @@ describe('a browser run yields its lease to a sign-in (D3)', () => {
       ),
     ).rejects.toMatchObject({ name: 'AbortError' });
   });
+});
+
+it('binds worker request turns to a grant and returns provider delays to main', async () => {
+  const main = fakeMain();
+  const { attach } = fakeAttach();
+  const done = withWorkerAccountPage(
+    SPEC,
+    async () => {
+      const turns = currentTurns();
+      if (!turns) return false;
+      await turns.begin('request');
+      turns.end('request', 8000);
+      return true;
+    },
+    new AbortController().signal,
+    { port: main.port, attach },
+  );
+  await flush();
+  const { requestId } = main.lastRequest();
+  main.answer({ type: 'browser-lease-grant', requestId, targetId: 'T1', endpoint: SPEC.endpoint });
+  await flush();
+  const start = main.posted.at(-1);
+  expect(start).toMatchObject({ type: 'browser-turn', kind: 'request', requestId, action: 'begin' });
+  if (start?.type !== 'browser-turn') throw Error('missing turn');
+  main.answer({ type: 'browser-turn-ready', turnId: start.turnId, requestId, ok: true });
+  await expect(done).resolves.toBe(true);
+  expect(main.posted.at(-2)).toMatchObject({ type: 'browser-turn', kind: 'request', action: 'end', retryMs: 8000 });
 });

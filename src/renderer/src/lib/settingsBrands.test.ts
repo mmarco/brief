@@ -11,6 +11,7 @@ import {
   appRowText,
   appStatus,
   applePermissions,
+  brandIndexSummary,
   brandViews,
   importEntryView,
   importStatus,
@@ -276,11 +277,11 @@ describe('Apple', () => {
     );
     expect(apple.blocks).toHaveLength(1);
     const notes = apple.blocks[0]!.apps.find((app) => app.source === 'apple-notes')!;
-    // The order of DESIGN.md and of the Subframe pages: Mail, Contacts, Calendar, Notes.
+    // The approved account page reads Mail, Calendar, Contacts, then Notes.
     expect(apple.blocks[0]!.apps.map((app) => app.source)).toEqual([
       'apple-mail',
-      'apple-contacts',
       'apple-calendar',
+      'apple-contacts',
       'apple-notes',
     ]);
     expect(notes).toMatchObject({ synthetic: true, account: { id: '', key: 'me@icloud.com', state: 'available' } });
@@ -391,14 +392,14 @@ describe('Microsoft', () => {
   const ms = (accounts: Account[], extra: Partial<ConnectorState> = {}) =>
     brand([row('outlook-mail', { accounts, ...extra })], 'microsoft');
 
-  it('lists the brands in order: Apple, Google, Microsoft, WhatsApp, Obsidian, Slack', () => {
+  it('lists the brands in order: Apple, Google, Microsoft, WhatsApp, Slack, Obsidian', () => {
     expect(brandViews([]).map((b) => b.label)).toEqual([
       'Apple',
       'Google',
       'Microsoft',
       'WhatsApp',
-      'Obsidian',
       'Slack',
+      'Obsidian',
     ]);
   });
 
@@ -584,6 +585,25 @@ describe('import progress wording', () => {
         'Preparing search',
       ]);
     }
+  });
+
+  it('shows an Obsidian reading total when the scan reports one', () => {
+    const vault = appOf('obsidian', 'importing', 412, 'obsidian');
+    const withTotal = importEntryView(
+      vault,
+      sync({
+        source: 'obsidian',
+        progress: progress({ read: { noun: 'notes', count: 412 }, of: { done: 412, total: 860 }, windowStartMs: null }),
+      }),
+      NOW,
+    );
+    expect(labels(withTotal)).toContainEqual(['Reading notes', 'now', '412 of 860 notes']);
+    const withoutTotal = importEntryView(
+      vault,
+      sync({ source: 'obsidian', progress: progress({ read: { noun: 'notes', count: 412 }, windowStartMs: null }) }),
+      NOW,
+    );
+    expect(labels(withoutTotal)).toContainEqual(['Reading notes', 'now', null]);
   });
 
   it('Nothing new for a while', () => {
@@ -889,6 +909,25 @@ describe('accountConnection', () => {
     expect(accountConnectionLine(conn, 'slack', NOW).text).toBe('Connected.');
   });
 
+  it.each([
+    ['checking', 'Checking connection.'],
+    ['unavailable', 'Temporarily unavailable.'],
+    ['verified', 'Connected.'],
+  ] as const)('projects %s over an old sync-only sign-in warning', (verification, text) => {
+    const google = brand(
+      [row('gmail', { status: 'connected', accounts: [account('a', 'connected', { verification })] })],
+      'google',
+    );
+    const block = google.blocks[0]!;
+    const sync = [syncRow({ source: 'gmail', status: 'reconnect-required', errorCode: 'sign-in-needed' })];
+    expect(brandIndexSummary(google, sync).kind).toBe(
+      { checking: 'busy', unavailable: 'off', verified: 'on' }[verification],
+    );
+    const line = accountConnectionLine(accountConnection({ apps: block.apps, sync }), 'gmail', NOW);
+    expect(line.text).toBe(text);
+    expect(line.actionLabel).toBeNull();
+  });
+
   it('gives sign-in-needed with Sign in again for a lost session', () => {
     for (const state of ['sign-in-needed', 'sign-in-again', 'reconnect-needed'] as const) {
       const conn = accountConnection({ apps: blockOf('outlook-mail', 'microsoft', state).apps, sync: [] });
@@ -905,6 +944,33 @@ describe('accountConnection', () => {
       sync: [syncRow({ source: 'gmail', status: 'reconnect-required', lastSuccessAt: NOW - 60_000 })],
     });
     expect(ended).toEqual({ state: 'sign-in-needed', checkedAt: NOW - 60_000, action: 'sign-in-again' });
+  });
+
+  it('shows the same launch check for an enabled iCloud service with retained account rows', () => {
+    const apple = brand(
+      [
+        row('apple-mail', {
+          status: 'connected',
+          retainedAccounts: [
+            {
+              id: 'mail',
+              key: 'owner@example.com',
+              label: 'Owner',
+              count: 12,
+              enabled: true,
+              cleanup: null,
+              verification: 'checking',
+            },
+          ],
+        }),
+      ],
+      'apple',
+    );
+    const sync = [
+      syncRow({ source: 'apple-mail', accountId: 'mail', status: 'reconnect-required', errorCode: 'sign-in-needed' }),
+    ];
+    expect(accountConnection({ apps: apple.blocks[0]!.apps, sync })).toMatchObject({ state: 'checking', action: null });
+    expect(brandIndexSummary(apple, sync).kind).toBe('busy');
   });
 
   it('gives needs-update with Check again for a stopped account', () => {
@@ -1240,4 +1306,25 @@ describe('appRowText', () => {
       detail: '40 messages so far · no new messages for 3 min',
     });
   });
+});
+
+it('reports checking then sync delayed for a transient failure without a stopped import alarm', () => {
+  const google = brand([row('gmail', { status: 'connected', accounts: [account('a', 'connected')] })], 'google');
+  const sync = syncRow({
+    source: 'gmail',
+    status: 'waiting-to-retry',
+    errorCode: 'source-check-failed',
+    connection: {
+      groupId: 'a',
+      generation: '1',
+      phase: 'checking',
+      verifiedAt: null,
+      retryAt: null,
+      access: 'pending',
+    },
+  });
+  expect(brandIndexSummary(google, [sync]).text).toContain('Checking connection');
+  expect(importStatus(google.blocks[0]!.apps[0]!, sync)).toMatchObject({ kind: 'busy', text: 'Sync delayed' });
+  sync.connection!.phase = 'verified';
+  expect(brandIndexSummary(google, [sync]).text).toContain('Sync delayed');
 });

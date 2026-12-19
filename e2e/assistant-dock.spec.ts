@@ -239,7 +239,7 @@ test('capture six right-of-Search states using native Inbox and Ask owners', asy
     await chooseSlackConversations(page, slackAccountId(profile, SLACK_ACME), ['C3ENG']);
     await settledInboxFixtures(page, ['slack']);
     await lab.connect();
-    await lab.selectBackend('llamacpp');
+    await lab.selectBackend('ollama');
     await page.evaluate(
       async (labels) => {
         for (const [i, label] of labels.entries()) {
@@ -378,7 +378,7 @@ test('capture six right-of-Search states using native Inbox and Ask owners', asy
     if (!(await thread.isVisible())) await page.getByTestId('chat-thread-summary').first().click();
     await expect(thread).toContainText('Berlin deck');
     await expect(page.getByRole('checkbox', { name: /Also send/ })).toHaveCount(0);
-    await expect(page.getByPlaceholder('Reply in thread…')).toBeVisible();
+    await expect(thread.getByRole('textbox', { name: 'Reply message' })).toBeVisible();
     const reply = thread.locator('.inbox-history-list .chat-message--compact-reply').first();
     const checkReplySpacing = () =>
       expect
@@ -450,14 +450,14 @@ test('capture six right-of-Search states using native Inbox and Ask owners', asy
     await dock.locator('.assistant-chip').last().hover();
     await expect(dock.getByRole('button', { name: 'Remove Onboarding checklist' })).toHaveCSS('opacity', '1');
     await shot('4b');
-    await page.getByPlaceholder('Reply in thread…').fill('Unsent thread reply');
+    await thread.getByRole('textbox', { name: 'Reply message' }).fill('Unsent thread reply');
     await question.fill('Unsent assistant follow-up');
     await dock.getByRole('button', { name: 'Remove Onboarding checklist' }).click();
     await expect(dock.getByRole('button', { name: 'Remove Review' })).toBeAttached();
     await expect(question).toHaveValue('Unsent assistant follow-up');
-    await expect(page.getByPlaceholder('Reply in thread…')).toHaveValue('Unsent thread reply');
+    await expect(thread.getByRole('textbox', { name: 'Reply message' })).toHaveText('Unsent thread reply');
     await thread.getByRole('button', { name: /Close thread|Back to/ }).click();
-    await expect(page.getByPlaceholder(/^Message .*finance-sync/)).toBeVisible();
+    await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeVisible();
     await dock.getByRole('button', { name: 'History', exact: true }).click();
     await expect(dock.getByRole('textbox', { name: 'Search chats' })).toBeVisible();
     await expect(dock.getByRole('button', { name: /^What did we decide/ })).toBeVisible();

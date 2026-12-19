@@ -29,6 +29,8 @@ import { z } from 'zod';
 import { parseShape } from '../../shared/node/browser-session/shape';
 
 export interface SignedInIdentity {
+  /** Only for an explicit, local Microsoft identity comparison. Never persist this value. */
+  microsoftObjectId?: string;
   provider: BrowserProvider;
   accountKey: string;
   label: string;
@@ -64,6 +66,7 @@ type ProbeResult =
   | {
       kind: 'raw';
       email?: string | null;
+      microsoftObjectId?: string;
       tenant?: string | null;
       team?: string;
       user?: string;
@@ -73,6 +76,7 @@ type ProbeResult =
   | null;
 
 interface ProbeArgs {
+  compareMicrosoftObject?: boolean;
   provider: BrowserProvider;
   signInOrigin: string;
   /** The identity app's origin and its aliases. */
@@ -131,7 +135,18 @@ function probeInPage(args: ProbeArgs): ProbeResult {
       }
       if (!active) return null;
       const tenant = typeof active.realm === 'string' && /^[0-9a-f-]{36}$/i.test(active.realm) ? active.realm : null;
-      return { kind: 'raw', email: email(String(active.username)), tenant };
+      const localId = active.localAccountId;
+      return {
+        kind: 'raw',
+        email: email(String(active.username)),
+        tenant,
+        ...(args.compareMicrosoftObject &&
+        tenant &&
+        typeof localId === 'string' &&
+        /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(localId)
+          ? { microsoftObjectId: localId.toLowerCase() }
+          : {}),
+      };
     }
     case 'slack': {
       const config = json('localConfig_v2') as { lastActiveTeamId?: unknown; teams?: unknown } | null;
@@ -285,7 +300,13 @@ function identityOf(provider: BrowserProvider, raw: Extract<ProbeResult, { kind:
           return { provider, accountKey: address, label: address, tenant: null };
         }
         const key = microsoftAccountKey(raw.tenant, raw.email ?? '');
-        return { provider, accountKey: key, label: key.slice(key.indexOf(':') + 1), tenant: raw.tenant.toLowerCase() };
+        return {
+          provider,
+          accountKey: key,
+          label: key.slice(key.indexOf(':') + 1),
+          tenant: raw.tenant.toLowerCase(),
+          ...(raw.microsoftObjectId ? { microsoftObjectId: raw.microsoftObjectId } : {}),
+        };
       }
       case 'slack': {
         const key = slackAccountKey(raw.team ?? '', raw.user ?? '');
@@ -306,6 +327,7 @@ function identityOf(provider: BrowserProvider, raw: Extract<ProbeResult, { kind:
 }
 
 export interface IdentityReadOptions {
+  compareMicrosoftObject?: boolean;
   /** How long a loaded page may show no signal before it counts as changed. */
   timeoutMs?: number;
   /** Go to the identity page when the page is not on its app origin. Default true. */
@@ -344,7 +366,12 @@ export async function readSignedInIdentity(
   if (options.navigate !== false && !onApp())
     await page.goto(identityUrl(provider, origins), { waitUntil: 'domcontentloaded' }).catch(() => undefined);
 
-  const args: ProbeArgs = { provider, signInOrigin, appOrigins: accepted };
+  const args: ProbeArgs = {
+    provider,
+    signInOrigin,
+    appOrigins: accepted,
+    compareMicrosoftObject: options.compareMicrosoftObject === true,
+  };
   const started = Date.now();
   const deadline = started + timeoutMs;
   if (provider === 'apple') return readAppleIdentity(page, origins, onApp, deadline);

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { WhatsappBatch, WhatsappSendAction, WhatsappSendResult } from '../../../shared/web/whatsappSend';
 import { brief } from './brief';
+import { liveTestRefusalIn, liveTestRefusalText } from '../../../shared/web/liveTestRefusal';
 
 export function useWhatsappSend(draftId: string | null, accountId: string | null) {
   const [batches, setBatches] = useState<WhatsappBatch[]>([]);
@@ -74,7 +75,13 @@ export function useWhatsappSend(draftId: string | null, accountId: string | null
         })
         .catch((cause: unknown) => {
           if (scope.current === startScope)
-            setError(cause instanceof Error && cause.message ? cause.message : 'The WhatsApp action failed.');
+            setError(
+              liveTestRefusalIn(cause)
+                ? liveTestRefusalText(liveTestRefusalIn(cause)!)
+                : cause instanceof Error && cause.message
+                  ? cause.message
+                  : 'The WhatsApp action failed.',
+            );
           throw cause;
         })
         .finally(() => {

@@ -31,6 +31,7 @@ export * from './payloads/imessage';
 export * from './payloads/obsidian';
 export * from './payloads/outlook-mail';
 export * from './payloads/slack';
+export * from './payloads/teams';
 export * from './payloads/whatsapp';
 export type SourcePayload = SourcePayloads[SourceKind];
 export type SourceMutation =
@@ -84,6 +85,8 @@ export type SourceEnvelope = EnvelopeIdentity &
         terminal: boolean;
         /** The items that this page set aside (make-source-imports-resilient D4). Committed with the page. */
         setAside?: SetAsideItem[];
+        /** Read-only observations may cover held messages without a content mutation. */
+        chatReads?: Array<{ nativeKey: string; read: boolean; observedAt: number }>;
         /** The set-aside items that this page read after all. Their rows go in the same transaction. */
         restored?: Array<{ kind: SetAsideKind; key: string }>;
       }
@@ -144,7 +147,23 @@ const filled = (value: unknown): boolean => typeof value === 'string' && value.l
  * code is in the shared table with the scope `item`. Any other envelope carries neither field.
  */
 function validateSetAside(value: Record<string, unknown>): void {
-  const { setAside, restored } = value;
+  const { setAside, restored, chatReads } = value;
+  if (chatReads !== undefined) {
+    requireSource(
+      value.type === 'batch' &&
+        (value.source === 'imessage' || value.source === 'whatsapp') &&
+        Array.isArray(chatReads),
+      'invalid-mutation',
+    );
+    for (const item of chatReads as unknown[]) {
+      requireSource(item !== null && typeof item === 'object' && !Array.isArray(item), 'invalid-mutation');
+      const { nativeKey, read, observedAt } = item as Record<string, unknown>;
+      requireSource(
+        filled(nativeKey) && typeof read === 'boolean' && Number.isSafeInteger(observedAt) && Number(observedAt) >= 0,
+        'invalid-mutation',
+      );
+    }
+  }
   if (value.type !== 'batch') {
     requireSource(setAside === undefined && restored === undefined, 'invalid-mutation');
     return;

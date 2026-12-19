@@ -5,9 +5,16 @@
 import type { BrowserProvider } from '../../shared/web/browserSession';
 import type { Db } from '../index';
 import { stmt } from '../statements';
+import { markSignedInRecordUnusable } from './browserSignedInRecords';
 
 export function requestSiteDataRemoval(db: Db, provider: BrowserProvider, at: number): void {
-  stmt(db, 'INSERT OR IGNORE INTO browser_site_data_removals(provider, requested_at) VALUES (?, ?)').run(provider, at);
+  db.transaction(() => {
+    stmt(db, 'INSERT OR IGNORE INTO browser_site_data_removals(provider, requested_at) VALUES (?, ?)').run(
+      provider,
+      at,
+    );
+    markSignedInRecordUnusable(db, provider);
+  })();
 }
 
 export function pendingSiteDataRemovals(db: Db): Array<{ provider: BrowserProvider; requestedAt: number }> {

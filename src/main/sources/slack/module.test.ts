@@ -143,6 +143,23 @@ describe('the picker and the first import', () => {
 });
 
 describe('Slack scheduled checks', () => {
+  it('returns the worker account outcome for a verified source read', async () => {
+    const h = harness();
+    const accountId = await connected(h);
+    const generation = getSourceConnection(h.db, accountId).generation;
+    const outcome = { accountId, generation, state: 'completed' as const, recoveryOperation: 'slack.listMessages' };
+    vi.spyOn(h.ctx, 'backfill').mockResolvedValueOnce({
+      batchesProcessed: 1,
+      contactsSeen: 0,
+      contentSeen: 0,
+      durationMs: 1,
+      accountOutcomes: [outcome],
+    });
+    expect(await h.source.module.runScheduled!(accountId, generation, 'verified')).toMatchObject({
+      state: 'completed',
+      accountOutcomes: [outcome],
+    });
+  });
   it('a workspace whose page is not connected is blocked for Sign in again, and Slack is asked nothing', async () => {
     const h = harness();
     const accountId = await connected(h);

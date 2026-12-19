@@ -25,6 +25,7 @@ export interface FakeSlackWorkspace {
   users: SlackUserRow[];
   /** Followed threads, as `<conversation>:<thread ts>`. */
   followed?: string[];
+  readPoints?: Record<string, string>;
   /** Conversations Slack refuses, with Slack's code: a walk reports each and goes on, an import read refuses it. */
   refused?: Record<string, string>;
   /** Threads Slack refuses (`<conversation>:<thread ts>`), with Slack's code: their replies are not read. */
@@ -33,6 +34,8 @@ export interface FakeSlackWorkspace {
   cut?: { conversation: string; messages: number; error: Error };
   /** A walk yields after this many conversations, as at a page boundary after the run's yield signal. */
   yieldAfter?: number;
+  /** Called at each counts read of a check: a test asks for the run's yield here, as a waiting send does. */
+  onCounts?: () => void;
   /** A search of these conversations fails with this error. */
   sweepFails?: Record<string, Error>;
   /** The files of a message (`<conversation>:<ts>`); `bytes` is what a download writes, none: Slack serves none. */
@@ -143,11 +146,12 @@ export function createFakeWorkspaceSource(remote: FakeSlackWorkspace): {
       if (me) held.putUser(me);
     },
     async readCounts() {
+      remote.onCounts?.();
       calls.push('counts');
       for (const c of remote.conversations)
         held.counts.set(c.id, {
           kind: c.kind,
-          last_read: '',
+          last_read: remote.readPoints?.[c.id] ?? '',
           latest: latestOf(c.id),
           mention_count: 0,
           has_unreads: 1,
@@ -212,7 +216,7 @@ export function createFakeWorkspaceSource(remote: FakeSlackWorkspace): {
               .map((m) => m.ts)
               .sort()
               .at(-1) ?? '',
-          last_read: '',
+          last_read: remote.readPoints?.[key] ?? '',
           reply_count: replies.length,
           subscribed: 1,
         });

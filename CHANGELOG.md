@@ -4,10 +4,204 @@ All notable changes to Brief are documented here. Format follows [Keep a Changel
 
 ## Unreleased
 
-- Settings now groups multiple accounts under each provider. Expand the group to inspect an account. Retired local Apple accounts no longer appear in the list.
+- Open a photo in Inbox or Chat to see it in the reader pane. **Full screen** hides the controls and keeps the conversation list visible. Close the preview to return to your draft and reading position. WhatsApp albums show one photo count.
+
+- Brief now updates unread badges in Teams chats even when no new message arrives. It uses Mark as unread when Teams identifies the exact message. Unverified channel messages stay unbadged.
+- WhatsApp albums now show as one grid in Chat and the Inbox reader, as in WhatsApp. The grid shows up to four photos with "+N" for the other loaded photos and the caption once. Each photo keeps its own star, reactions and reply. Albums imported before this update group after a one-time reread of the chat history.
+- Brief checks read status across all Inbox sources for today and the previous 29 days. Older messages keep their history without unread badges or read actions.
+- Recent email updates take priority during sync. WhatsApp counts alone no longer mark entire chats unread. Your read and unread choices in Brief still take priority.
+- Teams can finish verifying your account on a busy page within the existing startup time limit.
+
+- WhatsApp photos and files no longer show an empty-message notice. Photo previews are three times as wide and tall.
+- Hover over a name in a direct message header to see the profile. Select the name to open the Contact.
+- Email starts sending immediately, including replies and forwards. Check the recipients and attachments before selecting **Send**. You can no longer undo a send.
+
+- If a new email contains unsupported Markdown, Send stays disabled until you correct the message.
+
+- Brief now checks unfinished messages before opening another screen. If you choose **Keep editing**, your draft and navigation history stay in place.
+
+- New message can now send an email when iCloud adds HTML tags around the unchanged message. Previously, the email could stay in Drafts.
+
+- Brief gives slow browser imports more time to start. Teams can finish its account check when the profile button and membership response arrive at different times.
+
+- Settings refreshes source status when you return to Brief. A slow browser startup can recover on the next check. Local logs retain the reason for an interrupted import.
+- Outlook can save a labeled text preview of an attached email or calendar item when it supplies the body without the original file. For a previous failure, choose Retry on the attachment.
+
+- Brief closes connection check tabs after use and periodically replaces download tabs to limit memory use. Gmail and Outlook reuse verified pages for consecutive downloads. Actions in the same service share a tab. A long import no longer makes a connection check wait for its page.
+- Settings shows active imports and saved history separately. Teams can resume after an interruption without showing the old stopped message.
+- Mail can download queued files during a check. A rejected Outlook attachment now shows a reason and lets other eligible files continue.
+
+- Settings keeps sign-in actions beside each account. To repair several sign-ins at once, open **Sources** in Inbox.
+
+### Messaging polish
+
+- Hover over or focus any person name in a conversation to see who it is. This includes senders, recipients, quoted senders and the title of a direct chat. For a name that is not in People, the card shows the number or address, the name the source suggests (for example "~ Lena"), the source and **Find in People**. A Slack name shows the Slack profile name. **Find in People** searches People for that person. It does not add or change a Contact. Teams names and Slack apps show no such card.
+- New message is simpler for WhatsApp, Messages, Slack and Teams. It shows **Send via**, **To**, your message, your attachments and the actions. The send preview, the status panels, the history notice and the byte counts are gone. A WhatsApp file that goes as a document says **Sends as document**. If you cannot send yet, one line beside **Send** tells you why.
+- After you select **Send**, New message opens the conversation as soon as the message leaves Brief. Brief imports that conversation at once, so replies show sooner.
+- The conversation shows the state of each message that you send from Brief: **Sending…**, **Sent**, **Not sent** or **Not confirmed**. Use **Check**, **Retry**, **Send again…**, **Send remaining** or **Cancel remaining** under the message. **Send again…** always asks you to accept the risk of a duplicate. **Dismiss** hides a message that was not sent or not confirmed. It deletes nothing. A message that stops its draft from sending stays in view without **Dismiss**. A Slack reply in a thread shows its state in the thread.
+- Only messages that you send after this update show a state. Older sends stay hidden, unless part of a send was never sent.
+- Select **Drafts** in New message to see your chat drafts beside the composer. Choose a draft to continue it. A reply draft opens in its own conversation.
+
+### Search and AI provider settings
+
+- Search shows file progress, the monthly request balance and local model status. Open **Coverage by source** to check for gaps.
+- The AI provider tab keeps the vendor selector, **Save** and **Activate vendor** in view. You can review edits to keys, models, instructions and priority matching before you save. Switching the active provider remains a separate action.
+
+### Image and PDF search
+
+- Settings shows the active AI provider. You can preview any vendor and select **Activate vendor** to switch. Use the **⋯** menu beside each account to include images and PDFs in Search and Ask. Brief now includes files added directly to Brief automatically, even if you previously excluded them.
+- Windows ARM64 now includes a private Ollama runtime for local search. Brief starts it when needed and stops it on exit. You can use Nomic Text and Vision without a separate Ollama installation.
+
+- Find local images by appearance or visible text. Search returns one result per PDF and links to matching pages. Open **Search details** in Knowledge to inspect the text, descriptions and embedding status.
+- Ask can cite a specific image or PDF page. Saved answers keep the excerpt that Ask used if the original changes.
+- File indexing now starts automatically. Brief downloads the local Nomic models and sends eligible images and PDF pages to your selected AI provider for descriptions and text recognition. The default is 1,000 requests per month across providers. Check coverage, change the limit and manage Nomic Vision in **Settings → Search and Assistant → Search**.
+- Brief skips files on messages set to Never. When the last Never rule stops applying, Brief indexes their eligible files again.
+
+### Personal test profiles (for contributors)
+
+- Contributors on a Mac can build two local test profiles from their own Brief data with `npm run test:personal:setup`: an anonymized, frozen sample for repeatable tests, and a signed-in live profile for real send tests. Both stay in a private folder outside the checkout. See [personal test profiles](docs/agent-reference/personal-test-profiles.md).
+- In development builds, a live test send guard lets an app on the live profile send only to the recipients of the contributor's local allowlist, and only up to a limit per run. A refused send keeps its text and says why. Packaged builds do not have the guard.
+- The opt-in Playwright projects `personal` and `live` run on these profiles. `npm run test:personal:scan` checks tracked files for personal values before a commit. The `agent:profile` copy script is removed.
+
+### WhatsApp history recovery (v1.124.1.0)
+
+- Brief continues older WhatsApp history in small batches and retries gaps in chats with no stored messages. Local diagnostics report WA-JS compatibility and unread counts without message text or chat identifiers.
+- Brief skips repeated direct messages when WhatsApp returns the same message under both a phone number and a linked ID. A local repair can hide older duplicates while retaining both versions and their files.
+
+### Other changes
+
+- Source Settings puts account actions in a borderless menu beside Work, Personal and Both. Google Drive disconnects with its Google account.
+- Retired local Apple accounts no longer appear in Settings.
 - Each account shows its connection state once. Its app rows show counts, import progress, and the last completed check. Slack uses the same import-window buttons as the other providers.
 - Settings identifies retained counts with “kept” and uses compact import-window and time labels. Open the iCloud Mail row’s More menu to disconnect it.
 - Brief waits for WhatsApp to acknowledge an outgoing message before importing it. Changing the Inbox sort returns the list to page 1.
+- Gmail sends go out again. Brief refused each send after Gmail's compose form rewrote the saved message.
+- When a mail provider refuses a send, Brief removes the draft that it saved there for the send and says why the message was not sent.
+- New message opens the same empty draft again in place of a new one, and Drafts does not list a message that you never filled. After a mail is sent, New message starts a new message. A Slack send no longer waits for a whole Slack check. The new Teams chat page says that Brief cannot start a Teams chat.
+- Settings keeps its source status during a heavy import, and reads it again by itself after a failed read. An Obsidian vault or Messages whose access check failed one time is checked again without **Check all connections**.
+
+### Knowledge layouts and automatic downloads (v1.124.0.0)
+
+- In the Knowledge Inbox, expand a message to see its files. File details help distinguish similar photos and videos. Brief shows when another matching message contains the same verified file.
+- Browse Knowledge in Inbox, Table, Gallery or Conversations. Show the sharing message beside a file, or hide it for more space. Background updates keep the current preview visible. Teams files show their reported names.
+- Set an automatic download limit for each supported message source in Settings. The default stays under 25 MB per file.
+
+### Full Teams history (v1.123.0.0)
+
+- **Added:** The Teams import asks Teams for older history of each selected conversation, back to the start of the history window. Each conversation keeps its own saved position, so an interrupted import continues where it stopped.
+- **Changed:** The Teams row shows **Connected** only when every selected conversation is complete. Until then it shows **Partial history** with "N of M conversations are not complete".
+- **Changed:** Before Brief asks Teams for older history on an account, it checks that a read leaves your unread position unchanged. Until that check passes, the row says that Brief reads only the messages that Teams has already loaded.
+- **Changed:** To ask Teams for older history, Brief reloads Teams in its own browser and opens your own self-chat ("You"). That can mark your notes-to-self chat as read. Brief opens no other conversation. Your own Teams app and other browsers do not change.
+- **Note:** A message that only the older-history read brings has no mentions, files or reactions. Brief does not check whether other people see a read receipt.
+
+### WhatsApp unread messages and repairs (v1.122.0.0)
+
+- Brief imports unread WhatsApp messages without opening the chat or marking them read. It shows when some history is still missing.
+- Brief checks earlier imports for missing text and captions. It keeps readable messages when WhatsApp cannot provide a complete update.
+- Brief checks WhatsApp for confirmation of sends and reactions. It never repeats an uncertain send automatically.
+
+### Connection checks (v1.121.0.0)
+
+- Settings and Inbox show which accounts are connecting and when Brief will retry. Use **Check all connections** to verify access without starting an import.
+- Brief checks independent accounts together at startup. A delayed sync stays on its service row so you can see when a connected account last synced.
+
+### Chat reply fixes (v1.120.1.0)
+
+- The reply box stays in place when you start typing. Shift+Enter keeps the next line in the right place, even after bold text.
+- Formatting warnings clear when you edit the source. Draft labels now refer to your device, and chat tooltips show account names instead of internal IDs.
+
+### Chat, Inbox and contact cards (v1.120.0.0)
+
+- **Chat and Inbox.** Chats fill the reader. Long emails scroll with the thread. Reaction borders are blue, and the star matches the other message icons. Find **Delete from Brief** in **Show more**.
+- **Writing.** See supported formatting as you type. Use **Link** to add a URL to selected text in Slack and email, including replies from Inbox and contact details. Readers and Ask show saved links. You can review HTTP destinations before opening them.
+- **Sending.** Progress and confirmation stay beside Send without moving your draft. Email gives you three seconds to undo.
+- **Contacts.** Contact cards show the source and account together. Only **View profile** opens the profile. Replies prefer the account you came from when it is available.
+- **Navigation and imports.** Switching accounts keeps the sidebar width. The navigation toggle has no tooltip. Find **Manage sources** above People when the sidebar is collapsed. Open **Import issues** to see missing content and suggested steps.
+
+### Message recovery (v1.120.0.0)
+
+- Slack retries keep sender names on other messages in the same conversation.
+
+- Brief checks earlier Outlook Mail, Teams and Slack imports automatically. It retries incomplete Outlook bodies, restores supported Teams emoji and reads Slack messages stored in blocks. If a check cannot confirm the content, Brief protects previously saved text.
+
+### WhatsApp message recovery (v1.119.0.0)
+
+- Brief now keeps WhatsApp text, emojis and captions when messages scroll out of view. It automatically checks older imports and restores content that WhatsApp Web still supplies. Unread chats wait until you read them in WhatsApp.
+
+### Teams in the shared Inbox and Chat (v1.118.0.0)
+
+- **Changed:** Microsoft Teams is a normal source. It is in the Inbox source menu under Messaging, in **Manage sources** of the People rail, in Search and in Ask, as Slack is.
+- **Changed:** Teams conversations are rows of the one Inbox list. They interleave by date with the other sources, with one pager. The separate Teams section of Inbox is gone.
+- **Changed:** Ordinary Teams channel posts no longer list in Inbox. A channel post enters Inbox only when it mentions you, when you follow its discussion in Brief, or when you sent or were mentioned in an earlier message of its discussion. Chat messages enter Inbox as before. Open other channel posts from People.
+- **Changed:** Teams conversations open in the same reader and thread pane as Slack, in Chat and in Inbox. The Inbox reader ends with the Teams composer in the same reply box as Slack, and **Reply** on a message stays in the reader. A Teams search result opens the message in its conversation.
+- **Changed:** Brief keeps one star, Favorite, draft and follow store for all chat sources. Your saved Teams stars, Favorites, drafts and follows move into it.
+- **Fixed:** A Teams sender now resolves to a Contact by the sender's verified email. A verified address that no Contact holds becomes a Contact, as for Slack. People filters now find Teams conversations.
+- **Changed:** The first start after this update checks Contact recognition again for every source.
+- **Changed:** The first start after this update moves the saved Teams data to the shared storage in one step. An older Brief cannot open the profile after that.
+- **Not changed:** Teams settings, the Teams import and each Teams message action stay as before. The import still reads only what the Teams web client holds (**Partial history**). Knowledge does not list Teams files. Teams has no per-source message rules. Reactions stay on the Teams message toolbar.
+
+### Drafts and conversations (v1.117.0.0)
+
+- **New message** starts a blank email that saves in Brief. Open a provider draft from **Inbox → Drafts** to copy it once. Your edits stay in Brief.
+- Send a new chat message directly from the composer. After you send a new email or chat message, Brief opens the conversation when the sent message is available.
+- **Fixed:** Brief can send Outlook drafts whose formatting Outlook wraps when saving. On Windows, Brief can send attachments stored at long paths.
+- **Fixed:** Opening a conversation from **Recent** shows the latest exchange together, including sent messages and replies.
+
+### Browser sign-in takeover (v1.116.0.4)
+
+- Brief shows instructions in a full-window screen when you start or retry a Chrome sign-in. Sign in or scan the QR code in Chrome, then close the Chrome window to return to the same screen. Select **Cancel** before Brief starts to check the sign-in.
+
+### Browser sign-in (v1.116.0.3)
+
+- Settings shows **Launching browser…** as soon as you start or retry an account sign-in.
+- The Chrome window opens sooner when you select Connect, Reconnect or Repair sign-ins.
+
+### Teams repairs (v1.116.0.2)
+
+- **Fixed:** In the Teams message editor, a disabled **Save changes** button now looks disabled.
+- **Fixed:** After Back to a Contact conversation, your own scroll stops Brief from moving the list back to the message that you opened.
+
+### Gate repairs (v1.116.0.1)
+
+- **Fixed:** A file added to a chat draft outside the open composer, for example from a second window, now shows in that composer at once. Before, it showed only after the next unrelated change.
+- **Fixed:** Press Tab on the last link of an open contact profile card to go to the next control after the name. The card closes. Before, Tab stayed inside the card.
+- **Fixed:** Back to a Contact conversation returns to the message that you read. Before, the list could jump to the newest message.
+- **Fixed:** After a WhatsApp reply is sent, its quote leaves the composer. Before, the old quote stayed and could stop you from leaving the chat or quitting Brief.
+
+### Microsoft Teams (v1.116.0.0)
+
+- Use the same work account for Teams and Outlook. Select chats and channels in Microsoft settings. Teams imports the history available in the signed-in browser. It can change unread markers.
+- Select MS Teams beside Favorites to show chats and channels in People. Follow discussions, star messages and open saved replies from Inbox, Search and Ask.
+- Write separate drafts for channel posts and replies. Check Teams before you resend a message with an unknown delivery status. Brief keeps unconfirmed sends locked across restarts.
+
+### One AI vendor (v1.115.0.0)
+
+- **Changed:** Settings › Search and Assistant › AI provider starts with 1 row of vendors: OpenRouter, Claude, OpenAI, Ollama · this Mac and LLM API. OpenRouter is the default. Ask, Inbox priority matching, row summaries and group suggestions all use the vendor that you select. The page shows only the key or status and the options of that vendor.
+- **Changed:** Priority matching follows the vendor. Matching text goes only to the selected vendor, not to a separate reranker or classifier vendor. If your matching used a different vendor than Ask, it now goes to your Ask vendor. On OpenRouter, a **Shortlist model** ranks the messages first, then the **Matching model** checks the top ones. On Claude, OpenAI, LLM API and Ollama, the Matching model checks the 80 most recent eligible messages, unread first.
+- **Changed:** The Reranker is now the **Shortlist model** and the Classifier is now the **Matching model**. The Classifier type menu is gone. On OpenRouter, decision models and chat models are in 1 list.
+- **Changed:** **Allow background matching** stays as it is when you change the vendor. Matching text then goes to the new vendor without a new tick. The line above the checkbox names the vendor.
+- **New:** On a new profile, the matching switch, **Allow background matching**, **Use earlier Slack messages for matching** and **Include my sent replies** start on. Matching to a cloud vendor starts after you save its key.
+- **Changed:** The first start after this update sets the same 4 choices on 1 time, also if you turned them off before. Matching text then goes to the selected cloud vendor. If its key is already saved in Settings, sending starts at once, with no action. Ollama keeps all matching text on this Mac. After that first start, Brief keeps the choices that you make. If a profile has data but its settings file is missing or Brief cannot read it, **Allow background matching** starts off and the Slack history choices do not change.
+- **Changed:** **Ollama · this Mac** replaces Bonsai. It uses the Ollama that you run on this Mac, version 0.8.0 or later, and the models that you installed. Brief does not download, install, start or stop Ollama or its models. If Ollama is not running, Settings shows **Open Ollama** or **Get Ollama**, and **Check again**. A saved Bonsai choice now reads as Ollama, with no model saved.
+- **Removed:** The Bonsai download, its llama-server runtime and its settings. Brief does not delete an old Bonsai model file. It can stay in `~/Models/Ternary-Bonsai-2-27B/` and in Brief's data folder (`models/bonsai/`). An old `run/llama-server.json` record can also stay in Brief's data folder. You can delete these files.
+
+### Review similar names (v1.114.0.0)
+
+- People opens on **All contacts**. Open **Review** to compare similar names, or choose **Review matches** on a Contact to see that person's matches.
+- Brief asks before merging new Contacts by name alone. Select the people who belong together and confirm. Earlier merges stay in place.
+
+### Source import recovery (v1.113.0.0)
+
+- A changed source response pauses that import. Other sources on the same account can continue. Select **Check again** on the affected source to retry.
+- Gmail can set aside an unreadable thread detail and continue importing other mail. If artwork fails to load in Settings, its label no longer overlaps neighboring rows.
+
+### Account connection checks (v1.112.0.0)
+
+- Brief checks enabled browser accounts when it opens and checks idle accounts again after 30 minutes. Services that share a sign-in share one check. If a provider is temporarily unreachable, Brief retries quietly. Settings offers **Sign in again** when the provider confirms the session ended.
+
+### Compact source Settings (v1.111.0.0)
+
+- Settings lists each supported source once. Select a source to see its accounts, services and import progress together. **Sign in again** appears beside the affected account. Work, Personal and Both align on the right of each desktop account header.
 
 ### Imports go on when 1 item fails (make-source-imports-resilient, v1.110.0.0)
 
@@ -3593,7 +3787,6 @@ exactly 201, and neither contained a single newline. They do now: 133,632 and
 ### Fixed
 
 - **`e2e/increment-6-deep.spec.ts` stale row count.** Updated `toHaveCount(2)` → `toHaveCount(3)` to reflect the third real connector landed in Inc 9, plus added an iMessage row assertion.
-
 
 
 ### Added

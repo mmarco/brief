@@ -1,8 +1,14 @@
 # Use a Contact across sources
 
+If **Review matches** appears, choose it to [compare similar names](./people-inbox#compare-similar-names). Brief opens Review with this Contact’s matches.
+
 Open **People**, find the Contact in **All contacts**, and open their page. Start with the person’s identities if two people have similar names. A card, email address, phone number or provider handle can connect a record to a Contact. A shared identity can belong to more than one person.
 
-Hover a selected Contact mention or a resolved message participant to identify the person. In Search, Ask, Assistant answers and message participants, select the Contact's avatar, name or identity to open their page. The name underlines when you point to or focus the link. For a shared address, choose the holder's row. If the profile is unavailable, the identity has no link. The Inbox sender card uses the same profile link. Its Attention rules area appears for 1 editable Contact. A shared address offers holder profiles without an editable rule.
+Hover a selected Contact mention or a resolved message participant to identify the person. In Search, Ask, Assistant answers and message participants, select **View profile** in the card. Only this link becomes bold, blue and underlined on hover or keyboard focus. For a shared address, select **View profile** beside the correct name. If the profile is unavailable, the identity has no link. The same card opens on message senders, recipients, quoted senders and the title of a direct chat.
+
+The Inbox sender card uses the same profile link. Its Attention rules area appears for 1 editable Contact. A shared address offers holder profiles without an editable rule.
+
+If no Contact holds the name, the card shows the number or address, the name the source suggests (for example "~ Lena"), the source, the group or channel name in a group or channel, and **Find in People**. For Slack, the card shows the Slack profile name. Select **Find in People** to search People for that person. Brief does not create or change a Contact. A Teams name and a Slack app show no such card. To add the person, use [People review](./people-inbox#review-a-new-sender).
 
 ## Follow a real exchange
 

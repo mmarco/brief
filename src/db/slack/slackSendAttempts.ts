@@ -14,8 +14,16 @@ import type {
   SlackSendExecution,
   SlackSendOutcome,
   SlackSendReceipt,
+  SlackSendState,
 } from '../../shared/web/slackSend';
 import { decodeCursor, encodeCursor, MalformedCursorError } from '../_cursor';
+
+/**
+ * The attempt states that end a send. A draft with an attempt in any other state cannot send again until that attempt
+ * settles, and an `uncertain` attempt can be resent. An attempt with a successor (`predecessor_id`) is replaced by it.
+ * The live profile step of the personal test profiles reads this set.
+ */
+export const SLACK_SEND_FINAL_STATES: readonly SlackSendState[] = ['acknowledged', 'rejected'];
 
 interface AttemptRow {
   id: string;
@@ -436,21 +444,23 @@ export function slackSendProviderMessage(db: Db, id: string): unknown {
 }
 export function listSlackSendAttempts(
   db: Db,
-  request: { accountId: string; draftId?: string; cursor?: string; limit?: number },
+  request: { accountId: string; draftId?: string; conversationId?: string; cursor?: string; limit?: number },
 ) {
   requireChatAccount(db, 'slack', request.accountId);
   const limit = Math.max(1, Math.min(50, Math.trunc(request.limit ?? 50))),
-    prefix = `${request.accountId}:${request.draftId ?? ''}:`;
+    prefix = `${request.accountId}:${request.draftId ?? ''}:${request.conversationId ?? ''}:`;
   const cursor = request.cursor ? decodeCursor(request.cursor) : null;
   if (cursor && !cursor.id.startsWith(prefix)) throw new MalformedCursorError('slack-send-cursor-scope');
   const rows = db
     .prepare(
       `SELECT * FROM slack_send_attempts WHERE account_id=? ${request.draftId ? 'AND draft_id=?' : ''}
+    ${request.conversationId ? 'AND conversation_id=?' : ''}
     ${cursor ? 'AND (created_at<? OR (created_at=? AND id>?))' : ''} ORDER BY created_at DESC,id LIMIT ?`,
     )
     .all(
       request.accountId,
       ...(request.draftId ? [request.draftId] : []),
+      ...(request.conversationId ? [request.conversationId] : []),
       ...(cursor ? [cursor.timestamp, cursor.timestamp, cursor.id.slice(prefix.length)] : []),
       limit + 1,
     ) as AttemptRow[];

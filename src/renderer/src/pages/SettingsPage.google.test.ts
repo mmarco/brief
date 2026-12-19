@@ -97,6 +97,21 @@ const click = async (testId: string) => {
     await new Promise((r) => setTimeout(r, 0));
   });
 };
+/** Opens an account's actions menu from the keyboard and chooses one item; the menu renders in a portal on the body. */
+const choose = async (menu: string, item: string) => {
+  const trigger = host.querySelector<HTMLButtonElement>(`[data-testid="${menu}"]`);
+  expect(trigger, menu).not.toBeNull();
+  act(() => {
+    trigger!.focus();
+    trigger!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  });
+  const entry = document.querySelector<HTMLElement>(`[data-testid="${item}"]`);
+  expect(entry, item).not.toBeNull();
+  await act(async () => {
+    entry!.click();
+    await new Promise((r) => setTimeout(r, 0));
+  });
+};
 
 it('Add Google account connects with the chosen window and no account', async () => {
   const api = await render();
@@ -115,7 +130,7 @@ it("each account's actions reach main with that account", async () => {
   expect(api.connectConnector).toHaveBeenLastCalledWith('google-calendar', { accountKey: 'me@work.com' });
   await click('cancel-gmail-me@work.com');
   expect(api.cancelConnect).toHaveBeenLastCalledWith('gmail', { accountId: 'g2' });
-  await click('disconnect-google-me@work.com');
+  await choose('google-account-me@work.com-menu', 'disconnect-google-me@work.com');
   expect(host.querySelector('h2#disconnect-title')!.textContent).toBe(
     'Disconnect Gmail, Google Calendar, Google Contacts and Google Drive for me@work.com?',
   );

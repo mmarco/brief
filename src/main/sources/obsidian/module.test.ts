@@ -175,6 +175,26 @@ describe('6.1 Connect', () => {
 });
 
 describe('6.3 access states', () => {
+  it('returns a verified vault read outcome from a scheduled check', async () => {
+    const h = harness();
+    h.picked.path = vaultAt(h.root, 'V', { 'a.md': 'alpha' });
+    await h.source.module.connect({});
+    await h.settled();
+    const accountId = obsidianVaults(h.db)[0]!.account_id;
+    const generation = getSourceConnection(h.db, accountId).generation;
+    const outcome = { accountId, generation, state: 'completed' as const, recoveryOperation: 'obsidian.vaultRead' };
+    h.backfill.mockResolvedValueOnce({
+      batchesProcessed: 1,
+      contactsSeen: 0,
+      contentSeen: 0,
+      durationMs: 1,
+      accountOutcomes: [outcome],
+    });
+    expect(await h.source.module.runScheduled!(accountId, generation, 'proof')).toMatchObject({
+      state: 'completed',
+      accountOutcomes: [outcome],
+    });
+  });
   it('shows permission needed with the System Settings link and keeps the notes', async () => {
     const h = harness();
     h.picked.path = vaultAt(h.root, 'V', { 'a.md': 'alpha' });
@@ -207,7 +227,7 @@ describe('6.3 access states', () => {
     expect(h.rows()[0]).toMatchObject({ state: 'unavailable', message: OBSIDIAN_MESSAGES.unavailable });
     expect(h.db.prepare('SELECT count(*) FROM obsidian_notes WHERE removed_at IS NULL').pluck().get()).toBe(1);
     renameSync(`${path}-away`, path);
-    expect(await h.source.module.runScheduled!(accountId, generation, `obsidian:${accountId}`)).toEqual({
+    expect(await h.source.module.runScheduled!(accountId, generation, `obsidian:${accountId}`)).toMatchObject({
       state: 'completed',
     });
     expect(h.rows()[0]!.state).toBe('connected');

@@ -8,6 +8,7 @@
  * Retry, Cancel) carries no byte_count/digest for every source (task 14.4).
  */
 import { describe, it, expect } from 'vitest';
+import { setAutomaticDownloadPolicy } from '../../shared/web/messageAttachmentSize';
 import { open, type Db } from '../index';
 import { ensureSourceAccount, setSourceEnabled, beginSourceOperation, getSourceConnection } from './sourceAccounts';
 import { readSourceRecords } from './sourceRecords';
@@ -364,6 +365,22 @@ function sharedSuite<J extends FileJobRow>(h: Harness<J>): void {
     api.claim(db, id, s.generation(), `${s.account}/${tag}.tmp`, `${s.account}/${tag}`);
 
   describe(`${h.label} file jobs (${table})`, () => {
+    it('rechecks a waiting automatic job against the current source limit', () => {
+      const f = setup();
+      try {
+        const [small] = f.a.ids;
+        f.a.reviseSize(9_999_999);
+        setAutomaticDownloadPolicy({ [h.kind]: 10 });
+        expect(api.pending(f.db, f.a.account)?.id).toBe(small);
+        setAutomaticDownloadPolicy({ [h.kind]: 'manual' });
+        expect(api.pending(f.db, f.a.account)).toBeUndefined();
+        api.change(f.db, small, 'fetch');
+        expect(api.pending(f.db, f.a.account)?.id).toBe(small);
+      } finally {
+        setAutomaticDownloadPolicy({});
+        f.close();
+      }
+    });
     it('queues only known files below 25 MB automatically and keeps an explicit request first', () => {
       const f = setup();
       try {
@@ -702,6 +719,54 @@ function sharedSuite<J extends FileJobRow>(h: Harness<J>): void {
       }
     });
 
+    it('stops automatic item retries after four claims and permits one explicit Retry', () => {
+      const f = setup();
+      try {
+        const [first, second] = f.a.ids;
+        force(f.db, table, second, 'cancelled');
+        for (let n = 1; n <= 4; n++) {
+          api.fail(f.db, claimFor(f.db, f.a, first, `try-${n}`), ITEM_CODE);
+          const failed = rowOf(f.db, table, first)!;
+          expect(failed.attempts).toBe(n);
+          expect(api.pending(f.db, f.a.account, failed.updated_at + 30 * 24 * HOUR)?.id === first).toBe(n < 4);
+        }
+        api.change(f.db, first, 'retry');
+        expect(api.pending(f.db, f.a.account)?.id).toBe(first);
+        api.fail(f.db, claimFor(f.db, f.a, first, 'manual'), ITEM_CODE);
+        expect(api.pending(f.db, f.a.account, Date.now() + 30 * 24 * HOUR)).toBeUndefined();
+        expect(rowOf(f.db, table, first)?.attempts).toBe(5);
+      } finally {
+        f.close();
+      }
+    });
+
+    it('does not automatically repeat a failed explicit Retry', () => {
+      const f = setup();
+      try {
+        const [first, second] = f.a.ids;
+        force(f.db, table, second, 'cancelled');
+        api.fail(f.db, claimFor(f.db, f.a, first, 'first'), ITEM_CODE);
+        api.change(f.db, first, 'retry');
+        api.fail(f.db, claimFor(f.db, f.a, first, 'manual'), ITEM_CODE);
+        expect(api.pending(f.db, f.a.account, Date.now() + 30 * 24 * HOUR)).toBeUndefined();
+      } finally {
+        f.close();
+      }
+    });
+
+    it('preserves the prior item failure and attempt count on release', () => {
+      const f = setup();
+      try {
+        const [first] = f.a.ids;
+        api.fail(f.db, claimFor(f.db, f.a, first, 'first'), ITEM_CODE);
+        const retry = claimFor(f.db, f.a, first, 'retry');
+        api.release(f.db, retry);
+        expect(rowOf(f.db, table, first)).toMatchObject({ state: 'pending', attempts: 1, error_code: ITEM_CODE });
+      } finally {
+        f.close();
+      }
+    });
+
     it('release() returns the claim to pending with bytes cleared and paths queued; a stale release changes nothing', () => {
       const f = setup();
       try {
@@ -713,6 +778,7 @@ function sharedSuite<J extends FileJobRow>(h: Harness<J>): void {
           state: 'pending',
           phase: 'queued',
           error_code: null,
+          attempts: 0,
           temp_path: null,
           relative_path: null,
           byte_count: null,
@@ -756,6 +822,7 @@ function sharedSuite<J extends FileJobRow>(h: Harness<J>): void {
         expect(rowOf(f.db, table, first)).toMatchObject({
           state: 'pending',
           phase: 'queued',
+          attempts: 0,
           temp_path: null,
           relative_path: null,
           byte_count: null,

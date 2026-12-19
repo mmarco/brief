@@ -46,6 +46,48 @@ describe('private Messages batch reads', () => {
     expect(() => listImessageBatches(db, { accountId, limit: 51 })).toThrow();
   });
 
+  it('a direct batch belongs to the direct conversation of its one other handle on the same service', () => {
+    const direct = (draftId: string, address: string, service: 'imessage' | 'sms') =>
+      acceptImessageBatch(
+        db,
+        {
+          accountId,
+          draftId,
+          revision: 1,
+          accountGeneration: 0,
+          storeIdentity: 'fixture-store',
+          target: { kind: 'direct', address },
+          service,
+          body: 'Hi',
+          files: [],
+        },
+        1,
+      );
+    direct('to-ana', '+14155550123', 'imessage');
+    direct('to-ana-sms', '+14155550123', 'sms');
+    direct('to-bo', '+14155550999', 'imessage');
+    const chat = (guid: string, isGroup: number, service: string, members: string[]) => {
+      db.prepare(
+        'INSERT INTO imessage_chats(account_id,chat_guid,row_id,identifier,display_name,is_group,service) VALUES(?,?,1,?,?,?,?)',
+      ).run(accountId, guid, guid, '', isGroup, service);
+      members.forEach((value, ordinal) =>
+        db
+          .prepare(
+            "INSERT INTO imessage_chat_members(account_id,chat_guid,ordinal,handle,kind,value) VALUES(?,?,?,?,'phone',?)",
+          )
+          .run(accountId, guid, ordinal, value, value),
+      );
+    };
+    chat('iMessage;-;+14155550123', 0, 'iMessage', ['+14155550123']);
+    chat('iMessage;+;pair', 1, 'iMessage', ['+14155550123']);
+    chat('iMessage;-;two', 0, 'iMessage', ['+14155550123', '+14155550999']);
+    const drafts = (conversationGuid: string) =>
+      listImessageBatches(db, { accountId, conversationGuid, limit: 50 }).items.map((item) => item.draftId);
+    expect(drafts('iMessage;-;+14155550123')).toEqual(['to-ana']);
+    expect(drafts('iMessage;+;pair')).toEqual([]);
+    expect(drafts('iMessage;-;two')).toEqual([]);
+  });
+
   it('links only an acquired outgoing GUID with exact destination, service and post-claim time', () => {
     const batch = acceptImessageBatch(
       db,

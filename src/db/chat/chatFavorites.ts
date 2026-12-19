@@ -4,11 +4,13 @@ export function isContactChatFavorite(db: Db, id: string): boolean {
   return !!db.prepare("SELECT 1 FROM chat_favorites WHERE id=? AND kind='contact'").get(id);
 }
 import {
+  CHAT_SOURCES,
   isChatSource,
   type ChatFavorite,
   type ChatFavoriteTarget,
   type ChatFavoritesPage,
   type ChatFavoritesRequest,
+  type ChatSource,
 } from '../../shared/web/chat';
 import type { InboxConversationRef } from '../../shared/web/inboxConversations';
 import { chatContactLabel, chatScopeAccounts, setChatFavorite } from './chatLocalState';
@@ -23,7 +25,7 @@ import { isContactFavorite, sourceFavoriteContactIds } from '../contacts/contact
 interface FavoriteRow {
   id: string;
   kind: 'conversation' | 'contact' | 'search';
-  source: 'slack' | 'whatsapp' | 'imessage';
+  source: ChatSource;
   account_id: string;
   conversation_id: string;
   contact_id: string;
@@ -36,7 +38,7 @@ const favoriteKind = (kind: ChatDescriptor['kind']): NonNullable<ChatFavorite['c
 /** Every favorite in the scope, whatever its age or imported history (REV-19), alphabetically, in cursor pages of at most 50. */
 export function listChatFavorites(db: Db, request: ChatFavoritesRequest): ChatFavoritesPage {
   const limit = chatLimit(request.limit),
-    scope = request.scope ?? { sources: ['slack', 'whatsapp', 'imessage'], accountIds: [] },
+    scope = request.scope ?? { sources: [...CHAT_SOURCES], accountIds: [] },
     allowed = new Set(chatScopeAccounts(db, scope).map((a) => a.id));
   const cursorScope = `favorites:${JSON.stringify([[...new Set(scope.sources)].sort(), [...new Set(scope.accountIds)].sort()])}`,
     cursor = request.cursor ? decodeChatCursor(request.cursor, cursorScope) : null;

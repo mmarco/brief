@@ -49,6 +49,7 @@ function requiredDevOutputs({ root, platform, arch, env }) {
   }
 
   const helpers = platform === 'darwin' ? ['imsg', 'reader-media'] : ['reader-media'];
+  if (platform === 'win32' && arch === 'arm64') helpers.push('ollama');
   const skipped = new Set();
   const locks = new Map();
   for (const name of helpers) {

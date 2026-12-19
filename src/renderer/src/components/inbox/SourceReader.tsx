@@ -11,6 +11,9 @@ import type {
 } from './conversationReaderPort';
 import { inboxGroupOf } from '../../../../shared/web/inboxConversations';
 import { InboxChatReader } from './InboxChatReader';
+import { TeamsConversationScope } from '../chat/teamsChat';
+import { TeamsConversationControls } from '../chat/TeamsConversationControls';
+import { useOptionalChatState } from '../../lib/chatState';
 import { InboxEmailThreadReader } from './InboxEmailThreadReader';
 import { ReaderReplyBox } from './ReaderReplyBox';
 import { ReaderReplyContext, useReaderReplyHost } from './readerReplyContext';
@@ -80,7 +83,8 @@ function ConversationSourceReader(props: ConversationReaderProps | InboxReaderPr
     pinStop = useRef<(() => void) | null>(null),
     host = useReaderReplyHost(),
     [opened, setOpened] = useState<ReaderConversation | null>(null),
-    [thread, setThread] = useState<ReaderThread | null>(null);
+    [thread, setThread] = useState<ReaderThread | null>(null),
+    revision = useOptionalChatState()?.revision ?? 0;
   const [mailHost] = useState(() => document.createElement('div'));
   const switchComposer = useRef<SwitchInboxComposer | null>(null);
   const openThread = useRef<OpenInboxThread | null>(null);
@@ -100,27 +104,43 @@ function ConversationSourceReader(props: ConversationReaderProps | InboxReaderPr
   return (
     <InboxReplyLayout.Provider value={inline ? { mailHost, recordId, openThread, switchComposer } : null}>
       <ReaderReplyContext.Provider value={host.reply}>
-        <div className={'conversation-source-reader' + (inline ? ' conversation-source-reader--inline' : '')}>
-          {email ? (
-            <InboxEmailThreadReader {...props} stopRef={pinStop} onThread={setThread} />
-          ) : (
-            <InboxChatReader {...props} stopRef={pinStop} onConversation={setOpened} />
-          )}
-          {email
-            ? inline
-              ? createPortal(box, mailHost)
-              : box
-            : opened && (
-                <ReaderReplyBox
-                  conversation={opened.conversation}
-                  source={conversation.source}
-                  live
-                  threadParent={opened.threadParent}
-                  handleRef={host.handleRef}
-                  onFirstEdit={() => pinStop.current?.()}
-                />
-              )}
-        </div>
+        {/* A Teams conversation reads its Teams facts (actions, grants, the Teams composer) from one scope around the
+         * history and the reply box (unify-teams-shared-surfaces 5.6). Other sources pass through. */}
+        <TeamsConversationScope
+          conversation={{
+            source: conversation.source,
+            accountId: conversation.accountId,
+            nativeConversationId: conversation.identity.id,
+          }}
+          revision={revision}
+        >
+          <div className={'conversation-source-reader' + (inline ? ' conversation-source-reader--inline' : '')}>
+            {opened?.conversation.source === 'teams' && (
+              <div className="conversation-source-reader__teams" data-testid="inbox-teams-controls">
+                <TeamsConversationControls conversation={opened.conversation} />
+              </div>
+            )}
+            {email ? (
+              <InboxEmailThreadReader {...props} stopRef={pinStop} onThread={setThread} />
+            ) : (
+              <InboxChatReader {...props} stopRef={pinStop} onConversation={setOpened} />
+            )}
+            {email
+              ? inline
+                ? createPortal(box, mailHost)
+                : box
+              : opened && (
+                  <ReaderReplyBox
+                    conversation={opened.conversation}
+                    source={conversation.source}
+                    live
+                    threadParent={opened.threadParent}
+                    handleRef={host.handleRef}
+                    onFirstEdit={() => pinStop.current?.()}
+                  />
+                )}
+          </div>
+        </TeamsConversationScope>
       </ReaderReplyContext.Provider>
     </InboxReplyLayout.Provider>
   );

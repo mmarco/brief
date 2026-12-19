@@ -20,3 +20,5 @@ export const LocalFile: StoryObj<typeof meta> = {
 export const MessageAttachment: StoryObj<typeof meta> = {
   args: { ...LocalFile.args, row: attachmentRow },
 };
+export const WithMessagePane: StoryObj<typeof meta> = { args: { ...MessageAttachment.args, messageVisible: true } };
+export const MatchingPdfPage: StoryObj<typeof meta> = { args: { ...LocalFile.args, matchedPage: 3 } };

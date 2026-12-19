@@ -17,6 +17,7 @@ import { ChatSourceLogo } from './ChatSourceLogo';
 import { conversationIcon } from './ChatRail';
 import { Icon } from '../ui/Icon';
 import { ThreadFollowButton } from './ThreadFollowButton';
+import { ConversationImportGap } from '../content-detail/ImportIssueView';
 export const threadCardKey = (
   thread: Pick<ChatThread, 'source' | 'accountId' | 'nativeConversationId' | 'parentId'> & { followTargetId?: string },
 ): string =>
@@ -240,7 +241,10 @@ export function ChatThreadCard({
             {excerpt.original ? (
               <ChatMessageView message={excerpt.original} inThread feed />
             ) : (
-              <p className="chat-missing-context">The original message is outside the imported history.</p>
+              <div className="chat-missing-context">
+                <p>The original message is outside the imported history.</p>
+                <ConversationImportGap source={thread.source} missing="Original message" />
+              </div>
             )}
             {excerpt.hidden > 0 && (
               <div className="chat-thread-gap">

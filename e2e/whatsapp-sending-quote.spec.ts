@@ -73,7 +73,7 @@ test('revoked quote stops Send before dispatch', async () => {
       .toBe(1);
     await openConversation(page, account, ANA);
     const composer = page.getByRole('textbox', { name: 'Message', exact: true });
-    await expect(composer).toHaveValue(body);
+    await expect(composer).toHaveText(body);
     await expect(page.getByRole('button', { name: 'Remove quote', exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Send', exact: true }).click();
     // Refused before dispatch: the quote must be removed or replaced first.
@@ -91,7 +91,7 @@ test('revoked quote stops Send before dispatch', async () => {
       ),
     ).toBe(0);
     // The draft and its text stay for the user to remove or replace the quote.
-    await expect(composer).toHaveValue(body);
+    await expect(composer).toHaveText(body);
   } finally {
     await app?.close();
     profile.cleanup();

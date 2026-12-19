@@ -2,7 +2,7 @@
   "schema": 1,
   "target": "win32-arm64",
   "appleResources": [],
-  "helpers": [],
+  "helpers": [{ "path": "ollama/ollama.exe", "lock": "ollama.lock.json" }],
   "mediaLock": "reader-media.lock.json",
   "pdfHostLock": "pdfjs-host.lock.json",
   "nativePackages": [

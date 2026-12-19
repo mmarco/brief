@@ -75,7 +75,7 @@ Attaching a file SHALL use an explicit local chooser and persist an independent 
 
 ### Requirement: Send availability is source scoped and Sent is confirmed history
 
-Send and Cmd/Ctrl+Enter SHALL deliver eligible Slack text drafts to existing conversations only under slack-text-sending, and eligible WhatsApp text/quote/mention/file drafts to verified direct/group targets under whatsapp-sending, and eligible iMessage text/file drafts to existing conversations or explicitly reviewed direct recipients under imessage-sending. WhatsApp group creation SHALL remain a separate explicit Create group action. Enter without a send modifier SHALL insert a newline, and input-method composition SHALL not trigger sending. The active source account, conversation or verified new target and reply target SHALL remain visible. Send SHALL save the draft revision before accepting an immutable attempt and SHALL show Sending, Sent, Not sent or Delivery uncertain from durable state. iMessage SHALL distinguish Accepted by Messages from In message history and SHALL not claim recipient delivery. It SHALL preview text followed by separate file messages and retain per-part outcomes. Ineligible Slack targets, Slack staged attachments, unverified/uncreated WhatsApp targets, unready files and unsupported sources SHALL preserve local drafts with a truthful explanation and SHALL issue no provider write. They SHALL NOT create/open a remote conversation, simulate success, move a draft to Sent, issue read receipts or change provider state. Local drafts SHALL be listed in Inbox › Drafts & Sent under the Drafts tab beside held mail drafts and SHALL open in their editable composer. Sent SHALL list only actual confirmed outgoing source messages, with real target, time and available attachments, and SHALL support opening the corresponding conversation. Both tabs SHALL follow the Inbox source choice (inbox-filters). Confirmed Slack and WhatsApp sends awaiting local publication SHALL expose their Sent/synchronizing status separately from imported message rows. Accepted iMessage parts awaiting native history SHALL expose their acceptance status separately and SHALL not enter Sent as invented records. Successful sending SHALL remove only the sent draft revision, preserving newer edits. Uncertain delivery SHALL remain recoverable without automatic resend.
+Send and Cmd/Ctrl+Enter SHALL deliver eligible Slack text drafts to existing conversations only under slack-text-sending, and eligible WhatsApp text/quote/mention/file drafts to verified direct/group targets under whatsapp-sending, and eligible iMessage text/file drafts to existing conversations or explicitly reviewed direct recipients under imessage-sending. WhatsApp group creation SHALL remain a separate explicit Create group action. Enter without a send modifier SHALL insert a newline, and input-method composition SHALL not trigger sending. The active source account, conversation or verified new target and reply target SHALL remain visible. New message SHALL start the eligible send from one action under the chat-navigation rules. Send SHALL save the draft revision before accepting an immutable attempt and SHALL show Sending, Sent, Not sent or Delivery uncertain from durable state. iMessage SHALL distinguish Accepted by Messages from In message history and SHALL not claim recipient delivery. It SHALL show text followed by separate file messages and retain per-part outcomes. Ineligible Slack targets, Slack staged attachments, unverified/uncreated WhatsApp targets, unready files and unsupported sources SHALL preserve local drafts with a truthful explanation and SHALL issue no provider write. They SHALL NOT create/open a remote conversation, simulate success, move a draft to Sent, issue read receipts or change provider state. Local drafts SHALL be listed in Inbox › Drafts & Sent under the Drafts tab beside held mail drafts and SHALL open in their editable composer. Sent SHALL list only actual confirmed outgoing source messages, with real target, time and available attachments, and SHALL support opening the corresponding conversation. Both tabs SHALL follow the Inbox source choice (inbox-filters). Confirmed Slack and WhatsApp sends awaiting local publication SHALL expose their Sent/synchronizing status separately from imported message rows. Accepted iMessage parts awaiting native history SHALL expose their acceptance status separately and SHALL not enter Sent as invented records. Successful sending SHALL remove only the sent draft revision, preserving newer edits. Uncertain delivery SHALL remain recoverable without automatic resend.
 
 #### Scenario: Send from all three sources
 
@@ -140,3 +140,49 @@ Disconnect with Keep SHALL retain drafts, their private copies, Slack formatting
 
 - **WHEN** an iMessage account is disconnected with Keep while it holds a partial batch
 - **THEN** its preparation, exact file leases and per-part outcomes remain readable without dispatch, while Delete later removes that account-owned work after send-process quiescence
+
+### Requirement: Chat protects unfinished work during navigation
+
+Brief SHALL protect staged recipients, text and attachment preparation before a durable draft exists. For prepared Slack, WhatsApp, iMessage and Teams work, Brief SHALL wait for the latest applicable local save before leaving. Navigation SHALL NOT send a message or replay a file action.
+
+#### Scenario: Unfinished New message
+
+- **WHEN** the user requests another screen while New message holds unsaved recipient or message input
+- **THEN** Brief offers the existing leave choice and Keep editing preserves the work
+
+#### Scenario: A chat save fails
+
+- **WHEN** a conversation, thread or prepared draft cannot save its latest changes
+- **THEN** Brief stays in the editor with its error and the unsaved work available for correction
+- **AND** another editor's Leave anyway choice cannot discard that work
+
+#### Scenario: A newer edit arrives during a save
+
+- **WHEN** a save completes after the user changes text, recipients, supported formatting, a quote or attachments
+- **THEN** Brief waits for the latest work or stays in place
+- **AND** successful navigation preserves the saved draft and staged files for Resume
+
+#### Scenario: Teams retains an older saved revision
+
+- **WHEN** Teams retains an earlier local revision after its latest draft save fails
+- **THEN** Brief keeps the latest edits visible and blocks the move until a successful save or an existing explicit discard action
+
+### Requirement: New message lists and resumes drafts
+New message SHALL show a Drafts control with the count of local chat drafts. The control SHALL open a list beside the composer, newest first. Each row SHALL show the source, the destination name and the start of the text. Choosing a New message draft SHALL load it into the same New message composer with its account, destination, text and attachments. Choosing a reply draft, which belongs to an existing conversation or quotes a message, SHALL open it in that conversation's composer with its quote. The draft open in the composer SHALL be marked in the list. Opening a draft SHALL NOT send, change or reorder it. Inbox › Drafts & Sent SHALL keep listing the same drafts. When there are no local drafts, the control SHALL show no count and the list SHALL say there are no drafts.
+
+#### Scenario: Resume a WhatsApp draft
+- **WHEN** the user opens Drafts in New message and chooses the WhatsApp draft to Priya
+- **THEN** the composer shows WhatsApp, Priya, the saved text and its attachment
+- **AND** the row is marked as open
+
+#### Scenario: Switch drafts
+- **WHEN** a draft is open and the user chooses another draft
+- **THEN** Brief saves the open draft and loads the chosen draft
+
+#### Scenario: Resume a reply draft
+- **WHEN** the user chooses a draft that quotes a message in an existing chat
+- **THEN** Brief opens that chat with the draft and its quote in the conversation composer
+
+#### Scenario: No drafts
+- **WHEN** no local chat drafts exist
+- **THEN** the Drafts control shows no count and the list says there are no drafts

@@ -23,9 +23,14 @@ export type ResponseClass = 'ok' | 'sign-in-needed' | 'throttled' | 'transient';
  * The value when it has the form of `schema`. Otherwise throws `BrowserNeedsUpdateError` for `where`, a code label.
  * The error holds no part of the value and no validation detail, because both can hold page content.
  */
-export function parseShape<T>(schema: z.ZodType<T>, value: unknown, where: string): T {
+export function parseShape<T>(
+  schema: z.ZodType<T>,
+  value: unknown,
+  where: string,
+  scope: 'account' | 'source' = 'source',
+): T {
   const result = schema.safeParse(value);
-  if (!result.success) throw new BrowserNeedsUpdateError(where);
+  if (!result.success) throw new BrowserNeedsUpdateError(where, scope);
   return result.data;
 }
 

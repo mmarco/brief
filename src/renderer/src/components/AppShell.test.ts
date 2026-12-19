@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { createMemoryRouter, Route, RouterProvider, Routes } from 'react-router-dom';
+import { registerLocalDraft } from '../lib/composeRegistry';
+import { registerSettingsGuard } from '../lib/settingsLeave';
 import { AppShell } from './AppShell.js';
 import { brief, setBriefForTests } from '../lib/brief.js';
 import { inboxFilterCounts } from '../lib/useInboxFilterCounts.js';
@@ -169,6 +171,33 @@ afterEach(() => {
 });
 
 describe('AppShell', () => {
+  it('respects a settings veto before asking the editor to save on a sidebar move', async () => {
+    await mount('/settings');
+    const veto = vi.fn(async () => false);
+    const flush = vi.fn(async () => true);
+    const remove = registerLocalDraft({ blocks: () => true, flush });
+    const clear = registerSettingsGuard(veto);
+    try {
+      const link = container.querySelector<HTMLAnchorElement>('a[href="/inbox"]')!;
+      await act(async () => link.click());
+      expect(veto).toHaveBeenCalledOnce();
+      expect(flush).not.toHaveBeenCalled();
+      expect(router!.state.location.pathname).toBe('/settings');
+    } finally {
+      clear();
+      remove();
+    }
+  });
+  it.each([
+    ['/settings/google', 1040, true],
+    ['/settings/google', 1039, false],
+    ['/settings/general', 1040, false],
+  ] as const)('chooses desktop navigation on %s at %i px: %s', async (route, width, desktop) => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+    setNavigationCollapsed(true);
+    await mount(route);
+    expect(container.querySelector('aside.sidebar[data-collapsed]') !== null).toBe(desktop);
+  });
   it('puts Knowledge directly above People in the shared desktop navigation', async () => {
     await mount('/content');
     const links = [...container.querySelectorAll('aside.sidebar .sidebar__nav a')];
@@ -344,6 +373,15 @@ describe('AppShell', () => {
     expect(container.querySelector('main')?.textContent).toBe('Search route');
     expect(container.querySelectorAll('.top-bar .search-bar__input')).toHaveLength(1);
     expect(container.querySelector<HTMLInputElement>('.top-bar .search-bar__input')?.value).toBe('anna');
+  });
+
+  // messaging-polish D7: every New message entry opens the frame with Drafts, also from a draft's own address.
+  it('New message opens the New message frame from a draft', async () => {
+    await mount('/chat/draft/wa-draft');
+    const compose = container.querySelector<HTMLAnchorElement>('aside.sidebar .sidebar__compose a')!;
+    expect(`${compose.pathname}${compose.search}`).toBe('/chat/new?compose=message');
+    await act(async () => compose.click());
+    expect(`${router!.state.location.pathname}${router!.state.location.search}`).toBe('/chat/new?compose=message');
   });
 
   it('opens Assistant beside the same messaging rail regardless of saved sidebar mode', async () => {
@@ -735,6 +773,8 @@ describe('Collapsed rail', () => {
     expect(sidebar.getAttribute('data-collapsed')).toBe('true');
     expect(shell.classList.contains('shell--collapsed')).toBe(true);
     expect(toggle().getAttribute('aria-label')).toBe('Expand navigation');
+    expect(toggle().hasAttribute('data-state')).toBe(false);
+    expect(toggle().hasAttribute('title')).toBe(false);
     expect(document.activeElement).toBe(toggle());
     expect(container.querySelector('main')?.textContent).toBe('Inbox route');
     expect(router!.state.location.pathname).toBe('/inbox');

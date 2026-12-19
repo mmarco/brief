@@ -37,13 +37,25 @@ export const BrowserSessionGoogleStates = {
   parameters: { briefHandlers: { listConnectorStatus: () => googleStates } },
 };
 
-/** 2 Microsoft accounts start expanded and report the account count when collapsed. */
+/** Microsoft accounts show independent Outlook Mail and Teams rows. */
 export const MicrosoftAccountGroup = {
   render: function MicrosoftAccountGroup() {
     return <Brand id="microsoft" />;
   },
   parameters: {
     briefHandlers: {
+      getTeamsSourceStates: () => [
+        {
+          accountKey: 'tenant:alex@example.test',
+          state: 'importing',
+          enabled: true,
+          generation: 1,
+          lastSuccessAt: null,
+          errorCode: null,
+          conversationCount: 2,
+          messageCount: 18,
+        },
+      ],
       listConnectorStatus: () => [
         {
           id: 'outlook-mail',
@@ -55,13 +67,15 @@ export const MicrosoftAccountGroup = {
               label: 'alex@example.test',
               count: 30,
               state: 'connected',
+              microsoft: { accountType: 'work', tenantDomain: 'example.test' },
             },
             {
-              id: 'work-2',
-              key: 'tenant:sam@example.test',
-              label: 'sam@example.test',
+              id: 'personal-2',
+              key: 'personal:sam@outlook.test',
+              label: 'sam@outlook.test',
               count: 12,
               state: 'sign-in-needed',
+              microsoft: { accountType: 'personal', tenantDomain: null },
             },
           ],
         } satisfies ConnectorState,
@@ -106,7 +120,7 @@ export const BrowserSessionSlackNeedsUpdate = {
   },
 };
 
-/** D13: Disconnect Drive on the Drive entry of a connected account, and Connect on a Drive off by the user's choice. */
+/** A retained Drive entry can reconnect. The account menu owns disconnect. */
 const driveOff: ConnectorState[] = ['gmail', 'google-calendar', 'google-contacts', 'google-drive'].map((id) => ({
   id,
   status: 'connected',
@@ -138,7 +152,7 @@ export const BrowserSessionWhatsappLimits = {
   parameters: {
     briefHandlers: {
       listConnectorStatus: () => one('whatsapp', 'whatsapp:+15550100', 'connected'),
-      getWhatsappHistory: () => ({}),
+      getWhatsappHistory: () => ({ 'whatsapp-1': { chats: 5, reached: 3, exhausted: 0, pending: 1, unanswered: 1 } }),
     },
   },
 };
@@ -161,6 +175,28 @@ export const BrowserSessionApple = {
     return <Brand id="apple" />;
   },
   parameters: { briefHandlers: { listConnectorStatus: () => one('apple-mail', 'alex@icloud.example', 'connected') } },
+};
+
+/** The selected Microsoft account shows the launch status while Chrome starts. */
+export const MicrosoftReconnectLaunching = {
+  render: function MicrosoftReconnectLaunching() {
+    return <Brand id="microsoft" />;
+  },
+  parameters: {
+    briefHandlers: {
+      listConnectorStatus: () => one('outlook-mail', 'tenant:alex@example.test', 'sign-in-needed'),
+      browserSignInProgress: () => [
+        {
+          provider: 'microsoft',
+          source: 'outlook-mail',
+          mode: 'reconnect',
+          accountKey: 'tenant:alex@example.test',
+          phase: 'opening',
+          results: null,
+        },
+      ],
+    },
+  },
 };
 
 /** The connect block while Chrome is open for a Microsoft sign-in, after the account blocks (clarify-source-connection-settings). */
@@ -256,6 +292,71 @@ export const SlackImportWindow = {
             },
           ],
         } satisfies ConnectorState,
+      ],
+    },
+  },
+};
+
+function pausedReader(source: 'gmail' | 'obsidian') {
+  return {
+    accountId: source + '-1',
+    source,
+    label: source === 'gmail' ? 'alex@example.test' : 'Project notes',
+    enabled: true,
+    status: 'waiting-to-retry',
+    errorCode: 'source-needs-update',
+    lastAttemptAt: Date.now(),
+    lastSuccessAt: Date.now() - 3600000,
+    nextEligibleAt: Date.now() + 600000,
+    filePending: 0,
+    fileFailed: 0,
+    projectionPending: 0,
+    projectionFailed: 0,
+  } satisfies import('../../../../shared/web/sourceSyncStatus').SourceSyncSnapshot;
+}
+
+export const GoogleWithPausedGmail = {
+  render: GoogleAccount.render,
+  parameters: {
+    briefHandlers: {
+      listConnectorStatus: () => googleStates.map((state) => ({ ...state, accounts: state.accounts!.slice(0, 1) })),
+      listSourceSyncStatus: () => [pausedReader('gmail')],
+    },
+  },
+};
+
+export const ObsidianReaderRecovery = {
+  render: () => <Brand id="obsidian" />,
+  parameters: {
+    briefHandlers: {
+      listConnectorStatus: () => one('obsidian', 'Project notes', 'connected'),
+      listSourceSyncStatus: () => [pausedReader('obsidian')],
+    },
+  },
+};
+
+export const GoogleCheckingConnection = {
+  render: GoogleAccount.render,
+  parameters: {
+    briefHandlers: {
+      listConnectorStatus: () =>
+        googleStates.map((state) => ({
+          ...state,
+          accounts: state.accounts!.slice(0, 1).map((account) => ({ ...account, verification: 'checking' })),
+        })),
+      listSourceSyncStatus: () => [
+        {
+          ...pausedReader('gmail'),
+          errorCode: 'source-check-failed',
+          connection: {
+            groupId: 'google',
+            generation: '1',
+            phase: 'checking',
+            verifiedAt: null,
+            retryAt: null,
+            access: 'pending',
+          },
+        },
       ],
     },
   },

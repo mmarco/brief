@@ -1,4 +1,5 @@
 /** Outlook Mail source repository (add-microsoft-outlook-mail): one row per immutable message id, children per write. */
+import { mailReadPage } from '../inbox/mailReadPage';
 import { createHash, randomUUID } from 'node:crypto';
 import type { Db } from '../index';
 import { stmt } from '../statements';
@@ -242,3 +243,37 @@ export const outlookMailRepository: SourceRepository = {
   enumerateScope: (db, account, scope, after, limit) =>
     enumerateScopeByTable(db, 'outlook_mail_messages', account, scope, after, limit),
 };
+
+export function outlookBodyState(db: Db, account: string, key: string) {
+  return stmt(
+    db,
+    `SELECT m.body,m.provider_revision,m.normalized_status,m.message_id,r.revision
+ FROM source_records r JOIN outlook_mail_messages m ON r.id=m.record_id
+ WHERE r.account_id=? AND r.native_key=? AND r.state='live'`,
+  ).get(account, key) as
+    | {
+        body: string;
+        provider_revision: string | null;
+        normalized_status: string;
+        message_id: string;
+        revision: number;
+      }
+    | undefined;
+}
+
+export function recentOutlookInbox(db: Db, account: string, now: number, after: string, lower: number) {
+  return mailReadPage('outlook-mail', db, account, after, 25, now, lower).map(
+    ({ nativeKey: key, messageId: id, cursor }) => ({ key, id, cursor }),
+  );
+}
+export function outlookRepairItems(db: Db, account: string, lower: number, after: string) {
+  return stmt(
+    db,
+    `SELECT r.native_key AS key,m.message_id AS id,r.revision
+ FROM source_records r JOIN outlook_mail_messages m ON r.id=m.record_id
+ WHERE r.account_id=? AND r.native_key>? AND m.timestamp>=? AND m.held=1 AND r.state='live'
+ AND m.normalized_status!='ok' AND NOT EXISTS(SELECT 1 FROM source_set_aside_items i
+ WHERE i.account_id=r.account_id AND i.kind='message' AND i.item_key=m.message_id)
+ ORDER BY r.native_key LIMIT 5`,
+  ).all(account, after, lower) as Array<{ key: string; id: string; revision: number }>;
+}

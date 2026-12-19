@@ -197,8 +197,8 @@ export class CheckFaultTally extends ItemFaultTally {
   }
 
   /** `asideKind`: the kind of the set-aside entry when it differs from the kind that the rules count (a Gmail thread). */
-  override failed(kind: SetAsideKind, code: string, asideKind: SetAsideKind = kind): void {
-    super.failed(kind, code);
+  override failed(kind: SetAsideKind, code: string, key: string, asideKind: SetAsideKind = kind): void {
+    super.failed(kind, code, key);
     this.counts.add(`set_aside_${asideKind}_${code}`);
   }
 
@@ -217,6 +217,7 @@ export class CheckFaultTally extends ItemFaultTally {
 export interface ItemFault {
   kind: SetAsideKind;
   code: string;
+  key?: string;
 }
 
 /** Options of 1 operation that reads 1 item. */
@@ -324,7 +325,8 @@ export function createSourceRun(o: {
     pacer: (provider) => createPacer({ ...PACING[provider], clock: systemClock }),
     listed(kind, good, list) {
       faults.read(kind, good + list.length);
-      for (const fault of list) faults.failed(kind, fault.code, fault.kind);
+      for (const [index, fault] of list.entries())
+        faults.failed(kind, fault.code, fault.key ?? `${kind}:${index}`, fault.kind);
       return checkFaults();
     },
     async op(name, run, item = {}) {
@@ -352,7 +354,7 @@ export function createSourceRun(o: {
       if (isFailureCode(code)) o.tally.add(`failed_code_${code}`);
       const fault = itemFaultOf(error, item.item);
       if (fault) {
-        faults.failed(fault.kind, fault.code);
+        faults.failed(fault.kind, fault.code, error instanceof SourceItemError ? (error.itemKey ?? name) : name);
         checkFaults();
       } else recordStop(error);
       if (o.diagnose) {
@@ -475,7 +477,7 @@ const GCONTACTS_CONTACT_UNREADABLE = 'google-contacts-contact-unreadable';
 const GDRIVE_FILE_UNREADABLE = 'google-drive-file-unreadable';
 /** Faults of the same kind and code, 1 for each entry of `bad`. */
 const faultsOf = (bad: readonly unknown[] | undefined, kind: SetAsideKind, code: string): ItemFault[] =>
-  (bad ?? []).map(() => ({ kind, code }));
+  (bad ?? []).map((entry, index) => ({ kind, code, key: `${JSON.stringify(entry)}:${index}` }));
 
 export const SOURCE_CHECKS: Readonly<Record<CheckSourceKind, SourceCheckDefinition>> = {
   gmail: {

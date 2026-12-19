@@ -8,9 +8,8 @@
  *   • The account is settled once, as the composer opens: a source choice made later changes the list beside it, not
  *     its From (the composer's own From menu changes that).
  *   • Edit draft reads the draft record's account first, so a refused open names it in the grant dialog (R56).
- *   • The address stays `/inbox/compose` for a New message's whole life: its draft's record arrives only with a later
- *     Gmail check, and no read maps a Gmail draft to it. A New message reopened from history therefore starts empty;
- *     what it saved is in Inbox › Drafts. The visit keeps nothing of the message (navigation-history: no bodies).
+ *   • New message saves its draft in Brief. The visit keeps nothing of the message.
+ *     Open Inbox Drafts to resume it. A confirmed Send opens the ordinary conversation.
  */
 import { useEffect, useState } from 'react';
 import { Navigate } from 'react-router-dom';
@@ -18,6 +17,8 @@ import { brief } from '../../lib/brief.js';
 import { MailComposer } from '../compose/MailComposer';
 import type { ComposeAccount, ComposeTarget, MailProvider } from '../../../../shared/web/emailCompose';
 import { INBOX_VIEW_PATHS, type InboxSourceChoice } from '../../../../shared/web/inboxConversations';
+import type { NewMessageSend } from '../../../../shared/web/newMessageSend';
+import { useNewMessageDestination } from '../../lib/useNewMessageDestination';
 
 /** A Gmail account the Inbox holds: the name the Inbox gives it, and its address (R57c: compose names it so). */
 export interface InboxGmailAccount {
@@ -79,6 +80,9 @@ export function InboxComposePane({
   /** The draft record's account: undefined while it is read, null when it names none. */
   const [draftAccount, setDraftAccount] = useState<ComposeAccount | null | undefined>(undefined);
   const [opening, setOpening] = useState<Opening | 'none' | null>(null);
+  const [sentAttempt, setSentAttempt] = useState<NewMessageSend | null>(null);
+  const newAccount = opening && opening !== 'none' && opening.target.kind === 'new' ? opening.account : undefined;
+  useNewMessageDestination(sentAttempt, newAccount?.accountId ?? '');
 
   useEffect(() => {
     let live = true;
@@ -151,6 +155,12 @@ export function InboxComposePane({
       placement="pane"
       account={opening.account}
       onClosed={onClosed}
+      {...(newAccount
+        ? {
+            onSendStarted: (attemptId: string, draftId: string) =>
+              setSentAttempt({ source: newAccount.provider, accountId: newAccount.accountId, draftId, attemptId }),
+          }
+        : {})}
     />
   );
 }

@@ -76,6 +76,17 @@ describe('Outlook Mail conversation walk (add-browser-session-sources 7.3)', () 
     expect(records()).toBe(5);
   });
 
+  it('updates a quiet Inbox flag on the next check even while another folder rotates', async () => {
+    await run();
+    for (const isRead of [true, false]) {
+      const m = box.messages.get('in-2')!;
+      box.messages.set('in-2', { ...m, isRead });
+      await run();
+      expect(
+        db.prepare("select provider_unread from outlook_mail_messages where message_id='in-2'").pluck().get(),
+      ).toBe(Number(!isRead));
+    }
+  });
   it('reads no conversation items of a quiet folder and writes no record for it', async () => {
     await run();
     const before = records();
@@ -273,4 +284,61 @@ describe('Outlook Mail conversation walk (add-browser-session-sources 7.3)', () 
     await expect(run()).rejects.toThrow('outlook-mail-import-already-running');
     await a;
   });
+});
+
+// Value: protects=automatic recovery; fails_when=quiet items remain empty; why_new=unchanged revision; seam=driver
+it('repairs an empty held item without a preview change and preserves it on a truncated replay', async () => {
+  const msg = box.messages.get('arch-1')!;
+  const original = msg.body;
+  msg.body = { contentType: 'text', content: '' };
+  await run();
+  const body = () => db.prepare("SELECT body FROM outlook_mail_messages WHERE message_id='arch-1'").pluck().get();
+  expect(body()).toBe('');
+  msg.body = original;
+  await run();
+  expect(body()).toBe(original.content);
+  msg.bodyEvidence = 'truncated';
+  msg.body = { contentType: 'text', content: 'partial' };
+  await run();
+  expect(body()).toBe(original.content);
+});
+
+// Value: protects=atomic repair; fails_when=a delayed correction overwrites a newer local revision; why_new=repair race; seam=commit barrier
+it('refuses a repair if the local revision changes at the commit barrier', async () => {
+  const m = box.messages.get('arch-1')!;
+  const original = m.body;
+  m.body = { contentType: 'text', content: '' };
+  await run();
+  m.body = original;
+  const conflict = () => db.prepare("UPDATE source_records SET revision=revision+1 WHERE native_key='arch-1'").run();
+  await expect(
+    runOutlookMailSource(db, fakeOwa(box), account, {
+      address: ADDRESS,
+      workDomains: [],
+      signal: new AbortController().signal,
+      now: () => NOW,
+      step: 'metadata',
+      beforeAccept: async (e) => {
+        if (e.type === 'batch' && e.mutations.some((x) => x.type === 'upsert' && x.payload.nativeKey === 'arch-1'))
+          conflict();
+      },
+    }),
+  ).rejects.toThrow('stale-outlook-mail-request');
+  expect(db.prepare("SELECT body FROM outlook_mail_messages WHERE message_id='arch-1'").pluck().get()).toBe('');
+});
+
+it('allows the file worker beside metadata but refuses a duplicate metadata walk', async () => {
+  const walk = run();
+  try {
+    await expect(run()).rejects.toThrow('outlook-mail-import-already-running');
+    const files = await runOutlookMailSource(db, fakeOwa(box), account, {
+      address: ADDRESS,
+      workDomains: [],
+      signal: new AbortController().signal,
+      step: 'files',
+    });
+    expect(files.contentSeen).toBe(0);
+  } finally {
+    await walk;
+  }
 });

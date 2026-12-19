@@ -8,6 +8,7 @@ import { openAt } from '../../db/testing/openAt';
 import { browserAccountState, setBrowserAccountState } from '../../db/browser/browserAccounts';
 import { activateGmail } from '../../db/gmail/gmailAccounts';
 import { pendingSiteDataRemovals } from '../../db/browser/browserSiteDataRemovals';
+import { signedInRecord, writeSignedInRecord } from '../../db/browser/browserSignedInRecords';
 import type { BrowserAccountKey } from '../../shared/web/browserSession';
 import { TEST_CHROMIUM_ARGS, testChromiumPath } from '../../shared/node/browser-session/testing/chromium';
 import {
@@ -16,7 +17,7 @@ import {
 } from '../../shared/node/browser-session/testing/fixturePageServer';
 import { createBrowserSession, createLazyBrowserSession, type BrowserSession, type LazyBrowserSession } from './index';
 import { browserAccountUsable } from './leases';
-import { browserProfileDir } from './profile';
+import { browserProfileDir, ensureBrowserProfile } from './profile';
 import { dbSiteDataJournal } from './siteData';
 import { browserAccountsToRelease, releaseBrowserSession } from './disconnect';
 
@@ -178,6 +179,52 @@ describe('releaseBrowserSession and the signed-in chooser (task 17.13)', () => {
     db = openAt(':memory:', LATEST_SCHEMA_VERSION);
   });
   afterEach(() => db.close());
+
+  it('a cancelled removal leaves the record not usable', async () => {
+    setBrowserAccountState(db, ada, 'connected', 1);
+    const identities = [{ accountKey: ada.accountKey, label: ada.accountKey, tenant: null }];
+    writeSignedInRecord(db, 'google', identities, 4);
+    const session = {
+      get: async () => {
+        throw new Error('Unexpected site-data removal');
+      },
+      current: () => ({
+        leases: {
+          whenReleased: async () => {
+            setBrowserAccountState(db, bob, 'connected', 9);
+          },
+        },
+      }),
+      shutdown: async () => {
+        throw new Error('Unexpected shutdown');
+      },
+    } as unknown as Parameters<typeof releaseBrowserSession>[1]['session'];
+    await releaseBrowserSession(ada, { db, userData: '/nonexistent', session, now: () => 8 });
+    expect(pendingSiteDataRemovals(db)).toEqual([]);
+    expect(signedInRecord(db, 'google')).toEqual({ identities, usable: false, recordedAt: 4 });
+  });
+
+  it.each([true, false])(
+    'releasing the last account deletes every record (profile exists: %s)',
+    async (profileExists) => {
+      const userData = mkdtempSync(join(tmpdir(), 'brief-disconnect-records-'));
+      try {
+        setBrowserAccountState(db, ada, 'connected', 1);
+        writeSignedInRecord(db, 'google', [], 4);
+        writeSignedInRecord(db, 'slack', [], 4);
+        if (profileExists) await ensureBrowserProfile(userData);
+        const session = createLazyBrowserSession(async () => {
+          throw new Error('Unexpected Chrome start');
+        });
+        await releaseBrowserSession(ada, { db, userData, session, now: () => 5 });
+        expect(existsSync(browserProfileDir(userData))).toBe(false);
+        expect(signedInRecord(db, 'google')).toBeNull();
+        expect(signedInRecord(db, 'slack')).toBeNull();
+      } finally {
+        rmSync(userData, { recursive: true, force: true });
+      }
+    },
+  );
 
   // Value: protects=Add Google account after a Disconnect of the last Google account offers no session that the
   // Disconnect removed; fails_when=main keeps the chooser's sessions of a provider whose site data goes;

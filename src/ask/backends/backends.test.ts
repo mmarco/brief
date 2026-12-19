@@ -20,25 +20,28 @@ const collect = async (it: AsyncIterable<AskEvent>) => {
 const noSleep = { sleep: async () => {} };
 
 describe('backend registry', () => {
-  it('resolves an unknown or missing id to Claude', () => {
-    expect(resolveAskBackendId('codex')).toBe('anthropic');
-    expect(resolveAskBackendId(undefined)).toBe('anthropic');
-    // The retired Ollama id is mapped by preferences (v15), not here.
-    expect(resolveAskBackendId('ollama')).toBe('anthropic');
-    expect(resolveAskBackendId('llamacpp')).toBe('llamacpp');
+  it('resolves an unknown or missing id to OpenRouter', () => {
+    expect(resolveAskBackendId('codex')).toBe('openrouter');
+    expect(resolveAskBackendId(undefined)).toBe('openrouter');
+    // The retired Bonsai id is mapped by preferences (v24), not here.
+    expect(resolveAskBackendId('llamacpp')).toBe('openrouter');
+    expect(resolveAskBackendId('ollama')).toBe('ollama');
     expect(resolveAskBackendId('llmapi')).toBe('llmapi');
+    expect(resolveAskBackendId('openai')).toBe('openai');
+  });
+
+  it('creates a loop backend for each vendor', () => {
     const deps = {
       anthropic: () => scriptedProvider([]),
       llmapi: () => scriptedProvider([], 'llmapi'),
       openrouter: () => scriptedProvider([], 'openrouter'),
       openai: () => scriptedProvider([], 'openai'),
-      llamacpp: () => scriptedProvider([], 'llamacpp'),
+      ollama: () => scriptedProvider([], 'ollama'),
     };
-    expect(createAskBackend('something-new', deps)).toMatchObject({ id: 'anthropic', kind: 'loop' });
-    expect(createAskBackend('llamacpp', deps)).toMatchObject({ id: 'llamacpp', kind: 'loop' });
+    expect(createAskBackend('something-new', deps)).toMatchObject({ id: 'openrouter', kind: 'loop' });
+    expect(createAskBackend('ollama', deps)).toMatchObject({ id: 'ollama', kind: 'loop' });
     expect(createAskBackend('llmapi', deps)).toMatchObject({ id: 'llmapi', kind: 'loop' });
     expect(createAskBackend('openrouter', deps)).toMatchObject({ id: 'openrouter', kind: 'loop' });
-    expect(resolveAskBackendId('openai')).toBe('openai');
     expect(createAskBackend('openai', deps)).toMatchObject({ id: 'openai', kind: 'loop' });
   });
 });
@@ -135,16 +138,16 @@ describe('loop backends', () => {
     ).rejects.toThrow('overloaded');
   });
 
-  it('calls tools natively on the llama.cpp backend, never through the plain stream', async () => {
+  it('calls tools natively on the Ollama backend, never through the plain stream', async () => {
     const provider = scriptedProvider(
       [
         [call('t1', 'search', { query: 'Ana' }), done],
         [text('Found it.'), done],
       ],
-      'llamacpp',
+      'ollama',
     );
     const out = await collect(
-      createLoopBackend('llamacpp', { provider }).run(turn, fakeHost(), new AbortController().signal),
+      createLoopBackend('ollama', { provider }).run(turn, fakeHost(), new AbortController().signal),
     );
     expect(out.filter((e) => e.type === 'tool-call')).toEqual([
       { type: 'tool-call', id: 't1', name: 'search', args: { query: 'Ana' } },
@@ -175,7 +178,7 @@ describe('the llmapi.ai limiter around an LLM API answer (add-inbox-priorities D
     llmapi: () => llmapi,
     openrouter: () => scriptedProvider([[text('o'), done]], 'openrouter'),
     openai: () => scriptedProvider([[text('g'), done]], 'openai'),
-    llamacpp: () => scriptedProvider([[text('l'), done]], 'llamacpp'),
+    ollama: () => scriptedProvider([[text('l'), done]], 'ollama'),
     llmapiLimiter: limiter,
   });
 
@@ -235,7 +238,7 @@ describe('the llmapi.ai limiter around an LLM API answer (add-inbox-priorities D
     const deps = depsWith(scriptedProvider([], 'llmapi'), limiter);
     await collect(createAskBackend('anthropic', deps).run(turn, fakeHost(), new AbortController().signal));
     await collect(createAskBackend('openrouter', deps).run(turn, fakeHost(), new AbortController().signal));
-    await collect(createAskBackend('llamacpp', deps).run(turn, fakeHost(), new AbortController().signal));
+    await collect(createAskBackend('ollama', deps).run(turn, fakeHost(), new AbortController().signal));
     expect(counts()).toEqual({ open: 0, ended: 0 });
   });
 });
@@ -244,12 +247,14 @@ describe('the provider gates around OpenRouter and OpenAI answers (unify-ai-prov
   it('holds the gate of the answering provider for one whole answer, and no other gate', async () => {
     const openrouter = createProviderGate({ now: () => 0 });
     const openai = createProviderGate({ now: () => 0 });
+    const ollama = createProviderGate({ now: () => 0 });
     const llmapi = createLlmapiLimiter({ now: () => 0 });
     const seen: Record<string, boolean>[] = [];
     const host = fakeHost(() => {
       seen.push({
         openrouter: openrouter.tryStartMatch().ok,
         openai: openai.tryStartMatch().ok,
+        ollama: ollama.tryStartMatch().ok,
       });
       return { ok: true, text: '{}', sent: [] };
     });
@@ -262,22 +267,52 @@ describe('the provider gates around OpenRouter and OpenAI answers (unify-ai-prov
       llmapi: () => scriptedProvider(rounds(), 'llmapi'),
       openrouter: () => scriptedProvider(rounds(), 'openrouter'),
       openai: () => scriptedProvider(rounds(), 'openai'),
-      llamacpp: () => scriptedProvider(rounds(), 'llamacpp'),
+      ollama: () => scriptedProvider(rounds(), 'ollama'),
       llmapiLimiter: llmapi,
-      matchingGates: { openrouter, openai },
+      matchingGates: { openrouter, openai, ollama },
     };
     await collect(createAskBackend('openrouter', deps).run(turn, host, new AbortController().signal));
     await collect(createAskBackend('openai', deps).run(turn, host, new AbortController().signal));
     await collect(createAskBackend('anthropic', deps).run(turn, host, new AbortController().signal));
-    await collect(createAskBackend('llamacpp', deps).run(turn, host, new AbortController().signal));
+    await collect(createAskBackend('ollama', deps).run(turn, host, new AbortController().signal));
     expect(seen).toEqual([
-      { openrouter: false, openai: true },
-      { openrouter: true, openai: false },
-      { openrouter: true, openai: true },
-      { openrouter: true, openai: true },
+      { openrouter: false, openai: true, ollama: true },
+      { openrouter: true, openai: false, ollama: true },
+      { openrouter: true, openai: true, ollama: true },
+      { openrouter: true, openai: true, ollama: false },
     ]);
     expect(openrouter.tryStartMatch()).toEqual({ ok: true });
     expect(openai.tryStartMatch()).toEqual({ ok: true });
+    expect(ollama.tryStartMatch()).toEqual({ ok: true });
     expect(llmapi.tryStartMatch()).toEqual({ ok: true });
+  });
+
+  // Value: protects=simplify-ai-provider-settings D3 "Ask has priority on the same vendor"; fails_when=an Ollama answer
+  // stops holding the Ollama matching gate, or holds it past its end; seam=createAskBackend + matchingGates.ollama
+  it('matching on ollama waits during an ask answer', async () => {
+    const ollama = createProviderGate({ now: () => 0 });
+    const during: boolean[] = [];
+    const host = fakeHost(() => {
+      during.push(ollama.tryStartMatch().ok);
+      return { ok: true, text: '{}', sent: [] };
+    });
+    const provider = scriptedProvider(
+      [
+        [call('t1', 'search', { query: 'Ana' }), done],
+        [text('Ana said hi.'), done],
+      ],
+      'ollama',
+    );
+    const deps = {
+      anthropic: () => scriptedProvider([]),
+      llmapi: () => scriptedProvider([], 'llmapi'),
+      openrouter: () => scriptedProvider([], 'openrouter'),
+      openai: () => scriptedProvider([], 'openai'),
+      ollama: () => provider,
+      matchingGates: { ollama },
+    };
+    await collect(createAskBackend('ollama', deps).run(turn, host, new AbortController().signal));
+    expect(during).toEqual([false]);
+    expect(ollama.tryStartMatch()).toEqual({ ok: true });
   });
 });

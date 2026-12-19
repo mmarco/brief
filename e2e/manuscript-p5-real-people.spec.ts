@@ -6,6 +6,7 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { launchServices } from './helpers/launchServices';
+import { connectGmailDefaultSix } from './helpers/fixtureMailSources';
 import { openContactDetails } from './helpers/contactDetails';
 
 const snapshot = process.env.BRIEF_MANUSCRIPT_PROFILE;
@@ -403,14 +404,8 @@ test('P5 long Contact names wrap in list and profile at compact widths', async (
     app = await launchServices(run, { BRIEF_GMAIL_FIXTURE: '1' });
     const page = await app.firstWindow();
     await page.waitForFunction(() => Boolean(window.brief));
-    await page.evaluate(() => window.brief.connectConnector('gmail'));
-    await expect
-      .poll(() =>
-        page.evaluate(
-          async () => (await window.brief.inspectionSummaries()).find((source) => source.source === 'gmail')?.phase,
-        ),
-      )
-      .toBe('complete');
+    // Gmail signs in through the fixture Google window (browser-session sources) and waits for its import.
+    await connectGmailDefaultSix(app, page, run);
     // The Contact projection runs after the import completes; 5 s was not always enough.
     await expect
       .poll(

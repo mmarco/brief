@@ -5,7 +5,7 @@
  *   - BRIEF_APPLE_MAIL_FIXTURE=1 selects fixture mode: main starts the test Chromium and the fixture page server.
  *
  * The Apple Account signs in through the visible window, the import reads the fixture mail and leaves the unread
- * message unread, and the composer saves a draft to iCloud Mail and sends it past Undo; Sent Messages confirms it.
+ * message unread, and the composer saves a draft to iCloud Mail and sends it; Sent Messages confirms it.
  * Spec: browser-session-sources scenario "Connect Apple Account", email-compose "Apple Mail composition uses the iCloud
  * Mail session".
  */
@@ -18,6 +18,8 @@ import { addRecipient } from './helpers/emailComposeFixture';
 
 const ADDRESS = 'fixture-user@icloud.com';
 const CHECK_MS = 120_000;
+
+test.skip(process.platform !== 'darwin', 'Apple Mail acquisition requires macOS');
 
 interface FixtureControl {
   complete(provider: string, who: { email: string }): void;
@@ -103,40 +105,19 @@ test('iCloud Mail connects, imports without marking read, and saves and sends a 
     expect(await running.evaluate(() => globalThis.__briefBrowserFixture!.icloud.mail.unseen())).toBe(unreadBefore);
     expect(await mail()).toEqual([]);
 
-    // Apple Calendar has no fixture (D10) and is on the browser path by default since task 17.9: its first run moves the
-    // Apple Account to needs-update, and the compose writer then refuses the account. So the spec waits for that run,
-    // holds the Calendar check back and does the user's Check again on Apple Mail until the Apple Account is connected.
-    // The hold is a block of its own cause: Check again runs the read of the source that stopped the account (D7), and
-    // Calendar has no fixture page, so Calendar must not be that source.
     const id = facts(profile.profileDir).id!;
-    let calendarRan = false;
     await expect
       .poll(
-        async () => {
-          const db = new Database(join(profile.profileDir, 'brief.db'));
-          let state: string | undefined;
-          try {
-            db.prepare(
-              "UPDATE source_sync_schedule SET blocked_reason='unavailable',error_code='held-by-test',next_eligible_at=? WHERE account_id IN (SELECT id FROM source_accounts WHERE source='apple-calendar')",
-            ).run(Date.now() + 86_400_000);
-            state = db
-              .prepare("SELECT state FROM browser_accounts WHERE provider='apple' AND account_key=?")
-              .pluck()
-              .get(ADDRESS) as string | undefined;
-          } finally {
-            db.close();
-          }
-          calendarRan ||= state === 'needs-update';
-          if (!calendarRan) return 'waiting for the Calendar run';
-          if (state !== 'connected')
-            await page.evaluate((account) => window.brief.checkBrowserAccount('apple-mail', account), id);
-          return state;
-        },
-        { timeout: CHECK_MS, intervals: [5_000] },
+        () =>
+          page.evaluate(
+            async () =>
+              (await window.brief.listSourceSyncStatus()).find((row) => row.source === 'apple-calendar')?.errorCode,
+          ),
+        { timeout: CHECK_MS },
       )
-      .toBe('connected');
+      .toBe('source-needs-update');
 
-    // 3. Compose: a new message saved to iCloud Mail, then sent past Undo and confirmed from Sent Messages.
+    // 3. Compose: a new message saved to iCloud Mail, then sent and confirmed from Sent Messages.
     const subject = 'Offsite logistics';
     await go(page, `/inbox/compose?source=apple-mail&account=${encodeURIComponent(id)}`);
     const fresh = composer(page, 'New message');
@@ -149,7 +130,7 @@ test('iCloud Mail connects, imports without marking read, and saves and sends a 
     await expect(status(fresh)).toHaveText('Saved to Apple Mail', { timeout: CHECK_MS });
     expect(await mail()).toContain('savedraft');
     await fresh.getByRole('button', { name: 'Send', exact: true }).click();
-    await expect(fresh.getByRole('button', { name: 'Undo', exact: true })).toBeVisible();
+    await expect(fresh.getByRole('button', { name: 'Undo', exact: true })).toHaveCount(0);
     await expect(fresh).toHaveCount(0, { timeout: CHECK_MS });
     expect((await mail()).filter((call) => call === 'draft/send')).toHaveLength(1);
     await expect

@@ -182,7 +182,7 @@ test('capture the five inbox density references and the open People popup', asyn
   const profile = owned.profileDir;
   const app = await launch(profile, {
     BRIEF_GMAIL_FIXTURE: '1',
-    BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
+    BRIEF_OLLAMA_ORIGIN: 'http://127.0.0.1:1',
   });
   mkdirSync(OUT, { recursive: true });
   const measured: Record<string, unknown> = {};

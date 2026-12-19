@@ -44,6 +44,8 @@ export function threadOf(read: Pick<RetrievalRead, 'accountId' | 'metadata'>): R
       return m.record === 'message'
         ? { key: threadKeyOf(read.accountId, m.source, m.chatKey), name: m.chatName.trim() || null }
         : null;
+    case 'teams':
+      return { key: threadKeyOf(read.accountId, m.source, m.chatKey), name: m.chatName.trim() || null };
     case 'apple-notes':
     case 'obsidian':
     case 'apple-calendar':

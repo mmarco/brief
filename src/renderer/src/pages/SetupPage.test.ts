@@ -17,6 +17,10 @@ import {
   type BrowserSignInProgress,
 } from '../../../shared/web/browserSession.js';
 import { connectBlockView } from '../components/settings/ConnectBlock.js';
+import { BrowserSignInTakeoverScope } from '../components/settings/BrowserSignInTakeover.js';
+import { DEFAULT_LLM_SETTINGS, type LlmSettings } from '../../../shared/web/types.js';
+import type { OllamaCatalog } from '../../../shared/web/ollama.js';
+import { resetAskReadinessForTests } from '../lib/useAskReadiness.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let root: Root | undefined, element: HTMLDivElement;
@@ -51,9 +55,8 @@ const EFFECTS = [
   'requestFdaRestart',
   'startFdaWatcher',
   'openExternal',
-  'downloadLocalAskModel',
-  'useFoundLocalAskModel',
-  'startLocalAskModel',
+  'openOllama',
+  'getOllama',
   'downloadSourceEmbedding',
   'useInstalledSourceEmbedding',
   'saveAskKey',
@@ -68,6 +71,8 @@ function fakeBrief(options: {
   fda?: 'granted' | 'denied';
   connect?: (id: string, opts: unknown) => { status: string; error?: string } | Promise<{ status: string }>;
   progress?: BrowserSignInProgress[];
+  /** More answers by request name, over the defaults. */
+  answers?: Record<string, (...args: never[]) => unknown>;
 }) {
   let setup = options.setup;
   let statuses = options.statuses;
@@ -97,6 +102,7 @@ function fakeBrief(options: {
     probeFda: () => 'denied',
     browserSignInProgress: () => progress,
     browserSignedInChoices: () => [],
+    ...options.answers,
   };
   const calls: string[] = [];
   const fns: Record<string, ReturnType<typeof vi.fn>> = {};
@@ -146,22 +152,24 @@ function fakeBrief(options: {
 async function render(
   fake: ReturnType<typeof fakeBrief>,
   entry: string | { pathname: string; state: unknown } = '/setup',
+  withTakeover = false,
 ) {
   setBriefForTests(fake.api);
   element = document.createElement('div');
   document.body.append(element);
   root = createRoot(element);
+  const routes = React.createElement(
+    Routes,
+    null,
+    React.createElement(Route, { path: '/setup', element: React.createElement(SetupPage) }),
+    React.createElement(Route, { path: '/inbox', element: React.createElement('p', null, 'Inbox page') }),
+  );
   await act(async () => {
     root!.render(
       React.createElement(
         MemoryRouter,
         { initialEntries: [entry] },
-        React.createElement(
-          Routes,
-          null,
-          React.createElement(Route, { path: '/setup', element: React.createElement(SetupPage) }),
-          React.createElement(Route, { path: '/inbox', element: React.createElement('p', null, 'Inbox page') }),
-        ),
+        withTakeover ? React.createElement(BrowserSignInTakeoverScope, null, routes) : routes,
       ),
     );
   });
@@ -190,6 +198,40 @@ const pending = (checked: string[], importWindow: 90 | 180 | 365 | 730 | null = 
   updatedAt: 1,
   startedFrom: 'first-run',
 });
+
+it('takes over Setup before the first browser phase and returns to the source on Cancel', async () => {
+  let finish: (status: { status: string }) => void = () => {};
+  const fake = fakeBrief({
+    setup: pending(['gmail', 'apple-mail']),
+    statuses: SOURCES.map(off),
+    connect: () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    answers: { browserSignInCancel: () => true },
+  });
+  await render(fake, '/setup', true);
+  const screen = testId('setup-page');
+  await click(testId('setup-connect-google'));
+  const mount = () => document.querySelector('[data-testid="browser-sign-in-takeover"]');
+  expect(mount()?.textContent).toContain('Browser is loading…');
+  expect(screen.closest('[inert]')).not.toBeNull();
+  const requestId = fake.fn('connectConnector').mock.calls[0]?.[1]?.browserSignInRequestId;
+  expect(typeof requestId).toBe('string');
+  await fake.setProgress([{ ...signIn('google', 'gmail', 'open'), attemptId: 41, requestId }]);
+  expect(mount()?.textContent).toContain('Sign in to Google in Chrome.');
+  await click(mount()!.querySelector('button')!);
+  expect(fake.fn('browserSignInCancel')).toHaveBeenCalledWith(41);
+  await fake.setProgress([{ ...signIn('google', 'gmail', 'done', 'cancelled'), attemptId: 41, requestId }]);
+  await act(async () => {
+    finish({ status: 'not-connected' });
+  });
+  await settle();
+  expect(mount()).toBeNull();
+  expect(screen.closest('[inert]')).toBeNull();
+  expect(testId('setup-walk-google').getAttribute('data-outcome')).toBe('current');
+  expect(testId('setup-connect-google').textContent).toBe('Connect');
+});
 function testId(id: string): HTMLElement {
   const found = element.querySelector<HTMLElement>(`[data-testid="${id}"]`);
   if (!found) throw new Error(`No element ${id} in: ${element.textContent}`);
@@ -216,6 +258,7 @@ it('mounting the page calls no connect, permission or download request', async (
   await render(fake);
   expect(element.textContent).toContain('Set up Brief');
   expect(element.querySelector('[data-testid="setup-source-gmail"]')).not.toBeNull();
+  expect(element.querySelector<HTMLInputElement>('[data-testid="setup-check-microsoft-teams"]')?.disabled).toBe(true);
   for (const name of EFFECTS) expect(fake.calls).not.toContain(name);
   expect(fake.calls).not.toContain('updateSetup');
 });
@@ -506,4 +549,132 @@ it('Skip setup records the choice and opens the Inbox', async () => {
   await click(button('Skip setup'));
   expect(fake.fn('updateSetup')).toHaveBeenCalledWith({ status: 'skipped' });
   expect(element.textContent).toContain('Inbox page');
+});
+
+it('offers Teams choices for a signed-in work account without connecting it or changing mail', async () => {
+  const fake = fakeBrief({
+    setup: null,
+    statuses: [
+      {
+        id: 'outlook-mail',
+        status: 'connected',
+        accounts: [
+          {
+            id: 'm',
+            key: 'work',
+            label: 'alex@example.org',
+            count: 2,
+            state: 'connected',
+            microsoft: { accountType: 'work', tenantDomain: 'example.org' },
+          },
+        ],
+      },
+    ],
+  });
+  await render(fake);
+  expect(element.querySelector('[data-testid="teams-choose-work"]')).not.toBeNull();
+  expect(element.querySelector<HTMLButtonElement>('[data-testid="connect-teams-work"]')?.disabled).toBe(true);
+  expect(fake.calls).not.toContain('connectTeamsSource');
+  expect(fake.calls).not.toContain('connectConnector');
+});
+
+/** The answers for Setup's Ask step: the saved vendor, every key missing, and the user's Ollama. */
+const askAnswers = (
+  backend: LlmSettings['ask']['backend'],
+  ollama: OllamaCatalog = { state: 'not-running', version: null, installed: 0, ask: [], matching: [] },
+  appInstalled = true,
+): Record<string, (...args: never[]) => unknown> => ({
+  getLlmSettings: () => ({ ...DEFAULT_LLM_SETTINGS, ask: { ...DEFAULT_LLM_SETTINGS.ask, backend } }),
+  getAskBackendReadiness: () => ({
+    anthropic: false,
+    llmapi: false,
+    openrouter: false,
+    openai: false,
+    keyStatus: { openrouter: 'missing', anthropic: 'missing', openai: 'missing', llmapi: 'missing' },
+  }),
+  getOllamaCatalog: () => ollama,
+  ollamaAppInstalled: () => appInstalled,
+  // The Search step after Ask: its model state is not read here.
+  getSourceEmbeddings: () => {
+    throw new Error('not read in this test');
+  },
+});
+
+/** From a Setup with no sources, Continue twice reaches the Ask step. */
+async function openAskStep(fake: ReturnType<typeof fakeBrief>): Promise<void> {
+  resetAskReadinessForTests();
+  await render(fake);
+  await click(testId('setup-continue'));
+  await click(testId('setup-continue'));
+  expect(testId('setup-page').getAttribute('data-step')).toBe('ask');
+}
+
+// Value: protects=first-run-setup "Setup covers Ask and models": the Ask step offers Settings' vendor row in its order
+// with OpenRouter as the default and only the selected vendor's key field, and nothing is saved or read from a cloud
+// vendor before the person acts; the cloud vendor line names background matching (final review finding 3);
+// fails_when=Setup shows another order, another default, Settings' model or matching sections, saves a key on its own,
+// or hides that matching also sends messages to the vendor; seam=SetupPage over the brief() bridge
+it('setup shows the vendor row with openrouter selected', async () => {
+  const fake = fakeBrief({ setup: null, statuses: SOURCES.map(off), answers: askAnswers('openrouter') });
+  await openAskStep(fake);
+  expect([...testId('ai-ask-backend').querySelectorAll('button')].map((b) => b.textContent)).toEqual([
+    'OpenRouter',
+    'Claude',
+    'OpenAI',
+    'Ollama · this Mac',
+    'LLM API',
+  ]);
+  expect(testId('ai-ask-backend-openrouter').getAttribute('aria-pressed')).toBe('true');
+  expect(element.textContent).toContain('AI vendor');
+  expect(testId('ai-ask-backend-hint').textContent).toMatch(/^Everything below uses OpenRouter/);
+  // Setup can turn background matching on without Settings' matching disclosure, so the vendor line names it.
+  expect(testId('ai-ask-backend-hint').textContent).toMatch(
+    / Inbox priority matching also sends new messages there in the background once you add a priority\.$/,
+  );
+  expect(element.querySelectorAll('[data-testid="ai-ask-key"]').length).toBe(1);
+  expect(element.querySelector('[data-testid="ai-ask-section"]')).toBeNull();
+  expect(element.querySelector('[data-testid="ai-priority-matching-switch"]')).toBeNull();
+  expect(element.querySelector('[data-testid="ai-ollama-status"]')).toBeNull();
+  expect(element.textContent).not.toContain('Not available');
+  expect(testId('setup-continue').hasAttribute('disabled')).toBe(false);
+  for (const name of [...EFFECTS, 'getOllamaCatalog', 'getDecisionModels', 'setLlmSettings'])
+    expect(fake.calls).not.toContain(name);
+});
+
+// Value: protects=first-run-setup "Ollama not running in Setup": Setup shows Ollama's status with Open Ollama (or Get
+// Ollama) and Check again, starts nothing by itself, and the person can continue without it; fails_when=Setup hides the
+// status, starts or downloads anything, or blocks Continue; seam=SetupPage over the brief() bridge
+it('setup ollama not running offers Open or Get Ollama and continue', async () => {
+  const fake = fakeBrief({ setup: null, statuses: SOURCES.map(off), answers: askAnswers('ollama') });
+  await openAskStep(fake);
+  expect(testId('ai-ask-backend-ollama').getAttribute('aria-pressed')).toBe('true');
+  expect(testId('ai-ask-backend-hint').textContent).not.toContain('Inbox priority matching');
+  expect(testId('ai-ollama-status-text').textContent).toBe('Not running on this Mac');
+  expect(testId('ai-ollama-open').textContent).toBe('Open Ollama');
+  expect(testId('ai-ollama-check').textContent).toBe('Check again');
+  expect(element.querySelector('[data-testid="ai-ollama-get"]')).toBeNull();
+  expect(element.querySelector('[data-testid="ai-ask-key"]')).toBeNull();
+  expect(element.querySelector('[data-testid="ai-ask-ollama-model"]')).toBeNull();
+  for (const name of EFFECTS) expect(fake.calls).not.toContain(name);
+  await click(testId('ai-ollama-check'));
+  expect(fake.fn('getOllamaCatalog')).toHaveBeenLastCalledWith(true);
+  await click(testId('ai-ollama-open'));
+  expect(fake.fn('openOllama')).toHaveBeenCalledOnce();
+  await click(testId('setup-continue'));
+  expect(testId('setup-page').getAttribute('data-step')).toBe('search');
+  expect(fake.calls).not.toContain('getOllama');
+  act(() => root?.unmount());
+  element.remove();
+  root = undefined;
+
+  const notInstalled = fakeBrief({
+    setup: null,
+    statuses: SOURCES.map(off),
+    answers: askAnswers('ollama', undefined, false),
+  });
+  await openAskStep(notInstalled);
+  expect(element.querySelector('[data-testid="ai-ollama-open"]')).toBeNull();
+  await click(testId('ai-ollama-get'));
+  expect(notInstalled.fn('getOllama')).toHaveBeenCalledOnce();
+  expect(notInstalled.calls).not.toContain('openOllama');
 });

@@ -7,7 +7,7 @@ Give Brief one shared navigation shell for imported conversations and app-wide A
 ## Requirements
 
 ### Requirement: Source and account selection only scope Chat
-The existing Manage sources control SHALL align with Favorites and open the existing Show sources menu. It SHALL keep its overlapping marks for the selected sources and its disclosure chevron. When no source is selected, the chevron SHALL remain operable. Slack, WhatsApp and iMessage SHALL be operable; MS Teams SHALL be visibly inactive and issue no operation. Accounts SHALL be identified distinctly, including multiple Slack workspaces or multiple signed-in users in one workspace. Source and account selections SHALL scope the Chat rail's Favorites and Recent lists and recipient selection only, never global Search, Ask, shared destinations or Inbox and its filters, which follow the separate Inbox source choice (inbox-filters). A disconnected source SHALL remain selectable when retained records exist; a never-connected source SHALL show its actual connection entry point rather than fictitious rows.
+The existing Manage sources control SHALL align with Favorites and open the existing Show sources menu. It SHALL keep its overlapping marks for the selected sources and its disclosure chevron. When no source is selected, the chevron SHALL remain operable. Slack, MS Teams, WhatsApp and iMessage SHALL be operable. MS Teams SHALL be selected, hidden and saved by the same rules as each other source, and SHALL have no separate visibility setting. Accounts SHALL be identified distinctly, including multiple Slack workspaces or multiple signed-in users in one workspace. Source and account selections SHALL scope the Chat rail's Favorites and Recent lists and recipient selection only, never global Search, Ask, shared destinations or Inbox and its filters, which follow the separate Inbox source choice (inbox-filters). A disconnected source SHALL remain selectable when retained records exist; a never-connected source SHALL show its actual connection entry point rather than fictitious rows.
 
 The saved account selection SHALL record only the accounts the user hid. Every other account of a selected source SHALL show, including an account connected after the selection was saved. Connecting an account SHALL NOT hide it and SHALL NOT need a new selection. A hidden account SHALL stay hidden across launches until the user shows it again. The hidden choice of an account whose data is deleted SHALL be discarded.
 
@@ -20,8 +20,16 @@ An upgrade from a profile that saved a list of shown accounts SHALL discard that
 - **THEN** navigation preserves separate account destinations and never merges their records
 
 #### Scenario: Teams and global scope
-- **WHEN** the user selects Slack and inspects MS Teams, then opens Brief or types in main Search
-- **THEN** Teams remains inactive and Brief and Search keep their existing app-wide scope
+- **WHEN** the user clears MS Teams in the selector, then opens Inbox or types in main Search
+- **THEN** the Chat rail lists no Teams conversation, and Inbox and Search keep their own scope and still include Teams
+
+#### Scenario: Teams is one of the listed sources
+- **WHEN** MS Teams and Slack are selected and both hold conversations
+- **THEN** Favorites, Recent and Show all each list both sources in one order with one set of page controls
+
+#### Scenario: Upgrade with the earlier Teams visibility setting
+- **WHEN** a profile saved MS Teams as visible with the earlier separate setting and is opened by a version with this change
+- **THEN** MS Teams is selected in the selector and the other selected sources are unchanged
 
 #### Scenario: Chat scope and Inbox scope are independent
 - **WHEN** the Chat selector holds only WhatsApp and the Inbox source choice is Email only
@@ -282,3 +290,42 @@ Show all SHALL open the combined alphabetical catalog with up to 50 rows per cur
 #### Scenario: Later catalog page fails
 - **WHEN** a later page read fails
 - **THEN** loaded rows remain visible with a retry action
+
+### Requirement: New message uses one Send action
+The New message composer SHALL start an eligible chat send when the user activates Send. It SHALL keep the selected account, verified target, and applicable service and file details visible in the composer. It SHALL use the existing checks and saved revision. Email SHALL start verification immediately without an Undo Send window.
+
+#### Scenario: Direct Send for an eligible chat
+- **WHEN** the user activates Send for an eligible chat in New message
+- **THEN** Brief saves and validates the revision and starts one send from that action
+- **AND** the composer does not open a separate preview or require a second Send
+
+#### Scenario: Draft is not eligible
+- **WHEN** the destination is unsupported or a recipient, service or file check fails
+- **THEN** the composer shows the reason and retains the draft for correction
+
+### Requirement: New message opens the sent conversation
+After Send from New message, Brief SHALL open the normal conversation detail for the exact account and conversation as soon as one part of the send has left Brief and Brief knows that conversation's native identity. It SHALL NOT wait for the sent message to be imported. The conversation SHALL show the sent message at once: the imported message when it exists, otherwise the send itself with its delivery state (see chat-conversations "Sent messages show their delivery state"). The imported message SHALL replace the send in place when it arrives. Later responses SHALL appear through the ordinary conversation reader. Mail sends SHALL keep opening the sent thread once its Sent record is imported.
+
+#### Scenario: Existing or new destination receives a message
+- **WHEN** the user sends a WhatsApp message to an existing chat from New message and WhatsApp acknowledges it
+- **THEN** Brief replaces New message with that conversation detail, the sent message is last in its history, and it shows Sent
+- **AND** Back returns to the view before New message
+
+#### Scenario: Provider accepts before history is available
+- **WHEN** Messages accepts an iMessage send and the message is not yet in Brief's history
+- **THEN** Brief opens the conversation at once and shows the send with its state under it
+- **AND** the imported message replaces the send when it arrives
+
+#### Scenario: New destination with an unknown conversation identity
+- **WHEN** a send to a new recipient is dispatched and Brief does not yet know the native conversation identity
+- **THEN** New message shows the send's state and opens the conversation as soon as the identity is known
+
+#### Scenario: Send fails or remains uncertain
+- **WHEN** every part of a send fails before dispatch
+- **THEN** Brief keeps the draft in New message with the failure and Retry, and opens no conversation
+- **AND WHEN** a dispatched part becomes uncertain instead
+- **THEN** Brief opens the conversation and shows the uncertain state with Check and Send again under the sent message
+
+#### Scenario: User leaves before confirmation
+- **WHEN** the user leaves the New message visit before Brief can open the conversation
+- **THEN** Brief records the outcome and preserves the user's current location

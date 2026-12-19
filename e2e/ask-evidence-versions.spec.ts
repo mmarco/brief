@@ -30,7 +30,7 @@ test('Ask opens current content, retains the version used, and restores its answ
     const page = await lab.launch();
     await page.setViewportSize({ width: 1280, height: 860 });
     await lab.connect();
-    await lab.selectBackend('llamacpp');
+    await lab.selectBackend('ollama');
     const id = lab.idOf(LAB_NOTE)!;
     // Search for the keyword, read the note whole, then quote whichever version the read returned.
     lab.model.script((r) => {

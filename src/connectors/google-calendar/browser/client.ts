@@ -158,6 +158,7 @@ export function createGoogleCalendarBrowserClient(
   const service = o.origins.app.calendarApi;
   const app = createWebAppSession(page, {
     origin: o.origins.app.calendar,
+    signInOrigin: o.origins.signIn,
     entry: `/calendar/r?authuser=${encodeURIComponent(o.account)}`,
     // A call of the app to its own Calendar service (`calendar-pa`), with the session header that the page computed.
     observe: {

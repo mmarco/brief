@@ -9,9 +9,7 @@ import {
   type KnowledgeFileKey,
   type KnowledgePdfPosition,
   type KnowledgeListRequest,
-  type KnowledgePage as KnowledgeListPage,
   type KnowledgeRow,
-  type KnowledgeSource,
   type KnowledgeSourceKind,
   type KnowledgeView,
 } from '../../../shared/web/knowledge';
@@ -23,7 +21,19 @@ import {
   useNavigationVisitState,
   useOptionalNavigationHistory,
 } from '../lib/navigationHistoryContext';
-import { useSourceDataChanged } from '../lib/useSourceDataChanged';
+import { useKnowledgeResults, useKnowledgeUpdates } from '../components/knowledge/useKnowledgeLibrary';
+import { KnowledgeControls, useKnowledgeLayout, KnowledgeContext } from '../components/knowledge/KnowledgeControls';
+import {
+  KnowledgeGroups,
+  MessageDisclosure,
+  MoreFiles,
+  size,
+  TableHead,
+  TableCells,
+  groupMonth,
+  useKnowledgeChildren,
+} from '../components/knowledge/KnowledgeLayouts';
+import { Fragment } from 'react';
 import { attachmentIcon } from '../components/content-detail/attachmentIcon';
 import { useVisibleAttachmentThumbnails } from '../lib/useVisibleAttachmentThumbnails';
 import { useVisitRowAnchor } from '../lib/useVisitRowAnchor';
@@ -68,7 +78,17 @@ const FILE_LABELS = {
   other: 'Other',
   note: 'Notes',
 } as const;
-const SORT_LABELS = { recent: 'Recent', oldest: 'Oldest', name: 'Name' } as const;
+const SORT_LABELS = {
+  recent: 'Recent',
+  oldest: 'Oldest',
+  name: 'Name',
+  sender: 'Shared by',
+  conversation: 'Conversation',
+  source: 'Source',
+  size: 'Size',
+  date: 'Date',
+  availability: 'Availability',
+} as const;
 const SOURCE_LABEL = (source: KnowledgeSourceKind): string =>
   source === 'added' ? 'Added to Brief' : CONTENT_SOURCE_LABELS[source];
 const itemToken = (key: KnowledgeKey): string => JSON.stringify(key);
@@ -105,16 +125,41 @@ export function KnowledgePage(): JSX.Element {
   }>('knowledge:pdf');
   const accountMode = useAccountModeView().mode;
   const routePaging = (location.state as { knowledgePaging?: Paging } | null)?.knowledgePaging;
-  const [revision, setRevision] = useState(0);
-  const [sources, setSources] = useState<KnowledgeSource[]>([]);
-  const [pageState, setPageState] = useState<{ key: string; revision: number; result: KnowledgeListPage } | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const { catalog, revision, refresh: invalidateLocal, scope: accessScope } = useKnowledgeUpdates(accountMode);
+  const sources = catalog?.items ?? [];
+  const { host, layout, chooseLayout, compact, showMessage, toggleMessage, toggleRef } = useKnowledgeLayout();
   const [importing, setImporting] = useState(false);
+  const [fileUnavailable, setFileUnavailable] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const rowRefs = useRef(new Map<string, HTMLButtonElement>());
   const chosenKey = parseItem(params.get('item'));
+  const fileId = params.get('file');
+  const fileRevision = params.get('revision');
+  const linkPage = Number(params.get('page'));
+  const matchedPage = Number.isSafeInteger(linkPage) && linkPage > 0 && linkPage <= 100 ? linkPage : null;
+  useEffect(() => {
+    if (!fileId || !fileRevision || !matchedPage) return;
+    let active = true;
+    void brief()
+      .resolveFileMatch(fileId, fileRevision, matchedPage)
+      .then((key) => {
+        if (!active) return;
+        setFileUnavailable(!key);
+        const next = new URLSearchParams(params);
+        next.delete('file');
+        next.delete('revision');
+        if (key) next.set('item', itemToken(key));
+        else next.delete('item');
+        setParams(next, { replace: true });
+      })
+      .catch(() => {
+        if (active) setFileUnavailable(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [fileId, fileRevision, matchedPage]);
   const chosenToken = chosenKey ? itemToken(chosenKey) : null;
   const view = option(params.get('view'), KNOWLEDGE_VIEWS, 'all');
   const sort = option(params.get('sort'), KNOWLEDGE_SORTS, 'recent');
@@ -128,10 +173,16 @@ export function KnowledgePage(): JSX.Element {
       ? accountId
       : undefined;
   const q = params.get('q') || undefined;
+  const direction = params.get('direction') === 'desc' ? ('desc' as const) : ('asc' as const);
   const sourceVisit = params.get('sourceMessage') === '1';
-  const scope = JSON.stringify(
-    [...params.entries()].filter(([key]) => key !== 'item' && key !== 'sourceMessage').sort(),
+  const filters = JSON.stringify(
+    [...params.entries()].filter(([key]) => !['item', 'sourceMessage', 'preview'].includes(key)).sort(),
   );
+  const scope = JSON.stringify([accessScope, filters, layout]);
+  const since = useMemo(() => {
+    const days = params.get('days');
+    return days === '30' || days === '7' ? Date.now() - Number(days) * 86400000 : undefined;
+  }, [filters]);
   const paging =
     savedPaging?.scope === scope
       ? savedPaging
@@ -141,6 +192,9 @@ export function KnowledgePage(): JSX.Element {
   const request = useMemo<KnowledgeListRequest>(
     () => ({
       view,
+      layout,
+      ...(chosenKey ? { selectedKey: chosenKey } : {}),
+      ...(params.has('direction') ? { sortDirection: direction } : {}),
       sort,
       limit: 50,
       ...(sourceChoice ? { source: sourceChoice } : {}),
@@ -148,80 +202,40 @@ export function KnowledgePage(): JSX.Element {
       ...(params.get('starred') === '1' ? { starred: true } : {}),
       ...(params.has('fileType') ? { fileType } : {}),
       ...(params.get('from') ? { from: params.get('from')! } : {}),
-      ...(params.get('days') === '30' ? { since: Date.now() - 30 * 86_400_000 } : {}),
-      ...(params.get('days') === '7' ? { since: Date.now() - 7 * 86_400_000 } : {}),
+      ...(since ? { since } : {}),
       ...(params.has('availability') ? { availability } : {}),
       ...(q ? { q } : {}),
       ...(paging.index ? { cursor: paging.cursors[paging.index] } : {}),
     }),
-    [scope, sourceChoice, accountChoice, paging.index, paging.cursors[paging.index]],
+    [scope, layout, chosenToken, sourceChoice, accountChoice, paging.index, paging.cursors[paging.index]],
   );
-  const requestKey = JSON.stringify([accountMode, request]);
-  const page = pageState?.key === requestKey && pageState.revision === revision ? pageState.result : null;
-  useVisitRowAnchor(listRef, navigation?.visitId ?? '', 'knowledge', !!page && !loading, requestKey);
+  const requestKey = JSON.stringify([accessScope, request]);
+  const resultScope = JSON.stringify([accessScope, filters, sourceChoice, accountChoice]);
+  const { page, loading, error } = useKnowledgeResults({
+    request,
+    requestKey,
+    scope: resultScope,
+    revision,
+    ready: !source || (!!catalog && (!catalog.failed || !!sources.length)),
+    index: paging.index,
+    resetPaging: (cursors) => setPaging({ scope, cursors, index: cursors.length - 1 }),
+  });
+  useVisitRowAnchor(listRef, navigation?.visitId ?? '', 'knowledge', !!page && !loading, scope);
   useReturnFocus(listRef, chosenToken);
-  useEffect(() => {
-    let active = true;
-    void brief('background')
-      .knowledgeSources()
-      .then(
-        (items) => {
-          if (active) setSources(items);
-        },
-        () => {
-          if (active) setSources([]);
-        },
-      );
-    return () => {
-      active = false;
-    };
-  }, [revision]);
-  useEffect(() => {
-    let active = true;
-    setLoading(true);
-    setError('');
-    void brief()
-      .listKnowledge(request)
-      .then(
-        (result) => {
-          if (active) {
-            setPageState({ key: requestKey, revision, result });
-            setLoading(false);
-          }
-        },
-        (failure) => {
-          if (active) {
-            if (paging.index > 0 && /invalid-(?:knowledge-(?:scope|cursor)|cursor)/.test(String(failure))) {
-              setPaging({ scope, cursors: [''], index: 0 });
-              return;
-            }
-            setError('Could not load Knowledge. Retry.');
-            setLoading(false);
-          }
-        },
-      );
-    return () => {
-      active = false;
-    };
-  }, [requestKey, revision]);
-  useSourceDataChanged(useCallback(() => setRevision((value) => value + 1), []));
-  const invalidateLocal = useCallback(() => {
-    setPaging({ scope, cursors: [''], index: 0 });
-    setRevision((value) => value + 1);
-  }, [scope, setPaging]);
-  useEffect(() => brief().onInboxLocalChanged?.(invalidateLocal), [invalidateLocal]);
-
   const change = (updates: Record<string, string | null>): void => {
     const next = new URLSearchParams(params);
     next.delete('item');
+    next.delete('preview');
     next.delete('sourceMessage');
     for (const [key, value] of Object.entries(updates)) value ? next.set(key, value) : next.delete(key);
     setParams(next, { replace: true });
   };
-  const open = (row: KnowledgeRow): void => {
+  const open = (row: KnowledgeRow, preview = false): void => {
     const token = itemToken(row.key);
     const next = new URLSearchParams(params);
     next.set('item', token);
+    if (preview && (layout === 'table' || layout === 'gallery')) next.set('preview', '1');
+    else next.delete('preview');
     next.delete('sourceMessage');
     navigate(`/knowledge?${next.toString()}`, { state: { knowledgePaging: paging } });
   };
@@ -256,9 +270,23 @@ export function KnowledgePage(): JSX.Element {
       setImporting(false);
     }
   };
-  const thumbnails = useVisibleAttachmentThumbnails(listRef, requestKey, page);
+  const groups = useKnowledgeChildren(request, page, scope);
   const rows = page?.rows ?? [];
-  const selected = chosenToken ? (rows.find((row) => itemToken(row.key) === chosenToken) ?? null) : null;
+  const thumbnailKey = JSON.stringify([
+    layout,
+    ...rows.concat(groups.rows).map((row) => [row.key, row.availability, row.messageGroup?.thumbnailIds]),
+  ]);
+  const thumbnails = useVisibleAttachmentThumbnails(listRef, resultScope, thumbnailKey);
+  const selected = chosenToken
+    ? page?.selected && itemToken(page.selected.key) === chosenToken
+      ? page.selected
+      : (rows.concat(groups.rows).find((row) => itemToken(row.key) === chosenToken) ?? null)
+    : null;
+  const browse = (layout === 'table' || layout === 'gallery') && !params.has('preview') && !sourceVisit;
+  const calendarOrder = ['recent', 'date', 'oldest'].includes(sort);
+  const showMonth = browse && layout === 'gallery' && calendarOrder;
+  const hasMessage = selected?.key.kind === 'attachment' && !sourceVisit;
+  const withContext = hasMessage && showMessage;
   const count = page?.total ?? 0;
   const hasNext = !!page?.nextCursor;
   const activeFilters = [
@@ -268,11 +296,162 @@ export function KnowledgePage(): JSX.Element {
     params.has('days'),
     params.has('availability'),
   ].filter(Boolean).length;
+  const renderRow = (row: KnowledgeRow, index: number, child = false) => {
+    const key = row.key;
+    const thumbnail =
+      key.kind === 'attachment' && row.availability === 'local' && row.fileType === 'image'
+        ? thumbnails.get(key.recordId)?.find((file) => file.id === key.attachmentId)?.url
+        : null;
+    return (
+      <div
+        className={`knowledge-row${chosenToken === itemToken(row.key) ? ' knowledge-row--selected' : ''}`}
+        role="listitem"
+        data-thumbnail-record={
+          key.kind === 'attachment' && row.availability === 'local' && row.fileType === 'image'
+            ? key.recordId
+            : undefined
+        }
+        data-row-id={itemToken(row.key)}
+        key={itemToken(row.key)}
+      >
+        <span className="knowledge-row__icon" aria-hidden="true">
+          {thumbnail ? (
+            <img src={thumbnail} alt="" decoding="async" />
+          ) : (
+            <Icon name={attachmentIcon(row.fileType)} size={20} />
+          )}
+        </span>
+        <div className="knowledge-row__content">
+          <button
+            ref={(node) => {
+              if (node) rowRefs.current.set(itemToken(row.key), node);
+              else rowRefs.current.delete(itemToken(row.key));
+            }}
+            className="knowledge-row__open"
+            data-testid={`knowledge-row-${index + 1}`}
+            onClick={(event) => open(row, !browse || event.detail === 0 || event.detail > 1)}
+            aria-current={chosenToken === itemToken(row.key) ? 'true' : undefined}
+          >
+            {browse && layout === 'table' ? (
+              <TableCells row={row} />
+            ) : (
+              <>
+                <span className="knowledge-row__top">
+                  <strong>{browse || child ? row.title : (row.heading ?? row.title)}</strong>
+                  <time>{row.timestamp ? formatListDate(row.timestamp, false, Date.now()) : ''}</time>
+                </span>
+                {!child && row.key.kind === 'attachment' && row.heading !== row.title ? (
+                  <span className="brief-visually-hidden">{row.title}</span>
+                ) : null}
+              </>
+            )}
+          </button>
+          {browse && layout === 'table' ? null : (
+            <span className="knowledge-row__meta">
+              {row.source !== 'added' && row.key.kind === 'attachment' ? (
+                <AttachmentSourceIcon source={row.source} account={row.accountLabel} />
+              ) : row.source !== 'added' ? (
+                <SourceLogo source={row.source} size={14} />
+              ) : (
+                <Icon name="upload_file" size={14} />
+              )}
+              <span className="knowledge-row__context">
+                {browse
+                  ? [
+                      row.from ?? row.accountLabel,
+                      row.availability === 'online'
+                        ? 'Online'
+                        : row.availability === 'unavailable'
+                          ? 'Unavailable'
+                          : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')
+                  : row.key.kind === 'attachment'
+                    ? [row.detail, row.from, !child && row.title].filter(Boolean).join(' · ')
+                    : [SOURCE_LABEL(row.source), row.accountLabel, row.from ?? row.detail].filter(Boolean).join(' · ')}
+              </span>
+            </span>
+          )}
+          {layout === 'inbox' && key.kind === 'attachment' ? (
+            <span className="knowledge-file-facts">
+              {[
+                row.fileType,
+                row.sizeBytes == null ? null : size(row.sizeBytes),
+                row.availability === 'local' ? 'On device' : row.availability === 'online' ? 'Online' : 'Unavailable',
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+              {row.otherMessages ? (
+                <span>
+                  Also in {row.otherMessages} other {row.otherMessages === 1 ? 'message' : 'messages'}
+                </span>
+              ) : null}
+            </span>
+          ) : null}
+        </div>
+        <IconButton
+          size="small"
+          className="knowledge-row-star"
+          label={row.starred ? `Remove star from ${row.title}` : `Star ${row.title}`}
+          onClick={() =>
+            void brief()
+              .setKnowledgeStar(row.key, !row.starred)
+              .then(invalidateLocal, () => showToast({ message: 'Could not save star.' }))
+          }
+        >
+          <Icon name={row.starred ? 'star' : 'star_border'} size={16} />
+        </IconButton>
+      </div>
+    );
+  };
+  const renderMessage = (
+    row: KnowledgeRow,
+    group: NonNullable<KnowledgeRow['messageGroup']>,
+    recordId: string,
+    index: number,
+  ) => {
+    const expanded = groups.expanded.includes(group.key);
+    const files = groups.children[group.key];
+    const images = group.thumbnailIds.flatMap(
+      (id) => thumbnails.get(recordId)?.find((file) => file.id === id)?.url ?? [],
+    );
+    return (
+      <div role="listitem" data-row-id={group.key}>
+        <MessageDisclosure row={row} expanded={expanded} toggle={() => groups.toggle(group.key)} images={images} />
+        {expanded ? (
+          <div className="knowledge-message-files" role="list" aria-label={group.heading}>
+            {files?.rows.map((file, i) => renderRow(file, rows.length + index + 50 * i, true))}
+            <MoreFiles child={files} load={(cursor) => void groups.load(group.key, cursor)} />
+          </div>
+        ) : null}
+      </div>
+    );
+  };
   return (
     <main
-      className={`brief-inbox knowledge-page${chosenToken ? ' brief-inbox--reading' : ''}`}
+      ref={host}
+      data-layout={layout}
+      data-browser={browse}
+      data-context={withContext && !compact}
+      className={`brief-inbox knowledge-page${chosenToken && !browse ? ' brief-inbox--reading' : ''}`}
       data-testid="knowledge-page"
     >
+      <KnowledgeControls
+        layout={layout}
+        onChange={(next) => {
+          chooseLayout(next);
+          if (params.has('preview') && (next === 'table' || next === 'gallery')) {
+            const updated = new URLSearchParams(params);
+            updated.delete('preview');
+            setParams(updated, { replace: true });
+          }
+        }}
+        toggleRef={toggleRef}
+        enabled={hasMessage}
+        show={showMessage}
+        toggle={toggleMessage}
+      />
       <div className="brief-inbox__workspace">
         <section className="brief-inbox__list-pane knowledge-list" aria-label="Knowledge items">
           <div className="knowledge-list__head">
@@ -356,7 +535,7 @@ export function KnowledgePage(): JSX.Element {
               <DropdownMenuContent align="end" aria-label="Knowledge sort">
                 <DropdownMenuRadioGroup
                   value={sort}
-                  onValueChange={(value) => change({ sort: value === 'recent' ? null : value })}
+                  onValueChange={(value) => change({ sort: value === 'recent' ? null : value, direction: null })}
                 >
                   {KNOWLEDGE_SORTS.map((value) => (
                     <DropdownMenuRadioItem key={value} value={value}>
@@ -481,107 +660,67 @@ export function KnowledgePage(): JSX.Element {
             />
           </div>
           <p className="knowledge-summary">
+            {browse && selected ? (
+              <Button size="compact" variant="ghost" onClick={() => open(selected, true)}>
+                Open preview
+              </Button>
+            ) : null}
             <span>
               {VIEW_LABELS[view]} · {sourceChoice ? SOURCE_LABEL(sourceChoice) : 'All sources'} ·{' '}
               {count.toLocaleString()} {count === 1 ? 'item' : 'items'}
             </span>
-            <IconButton size="small" label="Refresh Knowledge" onClick={() => setRevision((value) => value + 1)}>
+            <IconButton size="small" label="Refresh Knowledge" onClick={() => invalidateLocal()}>
               <Icon name="refresh" size={16} />
             </IconButton>
           </p>
           <div ref={listRef} className="knowledge-rows" role="list" aria-label="Knowledge results" tabIndex={-1}>
-            {loading && !page ? <p role="status">Loading Knowledge…</p> : null}
-            {error ? (
+            {loading && !page && !catalog?.failed ? <p role="status">Loading Knowledge…</p> : null}
+            {error || catalog?.failed ? (
               <p role="alert">
-                {error}
-                <Button variant="secondary" size="compact" onClick={() => setRevision((value) => value + 1)}>
+                {error || 'Could not load sources.'}
+                <Button variant="secondary" size="compact" onClick={() => invalidateLocal()}>
                   Retry
                 </Button>
               </p>
             ) : null}
-            {!loading && !error && !rows.length ? (
+            {!loading && !error && !rows.length && !page?.groups?.length ? (
               <p className="knowledge-empty">No items match these filters.</p>
             ) : null}
-            {rows.map((row, index) => {
-              const key = row.key;
-              const thumbnail =
-                key.kind === 'attachment' && row.availability === 'local' && row.fileType === 'image'
-                  ? thumbnails.get(key.recordId)?.find((file) => file.id === key.attachmentId)?.url
-                  : null;
-              return (
-                <div
-                  className={`knowledge-row${chosenToken === itemToken(row.key) ? ' knowledge-row--selected' : ''}`}
-                  role="listitem"
-                  data-thumbnail-record={
-                    key.kind === 'attachment' && row.availability === 'local' && row.fileType === 'image'
-                      ? key.recordId
-                      : undefined
-                  }
-                  data-row-id={itemToken(row.key)}
-                  key={itemToken(row.key)}
-                >
-                  <span className="knowledge-row__icon" aria-hidden="true">
-                    {thumbnail ? (
-                      <img src={thumbnail} alt="" decoding="async" />
-                    ) : (
-                      <Icon name={attachmentIcon(row.fileType)} size={20} />
-                    )}
-                  </span>
-                  <div className="knowledge-row__content">
-                    <button
-                      ref={(node) => {
-                        if (node) rowRefs.current.set(itemToken(row.key), node);
-                        else rowRefs.current.delete(itemToken(row.key));
-                      }}
-                      className="knowledge-row__open"
-                      data-testid={`knowledge-row-${index + 1}`}
-                      onClick={() => open(row)}
-                      aria-current={chosenToken === itemToken(row.key) ? 'true' : undefined}
-                    >
-                      <span className="knowledge-row__top">
-                        <strong>{row.heading ?? row.title}</strong>
-                        <time>{row.timestamp ? formatListDate(row.timestamp, false, Date.now()) : ''}</time>
-                      </span>
-                      {row.key.kind === 'attachment' && row.heading !== row.title ? (
-                        <span className="brief-visually-hidden">{row.title}</span>
-                      ) : null}
-                    </button>
-                    <span className="knowledge-row__meta">
-                      {row.source !== 'added' && row.key.kind === 'attachment' ? (
-                        <AttachmentSourceIcon source={row.source} account={row.accountLabel} />
-                      ) : row.source !== 'added' ? (
-                        <SourceLogo source={row.source} size={14} />
-                      ) : (
-                        <Icon name="upload_file" size={14} />
-                      )}
-                      <span className="knowledge-row__context">
-                        {row.key.kind === 'attachment'
-                          ? [row.detail, row.from, row.title].filter(Boolean).join(' · ')
-                          : [SOURCE_LABEL(row.source), row.accountLabel, row.from ?? row.detail]
-                              .filter(Boolean)
-                              .join(' · ')}
-                      </span>
-                    </span>
-                  </div>
-                  <IconButton
-                    size="small"
-                    label={row.starred ? `Remove star from ${row.title}` : `Star ${row.title}`}
-                    onClick={() =>
-                      void brief()
-                        .setKnowledgeStar(row.key, !row.starred)
-                        .then(invalidateLocal, () => showToast({ message: 'Could not save star.' }))
-                    }
-                  >
-                    <Icon name={row.starred ? 'star' : 'star_border'} size={16} />
-                  </IconButton>
-                </div>
-              );
-            })}
+            {browse && layout === 'table' ? (
+              <TableHead
+                sort={sort}
+                descending={sort === 'recent' || direction === 'desc'}
+                onSort={(value) => {
+                  const next = new URLSearchParams(params);
+                  next.set('sort', value);
+                  next.set('direction', sort === value && direction === 'asc' ? 'desc' : 'asc');
+                  setParams(next, { replace: true });
+                }}
+              />
+            ) : null}
+            {layout === 'conversations' && page?.groups ? (
+              <KnowledgeGroups data={groups} renderRow={renderRow} />
+            ) : (
+              rows.map((row, index) => (
+                <Fragment key={itemToken(row.key)}>
+                  {showMonth && (!index || groupMonth(row) !== groupMonth(rows[index - 1]!)) ? (
+                    <h2 className="knowledge-month">{groupMonth(row)}</h2>
+                  ) : null}
+                  {layout === 'inbox' && row.messageGroup && row.key.kind === 'attachment'
+                    ? renderMessage(row, row.messageGroup, row.key.recordId, index)
+                    : renderRow(row, index)}
+                </Fragment>
+              ))
+            )}
           </div>
           {page && page.total > 0 ? (
             <nav className="knowledge-pager" aria-label="Knowledge pages">
               <span>
-                {paging.index * 50 + 1}–{Math.min((paging.index + 1) * 50, page.total)} of {page.total} items
+                {page.groups
+                  ? `Page ${paging.index + 1} · ${page.groups.length} ${page.groups.length === 1 ? 'conversation' : 'conversations'} on this page`
+                  : layout === 'inbox'
+                    ? `Page ${paging.index + 1} · ${page.total} ${page.total === 1 ? 'item' : 'items'}`
+                    : `${paging.index * 50 + 1}–${Math.min((paging.index + 1) * 50, page.total)} of ${page.total} items`}
               </span>
               <span>
                 <IconButton
@@ -611,7 +750,7 @@ export function KnowledgePage(): JSX.Element {
             </nav>
           ) : null}
         </section>
-        {selected ? (
+        {browse && selected ? null : selected ? (
           <div data-testid="knowledge-detail">
             {selected.key.kind === 'attachment' && sourceVisit ? (
               <KnowledgeInboxReader
@@ -625,7 +764,9 @@ export function KnowledgePage(): JSX.Element {
                 key={chosenToken}
                 row={selected as KnowledgeRow & { key: KnowledgeFileKey }}
                 revision={revision}
+                messageVisible={withContext}
                 savedPosition={savedPdfPosition}
+                matchedPage={matchedPage ?? selected.matchedPage ?? null}
                 onPosition={setPdfPosition}
                 onOpenSource={openSource}
                 onClose={close}
@@ -651,13 +792,27 @@ export function KnowledgePage(): JSX.Element {
               </Button>
             ) : null}
           </section>
-        ) : (
+        ) : fileUnavailable ? (
+          <section className="knowledge-unavailable" role="status">
+            <h2>This file revision is no longer available here.</h2>
+          </section>
+        ) : browse ? null : (
           <section className="knowledge-overview" aria-label="Knowledge overview">
             <Icon name="menu_book" size={32} />
             <h2>Your knowledge, together</h2>
             <p>Choose a note or file to read it here.</p>
           </section>
         )}
+        {withContext && selected?.key.kind === 'attachment' ? (
+          <KnowledgeContext compact={compact} onClose={toggleMessage} toggleRef={toggleRef}>
+            <KnowledgeInboxReader
+              key={chosenToken}
+              row={selected as KnowledgeRow & { key: Extract<KnowledgeKey, { kind: 'attachment' }> }}
+              onClose={toggleMessage}
+              contextPane
+            />
+          </KnowledgeContext>
+        ) : null}
       </div>
     </main>
   );

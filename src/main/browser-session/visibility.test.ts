@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { BrowserAccountKey } from '../../shared/web/browserSession';
 import { TEST_CHROMIUM_ARGS, testChromiumPath } from '../../shared/node/browser-session/testing/chromium';
 import {
@@ -141,6 +141,27 @@ describe('BrowserVisibility.open', () => {
     await visibility.open({ urls: ['about:blank'], after });
     expect(ended).toEqual(['cancelled', 'cancelled', 'timeout']);
     expect(runtime.mode()).toBe('hidden');
+  });
+
+  it('handles Cancel while Chrome starts before the window opens', async () => {
+    const { runtime, visibility } = setup();
+    const cancel = new AbortController();
+    const start = runtime.startVisible.bind(runtime);
+    vi.spyOn(runtime, 'startVisible').mockImplementation(async (urls) => {
+      cancel.abort();
+      return await start(urls);
+    });
+    const shown = vi.fn();
+    const result = visibility.openSession({
+      urls: ['about:blank'],
+      signal: cancel.signal,
+      shown,
+      after: async (_browser, { ended }) => ended,
+    });
+    await settle();
+    if (runtime.mode() === 'visible') runtime.quit();
+    expect(shown).toHaveBeenCalledTimes(1);
+    expect(await result).toMatchObject({ kind: 'ended', ended: 'cancelled' });
   });
 
   // Value: protects=the connect block shows the phase that main saw (clarify-source-connection-settings D1);

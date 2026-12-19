@@ -19,6 +19,26 @@ describe('fictional PM workspace', () => {
     ).toBe(true);
   });
 
+  it('gives Teams a direct chat, a group chat and a channel thread with own, incoming and mentioning messages', () => {
+    const workspace = createWorkspace();
+    const [account] = workspace.accounts.filter((item) => item.source === 'teams');
+    expect(account).toMatchObject({ kind: 'work', address: 'alex@lumen.example' });
+    const records = workspace.records.filter((record) => record.source === 'teams');
+    expect(records.every((record) => record.accountId === account!.id)).toBe(true);
+    const kinds = records.map((record) => workspace.conversationKinds[workspace.recordConversationKeys[record.id]!]);
+    expect(new Set(kinds)).toEqual(new Set(['direct', 'group', 'channel']));
+    expect(new Set(records.map((record) => record.direction ?? 'incoming'))).toEqual(new Set(['incoming', 'outgoing']));
+    const reply = records.find((record) => record.thread === 'reply')!;
+    const post = records.find((record) => record.id === workspace.threadParentIds[reply.id])!;
+    expect(post).toMatchObject({ source: 'teams', thread: 'parent' });
+    expect(workspace.recordConversationKeys[post.id]).toBe(workspace.recordConversationKeys[reply.id]);
+    expect(workspace.mentionsSelf.filter((id) => id.includes('teams'))).toHaveLength(1);
+    // Anna's Teams member is her Contact through her verified work email.
+    const anna = records.find((record) => record.who?.contact?.id === 'sandbox-contact-anna')!;
+    expect(anna.who).toMatchObject({ identity: 'anna@lumen.example', contact: { verified: true } });
+    expect(identityForContact('sandbox-contact-anna', 'teams')).toBe('anna@lumen.example');
+  });
+
   it('links Anna to Q3 pricing and the offsite across mail, chat, and calendar', () => {
     const workspace = createWorkspace();
     const anna = workspace.contacts.find((contact) => contact.displayName === 'Anna Lopez');

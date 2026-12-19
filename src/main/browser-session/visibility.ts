@@ -140,7 +140,6 @@ export class BrowserVisibility {
     if (signal?.aborted) return 'cancelled';
     const { exited } = await this.deps.runtime.startVisible(urls);
     shown?.();
-    onPhase?.('open');
     let ended: VisibleSessionEnd = 'closed';
     const stop = (why: Exclude<VisibleSessionEnd, 'closed'>): void => {
       ended = why;
@@ -149,8 +148,10 @@ export class BrowserVisibility {
     this.endOpen = stop;
     const onAbort = (): void => stop('cancelled');
     signal?.addEventListener('abort', onAbort, { once: true });
+    if (signal?.aborted) onAbort();
     const timer = setTimeout(() => stop('timeout'), this.deps.timeoutMs ?? VISIBLE_SESSION_TIMEOUT_MS);
     try {
+      onPhase?.('open');
       await exited;
     } finally {
       clearTimeout(timer);

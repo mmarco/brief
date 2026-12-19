@@ -3,6 +3,7 @@ import { failureScope, rowFailure, SOURCE_FAILURE_CODES, type SyncErrorCategory 
 
 /** Every code that `src/main/sourceSyncErrors.ts` accepted before the table moved, by its category then. */
 const BEFORE: Record<SyncErrorCategory, string[]> = {
+  'source-needs-update': ['source-needs-update'],
   cancelled: [
     'aborted',
     'stale-generation',

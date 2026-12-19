@@ -77,9 +77,14 @@ export function microsoftAccounts(db: Db): MicrosoftAccount[] {
   );
 }
 
-/** Deleting an account's data: the account and its own addresses go. */
+/**
+ * Deleting an account's data: the account and its own addresses go. Its Teams source account goes with it, as the
+ * Teams tables went with the Microsoft account before migration 127; callers delete only when Teams holds nothing
+ * (`microsoftSiblingSourceHeld`).
+ */
 export function deleteMicrosoftAccount(db: Db, key: string): void {
   db.transaction(() => {
+    stmt(db, "DELETE FROM source_accounts WHERE source='teams' AND account_key=?").run(key);
     stmt(db, 'DELETE FROM microsoft_account_addresses WHERE account_key=?').run(key);
     stmt(db, 'DELETE FROM microsoft_accounts WHERE account_key=?').run(key);
   }).immediate();
@@ -97,11 +102,20 @@ export function microsoftKeyOfAccount(db: Db, accountId: string): string | null 
 
 /**
  * Whether another Microsoft source still holds an account (enabled or with data kept) on this key, so deleting
- * `releasing`'s data must keep the Microsoft account itself. False until a second Microsoft source exists.
+ * `releasing`'s data must keep the Microsoft account itself.
  */
 export function microsoftSiblingSourceHeld(db: Db, key: string, releasing: MicrosoftSource): boolean {
   for (const source of MICROSOFT_SOURCES) {
     if (source === releasing) continue;
+    // A Teams source account stays after a Delete as its generation fence, so it holds the key only while its
+    // phase is on or it keeps conversations.
+    if (source === 'teams') {
+      const account = "(SELECT id FROM source_accounts WHERE source='teams' AND account_key=?)";
+      if (stmt(db, `SELECT 1 FROM teams_account_state WHERE account_id=${account} AND phase!='off'`).get(key))
+        return true;
+      if (stmt(db, `SELECT 1 FROM teams_conversations WHERE account_id=${account} LIMIT 1`).get(key)) return true;
+      continue;
+    }
     if (stmt(db, 'SELECT 1 FROM source_accounts WHERE source=? AND account_key=?').get(source, key)) return true;
   }
   return false;

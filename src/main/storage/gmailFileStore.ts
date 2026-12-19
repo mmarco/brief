@@ -13,7 +13,7 @@ import {
   type SourceFileJobs,
 } from './sourceFileStore';
 import type { watchSourceFileProgress } from './sourceFileProgress';
-import { MESSAGE_ATTACHMENT_AUTO_LIMIT, isMailBodyOrInlineImage } from '../../shared/web/messageAttachmentSize';
+import { automaticDownloadLimitBytesFor, isMailBodyOrInlineImage } from '../../shared/web/messageAttachmentSize';
 
 export { safeSourceFilePath as safeGmailPath, hashSourceFile as hashGmailFile } from './sourceFileSafety';
 /** Gmail's job port over gmail_attachment_downloads and gmail_file_cleanup. */
@@ -52,7 +52,7 @@ export async function downloadGmailFiles(
     {
       cancelledCode: 'download-cancelled',
       failedCode: 'download-failed',
-      automaticLimitBytes: MESSAGE_ATTACHMENT_AUTO_LIMIT,
+      automaticLimitBytes: () => automaticDownloadLimitBytesFor('gmail'),
       automaticLimitExempt: isMailBodyOrInlineImage,
       ...(maxJobs === undefined ? {} : { maxJobs }),
       ...(progressOptions === undefined ? {} : { progressOptions }),
@@ -61,7 +61,7 @@ export async function downloadGmailFiles(
           requireSource(/^[A-Za-z0-9_-]*={0,2}$/.test(job.inline_data), 'invalid-attachment-data');
           const bytes = Buffer.from(job.inline_data, 'base64url');
           if (job.requested_at == null && !isMailBodyOrInlineImage(job))
-            requireSource(bytes.length < MESSAGE_ATTACHMENT_AUTO_LIMIT, 'attachment-auto-size-limit');
+            requireSource(bytes.length < automaticDownloadLimitBytesFor('gmail'), 'attachment-auto-size-limit');
           await writeFile(tempPath, bytes, {
             mode: 0o600,
             flag: 'wx',
@@ -76,7 +76,7 @@ export async function downloadGmailFiles(
         requireSource(
           job.declared_size === null ||
             job.declared_size === bytes ||
-            (job.error_code === 'attachment-auto-size-limit' && bytes >= MESSAGE_ATTACHMENT_AUTO_LIMIT),
+            (job.error_code === 'attachment-auto-size-limit' && bytes >= automaticDownloadLimitBytesFor('gmail')),
           'attachment-size-mismatch',
         ),
       // A lost browser session ends the pass once the failed job is recorded and cleaned.

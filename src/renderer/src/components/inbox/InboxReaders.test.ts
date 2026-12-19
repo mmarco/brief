@@ -797,6 +797,75 @@ it('opens a Slack reply in one thread pane and restores the original on close', 
   expect(host.querySelector('.inbox-chat-history [data-chat-record="root1"]')).not.toBeNull();
 });
 
+// unify-teams-shared-surfaces 5.6: a Teams channel reply opens in the same thread pane beside its channel, as a Slack
+// reply does (chat-conversations "A mention leads to a reply").
+it('opens a Teams channel reply in the shared thread pane', async () => {
+  const teams = (id: string, parentId: string | null = null): ChatMessage => ({
+    ...message(id, parentId),
+    conversation: { source: 'teams', accountId: 'T', nativeConversationId: 'design' },
+  });
+  Object.assign(brief(), {
+    inboxChatHistory: vi.fn(async (q: { parentId?: string }) => ({
+      history: {
+        messages: q.parentId ? [teams('reply1', 'root1')] : [teams('before'), teams('root1')],
+        total: q.parentId ? 1 : 2,
+        olderCursor: null,
+        newerCursor: null,
+        parentImported: true,
+        incompleteContext: false,
+        conversation: { coverage: null },
+      },
+      discussion: { parentId: 'root1', originalId: 'root1' },
+      anchorId: q.parentId ? 'reply1' : 'root1',
+      replies: { root1: { held: 1, reported: 1, incomplete: false } },
+    })),
+  });
+  const teamsRequest: InboxTargetRequest = {
+    ...request,
+    conversation: { source: 'teams', accountId: 'T', identity: { kind: 'native', id: 'design' } },
+  };
+  await act(async () =>
+    root.render(React.createElement(InboxChatReader, { request: teamsRequest, sessionKey: 'teams', ...callbacks })),
+  );
+  expect(host.querySelector('.chat-thread-pane')).not.toBeNull();
+  expect(host.querySelector('.inbox-discussion [data-chat-record="reply1"]')).not.toBeNull();
+  expect(host.querySelector('.inbox-chat-history [data-chat-record="root1"]')).not.toBeNull();
+});
+
+// A Teams reply whose post is not held opens in the thread pane, as a Slack orphan reply does, never in a second
+// inline list of replies (unify-teams-shared-surfaces 5.9).
+it('opens a Teams reply without its post in the thread pane only', async () => {
+  const teams = (id: string, parentId: string | null = null): ChatMessage => ({
+    ...message(id, parentId),
+    conversation: { source: 'teams', accountId: 'T', nativeConversationId: 'design' },
+  });
+  Object.assign(brief(), {
+    inboxChatHistory: vi.fn(async (q: { parentId?: string }) => ({
+      history: {
+        messages: q.parentId ? [teams('reply1', 'root1')] : [teams('before')],
+        total: 1,
+        olderCursor: null,
+        newerCursor: null,
+        parentImported: !q.parentId,
+        incompleteContext: false,
+        conversation: { coverage: null },
+      },
+      discussion: { parentId: 'root1', originalId: null },
+      anchorId: q.parentId ? 'reply1' : 'before',
+      replies: {},
+    })),
+  });
+  const teamsRequest: InboxTargetRequest = {
+    ...request,
+    conversation: { source: 'teams', accountId: 'T', identity: { kind: 'native', id: 'design' } },
+  };
+  await act(async () =>
+    root.render(React.createElement(InboxChatReader, { request: teamsRequest, sessionKey: 'orphan', ...callbacks })),
+  );
+  expect(host.querySelector('.chat-thread-pane')).not.toBeNull();
+  expect(host.querySelector('.inbox-orphan')).toBeNull();
+});
+
 // app-navigation-history, "History restores view context": the Thread is part of the visit. Back reopens a Thread the
 // user had open, and a Thread the user closed stays closed with the channel composer.
 it('restores the open or closed Thread when the visit returns', async () => {
@@ -1232,4 +1301,64 @@ it('a root opened under Threads discloses its held replies; elsewhere they stay 
   expect(host.querySelectorAll('.inbox-discussion')).toHaveLength(1);
   expect(read).toHaveBeenCalledWith(expect.objectContaining({ recordId: 'root1', parentId: 'root1' }));
   expect(host.querySelector('.inbox-reply-toggle')?.getAttribute('aria-expanded')).toBe('true');
+});
+
+// Value: protects=the Inbox reader shows a WhatsApp album as one grid, as Chat does (messaging-polish D3, task 12b);
+// fails_when=each member draws its own row, or a selected member is not opened, marked or counted displayed;
+// seam=the chat reader's Virtuoso rows with ChatMessageView mocked.
+it('Inbox reader draws one album grid for 4 members', async () => {
+  const chat = { source: 'whatsapp' as const, accountId: 'W', nativeConversationId: '120363001@g.us' };
+  const wa = (id: string, albumKey: string | null): ChatMessage => ({
+    ...message(id),
+    conversation: chat,
+    context: 'personal',
+    // Partial detail: the links and sender evidence that the album rows read.
+    detail: {
+      source: 'whatsapp',
+      participants: [{ role: 'sender', self: false, name: 'Bo', address: '+15550003333', contact: null }],
+      attachments: [],
+      reactions: [],
+      albumKey,
+      hdOfKey: null,
+    } as unknown as ChatMessage['detail'],
+  });
+  const members = ['a1', 'a2', 'a3', 'a4'].map((id) => wa(id, 'ALBUM1'));
+  Object.assign(brief(), {
+    inboxChatHistory: vi.fn(async () => ({
+      history: {
+        messages: [wa('before', null), ...members],
+        total: 5,
+        olderCursor: null,
+        newerCursor: null,
+        parentImported: true,
+        incompleteContext: false,
+        conversation: { coverage: null },
+      },
+      discussion: null,
+      anchorId: 'a3',
+      replies: {},
+    })),
+  });
+  const whatsappRequest: InboxTargetRequest = {
+    scope: {},
+    recordId: 'a3',
+    conversation: { source: 'whatsapp', accountId: 'W', identity: { kind: 'native', id: '120363001@g.us' } },
+  };
+  await act(async () =>
+    root.render(React.createElement(InboxChatReader, { request: whatsappRequest, sessionKey: 'album', ...callbacks })),
+  );
+  await act(async () => new Promise((r) => setTimeout(r, 220)));
+  // 2 rows: the plain message and 1 album row drawn by its first member.
+  expect([...host.querySelectorAll('[data-chat-record]')].map((row) => row.getAttribute('data-chat-record'))).toEqual([
+    'before',
+    'a1',
+  ]);
+  const albumRow = seen.messages.filter((p) => p.message.id === 'a1').at(-1);
+  expect(albumRow?.album?.members.map((m: ChatMessage) => m.id)).toEqual(['a1', 'a2', 'a3', 'a4']);
+  expect(seen.messages.filter((p) => p.message.id === 'before').at(-1)?.album).toBeUndefined();
+  // The selected member opens, marks and counts at its album's row.
+  expect(mounts.locations[0]).toEqual(expect.objectContaining({ index: 1 }));
+  expect(albumRow?.current).toBe(true);
+  expect(host.querySelector('[data-inbox-message="a1"] [data-testid="inbox-attention-marker"]')).not.toBeNull();
+  expect(callbacks.onDisplayed).toHaveBeenCalledWith('a3');
 });

@@ -49,6 +49,7 @@ export async function verifyLiveDetailFiles(
     case 'google-calendar':
     case 'google-drive':
     case 'obsidian':
+    case 'teams':
       break;
     default:
       assertNever(detail);

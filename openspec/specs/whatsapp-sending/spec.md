@@ -46,7 +46,7 @@ Suggestions SHALL use local identities and current verified Contact labels with 
 
 ### Requirement: Text quotes and mentions serialize deterministically
 
-The user SHALL preview the exact text, selected person mentions and removable quoted-reply target before Send. Text SHALL preserve Unicode, newlines and literal control-like strings. Only selected WhatsApp identities SHALL become native person mentions; typed lookalikes SHALL remain literal. Quote preparation SHALL resolve the exact live held message in the same account and chat, including its native sender identity, and SHALL never substitute a similarly named, cross-account or deleted message. Missing/deleted quote targets SHALL block quoted sending until the user explicitly removes or replaces the quote. The text SHALL be sent once as its own message, followed by attachments in displayed order. The quote SHALL apply to the text message, or only the first attachment when no text exists. Mentions SHALL apply to the text message, not be silently copied into attachment captions. No automatic link-preview fetch SHALL occur from drafted or sent text.
+Before Send, Brief SHALL show the exact text, selected person mentions and any removable quoted-reply target. Every WhatsApp composer SHALL show them in the composer itself, without a separate preview. Text SHALL preserve Unicode, newlines and literal control-like strings. Only selected WhatsApp identities SHALL become native person mentions; typed lookalikes SHALL remain literal. Quote preparation SHALL resolve the exact live held message in the same account and chat, including its native sender identity, and SHALL never substitute a similarly named, cross-account or deleted message. Missing/deleted quote targets SHALL block quoted sending until the user explicitly removes or replaces the quote. The text SHALL be sent once as its own message, followed by attachments in displayed order. The quote SHALL apply to the text message, or only the first attachment when no text exists. Mentions SHALL apply to the text message, not be silently copied into attachment captions. No automatic link-preview fetch SHALL occur from drafted or sent text.
 
 #### Scenario: Native quote and literal mention
 
@@ -61,7 +61,7 @@ The user SHALL preview the exact text, selected person mentions and removable qu
 #### Scenario: File-only reply
 
 - **WHEN** a quoted reply contains two files and no text
-- **THEN** only the first file message quotes the selected target, and both files retain their previewed order
+- **THEN** only the first file message quotes the selected target, and both files retain their displayed order
 
 ### Requirement: Attachments freeze verified bytes and presentation
 
@@ -75,7 +75,12 @@ Each sent attachment SHALL bind its staged file ID, byte digest, size, safe disp
 #### Scenario: Limits and fallback
 
 - **WHEN** a file exceeds 100 MiB, the draft exceeds 20 files, or its image format cannot be sent natively without conversion
-- **THEN** invalid limits block sending, and a valid document fallback is shown for review before Send without transcoding
+- **THEN** invalid limits block sending, and a valid document fallback is shown before Send without transcoding
+
+#### Scenario: Send files directly from New message
+- **WHEN** the composer shows ready, verified files and the user presses Send for a valid target
+- **THEN** Brief sends the saved text and files in the displayed order from that action
+- **AND** it checks the saved revision and exact file presentation before dispatch
 
 ### Requirement: Accepted attempts and dispatch authorizations are immutable
 
@@ -121,7 +126,7 @@ Brief SHALL distinguish waiting/not attempted, uploading, sending, Sent, failed 
 
 ### Requirement: Partial batches resume only through explicit action
 
-A batch SHALL process the previewed order and stop on failure, uncertainty or cancellation. Every completed part SHALL retain its own outcome. Sent parts SHALL never be included in retry or Send remaining. An unresolved uncertain part SHALL block later parts until resolved or separately confirmed by the user. Restart SHALL reconcile evidence but SHALL not resume unfinished writes. Cancellation SHALL stop undispatched remaining work and SHALL not claim to undo an active or acknowledged side effect. File leases SHALL remain while any draft or recoverable operation needs their bytes and SHALL be released only through verified owned-file cleanup.
+A batch SHALL process the displayed order and stop on failure, uncertainty or cancellation. Every completed part SHALL retain its own outcome. Sent parts SHALL never be included in retry or Send remaining. An unresolved uncertain part SHALL block later parts until resolved or separately confirmed by the user. Restart SHALL reconcile evidence but SHALL not resume unfinished writes. Cancellation SHALL stop undispatched remaining work and SHALL not claim to undo an active or acknowledged side effect. File leases SHALL remain while any draft or recoverable operation needs their bytes and SHALL be released only through verified owned-file cleanup.
 
 #### Scenario: Third attachment fails
 
@@ -205,15 +210,15 @@ Reviewing, editing, cancelling or discarding group preparation SHALL make no Wha
 
 ### Requirement: A sent WhatsApp draft is completed
 
-When every part of a WhatsApp send has the verified server acknowledgement, Brief SHALL complete the draft of that send and the composer SHALL release it, as for Slack and iMessage. The composer SHALL NOT keep the sent text with an active Send control. A draft with a part that is failed, uncertain, waiting or cancelled SHALL stay. Completion SHALL NOT depend on publication into the source tables. After the draft is released, the composer SHALL keep the send's status visible, and SHALL show only the sends to the open conversation. A draft that the user changed after the send SHALL stay. A sent group creation alone SHALL NOT complete the draft, because the same draft then sends the message.
+When every part of a WhatsApp send has the verified server acknowledgement, Brief SHALL complete the draft of that send and the composer SHALL release it, as for Slack and iMessage. The composer SHALL NOT keep the sent text with an active Send control. A draft with a part that is failed, uncertain, waiting or cancelled SHALL stay. Completion SHALL NOT depend on publication into the source tables. After the draft is released, the send's status SHALL show under the sent message in its conversation (see chat-conversations "Sent messages show their delivery state"), and no composer SHALL show a send-status panel. A draft that the user changed after the send SHALL stay. A sent group creation alone SHALL NOT complete the draft, because the same draft then sends the message.
 
 #### Scenario: Text sent
 - **WHEN** WhatsApp acknowledges a text send
-- **THEN** the draft is removed, the composer is empty and the send shows Sent
+- **THEN** the draft is removed, the composer is empty and the sent message shows Sent in the conversation
 
 #### Scenario: Uncertain part
 - **WHEN** a part of a send is uncertain
-- **THEN** the draft stays and the composer shows the uncertain status
+- **THEN** the draft stays and the part shows Not confirmed with Check and Send again under the sent message
 
 #### Scenario: Draft changed after the send
 - **WHEN** the user saves a newer revision of the draft before the acknowledgement arrives
@@ -221,4 +226,16 @@ When every part of a WhatsApp send has the verified server acknowledgement, Brie
 
 #### Scenario: Conversation reopened after a completed send
 - **WHEN** the user opens a WhatsApp conversation that has a completed send and no draft
-- **THEN** the composer shows that conversation's send status and no send of another conversation
+- **THEN** the conversation shows that send's state under its sent message and no send of another conversation
+
+### Requirement: Single dispatch in the existing session
+
+Brief SHALL use WA-JS exclusively in the existing leased WhatsApp session. Brief SHALL send text, quoted replies, explicit mentions and approved files only after checking the exact recipient and authorization. No other browser or alternate writer is permitted.
+
+#### Scenario: Confirmation is missing
+- **WHEN** a dispatched operation loses its response
+- **THEN** Brief reports uncertainty and checks provider state without issuing a second write
+
+#### Scenario: Target mismatch
+- **WHEN** the page identity or recipient differs from the authorized request
+- **THEN** Brief refuses before sending anything

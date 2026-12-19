@@ -14,6 +14,9 @@ import { InboxReplyLayout } from './InboxReplyLayout';
  *     thread (`threadParent`). Each target keeps its own draft; switching saves the pending text first.
  *   • WhatsApp: Reply adds the exact message's removable quote to the conversation's draft and keeps its text.
  *   • iMessage: the conversation's draft; Reply in Messages keeps its native handoff and never reaches the box.
+ *   • Microsoft Teams: the Teams conversation composer, inside the reader's TeamsConversationScope. It writes to the
+ *     chat's draft, the channel's new post or a channel thread's reply ("Replying in thread", as for Slack). It sends
+ *     only through the Teams action owner.
  *   • A conversation that cannot send (source disconnected, session or link lost, account being removed) shows why
  *     and the step that fixes it, as a Contact's reply box does, and draws no Send. Its draft still saves.
  *   • A conversation that becomes unavailable saves the pending text before the box goes.
@@ -38,7 +41,7 @@ import type { ReaderReply } from './readerReplyContext';
 import { ReaderReplyTray, type ReaderReplyTrayHandle } from './ReaderReplyTray';
 import { EMPTY_COMPOSER_PRESENTATION } from '../../lib/composerPresentation';
 
-const CHAT_BOX_SOURCES = new Set<SourceKind>(['slack', 'whatsapp', 'imessage']);
+const CHAT_BOX_SOURCES = new Set<SourceKind>(['slack', 'whatsapp', 'imessage', 'teams']);
 const MAIL_BOX_SOURCES = new Set<SourceKind>(['gmail', 'outlook-mail', 'apple-mail']);
 
 interface BoxTarget {
@@ -106,6 +109,8 @@ function ChatReplyBox({
   handleRef,
 }: ReaderReplyBoxProps): JSX.Element | null {
   const slack = source === 'slack',
+    // Slack and Teams reply in a thread of the conversation; WhatsApp and iMessage write to the conversation only.
+    threaded = slack || source === 'teams',
     available =
       live &&
       !!conversation &&
@@ -114,7 +119,7 @@ function ChatReplyBox({
       CHAT_BOX_SOURCES.has(source),
     [shown, setShown] = useState(available),
     [target, setTarget] = useState<BoxTarget>(() => ({
-      parent: slack ? threadParent : null,
+      parent: threaded ? threadParent : null,
       quote: null,
       request: undefined,
     })),
@@ -185,7 +190,7 @@ function ChatReplyBox({
       inline.openThread.current(parentId, recordId, true);
       return;
     }
-    switchTarget(slack ? parentId : null, slack ? null : quote);
+    switchTarget(threaded ? parentId : null, threaded ? null : quote);
   };
   const retarget = useRef(setChatTarget);
   retarget.current = setChatTarget;
@@ -262,7 +267,7 @@ function ChatReplyBox({
             {notice}
           </p>
         )}
-        {slack && target.parent && !inline && (
+        {threaded && target.parent && !(inline && slack) && (
           <p className="reader-reply__thread">
             <span>Replying in thread</span>
             <IconButton

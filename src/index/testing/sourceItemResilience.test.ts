@@ -288,14 +288,8 @@ describe('the resilience suite', () => {
     );
   });
 
-  it('asks a source with no browser account to stop the source, not the account, for a page of another form', async () => {
-    const harness: ResilienceHarness = {
-      ...fakeHarness(true),
-      pageStop: { scope: 'source', reason: 'the source is its account' },
-    };
-    await expect(checkResilienceFault(harness, 'bad-page')).rejects.toThrow(
-      'gmail bad-page: the failure stops the source',
-    );
+  it('keeps the browser account connected when only a source page changes', async () => {
+    await checkResilienceFault(fakeHarness(true), 'bad-page');
   });
 
   it('refuses the container fault for a source with no container', async () => {

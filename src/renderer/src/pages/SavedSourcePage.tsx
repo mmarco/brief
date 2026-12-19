@@ -8,7 +8,7 @@ import { useNavigationNavigate, useOptionalNavigationHistory } from '../lib/navi
 import type { ContextItem } from '../../../shared/web/types.js';
 import { contactOfSlackCard, contentHref, sourceRecordHref } from '../lib/openContent.js';
 import { formatRecordDate } from '../lib/listDate.js';
-import { resolveAskCitationInbox, savedCopyHref } from '../lib/askCitationInbox.js';
+import { citationDestinationHref, resolveAskCitationInbox, savedCopyHref } from '../lib/askCitationInbox.js';
 import { purgeReaches, purgedItem, useSourceEvidencePurged } from '../lib/sourceEvidencePurge.js';
 import { SourcePurgedView, SourceRecordDelete } from '../components/SourceRecordDelete.js';
 import { SOURCE_STATUS_LABELS, SourceStatusNote } from '../components/SourceStatus.js';
@@ -22,6 +22,7 @@ const recordOf = (item: ContextItem): { recordId: string; accountId: string | nu
 function liveHref(item: ContextItem): string {
   const reference = item.reference ?? item.entry.reference;
   if (reference?.kind === 'source') {
+    if (reference.source === 'teams') return citationDestinationHref(item);
     return sourceRecordHref(reference.source, reference.recordId, reference.accountId);
   }
   return contentHref(item.contentId);

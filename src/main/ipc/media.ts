@@ -6,7 +6,7 @@ import { isTrustedSender, type DomainHandlers, type Impl, type SenderCheck } fro
 /** The requests this module answers, derived from its handler object (no hand-kept list). */
 export type MediaRequest = keyof ReturnType<typeof createMediaIpc>;
 
-export function createMediaIpc(media: ContentMedia, check: SenderCheck) {
+export function createMediaAuthority(media: ContentMedia, check: SenderCheck) {
   const watched = new Set<number>();
   /** The owner of a media request, with its window watched for release, and whether its frame is still the trusted one. */
   function authority(
@@ -49,6 +49,13 @@ export function createMediaIpc(media: ContentMedia, check: SenderCheck) {
       },
     };
   }
+  return authority;
+}
+export function createMediaIpc(
+  media: ContentMedia,
+  check: SenderCheck,
+  authority = createMediaAuthority(media, check),
+) {
   return {
     contentMedia: (event, id, currentGrantId?, requestId?, scope?) => {
       const held = authority(event);

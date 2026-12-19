@@ -15,13 +15,15 @@ import {
 import type { PriorityClassifierRoute, PriorityRerankerRoute } from '../../shared/web/types/settings';
 import type { PriorityMatchingStatus } from '../../shared/web/types/priorities';
 import type { PriorityMatchFixture } from '../devFixturePort';
-import { planWaves, writableScores, type RankedTarget, type RankScore } from './rankedWork';
+import { neutralRanking, planWaves, writableScores, type RankedTarget, type RankScore } from './rankedWork';
 
 type Route = PriorityClassifierRoute | PriorityRerankerRoute;
 type Corpus = ReturnType<typeof priorityRankingCorpus>;
 type Input = Exclude<PriorityMatchText, { kind: 'ineligible' }>;
 type Target = { local: RankedTarget; input: Input; text: string; id: string };
 const RANK_PROTOCOL = 1;
+/** One-stage matching checks at most this many text targets: waves of 40 and 40 (simplify-ai-provider-settings D2). */
+const ONE_STAGE_TARGETS = 80;
 const DECISION_PROTOCOL = 2;
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const decisionInput = (input: Input) => [
@@ -33,7 +35,8 @@ const decisionInput = (input: Input) => [
 ];
 
 export interface RankedSessionDeps {
-  routes(): { reranker: PriorityRerankerRoute; classifier: PriorityClassifierRoute };
+  /** The saved vendor's stages; `shortlist` is null on every vendor but OpenRouter (simplify-ai-provider-settings D2). */
+  routes(): { shortlist: PriorityRerankerRoute | null; classifier: PriorityClassifierRoute };
   options(route: Route): MatchingModelOptions;
   gate(route: Route): MatchingGate;
   capacity(): number;
@@ -173,14 +176,15 @@ export class RankedSession {
     const corpus = (this.corpus ??= await deps.corpus());
     signal.throwIfAborted();
     if (!corpus.targets.length || !corpus.priorities.length) return;
-    const { reranker, classifier } = deps.routes();
+    const { shortlist: reranker, classifier } = deps.routes();
     // Request-local question IDs and target ordinals never expose database identities.
     const questions = Object.fromEntries(corpus.priorities.map((p, i) => [String(i + 1), p.text]));
     const priorityKeys = Object.keys(questions);
     const requestIds = new Map(corpus.targets.map((t, i) => [t.id, String(i + 1)]));
     const localIds = new Map(corpus.targets.map((t, i) => [String(i + 1), t.id]));
     let rankJobs = priorityKeys.filter((p) => !this.rankings.has(p));
-    if (corpus.targets.length > MAX_RERANK_DOCUMENTS)
+    // The rerank document limit is the Shortlist model's; one-stage matching caps at 80 targets anyway (D2).
+    if (reranker !== null && corpus.targets.length > MAX_RERANK_DOCUMENTS)
       throw new MatchingFailure('unsupported-corpus', reranker.provider);
     const available = await deps.classifierAvailable(classifier);
     const stateBudget = decisionStateBudget(
@@ -193,7 +197,41 @@ export class RankedSession {
     signal.throwIfAborted();
     const documents: { id: string; text: string }[] = [];
     const rankKeys = new Map<string, string>();
-    if (rankJobs.length) {
+    if (reranker === null && rankJobs.length) {
+      // One stage (D2): no ranking request and no ranking cache. The first 80 targets with text, in the reader's order
+      // (unread first, then newest first), get the neutral score, so the waves keep that order and every target in the
+      // 80 counts as ranked for each priority. A target without text never takes a slot and is never sent, as on the
+      // shortlist path, which ranks only text documents.
+      const digest = createHash('sha256').update(
+        JSON.stringify([null, classifier, corpus.priorities.map((p) => [p.id, p.text, p.textUpdatedAt])]),
+      );
+      const picked: { id: string }[] = [];
+      for (let start = 0; start < corpus.targets.length && picked.length < ONE_STAGE_TARGETS; start += 50) {
+        const rows = corpus.targets.slice(start, start + 50);
+        const inputs = await deps.inputs(
+          rows.map((t) => t.id),
+          inputBudget,
+        );
+        signal.throwIfAborted();
+        for (const [i, input] of inputs.entries()) {
+          if (picked.length >= ONE_STAGE_TARGETS) break;
+          digest.update(JSON.stringify([rows[i]!.id, rows[i]!.conversation, input]));
+          if (input.kind === 'text') picked.push({ id: rows[i]!.id });
+        }
+      }
+      this.signature = digest.digest('hex');
+      if (this.previous && this.previous.signature === this.signature) {
+        if ((await deps.fence()) !== corpus.fence) throw new MatchingFailure('stale-corpus', classifier.provider);
+        signal.throwIfAborted();
+        this.rankings = new Map(this.previous.rankings);
+        this.finished = new Set(this.previous.finished);
+      }
+      delete this.previous;
+      const neutral = neutralRanking(picked);
+      for (const p of priorityKeys) if (!this.rankings.has(p)) this.rankings.set(p, neutral);
+      rankJobs = [];
+    }
+    if (reranker !== null && rankJobs.length) {
       const digest = createHash('sha256').update(
         JSON.stringify([reranker, classifier, corpus.priorities.map((p) => [p.id, p.text, p.textUpdatedAt])]),
       );
@@ -238,25 +276,27 @@ export class RankedSession {
       }
       rankJobs = rankJobs.filter((p) => !this.rankings.has(p));
     }
-    if (rankJobs.length) status({ state: 'ranking', done: this.rankings.size, total: priorityKeys.length });
-    await pool(rankJobs, deps.capacity, signal, async (p) => {
-      const scores = await this.request<{ ok: true; scores: RankScore[] }>(reranker, signal, async () => {
-        if ((await deps.fence()) !== corpus.fence) throw new MatchingFailure('stale-corpus', reranker.provider);
-        signal.throwIfAborted();
-        if (!documents.length || deps.fixture)
-          return { ok: true as const, scores: documents.map((d) => ({ id: d.id, score: 1 })) };
-        return rankPriority(
-          deps.options(reranker),
-          { query: questions[p]!, documents, topK: documents.length },
-          signal,
-        );
-      });
-      const local = scores.scores.map((s) => ({ id: localIds.get(s.id)!, score: s.score }));
-      if (!deps.fixture)
-        await deps.writeRanking?.(corpus.priorities[Number(p) - 1]!.id, rankKeys.get(p)!, scores.scores, signal);
-      this.rankings.set(p, local);
+    // Only a Shortlist model ranks: without one, Priorities goes straight to the matching progress (D2).
+    if (reranker !== null && rankJobs.length)
       status({ state: 'ranking', done: this.rankings.size, total: priorityKeys.length });
-    });
+    if (reranker !== null)
+      await pool(rankJobs, deps.capacity, signal, async (p) => {
+        const scores = await this.request<{ ok: true; scores: RankScore[] }>(reranker, signal, async () => {
+          if ((await deps.fence()) !== corpus.fence) throw new MatchingFailure('stale-corpus', reranker.provider);
+          signal.throwIfAborted();
+          if (!documents.length || deps.fixture) return { ok: true as const, scores: neutralRanking(documents) };
+          return rankPriority(
+            deps.options(reranker),
+            { query: questions[p]!, documents, topK: documents.length },
+            signal,
+          );
+        });
+        const local = scores.scores.map((s) => ({ id: localIds.get(s.id)!, score: s.score }));
+        if (!deps.fixture)
+          await deps.writeRanking?.(corpus.priorities[Number(p) - 1]!.id, rankKeys.get(p)!, scores.scores, signal);
+        this.rankings.set(p, local);
+        status({ state: 'ranking', done: this.rankings.size, total: priorityKeys.length });
+      });
     const waves = planWaves(corpus.targets, this.rankings);
     const total = waves[0].length + waves[1].length;
     let matchingStarted = false;

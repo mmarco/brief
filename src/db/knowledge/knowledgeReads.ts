@@ -3,7 +3,8 @@ import { z } from 'zod';
 import { accountsInMode, getAccountMode } from '../accountMode';
 import type { Db } from '../index';
 import { heldThreadTarget, readHeldChatHistory, readHeldEmailHistory } from '../inbox/heldThreadHistory';
-import { knowledgeAttachmentSourceSql } from '../source/sourceAttachments';
+import { allowedByAttention, fileAttentionParams } from '../fileIndex/attention';
+import { isStoredFileSource, knowledgeAttachmentSourceSql } from '../source/sourceAttachments';
 import { getSourceAccount } from '../source/sourceAccounts';
 import { inspectContent, inspectionSummaries } from '../source/sourceInspection';
 import { sourceEligibleSql } from '../source/sourceRetrieval';
@@ -15,6 +16,7 @@ import type {
   KnowledgeFileAction,
   KnowledgeFileDetail,
   KnowledgeFileKey,
+  KnowledgeGroup,
   KnowledgeKey,
   KnowledgeListRequest,
   KnowledgePage,
@@ -40,6 +42,7 @@ type SourceNode = {
   mime: string | null;
   sizeBytes: number | null;
   fileType: KnowledgeRow['fileType'];
+  matchedPage?: number;
   availability: KnowledgeRow['availability'];
   fingerprint: string | null;
   activation: 'retry' | 'fetch' | null;
@@ -67,18 +70,20 @@ const recordsJoin = `JOIN source_records r ON r.id=m.record_id
  JOIN source_accounts sa ON sa.id=r.account_id JOIN source_connections c ON c.account_id=r.account_id`;
 const addedFilesSql = `SELECT 'added' kind,id itemId,'' attachmentId,'added' source,NULL accountId,'On this device' accountLabel,
     added_at timestamp,name title,NULL sender,NULL detail,NULL messageSubject,NULL messageExcerpt,mime,bytes sizeBytes,'local' availability,
-    digest fingerprint,NULL activation
+    digest fingerprint,NULL activation,NULL contentDigest
     FROM knowledge_added_files WHERE state='ready'`;
 function sourceSql(db: Db): string {
   const eligible = sourceEligibleSql('r', 'c', 'retrieval', db);
-  const attachments = INBOX_FEED_SOURCES.map((s) => `${knowledgeAttachmentSourceSql(s)} AND ${eligible}`);
+  const attachments = INBOX_FEED_SOURCES.filter(isStoredFileSource).map(
+    (s) => `${knowledgeAttachmentSourceSql(s)} AND ${eligible}`,
+  );
   const note = (table: string, source: string, folder: string) => `SELECT
     'note' kind,r.id itemId,'' attachmentId,r.kind source,r.account_id accountId,
     ${source === 'apple-notes' ? 'NULL' : 'coalesce(sa.label,sa.account_key)'} accountLabel,m.modified_at timestamp,
     coalesce(nullif(m.normalized_title,''),'Untitled note') title,NULL sender,${folder} detail,NULL messageSubject,NULL messageExcerpt,
     NULL mime,NULL sizeBytes,
     CASE WHEN m.normalized_status IN ('ok','partial','source-empty') THEN 'local' ELSE 'unavailable' END availability,
-    NULL fingerprint,NULL activation
+    NULL fingerprint,NULL activation,NULL contentDigest
     FROM ${table} m ${recordsJoin} WHERE r.kind='${source}' AND ${eligible}`;
   const accessLost = "EXISTS(SELECT 1 FROM source_record_lifecycle l WHERE l.record_id=r.id AND l.state='access-lost')";
   const drive = `SELECT
@@ -87,11 +92,24 @@ function sourceSql(db: Db): string {
     coalesce(nullif(json_extract(m.owner_names_json,'$[0]'),''),json_extract(m.owner_emails_json,'$[0]')) sender,
     json_extract(m.parent_names_json,'$[0]') detail,NULL messageSubject,NULL messageExcerpt,m.mime_type mime,m.size sizeBytes,
     CASE WHEN c.enabled=1 AND NOT ${accessLost} THEN 'online' ELSE 'unavailable' END availability,
-    NULL fingerprint,NULL activation
+    NULL fingerprint,NULL activation,NULL contentDigest
     FROM google_drive_files m ${recordsJoin} WHERE r.kind='google-drive' AND (${eligible}
       OR (c.phase='idle' AND ${accessLost}))`;
+  const teams = `SELECT 'attachment' kind,r.id itemId,json_extract(f.value,'$.id') attachmentId,
+    r.kind source,r.account_id accountId,coalesce(sa.label,sa.account_key) accountLabel,
+    m.timestamp timestamp,json_extract(f.value,'$.name') title,
+    json_extract(m.payload,'$.message.author') sender,tc.name detail,NULL messageSubject,
+    substr(m.normalized_body,1,800) messageExcerpt,NULL mime,NULL sizeBytes,'online' availability,
+    NULL fingerprint,NULL activation,NULL contentDigest
+    FROM teams_messages m JOIN source_records r ON r.id=m.record_id
+    JOIN source_accounts sa ON sa.id=r.account_id JOIN source_connections c ON c.account_id=r.account_id
+    JOIN teams_conversations tc ON tc.account_id=m.account_id AND tc.conversation=m.conversation
+    JOIN json_each(m.payload,'$.message.files') f
+    WHERE r.kind='teams' AND tc.accessible=1 AND m.payload IS NOT NULL AND ${eligible}
+      AND json_type(f.value,'$.id')='text' AND json_type(f.value,'$.name')='text'`;
   return [
     ...attachments,
+    teams,
     note(
       'apple_notes_notes',
       'apple-notes',
@@ -154,6 +172,7 @@ function displayRow(row: SourceNode): KnowledgeRow {
     from: row.sender,
     detail: row.detail,
     fileType: row.fileType,
+    ...(row.matchedPage ? { matchedPage: row.matchedPage } : {}),
     availability: row.availability,
     sizeBytes: row.sizeBytes,
     starred: row.starred === 1,
@@ -161,6 +180,15 @@ function displayRow(row: SourceNode): KnowledgeRow {
 }
 
 const visibleSql = '(@visible IS NULL OR accountId IS NULL OR accountId IN (SELECT value FROM json_each(@visible)))';
+const nativeThreadSql = `CASE source
+  WHEN 'gmail' THEN (SELECT thread_id FROM gmail_messages WHERE record_id=itemId)
+  WHEN 'apple-mail' THEN (SELECT thread_id FROM apple_mail_messages WHERE record_id=itemId)
+  WHEN 'outlook-mail' THEN (SELECT thread_id FROM outlook_mail_messages WHERE record_id=itemId)
+  WHEN 'imessage' THEN (SELECT chat_guid FROM imessage_messages WHERE record_id=itemId)
+  WHEN 'whatsapp' THEN (SELECT chat_jid FROM whatsapp_messages WHERE record_id=itemId)
+  WHEN 'slack' THEN (SELECT conversation_id FROM slack_messages WHERE record_id=itemId)
+  WHEN 'teams' THEN (SELECT conversation FROM teams_messages WHERE record_id=itemId)
+  END`;
 const cursorSchema = z
   .object({
     scope: z.string(),
@@ -178,7 +206,7 @@ function decodeCursor(cursor: string | undefined, stamp: string, sort: Knowledge
     if (
       parsed.scope === stamp &&
       encodeCursor(parsed) === cursor &&
-      typeof parsed.value === (sort === 'name' ? 'string' : 'number')
+      typeof parsed.value === (['recent', 'oldest', 'date', 'size'].includes(sort) ? 'number' : 'string')
     )
       return parsed;
   } catch {
@@ -191,6 +219,23 @@ export function listKnowledge(db: Db, request: KnowledgeListRequest): KnowledgeP
   return db.transaction(() => {
     const { generation, visible } = scope(db);
     const { view, sort, source, accountId, starred, fileType, from, since, until, availability } = request;
+    const direction = request.sortDirection?.toUpperCase() ?? (sort === 'recent' ? 'DESC' : 'ASC');
+    const metric = {
+      recent: 'coalesce(timestamp,0)',
+      oldest: 'coalesce(timestamp,0)',
+      date: 'coalesce(timestamp,0)',
+      name: 'lower(title)',
+      sender: "lower(coalesce(sender,''))",
+      conversation: "lower(coalesce(detail,messageSubject,''))",
+      source: 'lower(source)',
+      size: 'coalesce(sizeBytes,0)',
+      availability: 'lower(availability)',
+    }[sort];
+    const missing = ['recent', 'oldest', 'date'].includes(sort)
+      ? '(timestamp IS NULL)'
+      : sort === 'size'
+        ? '(sizeBytes IS NULL)'
+        : '0';
     const q = (request.q ?? '').trim();
     const limit = request.limit ?? 50;
     const stamp = createHash('sha256')
@@ -200,6 +245,9 @@ export function listKnowledge(db: Db, request: KnowledgeListRequest): KnowledgeP
           knowledgeRevision(db),
           view,
           sort,
+          direction,
+          request.layout,
+          request.groupKey,
           source,
           accountId,
           starred,
@@ -213,17 +261,22 @@ export function listKnowledge(db: Db, request: KnowledgeListRequest): KnowledgeP
       )
       .digest('base64url');
     const cursor = decodeCursor(request.cursor, stamp, sort);
-    const metric = sort === 'name' ? 'lower(title)' : 'coalesce(timestamp,0)';
-    const missing = sort === 'name' ? '0' : '(timestamp IS NULL)';
-    const direction = sort === 'recent' ? 'DESC' : 'ASC';
     const compare = direction === 'DESC' ? '<' : '>';
     const terms = q
       .split(/\s+/)
       .filter(Boolean)
       .map((term) => '"' + term.replaceAll('"', '""') + '"*')
       .join(' AND ');
+    const inbox = request.layout === 'inbox' && (view === 'attachments' || view === 'all');
+    const groupSql = inbox
+      ? "CASE WHEN kind='attachment' THEN json_array(source,accountId,itemId) END"
+      : request.layout === 'conversations' || request.groupKey
+        ? `CASE WHEN kind='attachment' THEN json_array(source,accountId,coalesce(${nativeThreadSql},itemId))
+          ELSE json_array('without-message') END`
+        : 'NULL';
     const params = {
       visible,
+      ...(q ? fileAttentionParams(db) : {}),
       source: source ?? null,
       accountId: accountId ?? null,
       view,
@@ -237,11 +290,21 @@ export function listKnowledge(db: Db, request: KnowledgeListRequest): KnowledgeP
       terms,
     };
     const base = `WITH items AS (${sourceSql(db)}), facts AS (
-      SELECT *, ${typeSql} fileType, EXISTS(SELECT 1 FROM knowledge_stars ks
+      SELECT *, ${typeSql} fileType, ${
+        q
+          ? `(SELECT min(p.page) FROM file_index_fts JOIN file_index_chunks fc ON fc.id=file_index_fts.rowid
+       JOIN file_index_pages p ON p.id=fc.page_id JOIN file_index_files f ON f.id=p.file_id
+       WHERE file_index_fts MATCH @terms AND ${allowedByAttention(db)} AND ((items.kind='added' AND f.added_id=items.itemId AND f.digest=items.fingerprint)
+       OR (items.kind='attachment' AND f.record_id=items.itemId AND f.attachment_id=items.attachmentId
+         AND f.digest=items.contentDigest AND EXISTS(SELECT 1 FROM source_records r JOIN source_connections sc ON sc.account_id=r.account_id AND sc.generation=f.generation AND sc.enabled=1 AND sc.phase='idle' WHERE r.id=f.record_id AND r.revision=f.record_revision))))`
+          : 'NULL'
+      } matchedPage,
+       EXISTS(SELECT 1 FROM knowledge_stars ks
         WHERE ks.kind=items.kind AND ks.item_id=items.itemId AND ks.attachment_id=items.attachmentId) starred
       FROM items WHERE ${visibleSql}
     ), filtered AS (
-      SELECT *, ${metric} sortValue, ${missing} missing, json_array(kind,itemId,attachmentId) stableId
+      SELECT *, ${metric} sortValue, ${missing} missing, json_array(kind,itemId,attachmentId) stableId,
+        ${groupSql} groupKey
       FROM facts
       WHERE (@view='all' OR (@view='notes' AND kind='note') OR (@view='attachments' AND kind='attachment')
           OR (@view='files' AND kind IN ('drive','added')))
@@ -252,7 +315,7 @@ export function listKnowledge(db: Db, request: KnowledgeListRequest): KnowledgeP
         AND (@availability IS NULL OR availability=@availability)
         ${
           q
-            ? `AND (instr(lower(title),lower(@q))>0
+            ? `AND (matchedPage IS NOT NULL OR instr(lower(title),lower(@q))>0
           OR (kind='attachment' AND (instr(lower(messageSubject),lower(@q))>0 OR instr(lower(messageExcerpt),lower(@q))>0))
           OR (kind IN ('note','drive') AND itemId IN (
           SELECT c.record_id FROM rag_fts
@@ -263,27 +326,131 @@ export function listKnowledge(db: Db, request: KnowledgeListRequest): KnowledgeP
             : ''
         }
     )`;
+    const selected = request.selectedKey
+      ? (db.prepare(`${base} SELECT * FROM filtered WHERE stableId=@selectedId LIMIT 1`).get({
+          ...params,
+          selectedId: JSON.stringify(
+            request.selectedKey.kind === 'added'
+              ? ['added', request.selectedKey.id, '']
+              : [
+                  request.selectedKey.kind,
+                  request.selectedKey.recordId,
+                  request.selectedKey.kind === 'attachment' ? request.selectedKey.attachmentId : '',
+                ],
+          ),
+        }) as SourceNode | undefined)
+      : undefined;
+    const total = db.prepare(`${base} SELECT count(*) FROM filtered`).pluck().get(params) as number;
+    if (request.layout === 'conversations' && !request.groupKey) {
+      const grouped = db
+        .prepare(
+          `${base}, grouped AS (SELECT groupKey key, max(CASE WHEN kind='attachment' THEN coalesce(detail,messageSubject,sender,title) ELSE 'Without a message' END) label,
+        max(CASE WHEN kind='attachment' THEN source END) source,
+        max(CASE WHEN kind='attachment' THEN accountId END) accountId,
+        max(CASE WHEN kind='attachment' THEN accountLabel END) accountLabel,
+        count(*) count, min(missing) missing,
+        coalesce(${direction === 'DESC' ? 'max' : 'min'}(sortValue) FILTER (WHERE missing=0),0) sortValue
+        FROM filtered GROUP BY groupKey)
+        SELECT * FROM grouped WHERE @cursorId IS NULL OR missing>@cursorMissing OR
+          (missing=@cursorMissing AND (sortValue ${compare} @cursorValue OR (sortValue=@cursorValue AND key>@cursorId)))
+        ORDER BY missing,sortValue ${direction},key LIMIT @take`,
+        )
+        .all({
+          ...params,
+          cursorId: cursor?.id ?? null,
+          cursorMissing: cursor?.missing ?? null,
+          cursorValue: cursor?.value ?? null,
+          take: limit + 1,
+        }) as Array<KnowledgeGroup & { missing: number; sortValue: number | string }>;
+      const kept = grouped.slice(0, limit);
+      const last = kept.at(-1);
+      return {
+        rows: [],
+        total,
+        generation,
+        groups: kept,
+        selected: selected ? displayRow(selected) : null,
+        nextCursor:
+          grouped.length > limit && last
+            ? encodeCursor({ scope: stamp, missing: last.missing, value: last.sortValue, id: last.key })
+            : null,
+      };
+    }
+    const childTotal = request.groupKey
+      ? (db
+          .prepare(`${base} SELECT count(*) FROM filtered WHERE groupKey=@groupKey`)
+          .pluck()
+          .get({ ...params, groupKey: request.groupKey }) as number)
+      : null;
+    if (childTotal === 0) throw new Error('invalid-group');
+    // Rank before the cursor so a later file cannot repeat its parent on another page.
+    const order = `missing,sortValue ${direction},stableId`;
+    const groupMessages = inbox && !request.groupKey;
+    const inboxSql = inbox
+      ? `, copies AS (
+      SELECT contentDigest,count(DISTINCT itemId)-1 otherMessages FROM filtered
+      WHERE contentDigest IS NOT NULL GROUP BY contentDigest HAVING count(DISTINCT itemId)>1
+    ), matches AS (
+      SELECT filtered.*, copies.otherMessages ${
+        groupMessages
+          ? `,
+        row_number() OVER messageFiles position,
+        count(*) OVER (messageFiles ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) fileCount,
+        json_group_array(attachmentId) FILTER(WHERE availability='local' AND fileType='image')
+          OVER (messageFiles ROWS BETWEEN CURRENT ROW AND 2 FOLLOWING) thumbnailIds`
+          : ''
+      }
+      FROM filtered LEFT JOIN copies USING(contentDigest)
+      ${groupMessages ? `WINDOW messageFiles AS (PARTITION BY coalesce(groupKey,stableId) ORDER BY ${order})` : ''}
+    )`
+      : '';
     const rows = db
       .prepare(
-        `${base} SELECT * FROM filtered
-      WHERE @cursorId IS NULL OR missing>@cursorMissing OR (missing=@cursorMissing AND
-        (sortValue ${compare} @cursorValue OR (sortValue=@cursorValue AND stableId>@cursorId)))
-      ORDER BY missing,sortValue ${direction},stableId LIMIT @take`,
+        `${base}${inboxSql} SELECT * FROM ${inbox ? 'matches' : 'filtered'}
+      WHERE ${groupMessages ? 'position=1 AND ' : ''} (@groupKey IS NULL OR groupKey=@groupKey) AND (@cursorId IS NULL OR missing>@cursorMissing OR (missing=@cursorMissing AND
+        (sortValue ${compare} @cursorValue OR (sortValue=@cursorValue AND stableId>@cursorId))))
+      ORDER BY ${order} LIMIT @take`,
       )
       .all({
         ...params,
+        groupKey: request.groupKey ?? null,
         cursorId: cursor?.id ?? null,
         cursorMissing: cursor?.missing ?? null,
         cursorValue: cursor?.value ?? null,
         take: limit + 1,
-      }) as Array<SourceNode & { missing: number; sortValue: string | number; stableId: string }>;
+      }) as Array<
+      SourceNode & {
+        missing: number;
+        sortValue: string | number;
+        stableId: string;
+        groupKey: string;
+        fileCount: number;
+        thumbnailIds: string;
+        otherMessages: number | null;
+      }
+    >;
     const kept = rows.slice(0, limit);
     const last = kept.at(-1);
-    const total = db.prepare(`${base} SELECT count(*) FROM filtered`).pluck().get(params) as number;
     return {
-      rows: kept.map(displayRow),
-      total,
+      rows: kept.map((node) => {
+        const row = displayRow(node);
+        if (groupMessages && node.fileCount > 1) {
+          row.messageGroup = {
+            key: node.groupKey,
+            count: node.fileCount,
+            heading:
+              node.messageSubject?.trim() ||
+              node.messageExcerpt?.replaceAll('\uFFFC', '').trim().split(/\r?\n/, 1)[0]?.trim() ||
+              node.sender ||
+              'Attachments',
+            thumbnailIds: JSON.parse(node.thumbnailIds) as string[],
+          };
+        } else if (node.otherMessages) row.otherMessages = node.otherMessages;
+        return row;
+      }),
+      total: childTotal ?? total,
       generation,
+      selected: selected ? displayRow(selected) : null,
       nextCursor:
         rows.length > limit && last
           ? encodeCursor({ scope: stamp, missing: last.missing, value: last.sortValue, id: last.stableId })
@@ -334,8 +501,8 @@ export function knowledgeItem(db: Db, key: KnowledgeKey): SourceNode | null {
   const attachmentId = key.kind === 'attachment' ? key.attachmentId : '';
   const source =
     key.kind === 'attachment' ? db.prepare('SELECT kind FROM source_records WHERE id=?').pluck().get(itemId) : null;
-  const inboxSource = INBOX_FEED_SOURCES.find((s) => s === source);
-  if (key.kind === 'attachment' && !inboxSource) return null;
+  const inboxSource = INBOX_FEED_SOURCES.filter(isStoredFileSource).find((s) => s === source);
+  if (key.kind === 'attachment' && !inboxSource && source !== 'teams') return null;
   const sql = inboxSource
     ? `${knowledgeAttachmentSourceSql(inboxSource)} AND a.id=@attachmentId AND r.id=@itemId
        AND ${sourceEligibleSql('r', 'c', 'retrieval', db)}`
@@ -389,6 +556,27 @@ export function inspectKnowledgeFile(db: Db, key: KnowledgeFileKey): KnowledgeFi
   if (originVersion === null) return null;
   const row = displayRow(item);
   const version = createHash('sha256').update(originVersion).digest('base64url');
+  if (item.source === 'teams' && key.kind === 'attachment') {
+    const detail = inspectContent(db, key.recordId);
+    if (detail?.source !== 'teams' || !detail.files.some((file) => file.id === key.attachmentId)) return null;
+    return {
+      row,
+      mime: null,
+      state: 'online',
+      pdf: false,
+      actions: [],
+      version,
+      reason: 'A local copy of this Teams file is unavailable.',
+      progress: null,
+      origin: {
+        subject: item.detail ?? '',
+        excerpt: item.messageExcerpt,
+        sender: row.from,
+        accountLabel: row.accountLabel,
+        timestamp: row.timestamp,
+      },
+    };
+  }
   const origin = key.kind === 'attachment' ? inspectContent(db, key.recordId, { includeRetainedSlack: true }) : null;
   const file =
     key.kind === 'attachment' && origin?.source !== 'google-calendar' && origin && 'attachments' in origin

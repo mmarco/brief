@@ -399,21 +399,29 @@ describe('the browser session failure kinds (add-browser-session-sources D7)', (
       name: 'BrowserSignInNeededError',
     });
     expect(safeSyncError(new BrowserNeedsUpdateError('gmail.thread'))).toMatchObject({
-      category: 'needs-update',
-      code: 'needs-update',
+      category: 'source-needs-update',
+      scope: 'source',
+      code: 'source-needs-update',
+      recoveryOperation: 'gmail.thread',
       name: 'BrowserNeedsUpdateError',
     });
   });
 
   it('keeps both kinds when the error crosses from the worker as a plain object', () => {
     expect(safeSyncError({ name: 'BrowserSignInNeededError', code: 'sign-in-needed' }).category).toBe('sign-in-needed');
-    expect(safeSyncError({ name: 'BrowserNeedsUpdateError', code: 'needs-update' }).category).toBe('needs-update');
+    expect(
+      safeSyncError({
+        name: 'BrowserNeedsUpdateError',
+        code: 'source-needs-update',
+        recoveryOperation: 'gmail.thread',
+      }),
+    ).toMatchObject({ category: 'source-needs-update', recoveryOperation: 'gmail.thread' });
   });
 
   it('describes both kinds by code and origin only', () => {
     expect(describeSyncError(new BrowserSignInNeededError())).toMatch(/^sign-in-needed \(BrowserSignInNeededError at /);
     expect(describeSyncError(new BrowserNeedsUpdateError('gmail.thread'))).toMatch(
-      /^needs-update \(BrowserNeedsUpdateError at /,
+      /^source-needs-update \(BrowserNeedsUpdateError at /,
     );
   });
 
@@ -426,13 +434,13 @@ describe('the browser session failure kinds (add-browser-session-sources D7)', (
     expect(blockedReasonFor('sign-in-needed')).toBe('reconnect-required');
   });
 
-  it('does not retry needs-update either: the source stops until Brief is updated', () => {
+  it('retries a source-specific changed page without blocking sibling sources', () => {
     expect(syncRunFailure(new BrowserNeedsUpdateError('gmail.thread'))).toMatchObject({
-      state: 'blocked',
-      reason: 'unavailable',
-      errorCode: 'needs-update',
+      state: 'failed',
+      errorCode: 'source-needs-update',
+      recoveryOperation: 'gmail.thread',
     });
-    expect(blockedReasonFor('needs-update')).toBe('unavailable');
+    expect(blockedReasonFor('source-needs-update')).toBeNull();
   });
 });
 
@@ -459,7 +467,7 @@ describe('drainEndLine', () => {
     expect(drainEndLine('gmail', quit.signal.reason)).toEqual({ level: 'log', line: '[gmail] file drain cancelled' });
     expect(drainEndLine('gmail', new BrowserNeedsUpdateError('gmail.raw'))).toMatchObject({
       level: 'warn',
-      line: expect.stringMatching(/^\[gmail\] file drain failed needs-update/),
+      line: expect.stringMatching(/^\[gmail\] file drain failed source-needs-update/),
     });
   });
 });

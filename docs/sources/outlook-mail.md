@@ -1,4 +1,8 @@
 # Outlook Mail — detail AGENTS.md points to
+Brief checks up to 25 held Inbox items per pass, including the newest 10. It requests item IDs,
+parent folders and read flags together. Missing flags and folder mismatches leave the saved status
+unchanged. The [Inbox window](../inbox.md#unread-state) applies independently of folder reconciliation.
+
 
 See also: [Microsoft sign-in](microsoft.md),
 Outlook Mail validation, the
@@ -42,8 +46,8 @@ change `openspec/changes/add-microsoft-outlook-mail/` (design D133–D143).
   page shows another account.
 - **Account state.** A signed-out page or an authentication refusal is
   `BrowserSignInNeededError`, and the account goes to `sign-in-needed`. An
-  answer of another form is `BrowserNeedsUpdateError`, and the account goes to
-  `needs-update`. The scheduler and boot dispatch only accounts whose browser
+  incompatible mailbox response can pause the affected Outlook reader. The
+  browser account enters `needs-update` for a shared identity failure. The scheduler and boot dispatch only accounts whose browser
   state is `connected`.
 - **Folders held** (D142). Every mail folder except Junk Email, Deleted Items,
   Sync Issues and the Outbox, with their subfolders (`OUTLOOK_EXCLUDED_ROLES`,
@@ -114,15 +118,34 @@ change `openspec/changes/add-microsoft-outlook-mail/` (design D133–D143).
   `outlook-mail`, keeping every choice.
 - **Files** (`src/main/storage/outlookMailFileStore.ts` over the shared
   `publishSourceFiles`, `outlook_mail_attachment_downloads` and
-  `outlook_mail_file_cleanup`). After the walk, file attachments download as
-  private copies one at a time through the web app's `GetAttachment`. Brief downloads files with a known size below 25 MB automatically. Choose Download for larger files or files with an unknown size. An attached email is copied
-  as its MIME and not parsed. A cloud link (`referenceAttachment`) is never
+  `outlook_mail_file_cleanup`). During the mail check, eligible attachments download as
+  private copies one at a time through the web app's `GetAttachment`. Brief downloads files with a known size below the size limit in **Settings → Automatic downloads** (25 MB by default) automatically. Choose Download for larger files or files with an unknown size. Brief copies the original MIME when Outlook supplies it.
+  If Outlook returns only a structured message or calendar item, Brief can save a local text preview. A cloud link (`referenceAttachment`) is never
   downloaded: it keeps its name and its `https` link only. Main's Content
   actions follow Gmail's: Reveal, Save a copy, Retry, Cancel and media viewing
   for copies (`src/main/ipc/content.ts`, `liveDetailFiles.ts`,
   `src/db/contentMedia.ts`), and Open only for a cloud link with an `https`
   address. File downloads drain only while the account is enabled and its
   browser state is `connected`.
+  A `GetAttachment` HTTP 400 or 404, item refusal, or changed response fails only that file.
+  A lost session or provider cooldown stops the pass and leaves its file pending.
+  Brief stores a distinct reason for an HTTP rejection, a changed response, or
+  missing bytes. Other eligible files continue in the same pass. An unavailable item waits for a manual retry. A transient failure
+  can get 3 automatic retries after its first try, then needs Retry. Retry
+  starts one more try for that item. A cancelled transfer or lost session does
+  not consume an item try. The development app writes allowlisted diagnostics
+  to its `npm run dev` terminal with the prefix `[outlook-mail-attachment]`.
+  The diagnostic includes only the stage, HTTP status, response category,
+  attachment class, and expected-field presence. It contains no message or
+  attachment IDs, names, URLs, or bytes. Each client logs at most 80 diagnostic
+  lines. On the tested account, Outlook rejected an explicit MIME shape with
+  HTTP 400. Its default response for an affected attached message returned
+  HTTP 200 with an item but no MIME or file content. For a matching item,
+  Brief converts the supplied body to inert text. The local file name starts
+  with `Outlook preview - ` and ends in `.txt`. Brief keeps the source metadata.
+  A clipped body, missing text, unsupported type or nested attachment prevents the export.
+  Open the original in Outlook for formatting and embedded content.
+  Choose **Retry** on a previously failed item to check for a usable body.
 - **Content** (`OutlookMailDetailView` in
   `components/content-detail/MailDetail.tsx`). Outlook's own detail shows the
   folder, flag, categories and cloud links beside mail's shared parts, the
@@ -234,8 +257,14 @@ change `openspec/changes/add-microsoft-outlook-mail/` (design D133–D143).
   - A message of another form is set aside as 1 `message` (`outlook-mail-message-unreadable`). A folder whose list
     Outlook refuses twice is set aside as 1 `folder` (`outlook-mail-folder-unavailable`), and the walk goes to the
     next folder without the folder's catch-up point.
-  - Many bad items in a run still stop the account as a changed page. 5 refusals in a row end the run as
+  - Many bad items in a run pause this source as a changed page. 5 refusals in a row end the run as
     `outlook-mail-unavailable`.
 - Each run first reads up to 20 due set-aside items again: a conversation and a message by id, a folder by its first
   page. A message that Outlook no longer gives leaves the list and goes to the checkpoint's verification list, which
   deletes only on Outlook's proof (D137).
+
+## Automatic body recovery
+
+When a conversation omits the body or reports truncation, Brief checks the full item. The item ID, folder and change key must agree. A preview cannot replace a body. If the answer remains ambiguous, Brief keeps reliable text and defers the item.
+
+Each folder tree check also examines up to five held messages with empty or partial normalized text in the import window. A matching full item can correct the body while retaining the stored files, flags and participants. Folder reconciliation handles moves and changes. A meeting response can legitimately have no text.

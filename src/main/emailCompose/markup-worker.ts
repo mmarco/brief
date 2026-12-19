@@ -1,5 +1,5 @@
 import { parentPort } from 'node:worker_threads';
-import { importEmailHtml, renderEmailMarkdown } from '../../shared/node/emailMarkup';
+import { emailHtmlShape, importEmailHtml, renderEmailMarkdown } from '../../shared/node/emailMarkup';
 import { prepareEmailReplyQuote } from '../../shared/node/emailReplyQuote';
 import { markupJobSchema, type EmailMarkupReply } from './markup-protocol';
 
@@ -14,6 +14,8 @@ port.on('message', (input: unknown) => {
       ? { id: job.id, kind: 'render', result: renderEmailMarkdown(job.markdown) }
       : job.kind === 'prepare-reply-quote'
         ? { id: job.id, kind: 'prepare-reply-quote', result: prepareEmailReplyQuote(job.markdown) }
-        : { id: job.id, kind: 'import', result: importEmailHtml(job.html) };
+        : job.kind === 'shape'
+          ? { id: job.id, kind: 'shape', shape: emailHtmlShape(job.html) }
+          : { id: job.id, kind: 'import', result: importEmailHtml(job.html) };
   port.postMessage(reply);
 });

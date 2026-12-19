@@ -29,7 +29,8 @@ mark is grayscale at 50% opacity until hover or keyboard focus. File and reply
 controls use Surface (white in light mode, the existing dark Surface token).
 Conversation controls retain the mock's speech-region corners; structural
 navigation, menus and headings follow the app library. Source selector menus
-are 200px wide; Teams stays inactive and exposes no IPC operation.
+are 200px wide. MS Teams is an operable source of the selector
+(unify-teams-shared-surfaces).
 
 ## Launch and sidebar refinement
 

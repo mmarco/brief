@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { attachBrowser, type AttachedBrowser, type Page } from './attach';
 import type { Pacer } from './pacing';
 import { startTestChromium, type TestChromium } from './testing/chromium';
@@ -32,6 +32,12 @@ beforeAll(async () => {
     route: async (req) => {
       const path = new URL(req.path, 'http://fixture.invalid').pathname;
       if (path === '/app') return html(APP_PAGE);
+      // A signed-out app page that sends the visitor to the sign-in origin from its own script, after the page loaded
+      // and before its data call, as Outlook on the web does.
+      if (path === '/app-to-sign-in')
+        return html(`<!doctype html><html><body><script>
+          setTimeout(() => { location.href = ${JSON.stringify(`${server.origins('google').signIn}/signin`)}; }, 200);
+        </script></body></html>`);
       if (path === '/api/hang' || path === '/bytes/hang') {
         // The server never answers: the request ends only when the page gives it up.
         const seen = { path, closed: false };
@@ -92,6 +98,46 @@ async function sessionOn(maxAttempts: number | undefined) {
   await session.open();
   return { page, session };
 }
+
+it('allows a slow first document without navigating the import tab twice', async () => {
+  const { page } = await browser.newPage();
+  try {
+    const go = vi.spyOn(page, 'goto');
+    const session = createWebAppSession(page, {
+      origin: server.origins('google').app.mail,
+      entry: '/app',
+      observe: { method: 'GET', path: '/api/list' },
+      pacer,
+      signal: new AbortController().signal,
+      assertCall: () => {},
+      where: 'fixture.app',
+    });
+    await session.open();
+    expect(go).toHaveBeenCalledTimes(1);
+    expect(go.mock.calls[0]?.[1]?.timeout).toBe(45_000);
+  } finally {
+    await page.close();
+  }
+}, 30000);
+
+it('treats an unobserved startup request as temporary without issuing a service call', async () => {
+  const { page } = await browser.newPage();
+  try {
+    const session = createWebAppSession(page, {
+      origin: server.origins('google').app.mail,
+      entry: '/app',
+      observe: { method: 'GET', path: '/never' },
+      observeTimeoutMs: 400,
+      pacer,
+      signal: new AbortController().signal,
+      assertCall: () => {},
+      where: 'fixture.app',
+    });
+    await expect(session.open()).rejects.toMatchObject({ code: 'source-check-failed' });
+  } finally {
+    await page.close();
+  }
+}, 30000);
 
 describe.skipIf(process.platform === 'win32')('createWebAppSession().call after a dropped page', () => {
   it('with maxAttempts 1, sends the call once and throws when the page drops it after the request left', async () => {
@@ -183,8 +229,9 @@ describe.skipIf(process.platform === 'win32')('createWebAppSession() reads that 
 });
 
 describe.skipIf(process.platform === 'win32')('createWebAppSession().open with an account read', () => {
-  async function openWith(shown: string | null | Array<string | null>) {
+  async function openWith(shown: string | null | Array<string | null>, offline = false) {
     const { page } = await browser.newPage();
+    if (offline) await page.route('**/app', (route) => route.abort('internetdisconnected'));
     const answers = Array.isArray(shown) ? [...shown] : null;
     const session = createWebAppSession(page, {
       origin: server.origins('google').app.mail,
@@ -213,8 +260,12 @@ describe.skipIf(process.platform === 'win32')('createWebAppSession().open with a
     expect(await openWith('owner@example.COM')).toBe('opened');
   }, 30_000);
 
-  it('throws BrowserSignInNeededError when the read gives another address', async () => {
-    expect(await openWith('other@example.com')).toBe('BrowserSignInNeededError');
+  it('refuses a sibling account without declaring the expected account signed out', async () => {
+    expect(await openWith('other@example.com')).toBe('OtherAccountShownError');
+  }, 30_000);
+
+  it('keeps a failed first navigation eligible for a retry', async () => {
+    expect(await openWith(null, true)).toBe('AppPageUnavailableError');
   }, 30_000);
 
   it('throws BrowserNeedsUpdateError when the read gives no address', async () => {
@@ -227,5 +278,35 @@ describe.skipIf(process.platform === 'win32')('createWebAppSession().open with a
   // 2026-12-07 (Google account 0 went to needs-update at gdrive.app, and the runner read the same app at once); seam=none
   it('loads the app page again once before a page that did not finish is a changed app', async () => {
     expect(await openWith([null, 'owner@example.com'])).toBe('opened');
+  }, 30_000);
+});
+
+describe.skipIf(process.platform === 'win32')('createWebAppSession().open on a signed-out app', () => {
+  // Value: protects=a signed-out Outlook account shows "sign in again", and a send stops as reconnect-needed;
+  // fails_when=a script redirect to the sign-in origin after the page loaded reads as "App did not load" (a passing
+  // failure that the scheduler repeats) and a draft save ends as an unknown outcome; why_new=live send run 2026-12-17
+  // (Outlook on the web went to login.microsoftonline.com while Brief waited for the app's call); seam=none
+  it('throws BrowserSignInNeededError when the page goes to the sign-in origin before the app call', async () => {
+    const { page } = await browser.newPage();
+    const session = createWebAppSession(page, {
+      origin: server.origins('google').app.mail,
+      signInOrigin: server.origins('google').signIn,
+      entry: '/app-to-sign-in',
+      observe: { method: 'GET', path: '/api/list' },
+      observeTimeoutMs: 3_000,
+      pacer,
+      signal: new AbortController().signal,
+      assertCall: () => undefined,
+      where: 'fixture.app',
+    });
+    try {
+      const outcome = await session.open().then(
+        () => 'opened',
+        (error: unknown) => (error instanceof Error ? error.name : 'Error'),
+      );
+      expect(outcome).toBe('BrowserSignInNeededError');
+    } finally {
+      await page.close();
+    }
   }, 30_000);
 });

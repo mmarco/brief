@@ -1,8 +1,13 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import Database from 'better-sqlite3';
 import { applyMigrations, MIGRATIONS, open } from '../index';
 import { ensureSourceAccount, getSourceConnection, setSourceEnabled } from './sourceAccounts';
+import { sourceSyncBase } from './sourceSyncStatus';
 import {
+  clearSourceSyncBlock,
+  recordSourceNeedsUpdate,
+  clearSourceSyncWarningIfUnchanged,
+  currentSourceSyncReconnectWarning,
   initializeSourceSyncSchedule,
   listSourceSyncHealth,
   recordSourceSyncAttempt,
@@ -10,6 +15,197 @@ import {
 } from './sourceSyncSchedule';
 
 describe('source sync schedule', () => {
+  it('retains safe failure evidence after recovery, only for the current generation', () => {
+    const db = open(':memory:');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const { id } = ensureSourceAccount(db, 'gmail', 'private@example.test');
+      const { generation } = setSourceEnabled(db, id, true);
+      initializeSourceSyncSchedule(db);
+      const failed = {
+        state: 'failed',
+        nextEligibleAt: 100,
+        failureCount: 1,
+        errorCode: 'private@example.test',
+      } as const;
+      recordSourceSyncOutcome(db, id, generation + 1, failed);
+      recordSourceSyncOutcome(db, id, generation, failed);
+      recordSourceSyncOutcome(db, id, generation, { state: 'completed', checkedAt: 110, nextEligibleAt: 200 });
+      expect(listSourceSyncHealth(db)[0]?.error_code).toBeNull();
+      expect(warn.mock.calls).toEqual([['[source-import] source=gmail stage=sync code=source-check-failed']]);
+    } finally {
+      warn.mockRestore();
+      db.close();
+    }
+  });
+  it('holds a source warning until its failed operation is verified in the current generation', () => {
+    const db = open(':memory:');
+    try {
+      const account = ensureSourceAccount(db, 'gmail', 'mail@example.test');
+      const { generation } = setSourceEnabled(db, account.id, true);
+      expect(recordSourceNeedsUpdate(db, account.id, generation, 'gmail.thread', 100, 30_100)).toBe(true);
+      expect(listSourceSyncHealth(db)[0]).toMatchObject({
+        error_code: 'source-needs-update',
+        recovery_operation: 'gmail.thread',
+        next_eligible_at: 30_100,
+      });
+      recordSourceSyncOutcome(db, account.id, generation, {
+        state: 'failed',
+        errorCode: 'gmail-rate-limited',
+        nextEligibleAt: 40_100,
+        failureCount: 2,
+        failedAt: 101,
+      });
+      expect(listSourceSyncHealth(db)[0]).toMatchObject({
+        error_code: 'source-needs-update',
+        recovery_operation: 'gmail.thread',
+        failure_count: 2,
+      });
+      recordSourceSyncOutcome(db, account.id, generation, {
+        state: 'blocked',
+        reason: 'reconnect-required',
+        errorCode: 'sign-in-needed',
+        failedAt: 102,
+      });
+      expect(listSourceSyncHealth(db)[0]).toMatchObject({
+        error_code: 'sign-in-needed',
+        recovery_operation: 'gmail.thread',
+      });
+      expect(clearSourceSyncWarningIfUnchanged(db, listSourceSyncHealth(db)[0]!)).toBe(true);
+      expect(listSourceSyncHealth(db)[0]).toMatchObject({
+        error_code: 'source-needs-update',
+        recovery_operation: 'gmail.thread',
+      });
+      recordSourceSyncOutcome(db, account.id, generation, {
+        state: 'blocked',
+        reason: 'reconnect-required',
+        errorCode: 'sign-in-needed',
+        failedAt: 103,
+      });
+      expect(clearSourceSyncBlock(db, account.id, 'sign-in-needed')).toBe(true);
+      expect(listSourceSyncHealth(db)[0]).toMatchObject({
+        error_code: 'source-needs-update',
+        recovery_operation: 'gmail.thread',
+      });
+      recordSourceSyncOutcome(db, account.id, generation, {
+        state: 'completed',
+        checkedAt: 110,
+        nextEligibleAt: 60_110,
+      });
+      expect(listSourceSyncHealth(db)[0]?.error_code).toBe('source-needs-update');
+      db.prepare('UPDATE source_connections SET last_committed_at=? WHERE account_id=?').run(111, account.id);
+      expect(sourceSyncBase(db, 115, account.id)[0]?.errorCode).toBe('source-needs-update');
+      recordSourceSyncOutcome(db, account.id, generation, {
+        state: 'completed',
+        checkedAt: 120,
+        nextEligibleAt: 60_120,
+        recoveryOperation: 'gmail.thread',
+        recoveryFailedAt: 103,
+        verifiedAt: 120,
+      });
+      expect(listSourceSyncHealth(db)[0]).toMatchObject({ error_code: null, recovery_operation: null });
+    } finally {
+      db.close();
+    }
+  });
+  it('clears a warning on a verified yield without advancing last success, and fences a newer warning', () => {
+    const db = open(':memory:');
+    try {
+      const account = ensureSourceAccount(db, 'gmail', 'yield@example.test');
+      const { generation } = setSourceEnabled(db, account.id, true);
+      recordSourceNeedsUpdate(db, account.id, generation, 'gmail.listSourcePage', 100, 30_100);
+      recordSourceSyncOutcome(db, account.id, generation, { state: 'yielded', nextEligibleAt: 101 });
+      expect(listSourceSyncHealth(db)[0]).toMatchObject({ error_code: 'source-needs-update', last_success_at: null });
+      recordSourceSyncOutcome(db, account.id, generation, {
+        state: 'yielded',
+        nextEligibleAt: 102,
+        recoveryOperation: 'gmail.listSourcePage',
+        recoveryFailedAt: 100,
+        verifiedAt: 100,
+      });
+      expect(listSourceSyncHealth(db)[0]?.error_code).toBe('source-needs-update');
+      recordSourceNeedsUpdate(db, account.id, generation, 'gmail.listSourcePage', 103, 30_103);
+      recordSourceSyncOutcome(db, account.id, generation, {
+        state: 'yielded',
+        nextEligibleAt: 104,
+        recoveryOperation: 'gmail.listSourcePage',
+        recoveryFailedAt: 100,
+        verifiedAt: 104,
+      });
+      expect(listSourceSyncHealth(db)[0]?.failed_at).toBe(103);
+      recordSourceSyncOutcome(db, account.id, generation, {
+        state: 'yielded',
+        nextEligibleAt: 105,
+        recoveryOperation: 'gmail.listSourcePage',
+        recoveryFailedAt: 103,
+        verifiedAt: 105,
+      });
+      expect(listSourceSyncHealth(db)[0]).toMatchObject({
+        error_code: null,
+        recovery_operation: null,
+        last_success_at: null,
+      });
+      setSourceEnabled(db, account.id, false);
+      const next = setSourceEnabled(db, account.id, true);
+      expect(
+        recordSourceSyncOutcome(db, account.id, generation, {
+          state: 'yielded',
+          nextEligibleAt: 106,
+          recoveryOperation: 'gmail.listSourcePage',
+          recoveryFailedAt: 103,
+          verifiedAt: 106,
+        }),
+      ).toBe(false);
+      expect(next.generation).not.toBe(generation);
+    } finally {
+      db.close();
+    }
+  });
+  it('clears only the captured authentication warning in the same generation', () => {
+    const db = open(':memory:');
+    try {
+      const account = ensureSourceAccount(db, 'gmail', 'mail@example.test');
+      const { generation } = setSourceEnabled(db, account.id, true);
+      initializeSourceSyncSchedule(db);
+      recordSourceSyncAttempt(db, account.id, generation, 100);
+      recordSourceSyncOutcome(db, account.id, generation, {
+        state: 'blocked',
+        reason: 'reconnect-required',
+        errorCode: 'sign-in-needed',
+        failedAt: 101,
+      });
+      const captured = listSourceSyncHealth(db)[0]!;
+      expect(currentSourceSyncReconnectWarning(db, account.id)).toMatchObject({ failed_at: 101 });
+      recordSourceSyncOutcome(db, account.id, generation, {
+        state: 'blocked',
+        reason: 'reconnect-required',
+        errorCode: 'sign-in-needed',
+        failedAt: 102,
+      });
+      expect(clearSourceSyncWarningIfUnchanged(db, captured)).toBe(false);
+      expect(listSourceSyncHealth(db)[0]?.failed_at).toBe(102);
+      expect(clearSourceSyncWarningIfUnchanged(db, listSourceSyncHealth(db)[0]!)).toBe(true);
+      expect(currentSourceSyncReconnectWarning(db, account.id)).toBeNull();
+      expect(listSourceSyncHealth(db)[0]).toMatchObject({
+        error_code: null,
+        blocked_reason: null,
+        next_eligible_at: 0,
+      });
+      recordSourceSyncOutcome(db, account.id, generation, {
+        state: 'blocked',
+        reason: 'reconnect-required',
+        errorCode: 'source-check-failed',
+        failedAt: 103,
+      });
+      expect(currentSourceSyncReconnectWarning(db, account.id)).toBeNull();
+      expect(clearSourceSyncWarningIfUnchanged(db, listSourceSyncHealth(db)[0]!)).toBe(false);
+      expect(listSourceSyncHealth(db)[0]?.error_code).toBe('source-check-failed');
+      setSourceEnabled(db, account.id, false);
+      expect(clearSourceSyncWarningIfUnchanged(db, captured)).toBe(false);
+    } finally {
+      db.close();
+    }
+  });
   it('seeds only enabled accounts and fences health on connection generation', () => {
     const db = open(':memory:');
     try {
@@ -52,6 +248,7 @@ describe('source sync schedule', () => {
         last_success_at: null,
         last_attempt_at: null,
         reconciliation_due_at: null,
+        recovery_operation: null,
         next_eligible_at: 0,
       });
     } finally {
@@ -100,6 +297,7 @@ describe('source sync schedule', () => {
         failed_at: null,
         blocked_reason: null,
         reconciliation_due_at: null,
+        recovery_operation: null,
       });
     } finally {
       db.close();

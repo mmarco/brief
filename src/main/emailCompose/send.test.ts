@@ -4,7 +4,9 @@ import { activateAccount } from '../../db/source/sourceRepositoryHelpers';
 import { setSourceEnabled } from '../../db/source/sourceAccounts';
 import { createEmailDraft, saveEmailDraft } from '../../db/email-compose/drafts';
 import { recordProviderRevision } from '../../db/email-compose/revisions';
-import { getEmailAttempt } from '../../db/email-compose/attempts';
+import { addEmailFile, emailFileForOperation } from '../../db/email-compose/files';
+import { authorizeEmailAttempt, consumeEmailAuthorization, getEmailAttempt } from '../../db/email-compose/attempts';
+import { beginEmailOperation } from '../../db/email-compose/operations';
 import type { EmailAttempt } from '../../db/email-compose/types';
 import type {
   ComposeAccountFence,
@@ -15,6 +17,10 @@ import type { ComposeState } from '../../shared/web/emailCompose';
 import type { ConfirmationTimers } from '../../shared/web/sendConfirmation';
 import { describeSyncError } from '../sourceSyncErrors';
 import { EmailSendCoordinator, QUIT_SEND_SETTLE_MS } from './send';
+import { requestConversationImport } from '../conversationImport';
+import { installLiveProfileGuard, installOrdinaryLiveGuard, installTestLiveGuard } from '../testing/liveTestGuard';
+
+vi.mock('../conversationImport', () => ({ requestConversationImport: vi.fn() }));
 
 let db: Db, sender: EmailSendCoordinator, provider: EmailComposeProvider, snapshot: ProviderDraftSnapshot;
 let draftId: string, dispatch: ReturnType<typeof vi.fn>, checks: ReturnType<typeof vi.fn>;
@@ -76,12 +82,16 @@ beforeEach(() => {
 function makeSender(
   emit: (id: string, state: ComposeState) => void = () => {},
   onReplyConfirmed: (parentRecordId: string, sentAt: number, accountId: string) => void = () => {},
+  materialize: (attempt: EmailAttempt) => Promise<ProviderDraftSnapshot['message']> = async (attempt) => ({
+    ...attempt.snapshot.message,
+    files: [],
+  }),
 ) {
   return new EmailSendCoordinator({
     db: () => db,
     now: Date.now,
     provider: () => provider,
-    materialize: async (attempt) => ({ ...attempt.snapshot.message, files: [] }),
+    materialize,
     emit,
     onReplyConfirmed,
   });
@@ -112,6 +122,165 @@ const thread = (kind: 'reply' | 'reply-all' | 'forward') => ({
   inReplyTo: '<parent@example.test>',
   references: ['<parent@example.test>'],
 });
+it('settles a staged local draft read failure without dispatch', async () => {
+  db.prepare("UPDATE email_compose_drafts SET save_policy='local' WHERE id=?").run(draftId);
+  const save = vi.fn(async () => ({ kind: 'saved' as const, snapshot }));
+  provider.saveDraft = save;
+  provider.readDraft = async () => ({ kind: 'gone' });
+  const attempt = await sender.request(draftId, 1, async () => snapshot.message);
+  expect(save).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(save).toHaveBeenCalledOnce();
+  expect(dispatch).not.toHaveBeenCalled();
+  expect(getEmailAttempt(db, attempt.id)?.state).toBe('not-sent');
+});
+// Value: protects=the provider mailbox after a refused local Send; fails_when=the draft that Brief staged for the send
+// stays at the provider with no owner in Brief, so Discard cannot remove it; why_new=2 refused real Gmail sends left 2
+// drafts in Gmail (2026-12-15); seam=EmailSendCoordinator with a provider double
+it('removes the draft that it staged when the provider read-back is refused, and logs the code', async () => {
+  db.prepare("UPDATE email_compose_drafts SET save_policy='local' WHERE id=?").run(draftId);
+  const candidate = { ...snapshot.binding, draftId: 'staged', messageId: 'staged-message' };
+  const current = {
+    ...snapshot,
+    binding: candidate,
+    revision: { ...snapshot.revision, token: 'staged-revision' },
+    message: { ...snapshot.message, html: '<div>changed</div>' },
+  };
+  provider.saveDraft = vi.fn(async () => ({ kind: 'conflict' as const, current, candidate }));
+  const discard = vi.fn(async (_input: unknown) => ({ kind: 'discarded' as const }));
+  provider.discardDraft = discard;
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    const attempt = await sender.request(draftId, 1, async () => snapshot.message);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(getEmailAttempt(db, attempt.id)?.state).toBe('not-sent');
+    expect(db.prepare('SELECT outcome_json FROM email_compose_attempts WHERE id=?').pluck().get(attempt.id)).toContain(
+      'email-compose-stage-conflict',
+    );
+    expect(discard).toHaveBeenCalledOnce();
+    expect(discard.mock.calls[0]![0]).toMatchObject({
+      logicalDraftId: draftId,
+      binding: candidate,
+      expectedRevision: current.revision,
+    });
+    expect(warn.mock.calls.map((call) => call.join(' ')).join('\n')).toContain('email-compose-stage-conflict');
+    expect(warn.mock.calls.map((call) => call.join(' ')).join('\n')).not.toMatch(/example\.test|Subject|Hello/);
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+it('settles a refused stage as not sent when the staged draft cannot be removed or is not known', async () => {
+  db.prepare("UPDATE email_compose_drafts SET save_policy='local' WHERE id=?").run(draftId);
+  const candidate = { ...snapshot.binding, draftId: 'staged', messageId: 'staged-message' };
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    provider.saveDraft = vi.fn(async () => ({
+      kind: 'conflict' as const,
+      current: { ...snapshot, binding: candidate },
+      candidate,
+    }));
+    provider.discardDraft = vi.fn(async () => {
+      throw new Error('provider page closed');
+    });
+    const first = await sender.request(draftId, 1, async () => snapshot.message);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(getEmailAttempt(db, first.id)?.state).toBe('not-sent');
+    expect(warn.mock.calls.map((call) => call.join(' ')).join('\n')).toContain('staged draft not removed');
+
+    const discard = vi.fn(async () => ({ kind: 'discarded' as const }));
+    provider.discardDraft = discard;
+    provider.saveDraft = vi.fn(async () => ({ kind: 'conflict' as const, current: null, candidate: null }));
+    const second = await sender.request(draftId, 1, async () => snapshot.message);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(getEmailAttempt(db, second.id)?.state).toBe('not-sent');
+    expect(discard).not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalled();
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+it('dispatches a local Gmail attachment using its leased private file after provider readback', async () => {
+  db.prepare("UPDATE email_compose_drafts SET save_policy='local' WHERE id=?").run(draftId);
+  const selected = addEmailFile(db, {
+    draftId,
+    accountId: snapshot.binding.accountId,
+    generation: snapshot.binding.generation,
+    revision: 1,
+    name: 'report.txt',
+    mimeType: 'text/plain',
+    size: 5,
+    sha256: 'b'.repeat(64),
+    storageKey: 'selected',
+    now: Date.now(),
+  });
+  const selectedMessage = {
+    ...snapshot.message,
+    files: [
+      {
+        id: selected.id,
+        name: selected.name,
+        mimeType: selected.mimeType,
+        size: selected.size,
+        sha256: selected.sha256,
+        path: 'private-selected',
+      },
+    ],
+  };
+  const staged = {
+    ...snapshot,
+    message: {
+      ...selectedMessage,
+      files: [
+        {
+          ...selectedMessage.files[0]!,
+          id: 'provider-observed',
+          mimeType: 'application/octet-stream',
+          path: 'provider-observed',
+        },
+      ],
+    },
+  };
+  provider.saveDraft = vi.fn(async () => ({ kind: 'saved' as const, snapshot: staged }));
+  provider.readDraft = async () => ({ kind: 'found', snapshot: staged });
+  sender = makeSender(
+    () => {},
+    () => {},
+    async (attempt) => ({
+      ...attempt.snapshot.message,
+      files: attempt.snapshot.message.files.map((file) => {
+        if (!emailFileForOperation(db, attempt.draftId, file.id, attempt.id))
+          throw new Error('email-compose-file-unavailable');
+        return { ...file, path: 'private-selected' };
+      }),
+    }),
+  );
+  const attempt = await sender.request(draftId, 1, async () => selectedMessage);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(getEmailAttempt(db, attempt.id)?.state).toBe('accepted');
+  expect(dispatch).toHaveBeenCalledOnce();
+  expect(dispatch.mock.calls[0]?.[0].message.files[0]?.id).toBe(selected.id);
+});
+it('checks exact durable local-stage evidence after an interrupted handoff without sending', async () => {
+  db.prepare("UPDATE email_compose_drafts SET save_policy='local' WHERE id=?").run(draftId);
+  const attempt = authorizeEmailAttempt(db, draftId, 1, Date.now() - 6_000, snapshot.message);
+  expect(consumeEmailAuthorization(db, attempt.id, attempt.authorizationId, Date.now())).toBe(true);
+  const operation = beginEmailOperation(db, draftId, 1, 'save', Date.now(), snapshot.message);
+  recordProviderRevision(db, {
+    draftId,
+    operationId: operation.id,
+    localRevision: 1,
+    snapshot,
+    stage: 'prepared',
+    now: Date.now(),
+  });
+  const result = await sender.checkOutcome(attempt.id);
+  expect(result).toMatchObject({ kind: 'not-sent', code: 'email-compose-stage-not-dispatched' });
+  expect(getEmailAttempt(db, attempt.id)?.state).toBe('not-sent');
+  expect(dispatch).not.toHaveBeenCalled();
+});
 // Value: protects=a mail reply confirmed in Brief clears its conversation before the next source check, and nothing
 // else does (spec "The user can mark a conversation done": a mail reply, a forward, an uncertain send; D7);
 // fails_when=a forward, a new message or an unconfirmed attempt calls the hook, or a confirmed reply calls it twice;
@@ -123,7 +292,7 @@ it.each(['reply', 'reply-all'] as const)('a confirmed %s calls onReplyConfirmed 
   const id = threadedDraft(thread(kind));
   dispatch.mockImplementation(async () => ({ kind: 'unknown' as const }));
   const attempt = await sender.send(id, 1);
-  await vi.advanceTimersByTimeAsync(5_000);
+  await vi.advanceTimersByTimeAsync(0);
   expect(confirmed).not.toHaveBeenCalled();
   checks.mockImplementation(async () => ({
     kind: 'sent-confirmed' as const,
@@ -150,7 +319,7 @@ it('calls onReplyConfirmed once when the dispatch and a concurrent check both co
   dispatch.mockImplementation(() => new Promise((resolve) => (release = () => resolve(sent))));
   checks.mockImplementation(async () => sent);
   const attempt = await sender.send(threadedDraft(thread('reply')), 1);
-  await vi.advanceTimersByTimeAsync(5_000);
+  await vi.advanceTimersByTimeAsync(0);
   expect(getEmailAttempt(db, attempt.id)?.state).toBe('dispatching');
   await sender.checkOutcome(attempt.id);
   release();
@@ -168,12 +337,12 @@ it('a reply confirmed at dispatch calls onReplyConfirmed; a forward or a new mes
   }));
   for (const value of [thread('forward'), null]) {
     const attempt = await sender.send(threadedDraft(value), 1);
-    await vi.advanceTimersByTimeAsync(5_000);
+    await vi.advanceTimersByTimeAsync(0);
     expect(getEmailAttempt(db, attempt.id)?.state).toBe('sent-confirmed');
   }
   expect(confirmed).not.toHaveBeenCalled();
   await sender.send(threadedDraft(thread('reply')), 1);
-  await vi.advanceTimersByTimeAsync(5_000);
+  await vi.advanceTimersByTimeAsync(0);
   expect(confirmed).toHaveBeenCalledTimes(1);
 });
 it.each([
@@ -186,7 +355,7 @@ it.each([
   sender = makeSender(undefined, confirmed);
   dispatch.mockImplementation(async () => result);
   const attempt = await sender.send(threadedDraft(thread('reply')), 1);
-  await vi.advanceTimersByTimeAsync(5_000);
+  await vi.advanceTimersByTimeAsync(0);
   expect(getEmailAttempt(db, attempt.id)?.state).toBe(state);
   expect(confirmed).not.toHaveBeenCalled();
 });
@@ -204,20 +373,20 @@ it('a confirmed reply with no dispatch time does not call onReplyConfirmed and s
     return { kind: 'sent-confirmed' as const, evidence: { nativeMessageId: 'sent', observedAt: Date.now() } };
   });
   const attempt = await sender.send(id, 1);
-  await vi.advanceTimersByTimeAsync(5_000);
+  await vi.advanceTimersByTimeAsync(0);
   const held = getEmailAttempt(db, attempt.id)!;
   expect(held.state).toBe('sent-confirmed');
   expect(held.dispatchedAt).toBeNull();
   expect(confirmed).not.toHaveBeenCalled();
   expect(emitted.at(-1)).toEqual({ state: 'sent' });
 });
-it('a cancelled reply does not call onReplyConfirmed', async () => {
+it('a stopped reply does not call onReplyConfirmed', async () => {
   await sender.stop();
   const confirmed = vi.fn();
   sender = makeSender(undefined, confirmed);
   const id = threadedDraft(thread('reply'));
   const attempt = await sender.send(id, 1);
-  expect(await sender.undo(id)).toBe(true);
+  await sender.stop();
   await vi.advanceTimersByTimeAsync(10_000);
   expect(getEmailAttempt(db, attempt.id)?.state).toBe('cancelled');
   expect(dispatch).not.toHaveBeenCalled();
@@ -233,15 +402,15 @@ it('retains acceptance when a later outcome check has no new evidence', async ()
   await sender.stop();
   sender = makeSender((_id, state) => states.push(state.state));
   const attempt = await sender.send(draftId, 1);
-  await vi.advanceTimersByTimeAsync(5_000);
+  await vi.advanceTimersByTimeAsync(0);
   await sender.checkOutcome(attempt.id);
-  expect(states).toEqual(['undo', 'sending', 'accepted']);
+  expect(states).toEqual(['sending', 'accepted']);
   expect(states.at(-1)).toBe('accepted');
   expect(getEmailAttempt(db, attempt.id)?.state).toBe('accepted');
 });
 it('aborts and awaits owned read-only outcome checks before shutdown', async () => {
   const attempt = await sender.send(draftId, 1);
-  await vi.advanceTimersByTimeAsync(5_000);
+  await vi.advanceTimersByTimeAsync(0);
   let aborted = false;
   provider.checkOutcome = async (_ref, signal) =>
     new Promise((resolve) => {
@@ -259,57 +428,25 @@ it('aborts and awaits owned read-only outcome checks before shutdown', async () 
   expect(aborted).toBe(true);
   await checking;
 });
-// Value: protects=a Send whose countdown timer fires a millisecond before the authorization's own clock reaches
-// createdAt + 5 s (Electron's main loop measured doing so about once in 300 timers) still dispatches exactly once
-// instead of failing consumeEmailAuthorization and being cancelled with no outcome; fails_when=dispatch starts on the
-// timer alone, so the consume refuses and the Send silently vanishes (a quit then sends nothing);
-// why_new=WS-08 final I2 (Outlook normal Quit during Undo found no send); seam=EmailSendDeps.now
-it('a countdown timer that fires early by the clock still dispatches once after the full Undo window', async () => {
-  await sender.stop();
-  let lag = 0;
-  const states: string[] = [];
-  sender = new EmailSendCoordinator({
-    db: () => db,
-    now: () => Date.now() - lag,
-    provider: () => provider,
-    materialize: async (attempt) => ({ ...attempt.snapshot.message, files: [] }),
-    emit: (_id, state) => states.push(state.state),
-    onReplyConfirmed: () => {},
-  });
+it('consumes authorization and dispatches once without advancing time', async () => {
   const attempt = await sender.send(draftId, 1);
-  lag = 1;
-  await vi.advanceTimersByTimeAsync(5_000);
-  expect(dispatch).not.toHaveBeenCalled();
-  expect(getEmailAttempt(db, attempt.id)?.state).toBe('prepared');
-  await vi.advanceTimersByTimeAsync(1);
-  expect(dispatch).toHaveBeenCalledTimes(1);
-  expect(getEmailAttempt(db, attempt.id)?.state).toBe('accepted');
-  expect(states).toEqual(['undo', 'sending', 'accepted']);
-});
-it('waits the full Undo window then consumes authorization before exactly one dispatch', async () => {
-  const attempt = await sender.send(draftId, 1);
-  await vi.advanceTimersByTimeAsync(4_999);
-  expect(dispatch).not.toHaveBeenCalled();
-  await vi.advanceTimersByTimeAsync(1);
+  await vi.advanceTimersByTimeAsync(0);
   expect(dispatch).toHaveBeenCalledTimes(1);
   expect(getEmailAttempt(db, attempt.id)?.state).toBe('accepted');
   await expect(sender.send(draftId, 1)).rejects.toThrow('attempt-held');
   await vi.advanceTimersByTimeAsync(60_000);
   expect(dispatch).toHaveBeenCalledTimes(1);
 });
-it('Undo cancels the durable authorization and editing invalidates an unconsumed attempt', async () => {
-  const first = await sender.send(draftId, 1);
-  expect(await sender.undo(draftId)).toBe(true);
-  expect(getEmailAttempt(db, first.id)?.state).toBe('cancelled');
+it('editing invalidates an unconsumed attempt', async () => {
   await sender.send(draftId, 1);
   saveEmailDraft(db, draftId, 1, { ...fields, markdown: 'Edited' }, Date.now());
-  await vi.advanceTimersByTimeAsync(5_000);
+  await vi.advanceTimersByTimeAsync(0);
   expect(dispatch).not.toHaveBeenCalled();
 });
 it('detects an external edit before dispatch and never invokes Send', async () => {
-  const attempt = await sender.send(draftId, 1);
   snapshot = { ...snapshot, revision: { ...snapshot.revision, token: 'external' } };
-  await vi.advanceTimersByTimeAsync(5_000);
+  const attempt = await sender.send(draftId, 1);
+  await vi.advanceTimersByTimeAsync(0);
   expect(dispatch).not.toHaveBeenCalled();
   expect(getEmailAttempt(db, attempt.id)?.state).toBe('cancelled');
 });
@@ -318,7 +455,7 @@ it('preserves lost dispatch results across restart and Check again is read-only'
     throw new Error('lost-response');
   });
   const attempt = await sender.send(draftId, 1);
-  await vi.advanceTimersByTimeAsync(5_000);
+  await vi.advanceTimersByTimeAsync(0);
   expect(getEmailAttempt(db, attempt.id)?.state).toBe('unknown');
   await sender.stop();
   sender = makeSender();
@@ -328,10 +465,10 @@ it('preserves lost dispatch results across restart and Check again is read-only'
   expect(dispatch).toHaveBeenCalledTimes(1);
   await expect(sender.send(draftId, 1)).rejects.toThrow('attempt-held');
 });
-it('fences a disabled account after Undo while quit cancels pending authorization', async () => {
+it('fences a disabled account before consuming authorization', async () => {
   const attempt = await sender.send(draftId, 1);
   setSourceEnabled(db, attempt.accountId, false);
-  await vi.advanceTimersByTimeAsync(5_000);
+  await vi.advanceTimersByTimeAsync(0);
   expect(dispatch).not.toHaveBeenCalled();
   expect(getEmailAttempt(db, attempt.id)?.state).toBe('cancelled');
 });
@@ -352,10 +489,10 @@ it('a send whose response is lost stays unknown and Check again reads only', asy
   sender = makeSender((_id, state) => states.push(state.state));
   dispatch.mockImplementation(async () => ({ kind: 'unknown' as const }));
   const attempt = await sender.send(draftId, 1);
-  await vi.advanceTimersByTimeAsync(5_000);
+  await vi.advanceTimersByTimeAsync(0);
   expect(dispatch).toHaveBeenCalledTimes(1);
   expect(getEmailAttempt(db, attempt.id)?.state).toBe('unknown');
-  expect(states).toEqual(['undo', 'sending', 'unknown']);
+  expect(states).toEqual(['sending', 'unknown']);
   expect(await sender.checkOutcome(attempt.id)).toEqual({ kind: 'unknown' });
   expect(await sender.checkOutcome(attempt.id)).toEqual({ kind: 'unknown' });
   await vi.advanceTimersByTimeAsync(60_000);
@@ -370,7 +507,7 @@ it('a gone draft at Check again without Sent evidence stays unknown', async () =
     throw new Error('lost-response');
   });
   const attempt = await sender.send(draftId, 1);
-  await vi.advanceTimersByTimeAsync(5_000);
+  await vi.advanceTimersByTimeAsync(0);
   expect(getEmailAttempt(db, attempt.id)?.state).toBe('unknown');
   const reads = vi.fn(async () => ({ kind: 'gone' as const }));
   provider.readDraft = reads;
@@ -389,7 +526,7 @@ it('matching Sent evidence confirms the attempt', async () => {
   sender = makeSender((_id, state) => states.push(state.state));
   dispatch.mockImplementation(async () => ({ kind: 'unknown' as const }));
   const attempt = await sender.send(draftId, 1);
-  await vi.advanceTimersByTimeAsync(5_000);
+  await vi.advanceTimersByTimeAsync(0);
   expect(getEmailAttempt(db, attempt.id)?.state).toBe('unknown');
   expect(await sender.checkOutcome(attempt.id)).toEqual({ kind: 'unknown' });
   const evidence = { nativeMessageId: 'exact-sent-id', observedAt: Date.now() };
@@ -402,20 +539,17 @@ it('matching Sent evidence confirms the attempt', async () => {
 });
 it('stop(accountId) still cancels without dispatch', async () => {
   const attempt = await sender.send(draftId, 1);
-  await vi.advanceTimersByTimeAsync(1_000);
   await sender.stop(attempt.accountId);
   await vi.advanceTimersByTimeAsync(10_000);
   expect(dispatch).toHaveBeenCalledTimes(0);
   expect(getEmailAttempt(db, attempt.id)?.state).toBe('cancelled');
   // An account stop is scoped: the coordinator still sends a new explicit Send, once.
   const next = await sender.send(draftId, 1);
-  await vi.advanceTimersByTimeAsync(5_000);
+  await vi.advanceTimersByTimeAsync(0);
   expect(dispatch).toHaveBeenCalledTimes(1);
   expect(getEmailAttempt(db, next.id)?.state).toBe('accepted');
 });
 
-// complete-uat-ws08-compose-sending 2.1 (REV-32, D4): a normal Quit lets a pending Send finish its countdown and
-// dispatch once, waits for the result within QUIT_SEND_SETTLE_MS, and keeps Undo working until dispatch starts.
 function deferred<T>() {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>((done) => (resolve = done));
@@ -443,60 +577,18 @@ function settledFlag(promise: Promise<unknown>) {
   void promise.then(() => (flag.settled = true));
   return flag;
 }
-it('drainForQuit lets the countdown finish and dispatches exactly once', async () => {
-  const states: ComposeState[] = [];
-  await sender.stop();
-  sender = makeSender((_id, state) => states.push(state));
-  const attempt = await sender.send(draftId, 1);
-  await vi.advanceTimersByTimeAsync(1_000);
-  const draining = sender.drainForQuit();
-  const drained = settledFlag(draining);
-  expect(states.at(-1)).toEqual({
-    state: 'undo',
-    attemptId: attempt.id,
-    sendsAt: attempt.createdAt + 5_000,
-    quitting: true,
-  });
-  await expect(sender.send(draftId, 1)).rejects.toThrow('email-compose-stopped');
-  await vi.advanceTimersByTimeAsync(3_999);
-  expect(dispatch).not.toHaveBeenCalled();
-  expect(drained.settled).toBe(false);
-  await vi.advanceTimersByTimeAsync(1);
-  await draining;
-  expect(dispatch).toHaveBeenCalledTimes(1);
-  expect(getEmailAttempt(db, attempt.id)?.state).toBe('accepted');
-  expect(states.map((state) => state.state)).toEqual(['undo', 'undo', 'sending', 'accepted']);
-  await sender.stop();
-  await vi.advanceTimersByTimeAsync(60_000);
-  expect(dispatch).toHaveBeenCalledTimes(1);
-});
-it('undo during drain cancels and drain resolves without dispatch', async () => {
-  const attempt = await sender.send(draftId, 1);
-  await vi.advanceTimersByTimeAsync(1_000);
-  const draining = sender.drainForQuit();
-  const drained = settledFlag(draining);
-  await vi.advanceTimersByTimeAsync(1_000);
-  expect(await sender.undo(draftId)).toBe(true);
-  await vi.advanceTimersByTimeAsync(0);
-  expect(drained.settled).toBe(true);
-  await draining;
-  await vi.advanceTimersByTimeAsync(60_000);
-  expect(dispatch).not.toHaveBeenCalled();
-  expect(getEmailAttempt(db, attempt.id)?.state).toBe('cancelled');
-});
-it('undo after the countdown during drain neither cancels nor duplicates', async () => {
+it('quit waits for the one dispatch already in flight and rejects late sends', async () => {
   const response = deferred<{ kind: 'accepted'; evidence: null }>();
   dispatch.mockImplementation(() => response.promise);
   const attempt = await sender.send(draftId, 1);
   const draining = sender.drainForQuit();
   const drained = settledFlag(draining);
-  await vi.advanceTimersByTimeAsync(5_000);
-  expect(await sender.undo(draftId)).toBe(false);
+  await vi.advanceTimersByTimeAsync(0);
+  await expect(sender.send(draftId, 1)).rejects.toThrow('email-compose-stopped');
   expect(dispatch).toHaveBeenCalledTimes(1);
   expect(drained.settled).toBe(false);
   response.resolve({ kind: 'accepted', evidence: null });
   await draining;
-  expect(await sender.undo(draftId)).toBe(false);
   await vi.advanceTimersByTimeAsync(60_000);
   expect(dispatch).toHaveBeenCalledTimes(1);
   expect(getEmailAttempt(db, attempt.id)?.state).toBe('accepted');
@@ -513,7 +605,7 @@ it('a dispatch past the bound is recorded unknown and drain resolves', async () 
   const attempt = await sender.send(draftId, 1);
   const draining = sender.drainForQuit();
   const drained = settledFlag(draining);
-  await vi.advanceTimersByTimeAsync(5_000);
+  await vi.advanceTimersByTimeAsync(0);
   expect(dispatch).toHaveBeenCalledTimes(1);
   await vi.advanceTimersByTimeAsync(QUIT_SEND_SETTLE_MS - 1);
   expect(drained.settled).toBe(false);
@@ -566,7 +658,7 @@ it("drains every account's pending send independently", async () => {
   const sent = await sender.send(draftId, 1);
   const draining = sender.drainForQuit();
   const drained = settledFlag(draining);
-  await vi.advanceTimersByTimeAsync(5_000);
+  await vi.advanceTimersByTimeAsync(0);
   expect(hung).toHaveBeenCalledTimes(1);
   expect(dispatch).toHaveBeenCalledTimes(1);
   expect(getEmailAttempt(db, sent.id)?.state).toBe('accepted');
@@ -583,7 +675,7 @@ it('stop(accountId) during a dispatch waits for the provider to settle', async (
   const slow = settlesAfterAbort();
   dispatch.mockImplementation((_request: unknown, signal: AbortSignal) => slow.call(signal));
   const attempt = await sender.send(draftId, 1);
-  await vi.advanceTimersByTimeAsync(5_000);
+  await vi.advanceTimersByTimeAsync(0);
   expect(dispatch).toHaveBeenCalledTimes(1);
   const stopping = sender.stop(attempt.accountId);
   const stopped = settledFlag(stopping);
@@ -602,7 +694,7 @@ it('drain at the bound records unknown and still waits for the provider to settl
   const draining = sender.drainForQuit();
   expect(sender.drainForQuit()).toBe(draining);
   const drained = settledFlag(draining);
-  await vi.advanceTimersByTimeAsync(5_000 + QUIT_SEND_SETTLE_MS);
+  await vi.advanceTimersByTimeAsync(QUIT_SEND_SETTLE_MS);
   expect(slow.state.aborted).toBe(true);
   expect(getEmailAttempt(db, attempt.id)?.state).toBe('unknown');
   await vi.advanceTimersByTimeAsync(10_000);
@@ -683,7 +775,7 @@ it('checks an accepted send at 1, 3, 8, 20 and 60 seconds after the acceptance, 
   const recorded = recordingTimers();
   sender = confirmingSender({ emit: (_id, state) => states.push(state.state), timers: recorded.timers });
   const attempt = await sender.send(draftId, 1);
-  await vi.advanceTimersByTimeAsync(5_000);
+  await vi.advanceTimersByTimeAsync(0);
   expect(getEmailAttempt(db, attempt.id)?.state).toBe('accepted');
   expect(checks).toHaveBeenCalledTimes(0);
   await vi.advanceTimersByTimeAsync(999);
@@ -703,7 +795,26 @@ it('checks an accepted send at 1, 3, 8, 20 and 60 seconds after the acceptance, 
   expect(recorded.delays).toEqual([1_000, 2_000, 5_000, 12_000, 40_000]);
   expect(dispatch).toHaveBeenCalledTimes(1);
   expect(getEmailAttempt(db, attempt.id)?.state).toBe('accepted');
-  expect(states).toEqual(['undo', 'sending', 'accepted']);
+  expect(states).toEqual(['sending', 'accepted']);
+});
+// Value: protects=a dispatched mail send imports at once through the account's ordinary check (messaging-polish D6);
+// fails_when=the send owner never asks, asks before the provider accepts, or names another account or generation;
+// why_new=task 4.4; seam=requestConversationImport
+it('asks for an import of the account once the provider accepts the send', async () => {
+  vi.mocked(requestConversationImport).mockClear();
+  await sender.stop();
+  sender = confirmingSender({ timers: recordingTimers().timers });
+  const attempt = await sender.send(draftId, 1);
+  expect(requestConversationImport).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(3_000);
+  expect(getEmailAttempt(db, attempt.id)?.state).toBe('accepted');
+  expect(requestConversationImport).toHaveBeenCalledTimes(1);
+  expect(requestConversationImport).toHaveBeenCalledWith({
+    accountId: attempt.snapshot.binding.accountId,
+    generation: attempt.snapshot.binding.generation,
+    source: attempt.snapshot.binding.provider,
+    nativeConversationId: attempt.draftId,
+  });
 });
 // Value: protects=the first check that confirms the send ends the schedule and the composer gets "sent" once;
 // fails_when=checks continue after sent-confirmed or "sent" is emitted twice; why_new=confirm-sends-soon-after-send 2.1;
@@ -713,7 +824,7 @@ it('stops the schedule at the first confirmed check and emits sent once', async 
   const states: string[] = [];
   sender = confirmingSender({ emit: (_id, state) => states.push(state.state), timers: recordingTimers().timers });
   const attempt = await sender.send(draftId, 1);
-  await vi.advanceTimersByTimeAsync(6_000);
+  await vi.advanceTimersByTimeAsync(1_000);
   expect(checks).toHaveBeenCalledTimes(1);
   checks.mockImplementation(async () => ({
     kind: 'sent-confirmed' as const,
@@ -734,7 +845,7 @@ it('makes no scheduled check after stop', async () => {
   await sender.stop();
   sender = confirmingSender({ timers: recordingTimers().timers });
   await sender.send(draftId, 1);
-  await vi.advanceTimersByTimeAsync(6_000);
+  await vi.advanceTimersByTimeAsync(1_000);
   expect(checks).toHaveBeenCalledTimes(1);
   await sender.stop();
   await vi.advanceTimersByTimeAsync(120_000);
@@ -753,7 +864,7 @@ it("stop(accountId) ends that account's schedule while another account's schedul
   });
   const first = await sender.send(draftId, 1);
   await sender.send(other.draftId, 1);
-  await vi.advanceTimersByTimeAsync(5_000);
+  await vi.advanceTimersByTimeAsync(0);
   await sender.stop(first.accountId);
   await vi.advanceTimersByTimeAsync(120_000);
   expect(checksFor(first.accountId)).toBe(0);
@@ -779,14 +890,14 @@ it('asks for Gmail acquisition before each scheduled Gmail check, and not for Ou
     providerFor: (account) => (account.accountId === outlook.accountId ? outlook.provider : provider),
   });
   const gmail = await sender.send(draftId, 1);
-  await vi.advanceTimersByTimeAsync(6_000);
+  await vi.advanceTimersByTimeAsync(1_000);
   expect(order).toEqual([`acquire:${gmail.accountId}`, `check:${gmail.accountId}`]);
   expect(requestAcquisition).toHaveBeenCalledWith(expect.objectContaining({ id: gmail.id }));
   await vi.advanceTimersByTimeAsync(120_000);
   expect(requestAcquisition).toHaveBeenCalledTimes(5);
   order.length = 0;
   await sender.send(outlook.draftId, 1);
-  await vi.advanceTimersByTimeAsync(6_000);
+  await vi.advanceTimersByTimeAsync(1_000);
   expect(order).toEqual([`check:${outlook.accountId}`]);
   expect(requestAcquisition).toHaveBeenCalledTimes(5);
 });
@@ -802,11 +913,81 @@ it('keeps the schedule after a check throws and logs it without provider text', 
   });
   sender = confirmingSender({ timers: recordingTimers().timers });
   await sender.send(draftId, 1);
-  await vi.advanceTimersByTimeAsync(6_000);
+  await vi.advanceTimersByTimeAsync(1_000);
   expect(checks).toHaveBeenCalledTimes(1);
   expect(warn).toHaveBeenCalledWith('[email-compose] scheduled send check failed:', describeSyncError(failure));
   expect(JSON.stringify(warn.mock.calls)).not.toContain('ana@example.test');
   await vi.advanceTimersByTimeAsync(2_000);
   expect(checks).toHaveBeenCalledTimes(2);
   warn.mockRestore();
+});
+
+// Value: protects=the live test send guard (add-personal-test-profiles D12) in front of every mail send; fails_when=a
+// refused send stages a draft or dispatches at the provider, or the guard ignores a copy recipient; why_new=task 7.3;
+// seam=EmailSendCoordinator with a provider double and an installed guard
+it('stages and dispatches nothing when the live test guard refuses a copy recipient', async () => {
+  const remove = installTestLiveGuard([{ role: 'email', sourceKind: 'gmail', value: 'ana@example.test' }]);
+  try {
+    db.prepare("UPDATE email_compose_drafts SET save_policy='local' WHERE id=?").run(draftId);
+    const save = vi.fn(async () => ({ kind: 'saved' as const, snapshot }));
+    provider.saveDraft = save;
+    const states: ComposeState[] = [];
+    sender = makeSender((_id, state) => states.push(state));
+    const message = { ...snapshot.message, cc: ['stranger@example.test'] };
+    const attempt = await sender.request(draftId, 1, async () => message);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(save).not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(states.at(-1)).toEqual({ state: 'not-sent', code: 'live-test-recipient-refused' });
+    expect(getEmailAttempt(db, attempt.id)?.state).not.toBe('dispatching');
+  } finally {
+    remove();
+  }
+});
+
+it('refuses and then dispatches by the allowlist of a guard that the live profile path alone turns on', async () => {
+  let remove = installLiveProfileGuard([{ role: 'email', sourceKind: 'gmail', value: 'other@example.test' }]).remove;
+  try {
+    const states: ComposeState[] = [];
+    sender = makeSender((_id, state) => states.push(state));
+    await sender.send(draftId, 1);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(states.at(-1)).toEqual({ state: 'not-sent', code: 'live-test-recipient-refused' });
+    remove();
+    remove = installLiveProfileGuard([{ role: 'email', sourceKind: 'gmail', value: 'ana@example.test' }]).remove;
+    await sender.send(draftId, 1);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(dispatch).toHaveBeenCalledOnce();
+  } finally {
+    remove();
+  }
+});
+
+it('dispatches as before under the guard of an ordinary profile', async () => {
+  const ordinary = installOrdinaryLiveGuard();
+  try {
+    await sender.send(draftId, 1);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(dispatch).toHaveBeenCalledOnce();
+    expect(ordinary.lines).toEqual([]);
+  } finally {
+    ordinary.remove();
+  }
+});
+
+it('dispatches the same draft revision once the live test guard allows it after a refusal', async () => {
+  let remove = installTestLiveGuard([{ role: 'email', sourceKind: 'gmail', value: 'other@example.test' }]);
+  try {
+    await sender.send(draftId, 1);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(dispatch).not.toHaveBeenCalled();
+    remove();
+    remove = installTestLiveGuard([{ role: 'email', sourceKind: 'gmail', value: 'ana@example.test' }]);
+    await sender.send(draftId, 1);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(dispatch).toHaveBeenCalledOnce();
+  } finally {
+    remove();
+  }
 });

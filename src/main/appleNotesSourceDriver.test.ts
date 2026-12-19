@@ -113,9 +113,9 @@ describe('Apple Notes source driver', () => {
     it('keeps an import that has not finished as importing', async () => {
       const db = tempDb();
       try {
-        await expect(run(db, true, true)).rejects.toMatchObject({ code: 'needs-update' });
+        await expect(run(db, true, true)).rejects.toMatchObject({ code: 'source-needs-update' });
         // The code stays as a log field; no page shows it.
-        expect(state(db)).toEqual({ phase: 'importing', cleanup_error: 'needs-update', importing: true });
+        expect(state(db)).toEqual({ phase: 'importing', cleanup_error: 'source-needs-update', importing: true });
       } finally {
         db.close();
       }
@@ -127,8 +127,12 @@ describe('Apple Notes source driver', () => {
         await run(db, true, false);
         const before = state(db);
         expect(before).toMatchObject({ phase: 'complete', importing: false });
-        await expect(run(db, false, true)).rejects.toMatchObject({ code: 'needs-update' });
-        expect(state(db)).toEqual({ phase: 'complete', cleanup_error: 'needs-update', importing: before.importing });
+        await expect(run(db, false, true)).rejects.toMatchObject({ code: 'source-needs-update' });
+        expect(state(db)).toEqual({
+          phase: 'complete',
+          cleanup_error: 'source-needs-update',
+          importing: before.importing,
+        });
       } finally {
         db.close();
       }

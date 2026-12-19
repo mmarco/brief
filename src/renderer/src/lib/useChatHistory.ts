@@ -31,7 +31,7 @@ interface VisitHistory {
   newerCursor: string | null;
   firstIndex: number;
   focusId: string | null;
-  viewportOffset: number;
+  viewportOffset?: number;
 }
 // Transient, bounded Back navigation memory. Bodies never enter browser storage.
 const windows = new Map<string, CachedWindow>();
@@ -69,7 +69,7 @@ export function useChatHistory(
     current = useRef(key),
     currentVisit = useRef(visitId),
     loadedVisit = useRef(visitId),
-    viewportOffset = useRef(0),
+    viewportOffset = useRef<number | undefined>(undefined),
     epoch = useRef(0),
     sequence = useRef(0),
     lastRevision = useRef(revision),
@@ -101,7 +101,7 @@ export function useChatHistory(
           newerCursor: next.history.newerCursor,
           firstIndex: next.firstIndex,
           focusId: next.focusId,
-          viewportOffset: viewportOffset.current,
+          ...(viewportOffset.current !== undefined ? { viewportOffset: viewportOffset.current } : {}),
         });
     }
   };
@@ -125,7 +125,8 @@ export function useChatHistory(
         currentVisit.current === visitId &&
         epoch.current === e &&
         sequence.current === ticket
-      )
+      ) {
+        viewportOffset.current = undefined;
         put(() => ({
           key,
           history,
@@ -136,6 +137,7 @@ export function useChatHistory(
           error: '',
           arrivals: false,
         }));
+      }
     } catch {
       if (
         current.current === key &&
@@ -307,7 +309,7 @@ export function useChatHistory(
     const saved = visitId ? visits.get<VisitHistory>(visitId, `chat-history:${key}`) : undefined;
     if (cached && cached.visitId === visitId) {
       restore.current = true;
-      viewportOffset.current = saved?.viewportOffset ?? 0;
+      viewportOffset.current = saved?.viewportOffset;
       setState({ ...cached, key, loading: true, busy: false, error: '', arrivals: false });
     } else if (saved) {
       restore.current = false;
@@ -325,7 +327,7 @@ export function useChatHistory(
       void rehydrate(saved);
     } else {
       restore.current = false;
-      viewportOffset.current = 0;
+      viewportOffset.current = undefined;
       setState({
         key,
         history: null,
@@ -444,6 +446,6 @@ export function useChatHistory(
       viewportOffset.current = offset;
       put((prev) => ({ ...prev, focusId: id }));
     },
-    viewportOffset: viewportOffset.current,
+    ...(viewportOffset.current !== undefined ? { viewportOffset: viewportOffset.current } : {}),
   };
 }

@@ -10,6 +10,7 @@ import { ConversationSection, type ConversationSectionHandle } from './Conversat
 
 const seen: Array<{ firstItemIndex: number; initial: unknown; count: number }> = [];
 const renderedProvenance = new Set<string>();
+const scrolls: unknown[] = [];
 vi.mock('react-virtuoso', async () => {
   const R = await import('react');
   return {
@@ -22,7 +23,7 @@ vi.mock('react-virtuoso', async () => {
         itemContent: (index: number, entry: ConversationEntry) => React.ReactElement<{ entry: ConversationEntry }>;
       }
     >((props, ref) => {
-      R.useImperativeHandle(ref, () => ({ scrollToIndex: () => undefined }));
+      R.useImperativeHandle(ref, () => ({ scrollToIndex: (location: unknown) => scrolls.push(location) }));
       seen.push({
         firstItemIndex: props.firstItemIndex,
         initial: props.initialTopMostItemIndex,
@@ -163,6 +164,26 @@ it('restores the record activator after Back while preserving later user focus c
   back.remove();
 });
 
+it('stops putting a restored record back once the user scrolls the conversation', async () => {
+  const section = React.createRef<ConversationSectionHandle>();
+  await render([row(4), row(3)], section);
+  const back = document.createElement('button');
+  back.className = 'navigation-history__button';
+  document.body.append(back);
+  back.focus();
+  await act(async () => {
+    expect(section.current?.scrollToRecord('r3', true, 12)).toBe(true);
+    // The user scrolls at once: the virtual list unmounts the restored row, and focus falls back to the page.
+    host.querySelector('[data-row-id="r3"]')!.remove();
+    back.blur();
+    host.querySelector('#contact-history-panel')!.dispatchEvent(new WheelEvent('wheel', { bubbles: true }));
+    scrolls.length = 0;
+    await new Promise((resolve) => setTimeout(resolve, 300));
+  });
+  expect(scrolls).toEqual([]);
+  back.remove();
+});
+
 it('restores focus to a row inside a provenance block when that row has no link', async () => {
   const section = React.createRef<ConversationSectionHandle>();
   await render([row(4), row(3)], section);
@@ -198,4 +219,16 @@ it('names the history for assistive technology without a visible heading and sho
   expect(host.querySelector('.contact-conversation__header h2')).toBeNull();
   expect(host.querySelector('[role="tab"]')?.textContent).toContain('All');
   expect(host.querySelector('[role="tab"]')?.textContent).toContain('10');
+});
+
+// Value: protects=Back keeps the reading position; fails_when=the list's start location follows initialRecord after
+// the parent clears it, so Virtuoso, which reads it only when it first measures rows, opens on the newest row instead;
+// why_new=contact-conversation Back e2e left the restored record off screen.
+it('keeps the restored start location when Back clears the initial record before the list measures', async () => {
+  const rows = [row(1), row(2), row(3)];
+  await render(rows, undefined, 'r1');
+  const restored = seen[seen.length - 1]!.initial;
+  expect(restored).toMatchObject({ align: 'center' });
+  await render(rows, undefined, undefined);
+  expect(seen[seen.length - 1]!.initial).toEqual(restored);
 });

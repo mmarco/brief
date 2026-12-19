@@ -3,7 +3,12 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { KnowledgeFileDetail, KnowledgeListRequest, KnowledgeRow } from '../../../shared/web/knowledge';
+import type {
+  KnowledgeFileDetail,
+  KnowledgeFileKey,
+  KnowledgeListRequest,
+  KnowledgeRow,
+} from '../../../shared/web/knowledge';
 import { setBriefForTests } from '../lib/brief';
 import { NavigationHistoryProvider } from '../lib/navigationHistoryContext';
 import { KnowledgePage } from './KnowledgePage';
@@ -83,6 +88,8 @@ const inspectFile = vi.fn(async (): Promise<KnowledgeFileDetail> => ({
   pdf: true,
   version: 'v1',
 }));
+const inspectPage = vi.fn(async () => ({ evidence: null, state: 'pending', pageCount: 1, chunks: [] }));
+const resolveFileMatch = vi.fn(async (): Promise<KnowledgeFileKey | null> => rows[1]!.key as KnowledgeFileKey);
 const openPreview = vi.fn(async (_key, _bounds, _position, leaseId: string) => leaseId);
 const closePreview = vi.fn(async () => null);
 const updatePreview = vi.fn(async () => undefined);
@@ -147,12 +154,15 @@ async function mount(route = '/knowledge'): Promise<void> {
 }
 
 beforeEach(() => {
+  localStorage.clear();
   container = document.createElement('div');
   document.body.append(container);
   root = createRoot(container);
   listKnowledge.mockClear();
   activate.mockClear();
   inspectFile.mockClear();
+  inspectPage.mockClear();
+  resolveFileMatch.mockClear();
   openPreview.mockClear();
   closePreview.mockClear();
   updatePreview.mockClear();
@@ -188,6 +198,8 @@ beforeEach(() => {
     knowledgeAttachmentDetail: async () => null,
     activateKnowledgeAttachment: activate,
     inspectKnowledgeFile: inspectFile,
+    inspectFilePage: inspectPage,
+    resolveFileMatch,
     knowledgeImage,
     contentMedia,
     releaseContentMedia,
@@ -206,6 +218,127 @@ afterEach(() => {
 });
 
 describe('KnowledgePage', () => {
+  it('resolves an indexed file link to its current owned item and page', async () => {
+    await mount('/knowledge?file=opaque-file&revision=r1&page=2');
+    expect(resolveFileMatch).toHaveBeenCalledWith('opaque-file', 'r1', 2);
+    expect(inspectPage).toHaveBeenCalledWith(rows[1]!.key, 2);
+  });
+  it('does not substitute a missing file revision', async () => {
+    resolveFileMatch.mockResolvedValueOnce(null);
+    await mount('/knowledge?file=opaque-file&revision=removed&page=2');
+    expect(container.textContent).toContain('This file revision is no longer available here.');
+    expect(inspectFile).not.toHaveBeenCalled();
+  });
+  it('resolves a saved source before listing and coalesces updates without tearing down the file', async () => {
+    await mount('/knowledge?source=gmail&account=mail');
+    expect(listKnowledge).toHaveBeenCalledTimes(1);
+    expect(listKnowledge.mock.calls[0]![0]).toMatchObject({ source: 'gmail', accountId: 'mail' });
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="knowledge-row-1"]')!.click());
+    const host = container.querySelector('[data-testid="knowledge-pdf-host"]');
+    expect(host).toBeTruthy();
+    const calls = listKnowledge.mock.calls.length;
+    listKnowledge.mockRejectedValueOnce(Error('temporary'));
+    for (let sequence = 1; sequence <= 5; sequence++) {
+      await act(async () => {
+        for (const listener of sourceListeners) listener({ accountId: 'mail', sequence });
+      });
+    }
+    expect(listKnowledge).toHaveBeenCalledTimes(calls);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    });
+    expect(listKnowledge).toHaveBeenCalledTimes(calls + 1);
+    expect(container.textContent).toContain('Retry');
+    expect(container.querySelector('[data-testid="knowledge-pdf-host"]')).toBe(host);
+  });
+
+  it('expands message files without transfers and shows verified repeat counts', async () => {
+    const parent = { ...rows[1]!, messageGroup: { key: 'mail-group', count: 2, heading: 'Budget', thumbnailIds: [] } };
+    const fixture = { total: 2, generation: 'one', nextCursor: null };
+    listKnowledge.mockResolvedValueOnce({ ...fixture, rows: [parent] }).mockResolvedValueOnce({
+      ...fixture,
+      rows: [
+        { ...rows[1]!, otherMessages: 1 },
+        { ...rows[1]!, title: 'Other.pdf', key: { kind: 'attachment', recordId: 'mail-1', attachmentId: 'file-2' } },
+      ],
+    });
+    await mount();
+    const group = container.querySelector<HTMLButtonElement>('.knowledge-message-toggle');
+    expect(group?.getAttribute('aria-expanded')).toBe('false');
+    await act(async () => group!.click());
+    expect(listKnowledge.mock.lastCall?.[0].groupKey).toBe('mail-group');
+    expect(container.textContent).toContain('Other.pdf');
+    expect(container.textContent).toContain('Also in 1 other message');
+    await act(async () => group!.click());
+    expect(container.textContent).not.toContain('Other.pdf');
+    expect(activate).not.toHaveBeenCalled();
+  });
+
+  it('keeps context and file independent in every layout without acquiring a file', async () => {
+    await mount();
+    const click = async (name: string) =>
+      act(async () => container.querySelector<HTMLButtonElement>('[aria-label="' + name + '"]')!.click());
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="knowledge-row-2"]')!.click());
+    expect(container.querySelector('[aria-label="Source message"]')).toBeTruthy();
+    for (const layout of ['Table', 'Gallery', 'Conversations', 'Inbox']) {
+      await click(layout + ' view');
+      const file = container.querySelector('[data-testid="knowledge-file-preview"]');
+      if (layout === 'Table' || layout === 'Gallery') expect(container.textContent).toContain('Open preview');
+      else expect(file).toBeTruthy();
+      await click('Hide message');
+      expect(container.querySelector('[aria-label="Source message"]')).toBeNull();
+      await click('Show message');
+      expect(container.querySelector('[data-testid="knowledge-file-preview"]')).toBe(file);
+      expect(container.querySelector('[aria-label="Source message"]')).toBeTruthy();
+    }
+    expect(activate).not.toHaveBeenCalled();
+  });
+  it('retains the selected file across a refresh while on page two and ignores a late reply after removal', async () => {
+    const fixture = { rows: [rows[1]!], total: 51, nextCursor: null, generation: 'two' };
+    listKnowledge.mockResolvedValueOnce({ ...fixture, nextCursor: 'p2' }).mockResolvedValueOnce(fixture);
+    await mount();
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Next page"]')!.click());
+    await flush();
+    expect(listKnowledge.mock.lastCall?.[0].cursor).toBe('p2');
+    let finish!: (v: typeof fixture) => void;
+    listKnowledge.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Refresh Knowledge"]')!.click());
+    expect(listKnowledge.mock.lastCall?.[0].cursor).toBe('p2');
+    expect(container.textContent).toContain('Roadmap.pdf');
+    visibleRows = [rows[0]!];
+    await act(async () => {
+      for (const listener of sourceListeners) listener({ accountId: 'mail', sequence: 4, removal: true });
+    });
+    await act(async () => finish(fixture));
+    expect(container.textContent).not.toContain('Roadmap.pdf');
+  });
+  it('uses a group-scoped first request without an empty cursor and remembers collapse', async () => {
+    const grouped = {
+      groups: [
+        { key: 'thread-id', label: 'Planning', count: 1, accountId: 'mail', accountLabel: 'Work', source: 'gmail' },
+      ],
+      rows: [],
+      total: 1,
+      generation: 'test',
+      nextCursor: null,
+    };
+    listKnowledge
+      .mockResolvedValueOnce(grouped)
+      .mockResolvedValueOnce({ total: 1, generation: 'test', nextCursor: null, rows: [rows[1]!] });
+    localStorage.setItem('brief.knowledge.layout', 'conversations');
+    await mount();
+    expect(listKnowledge.mock.lastCall?.[0].groupKey).toBe('thread-id');
+    expect(listKnowledge.mock.lastCall?.[0]).not.toHaveProperty('cursor');
+    expect(container.textContent).toContain('Roadmap.pdf');
+    expect(container.textContent).toContain('1 conversation');
+    await act(async () => container.querySelector<HTMLButtonElement>('.knowledge-group-title')!.click());
+    expect(container.textContent).not.toContain('Roadmap.pdf');
+  });
   it('drops an account filter that is no longer in the visible sources', async () => {
     await mount('/knowledge?source=apple-notes&account=removed');
     expect(listKnowledge).toHaveBeenLastCalledWith(expect.objectContaining({ source: 'apple-notes' }));
@@ -399,6 +532,22 @@ describe('KnowledgePage', () => {
     expect(container.textContent).toContain('no longer available');
   });
 
+  it('rebuilds the current cursor chain when a background revision invalidates page two', async () => {
+    const first = { rows: [rows[0]!], total: 51, nextCursor: 'old', generation: 'one' };
+    const second = { rows: [rows[1]!], total: 51, nextCursor: null, generation: 'one' };
+    listKnowledge
+      .mockResolvedValueOnce(first)
+      .mockResolvedValueOnce(second)
+      .mockRejectedValueOnce(Error('invalid-knowledge-scope'))
+      .mockResolvedValueOnce({ ...first, nextCursor: 'new' })
+      .mockResolvedValueOnce(second);
+    await mount();
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Next page"]')!.click());
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Refresh Knowledge"]')!.click());
+    await flush();
+    expect(listKnowledge.mock.lastCall?.[0].cursor).toBe('new');
+    expect(container.textContent).toContain('Roadmap.pdf');
+  });
   it('returns to page 1 when a saved cursor is invalidated', async () => {
     staleCursor = true;
     await mount();

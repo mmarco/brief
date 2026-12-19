@@ -1,13 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { DEFAULT_ANTHROPIC_MODEL, DEFAULT_LLMAPI_EFFORT, DEFAULT_LLMAPI_MODEL } from '../shared/web/types.js';
 import {
-  DEFAULT_ANTHROPIC_MODEL,
-  DEFAULT_LLMAPI_EFFORT,
-  DEFAULT_LLMAPI_MODEL,
-  DEFAULT_LOCAL_MODEL,
-} from '../shared/web/types.js';
-import {
-  DEFAULT_T0_MODEL,
   DEFAULT_T1_MODEL,
+  OLLAMA_NO_MODEL,
   askBackendKeyPresent,
   resolveAskRoute,
   type LlmRoute,
@@ -77,23 +72,26 @@ describe('resolveAskRoute', () => {
     expect(DEFAULT_T1_MODEL).toBe(DEFAULT_ANTHROPIC_MODEL);
   });
 
-  it('runs llama.cpp (Bonsai) on Tier 0 with the saved model, else the one local model', () => {
-    expect(route('llamacpp', null, key)).toEqual({
-      backend: 'llamacpp',
+  // Value: protects=ask-backends "Ollama model lists" / "No saved model" (D4); fails_when=Ollama needs a key, a saved
+  // model loses to the newest one, or an empty list routes to some other model; seam=resolveAskRoute
+  it('ask route picks the saved or newest ollama model', () => {
+    expect(route('ollama', 'llama3.1:8b', {}, null, 'qwen3:14b')).toEqual({
+      backend: 'ollama',
       tier: 0,
-      modelId: DEFAULT_T0_MODEL,
+      modelId: 'llama3.1:8b',
       downgradeReason: null,
       reasoningEffort: null,
     });
-    expect(route('llamacpp', 'bonsai-ptq1', {})).toEqual({
-      backend: 'llamacpp',
+    expect(route('ollama', null, {}, null, 'qwen3:14b')).toEqual({
+      backend: 'ollama',
       tier: 0,
-      modelId: 'bonsai-ptq1',
+      modelId: 'qwen3:14b',
       downgradeReason: null,
       reasoningEffort: null,
     });
-    expect(DEFAULT_T0_MODEL).toBe(DEFAULT_LOCAL_MODEL);
-    expect(DEFAULT_LOCAL_MODEL).toBe('Ternary-Bonsai-2-27B');
+    // No saved model and nothing installed: the route stays on Ollama, and its provider fails naming Settings.
+    expect(route('ollama', null, {}, null, null).modelId).toBe(OLLAMA_NO_MODEL);
+    expect(route('ollama', null, {}).modelId).toBe(OLLAMA_NO_MODEL);
   });
 
   it('refuses Claude without its key, never routing locally (REV-24)', () => {
@@ -133,7 +131,7 @@ describe('resolveAskRoute', () => {
     expect(route('anthropic', null, { ...key, BRIEF_LLM_MODEL_T1: 'claude-haiku-4-5' }).modelId).toBe(
       'claude-haiku-4-5',
     );
-    expect(route('llamacpp', null, { BRIEF_LLM_MODEL_T0: 'bonsai-ptq1' }).modelId).toBe('bonsai-ptq1');
+    expect(route('ollama', null, { BRIEF_LLM_MODEL_T0: 'gemma3:27b' }, null, 'qwen3:14b').modelId).toBe('gemma3:27b');
   });
 });
 
@@ -211,9 +209,9 @@ describe('LLM API reasoning effort (benchmark-fast-ask-models D3)', () => {
         .reasoningEffort,
     ).toBeNull();
   });
-  it('never gives Claude or Bonsai an effort, and a refused LLM API carries none', () => {
+  it('never gives Claude or Ollama an effort, and a refused LLM API carries none', () => {
     expect(route('anthropic', null, { ANTHROPIC_API_KEY: 'k' }, 'low').reasoningEffort).toBeNull();
-    expect(route('llamacpp', null, {}, 'low').reasoningEffort).toBeNull();
+    expect(route('ollama', null, {}, 'low').reasoningEffort).toBeNull();
     expect(resolveAskRoute('llmapi', 'gpt-6-luna', {}, 'none')).toEqual({
       ready: false,
       backend: 'llmapi',
@@ -232,7 +230,7 @@ describe('no missing-key downgrade (complete-uat-ws06-ask-sessions, REV-24)', ()
   ];
   it('the resolver never returns a no-key downgrade', () => {
     for (const env of envs)
-      for (const backend of ['anthropic', 'llmapi', 'llamacpp'] as const) {
+      for (const backend of ['anthropic', 'llmapi', 'ollama'] as const) {
         const result = resolveAskRoute(backend, null, env);
         if (result.ready) {
           expect(result.route.backend).toBe(backend);

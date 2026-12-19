@@ -5,6 +5,7 @@ import { chatFavoriteState } from './chatTargetState';
 import { setChatFavorite } from './chatLocalState';
 import { conversationFavoriteTarget, listChatFavorites, setChatConversationStar } from './chatFavorites';
 import { slackHarness, slackMessage, catalogEntry, party } from '../testing/slack';
+import { commitTeamsPage, teamsTestMessage } from '../testing/teams';
 let db: Db;
 beforeEach(() => {
   db = open(':memory:');
@@ -422,4 +423,34 @@ it('removes a Favorite whose conversation left the catalog and raises other refu
   db.prepare("UPDATE source_connections SET phase='deleting' WHERE account_id=?").run(h.account);
   expect(() => removeChatFavorite(db, c2, 4)).toThrow('chat-account-removing');
   expect(db.prepare('SELECT id FROM chat_favorites').pluck().all()).toEqual([c2]);
+});
+
+// unify-teams-shared-surfaces task 4.2: a Teams favorite is a chat favorite like any other.
+it('lists a Teams favorite with the other favorites in one alphabetical order', () => {
+  const h = slackHarness([catalogEntry('C1', 'channel', { name: 'beta' })], db);
+  h.send([slackMessage({ conversation: 'C1', ts: '1700000000.000001', from: party('U1') })]);
+  const teams = commitTeamsPage(db, 'tenant:alex@example.org', {
+    conversations: [
+      { id: 'meet', kind: 'meeting', name: 'Alpha sync' },
+      { id: 'chat', kind: 'direct', name: 'Gamma' },
+    ],
+    messages: [teamsTestMessage('meet', 'm1', 1)],
+  });
+  const conversation = (source: 'slack' | 'teams', accountId: string, nativeConversationId: string) => ({
+    kind: 'conversation' as const,
+    conversation: { source, accountId, nativeConversationId },
+  });
+  setChatFavorite(db, conversation('teams', teams, 'chat'), true, 1);
+  setChatFavorite(db, conversation('slack', h.account, 'C1'), true, 1);
+  setChatFavorite(db, conversation('teams', teams, 'meet'), true, 1);
+  const labels = (page: ReturnType<typeof listChatFavorites>) => page.items.map((f) => [f.label, f.conversationKind]);
+  expect(labels(listChatFavorites(db, {}))).toEqual([
+    ['Alpha sync', 'group'],
+    ['beta', 'channel'],
+    ['Gamma', 'direct'],
+  ]);
+  expect(labels(listChatFavorites(db, { scope: { sources: ['teams'], accountIds: [] } }))).toEqual([
+    ['Alpha sync', 'group'],
+    ['Gamma', 'direct'],
+  ]);
 });

@@ -5,6 +5,7 @@ import { getSourceRecord, retainedDeletedSql } from './source/sourceRecords';
 import type { ContentMediaSource } from '../shared/web/contentMedia';
 import { CONTENT_MEDIA_SOURCES } from '../shared/web/contentMedia';
 import { OUTLOOK_HELD_SQL } from './outlook-mail/outlookMail';
+import { outlookCopySql } from './source/mailAttachmentPolicy';
 import { hasRetainedVersionStore } from './source/sourceLifecycle';
 
 export interface ContentMediaFile {
@@ -119,7 +120,7 @@ const queries = {
     LEFT JOIN whatsapp_attachment_downloads d ON d.attachment_id=a.id AND d.account_id=m.account_id AND d.fingerprint=a.fingerprint
     WHERE a.record_id=? AND m.account_id=? AND (m.deleted_at IS NULL OR ${RETAINED_TOMBSTONE}) ORDER BY a.ordinal`,
   // Outlook: file attachments and attached emails (their MIME); a cloud link is never downloaded, so never media.
-  'outlook-mail': `SELECT a.id,a.filename,a.mime_type mime,NULL uti,a.fingerprint,
+  'outlook-mail': `SELECT a.id,${outlookCopySql('d').name} filename,${outlookCopySql('d').mime} mime,NULL uti,a.fingerprint,
     coalesce(d.state,'pending') state,d.relative_path relativePath,d.byte_count bytes,d.digest
     FROM outlook_mail_attachments a JOIN outlook_mail_messages m ON m.record_id=a.record_id
     LEFT JOIN outlook_mail_attachment_downloads d ON d.attachment_id=a.id AND d.account_id=m.account_id AND d.fingerprint=a.fingerprint

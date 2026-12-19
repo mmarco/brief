@@ -1,6 +1,6 @@
 /**
- * Shared parts of the Ask benchmarks (scripts/bench-ask-local.ts,
- * scripts/bench-ask-llmapi.ts): the question format and its checks, the blind
+ * Shared parts of the Ask benchmark (scripts/bench-ask-llmapi.ts; the local
+ * Bonsai benchmark was removed): the question format and its checks, the blind
  * comparative judge, the gateway rate limiter, citation accounting, the
  * live-profile guard and the user's Ask selection from Settings. Pure except
  * the judge's model call, which takes its stream function as an argument, and

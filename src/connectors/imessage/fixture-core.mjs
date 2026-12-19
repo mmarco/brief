@@ -581,6 +581,16 @@ export function createImsgFixtureServer({
             .slice(0, limit);
           return { lines: [reply(id, { chats: rows })] };
         }
+        case 'messages.after': {
+          const messages = [...corpus.history.values()]
+            .flat()
+            .filter((m) => m.id > params.since_rowid)
+            .sort((a, b) => a.id - b.id)
+            .slice(0, params.limit);
+          return {
+            lines: [reply(id, { messages, next_rowid: messages.at(-1)?.id ?? params.since_rowid, has_more: false })],
+          };
+        }
         case 'messages.history': {
           historyCalls++;
           if (scenario === 'exit') return { lines: [], exit: 3 };

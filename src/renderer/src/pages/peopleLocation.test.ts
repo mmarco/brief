@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { legacyPeopleRedirect, peopleHref, resolvePeopleLocation } from './peopleLocation';
 
-const at = (search: string, count: number | null = null) => resolvePeopleLocation(new URLSearchParams(search), count);
+const at = (search: string) => resolvePeopleLocation(new URLSearchParams(search));
 
 describe('resolvePeopleLocation', () => {
   it('an explicit view wins', () => {
@@ -15,15 +15,12 @@ describe('resolvePeopleLocation', () => {
 
   it('an address with a scope and no view opens All contacts', () => {
     for (const scope of ['group=g1', 'query=ana', 'filter=services', 'order=recent', 'list=groups'])
-      expect(at(scope, 15).tab).toBe('all');
+      expect(at(scope).tab).toBe('all');
   });
 
-  it('an address with no view and no scope opens Review only when a decision is known to wait', () => {
-    expect(at('', 15).tab).toBe('review');
-    expect(at('', 0).tab).toBe('all');
-    expect(at('', null).tab).toBe('all');
-    expect(at('view=nonsense', 15).tab).toBe('review');
-    expect(at('view=nonsense', null).tab).toBe('all');
+  it('an address with no view and no scope opens All contacts regardless of waiting decisions', () => {
+    expect(at('').tab).toBe('all');
+    expect(at('view=nonsense').tab).toBe('all');
   });
 
   it('reads the focus of Manage attention and ignores a malformed one', () => {

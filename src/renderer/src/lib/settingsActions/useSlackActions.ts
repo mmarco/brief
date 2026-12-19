@@ -36,8 +36,8 @@ export function useSlackActions(state: SettingsState) {
       setSlackNotice(null);
       await runConnect(state, 'slack', () =>
         accountKey !== undefined
-          ? brief().connectConnector('slack', { accountKey })
-          : brief().connectConnector('slack', { backfillDays: slackBackfillDays }),
+          ? state.connectBrowserSource('slack', { accountKey })
+          : state.connectBrowserSource('slack', { backfillDays: slackBackfillDays }),
       );
     },
     [state, slackBackfillDays],

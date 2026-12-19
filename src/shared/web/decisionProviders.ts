@@ -6,7 +6,8 @@
  *   openrouter  POST https://openrouter.ai/api/alpha/decisions models: public /api/v1/models?output_modalities=decisions
  *   openai      POST https://api.openai.com/v1/decisions        models: OPENAI_DECISION_MODELS present in the account
  *
- * Anthropic and Bonsai (llama.cpp) serve no decisions endpoint, so priority matching is unavailable on them.
+ * Anthropic and Ollama serve no decisions endpoint: matching on them uses structured chat (simplify-ai-provider-settings
+ * D3).
  */
 import type { AskBackendId } from './askBackends';
 

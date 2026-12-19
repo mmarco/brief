@@ -33,6 +33,19 @@ function setup(list = vi.fn(async () => rows)) {
   const api = {
     getPreferences: vi.fn(async () => ({ permissions: { full_disk_access: 'granted' } })),
     listConnectorStatus: list,
+    browserUpgradeNotice: vi.fn(async () => ({ appleSources: [] as string[], signInAgain: 0 })),
+    browserRepairCandidates: vi.fn(async () => ({
+      count: 1,
+      candidates: [
+        {
+          account: { provider: 'google', accountKey: 'ada@example.com' },
+          label: 'ada@example.com',
+          state: 'sign-in-again',
+        },
+      ],
+    })),
+    onBrowserRepairCandidatesChanged: vi.fn(() => () => {}),
+    onBrowserRepairProgress: vi.fn(() => () => {}),
     // The browser-session brands read the signed-in choices on mount (SignedInChooser).
     browserSignedInChoices: async () => [],
     getWhatsappHistory: vi.fn(async () => ({ w: { chats: 2, reached: 1, exhausted: 0, pending: 1, unanswered: 0 } })),
@@ -204,4 +217,17 @@ it('opens People on an upgraded profile with analysis off and its own prompt, ap
   expect(people.setLlmSettings).not.toHaveBeenCalled();
   expect(people.retryContactGroupSuggestions).not.toHaveBeenCalled();
   expect(people.saveGroupSuggestionSettings).not.toHaveBeenCalled();
+});
+it('keeps the dismissible upgrade notice without subscribing to group repair in Settings', async () => {
+  const { api } = setup();
+  api.browserUpgradeNotice.mockResolvedValue({ appleSources: [], signInAgain: 1 });
+  await render();
+  const notice = host.querySelector('[data-testid="browser-upgrade-notice"]');
+  expect(notice?.textContent).toContain('1 account needs you to sign in again');
+  expect(host.querySelectorAll('[data-testid="repair-sign-ins"]')).toHaveLength(0);
+  expect(api.browserRepairCandidates).not.toHaveBeenCalled();
+  expect(api.onBrowserRepairCandidatesChanged).not.toHaveBeenCalled();
+  expect(api.onBrowserRepairProgress).not.toHaveBeenCalled();
+  act(() => notice?.querySelector('button')?.click());
+  expect(host.querySelector('[data-testid="browser-upgrade-notice"]')).toBeNull();
 });

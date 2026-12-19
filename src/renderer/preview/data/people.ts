@@ -1,5 +1,6 @@
 /** People: the cast as a Contacts list, plus two local groups. */
 import type { PreviewHandlers } from '../bridge.js';
+import type { ContactNameMatch } from '../../../shared/web/peopleReview.js';
 import type { ContactGroup, PriorityDefaults } from '../../../shared/web/contactManagement.js';
 import type { ContactSummary } from '../../../shared/web/types.js';
 import { PEOPLE, PEOPLE_LIST } from './cast.js';
@@ -62,11 +63,58 @@ const REVIEW_SENDER = {
   decided: false,
 };
 
+export const REVIEW_NAME_MATCH: ContactNameMatch = {
+  kind: 'name-match',
+  contactId: PEOPLE.maya.id,
+  revision: 'preview-match',
+  candidates: [
+    {
+      contactId: PEOPLE.maya.id,
+      displayName: 'Maya Chen',
+      identifier: 'maya@studio.example',
+      source: 'Google Contacts',
+      reason: 'Name on card',
+      itemCount: 86,
+    },
+    {
+      contactId: 'maya-lin',
+      displayName: 'Maya Lin Chen',
+      identifier: 'maya@design.example',
+      source: 'Apple Contacts',
+      reason: 'Middle name',
+      itemCount: 18,
+    },
+    {
+      contactId: 'maya-chen',
+      displayName: 'Chen, Maya',
+      identifier: 'maya@harbor.example',
+      source: 'Google Contacts',
+      reason: 'Reversed order',
+      itemCount: 7,
+    },
+    {
+      contactId: 'maya-home',
+      displayName: 'Máya Chen',
+      identifier: '+1 202 555 0148',
+      source: 'Apple Contacts',
+      reason: 'Same normalized name',
+      itemCount: 3,
+    },
+  ],
+};
+
 export const peopleHandlers: PreviewHandlers = {
-  // People: the three tabs (restructure-people-three-tabs). One sender waits in Review.
-  peopleReviewCounts: () => ({ newSenders: 1, samePerson: 0, suggestedGroups: 0, total: 1, incomplete: false }),
-  listPeopleReview: ({ section }) => ({ items: section === 'new-senders' ? [REVIEW_SENDER] : [], nextCursor: null }),
-  peopleReviewItem: () => REVIEW_SENDER,
+  peopleReviewCounts: () => ({ newSenders: 1, samePerson: 1, suggestedGroups: 0, total: 2, incomplete: false }),
+  listPeopleReview: ({ section }) => ({
+    items: section === 'new-senders' ? [REVIEW_SENDER] : section === 'same-person' ? [REVIEW_NAME_MATCH] : [],
+    nextCursor: null,
+  }),
+  peopleReviewItem: (ref) =>
+    ref.kind === 'name-match'
+      ? REVIEW_NAME_MATCH.candidates.some((c) => c.contactId === ref.id)
+        ? REVIEW_NAME_MATCH
+        : null
+      : REVIEW_SENDER,
   listContactGroupSuggestions: () => ({ items: [], nextCursor: null }),
   getContactGroupSuggestionStatus: () => ({
     enabled: false,

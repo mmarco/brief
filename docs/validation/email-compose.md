@@ -205,10 +205,9 @@ Earlier reruns exposed missing reader fixture catalog responses, which were corr
 
 The WS-08 change (design D4, D5 and D11) changed three shipped rules. The evidence below is isolated fixture, unit and e2e evidence only. Computer UAT of the UAT matrix rows (L, F and R driven in the app) was not run, and no live provider draft, send or Sent check was made: live Gmail and Outlook acceptance stays pending as in the evidence matrix, and each W row needs its reviewed private manifest.
 
-**Normal Quit drains a pending Send (D4, REV-32).** A normal Quit keeps a composer in Undo, Sending or Accepted open with Undo and "Brief will quit after this message is sent."; every other composer closes. `EmailSendCoordinator.drainForQuit` lets the countdown finish and dispatches through the ordinary path exactly once, in compose's own quit step (`src/main/quitSequence.ts`, `QUIT_COMPOSE_BOUND_MS`, 45 s), before settle, the workers and the database close. A send still dispatching after `QUIT_SEND_SETTLE_MS` (30 s) is aborted; once its authorization was consumed it is recorded Outcome unknown, never retried. Undo still cancels. Crash and force-quit never reach the step; Disconnect (`stop(accountId)`) still cancels without dispatch. Gmail and Outlook share the rule.
+**Normal Quit drains a pending Send (D4, REV-32).** Verify that Quit keeps a pending composer open. Check that main dispatches an eligible message once. The dispatch deadline is 30 seconds. The compose quit step allows 40 seconds. An uncertain dispatch must show Outcome unknown without an automatic retry.
 
-- Unit: `src/main/emailCompose/send.test.ts` ("drainForQuit lets the countdown finish and dispatches exactly once"; "undo during drain cancels and drain resolves without dispatch"; "undo after the countdown during drain neither cancels nor duplicates"; "a dispatch past the bound is recorded unknown and drain resolves"; "drains every account's pending send independently"; "stop(accountId) still cancels without dispatch"; "stop(accountId) during a dispatch waits for the provider to settle"; "drain at the bound records unknown and still waits for the provider to settle"), `src/main/emailComposeRuntime.test.ts` ("stop drains pending sends before stopping"; "quit without a window still drains a pending send"; "stop waits for a Send the drain refused to cancel its own authorization"; "owns worker disposal, and a Disconnect still cancels a pending authorization"), `src/main/quitSequence.test.ts` ("waits for a draining mail Send past the step bound, up to its own bound, before the database closes"; "closes the database once a draining mail Send outlasts its own bound"), `src/renderer/src/components/compose/ComposeGuard.test.ts` ("quit keeps a composer in Undo open and closes the others") and `src/renderer/src/components/compose/MailComposer.test.ts` ("quitting Undo shows the quit note and Undo still cancels").
-- E2E: `e2e/gmail-compose.spec.ts` ("normal Quit during Undo sends once, then quits; relaunch shows the outcome"; "Undo while quitting sends nothing and the app quits") and `e2e/email-compose-recovery.spec.ts` ("Outlook normal Quit during Undo sends once"; "send-hang at quit records Outcome unknown and relaunch offers only Check again").
+Use `src/main/emailCompose/send.test.ts` and `src/main/emailComposeRuntime.test.ts` for authorization and shutdown. Use `e2e/gmail-compose.spec.ts` and `e2e/email-compose-recovery.spec.ts` for the send count and restart outcome.
 
 **Lossy provider draft (D5, REV-08).** The draft opens with "Brief can't keep everything in this draft:" and its losses in words (`lib/composeLossLabels.ts`). Nothing is written to the provider while the choice waits, autosave included; Send stays unavailable, and the choice survives restart. **Convert this draft** (`composeResolveImport`, an `effect` request) rereads the provider draft and replaces only it, once, when it is unchanged, and shows the conflict when it changed. **Edit a separate copy** keeps the original's kind and reply parent only when the draft's In-Reply-To names exactly one held message in its own thread (`src/db/email-compose/replyParent.ts`); otherwise the copy says "This copy is a new message. It won't be threaded with the original conversation." **Continue in Gmail/Outlook** opens the held draft and writes nothing. The conflict path's **Keep Brief as separate** is unchanged and still creates an unthreaded new message (TODOS.md).
 
@@ -222,6 +221,22 @@ The WS-08 change (design D4, D5 and D11) changed three shipped rules. The eviden
 - Limit: that Gmail keeps the draft's Message-ID header through `drafts.send` comes from the fixture and Gmail's documentation. It is not claimed for live accounts until a W row (G04-b or G05) runs under a manifest.
 
 **MCP surface: no change (private compose state; no tool reads it).**
+
+## Local new-message drafts
+
+New email and imported copies save in Brief. Open a provider draft from
+Inbox Drafts to copy it. Reopen the local copy to check that its saved text
+persists across a restart. Check that closing or discarding the copy leaves
+the provider draft available.
+
+Choose Send. Verify that preparation starts immediately and the saved revision
+sends once. Check that New message opens the ordinary conversation when
+Brief has the exact sent message.
+
+Use an owned fixture profile for these checks. Check the local save and send
+paths in the Windows Gmail and Outlook fixture specs. Check draft origin,
+account generation and send recovery in the compose and draft repository
+tests.
 
 ## Editable quoted replies
 

@@ -11,6 +11,10 @@ import {
 import type { SlackSendAction, SlackSendAttempt, SlackSendChange } from '../../../shared/web/slackSend';
 import type { SlackSendWork } from '../../workers/slackSendWorker';
 import { describeSyncError } from '../../sourceSyncErrors';
+import { getChatDraft } from '../../../db/chat/chatDrafts';
+import { liveTestSendRefusal } from '../../liveTestGuard';
+import { GROUP_AUDIENCE, slackConversationAudience, slackSelf } from '../../liveTestRecipients';
+import { requestConversationImport } from '../../conversationImport';
 
 interface Dependencies {
   db(): Db;
@@ -48,6 +52,14 @@ export function createSlackSending(deps: Dependencies) {
         if (!current) return;
         changed(current);
         if (result.published) deps.announce(attempt.accountId);
+        // Slack acknowledged the send: its conversation imports at once (messaging-polish D6).
+        if (result.state === 'acknowledged')
+          requestConversationImport({
+            accountId: current.accountId,
+            generation: current.generation,
+            source: 'slack',
+            nativeConversationId: current.nativeConversationId,
+          });
       } catch (error) {
         console.warn('[slack] send work failed:', describeSyncError(error));
         try {
@@ -72,8 +84,28 @@ export function createSlackSending(deps: Dependencies) {
     runs.set(attempt.id, { accountId: attempt.accountId, abort, promise });
     return promise;
   }
+  /**
+   * The live test send guard (add-personal-test-profiles D12), before a send, a resend or a retry is recorded: the
+   * draft's conversation, or the attempt's. Only a direct message passes; a channel or a group DM is refused. A
+   * refusal records nothing; the draft keeps its text.
+   */
+  function refuseOutsideAllowlist(db: Db, action: SlackSendAction): void {
+    const held =
+      action.action === 'send' ? getChatDraft(db, action.draftId) : getSlackSendAttempt(db, action.attemptId);
+    const accountId = held?.accountId ?? '';
+    const refusal = liveTestSendRefusal({
+      sourceKind: 'slack',
+      ...(held?.nativeConversationId
+        ? slackConversationAudience(db, accountId, held.nativeConversationId)
+        : GROUP_AUDIENCE),
+      self: slackSelf(db, accountId),
+    });
+    if (refusal) throw new Error(refusal);
+  }
   async function action(action: SlackSendAction): Promise<SlackSendAttempt> {
     const db = deps.db();
+    if (action.action === 'send' || action.action === 'resend' || action.action === 'retry')
+      refuseOutsideAllowlist(db, action);
     if (action.action === 'send' || action.action === 'resend') {
       const attempt = await writeWithoutHolding(db, () => acceptSlackSend(db, action, now()));
       changed(attempt);

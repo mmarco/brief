@@ -6,7 +6,7 @@
  * One owned profile holds the Slack, WhatsApp, iMessage and Gmail fixtures, whose Anna is one Contact through her
  * shared number and address (+14155551234, anna@example.com), so every reply channel is hers. Slack, WhatsApp and Gmail
  * come through the fixture pages (add-browser-session-sources group 17). Ask answers through the
- * scripted loopback model as the selected llama-server backend (helpers/scriptedModel), so nothing leaves the Mac.
+ * scripted loopback model as the selected Ollama (helpers/scriptedModel), so nothing leaves the Mac.
  * The iMessage stub refuses every send as Messages Automation denied (IMSG_STUB_SCENARIO=send-automation-denied).
  * Stock Electron; no TCC grant is needed.
  */
@@ -96,7 +96,7 @@ test.beforeAll(async () => {
     ...gmailFixtureStateEnv(profile),
   });
   await page.setViewportSize({ width: 1440, height: 900 });
-  await lab.selectBackend('llamacpp');
+  await lab.selectBackend('ollama');
   // The fixture pages (add-browser-session-sources group 17): Gmail with the removed default six (Anna's
   // anna@example.com), Slack with the removed default corpus (Anna Lopez with her address and number), and the fixture
   // WhatsApp Web with Anna Lopez's chat on +14155551234.
@@ -246,7 +246,8 @@ test('Contact reply box shows the Slack format row and shows today’s save as a
   const message = box.getByRole('textbox', { name: 'Message', exact: true });
   const format = box.getByRole('toolbar', { name: 'Slack formatting' });
   await page.getByTestId('contact-edit').focus();
-  await expect(format).toHaveCount(0);
+  await expect(format).toBeVisible();
+  await expect(box).toContainText('Local draft · Send only when ready');
   await expect(box.getByRole('button', { name: 'Send', exact: true })).toBeDisabled();
   await message.focus();
   await expect(format).toBeVisible();
@@ -265,7 +266,8 @@ test('Contact reply box shows the Slack format row and shows today’s save as a
   await expect(box.getByRole('button', { name: 'Attach files', exact: true })).toHaveCount(0);
   await message.selectText();
   await format.getByRole('button', { name: 'Bold', exact: true }).click();
-  await expect(message).toHaveValue('*ship it*');
+  await expect(message).toHaveText('ship it');
+  await expect(box.locator('textarea')).toHaveValue('*ship it*');
   await expect(box.locator('.chat-composer__status')).toHaveText(/^Saved locally · \d{1,2}:\d{2}\s?(AM|PM)$/, {
     timeout: 15_000,
   });
@@ -273,7 +275,7 @@ test('Contact reply box shows the Slack format row and shows today’s save as a
   await box.getByRole('textbox', { name: 'Message', exact: true }).fill('');
   await expect(box.locator('.chat-composer__status')).toBeVisible();
   await page.getByTestId('contact-edit').focus();
-  await expect(format).toHaveCount(0);
+  await expect(format).toBeVisible();
 });
 
 // align-contact-page-with-mocks D6a: the text in the box follows the user across channels.
@@ -284,11 +286,11 @@ test('text typed in the box follows the channel picker', async () => {
   const line = `Carried across channels ${Date.now()}`;
   await box.getByRole('textbox', { name: 'Message', exact: true }).fill(line);
   await chooseChannel('WhatsApp');
-  await expect(replyBox().getByRole('textbox', { name: 'Message', exact: true })).toHaveValue(line, {
+  await expect(replyBox().getByRole('textbox', { name: 'Message', exact: true })).toHaveText(line, {
     timeout: 15_000,
   });
   await chooseChannel('Slack');
-  await expect(replyBox().getByRole('textbox', { name: 'Message', exact: true })).toHaveValue(line, {
+  await expect(replyBox().getByRole('textbox', { name: 'Message', exact: true })).toHaveText(line, {
     timeout: 15_000,
   });
   // Leave nothing pending for the later channels.
@@ -311,13 +313,13 @@ test('a WhatsApp draft typed in the box is the same draft in Chat', async () => 
     conversationHref({ source: 'whatsapp', accountId: account, nativeConversationId: '14155551234@s.whatsapp.net' }),
   );
   const chat = page.getByRole('textbox', { name: 'Message', exact: true });
-  await expect(chat).toHaveValue(line, { timeout: 15_000 });
+  await expect(chat).toHaveText(line, { timeout: 15_000 });
   // Editing it in Chat edits the one draft the box shows.
   await chat.fill(`${line}, edited in Chat`);
   await expect(page.locator('.chat-composer__status')).toContainText('Saved locally', { timeout: 15_000 });
   await openContact(anna.id);
   await chooseChannel('WhatsApp');
-  await expect(replyBox().getByRole('textbox', { name: 'Message', exact: true })).toHaveValue(
+  await expect(replyBox().getByRole('textbox', { name: 'Message', exact: true })).toHaveText(
     `${line}, edited in Chat`,
     { timeout: 15_000 },
   );
@@ -326,7 +328,7 @@ test('a WhatsApp draft typed in the box is the same draft in Chat', async () => 
   await expect(replyBox().locator('.chat-composer__status')).toBeVisible();
 });
 
-test('a Gmail message from the box waits for Undo, and Undo keeps the draft unsent', async () => {
+test('a Gmail message from the box sends once without a countdown', async () => {
   await openContact(anna.id);
   await chooseChannel('Gmail');
   const first = anna.name.split(/\s+/)[0]!;
@@ -343,18 +345,13 @@ test('a Gmail message from the box waits for Undo, and Undo keeps the draft unse
   await editor.click();
   await page.keyboard.insertText(body);
   const status = composer.locator('.mail-composer__status [role="status"]');
-  await expect(status).toHaveText('Saved to Gmail', { timeout: 20_000 });
+  await expect(status).toHaveText('Saved in Brief', { timeout: 20_000 });
   const sendsBefore = gmailSendCalls();
   await composer.getByRole('button', { name: 'Send', exact: true }).click();
-  await composer.getByRole('button', { name: 'Undo', exact: true }).click();
-  await expect(status).toHaveText('Saved to Gmail');
-  await expect(editor).toContainText(body);
-  // Past the 5 s Undo window with a second to spare: an undone send never goes out.
-  await page.waitForTimeout(6_000);
-  expect(gmailSendCalls()).toBe(sendsBefore);
-  await expect(editor).toContainText(body);
-  await composer.getByRole('button', { name: 'Close', exact: true }).click();
-  await expect(composer).toHaveCount(0);
+  await expect(composer.getByRole('button', { name: 'Undo', exact: true })).toHaveCount(0);
+  await expect.poll(gmailSendCalls, { timeout: 30_000 }).toBe(sendsBefore + 1);
+  await expect(composer).toHaveCount(0, { timeout: 60_000 });
+  expect(gmailSendCalls()).toBe(sendsBefore + 1);
 });
 
 test('an iMessage send refused by Messages Automation says so and keeps the draft', async () => {
@@ -376,12 +373,20 @@ test('an iMessage send refused by Messages Automation says so and keeps the draf
       { timeout: 30_000 },
     )
     .toEqual(['failed-before-dispatch:imessage-automation-denied']);
-  const status = page.getByRole('region', { name: 'Messages delivery status' });
+  const draft = lab.rows<{ draft_id: string }>('SELECT draft_id FROM imessage_send_batches LIMIT 1')[0]!.draft_id;
+  // The state shows under the send in its conversation (messaging-polish D4).
+  const conversation = lab.rows<{ conversation_id: string }>(
+    'SELECT conversation_id FROM chat_drafts WHERE id=?',
+    draft,
+  )[0]!.conversation_id;
+  await go(
+    conversationHref({ source: 'imessage', accountId: accountOf('imessage'), nativeConversationId: conversation }),
+  );
+  const status = page.locator('[data-chat-send]').filter({ hasText: body });
   await expect(status).toContainText('Not sent', { timeout: 30_000 });
   await expect(status).toContainText("Messages didn't allow");
   await expect(status).toContainText('System Settings');
   await expect(status.getByRole('button', { name: 'Send again…' })).toHaveCount(0);
-  const draft = lab.rows<{ draft_id: string }>('SELECT draft_id FROM imessage_send_batches LIMIT 1')[0]!.draft_id;
   expect(lab.count('SELECT count(*) n FROM chat_drafts WHERE id=?', draft)).toBe(1);
   // Nothing is retried by itself.
   await page.waitForTimeout(3_000);
@@ -418,7 +423,7 @@ async function sendSlackDm(body: string): Promise<void> {
     })
     .toBe(1);
   // The attempt shows its progress in the box, under Slack text sending's own wording.
-  await expect(box.getByLabel('Slack delivery history').getByRole('status').last()).toHaveText('Sent', {
+  await expect(box.locator('.chat-composer__status')).toHaveText('Sent', {
     timeout: 30_000,
   });
 }
@@ -428,10 +433,9 @@ test('a Slack DM sends from the box through the held DM, with no Attach files', 
   await chooseChannel('Slack DM');
   await expect(replyBox().getByRole('button', { name: /^Reply on Slack DM · .+ · @/ })).toBeVisible();
   await expect(replyBox().getByRole('button', { name: 'Attach files', exact: true })).toHaveCount(0);
-  await expect(replyBox()).toContainText('Local draft · Send only when ready');
   await sendSlackDm(`E2E Contact Slack DM ${Date.now()}`);
   // The published send released its draft: the box is empty again and may switch channel.
-  await expect(replyBox().getByRole('textbox', { name: 'Message', exact: true })).toHaveValue('', { timeout: 15_000 });
+  await expect(replyBox().getByRole('textbox', { name: 'Message', exact: true })).toHaveText('', { timeout: 15_000 });
   await expect(replyBox()).not.toContainText('Could not save');
   await chooseChannel('WhatsApp');
   await expect(page.getByText(/This draft is not saved yet/)).toHaveCount(0);

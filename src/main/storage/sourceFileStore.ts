@@ -178,7 +178,7 @@ export interface PublishOptions<J extends SourceFileJob> {
   failedCode: string;
   maxJobs?: number;
   /** Only sources using the message attachment policy set this. */
-  automaticLimitBytes?: number;
+  automaticLimitBytes?: number | (() => number);
   automaticLimitExempt?(job: J): boolean;
   progressOptions?: Parameters<typeof watchSourceFileProgress>[2];
 }
@@ -291,9 +291,11 @@ export async function publishSourceFiles<J extends SourceFileJob>(
     let stopWatching = (): void => {};
     try {
       const tempPath = await safeSourceFilePath(root, account, temp);
+      const configuredLimit =
+        typeof options.automaticLimitBytes === 'function' ? options.automaticLimitBytes() : options.automaticLimitBytes;
       const automaticLimit =
         options.automaticLimitBytes !== undefined && job.requested_at == null && !options.automaticLimitExempt?.(job)
-          ? options.automaticLimitBytes
+          ? configuredLimit
           : undefined;
       stopWatching = watchSourceFileProgress(tempPath, abort, {
         ...options.progressOptions,

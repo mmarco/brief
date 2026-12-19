@@ -27,6 +27,7 @@ import { DrilldownLink as Link } from '../NavigationLink.js';
 import { Button } from '../ui/button.js';
 import { Icon } from '../ui/Icon.js';
 import { AddPerson } from './groupParts.js';
+import { NameMatchCard } from './NameMatchCard.js';
 import { resultLine, reviewAnswerKey, suggestionStatusText, type ReviewAnswer } from './peopleReview.js';
 
 const SECTIONS: ReadonlyArray<{ id: ReviewSection; title: string }> = [
@@ -35,7 +36,11 @@ const SECTIONS: ReadonlyArray<{ id: ReviewSection; title: string }> = [
   { id: 'suggested-groups', title: 'Suggested group' },
 ];
 const refOf = (item: PeopleReviewItem): string =>
-  item.kind === 'suggested-group' ? `suggestion:${item.suggestionId}` : `contact:${item.contactId}`;
+  item.kind === 'suggested-group'
+    ? `suggestion:${item.suggestionId}`
+    : item.kind === 'name-match'
+      ? `name-match:${item.revision}`
+      : `contact:${item.contactId}`;
 const sourceLabel = (source: string | undefined): string =>
   CONTENT_SOURCE_LABELS[source as keyof typeof CONTENT_SOURCE_LABELS] ?? 'A source';
 const reviewError = (err: unknown): string => {
@@ -57,7 +62,7 @@ export function ReviewTab({
   onItem,
 }: {
   review: PeopleReviewCounts | null;
-  /** The item the address names (Review again), as `contact:<id>` or `suggestion:<id>`. */
+  /** The item the address names, as `contact:<id>`, `name-match:<id>` or `suggestion:<id>`. */
   item: string | null;
   onItem(ref: string | null): void;
 }): JSX.Element {
@@ -146,7 +151,7 @@ export function ReviewTab({
     const cut = item.indexOf(':');
     const kind = item.slice(0, cut),
       id = item.slice(cut + 1);
-    if ((kind !== 'contact' && kind !== 'suggestion') || !id) return;
+    if ((kind !== 'contact' && kind !== 'name-match' && kind !== 'suggestion') || !id) return;
     let live = true;
     void brief()
       .peopleReviewItem({ kind, id })
@@ -174,9 +179,11 @@ export function ReviewTab({
   const label = (entry: PeopleReviewItem): string =>
     entry.kind === 'suggested-group'
       ? entry.name
-      : entry.kind === 'same-person'
-        ? `${entry.target.displayName} and ${entry.identifier}`
-        : (entry.suggestion?.name ?? entry.identifier);
+      : entry.kind === 'name-match'
+        ? (entry.candidates[0]?.displayName ?? 'Similar names')
+        : entry.kind === 'same-person'
+          ? `${entry.target.displayName} and ${entry.identifier}`
+          : (entry.suggestion?.name ?? entry.identifier);
 
   /** After a saved answer: forget the selection so the next item shows, and read the queue again. */
   const answered = (text: string, nextUndo: ReviewUndo | null): void => {
@@ -244,9 +251,11 @@ export function ReviewTab({
                             ? `${entry.messageCount.toLocaleString()} ${entry.messageCount === 1 ? 'message' : 'messages'}${
                                 entry.latest ? ` · ${formatListDate(entry.latest.at, false, Date.now())}` : ''
                               }`
-                            : entry.kind === 'same-person'
-                              ? `The same name on a ${sourceLabel(entry.suggestion.evidence[0]?.source)} record`
-                              : `${entry.memberCount.toLocaleString()} ${entry.memberCount === 1 ? 'person' : 'people'}`}
+                            : entry.kind === 'name-match'
+                              ? `${entry.candidates.length} contacts · Similar names`
+                              : entry.kind === 'same-person'
+                                ? `The same name on a ${sourceLabel(entry.suggestion.evidence[0]?.source)} record`
+                                : `${entry.memberCount.toLocaleString()} ${entry.memberCount === 1 ? 'person' : 'people'}`}
                         </span>
                       </button>
                     </li>
@@ -312,6 +321,21 @@ export function ReviewTab({
               Review the suggested group {current.name}
             </Button>
           </p>
+        ) : current.kind === 'name-match' ? (
+          <NameMatchCard
+            key={refOf(current)}
+            item={current}
+            onDone={(text) => answered(text, null)}
+            onChanged={() => {
+              setStatus('These contacts changed. Check the matches again.');
+              reload();
+            }}
+            onSkip={() => {
+              setSkipped((now) => new Set(now).add(refOf(current)));
+              setChosen(next ? refOf(next) : null);
+              setStatus(next ? null : 'Skipped for now. This match stays in Review.');
+            }}
+          />
         ) : current.kind === 'same-person' ? (
           <DuplicateCard
             key={refOf(current)}
@@ -334,25 +358,31 @@ export function ReviewTab({
             }}
           />
         )}
-        <footer className="brief-review__foot">
-          <Button
-            variant="ghost"
-            size="compact"
-            disabled={!current || !next}
-            onClick={() => {
-              if (!current) return;
-              setSkipped((now) => new Set(now).add(refOf(current)));
-              setChosen(next ? refOf(next) : null);
-              setStatus(null);
-            }}
-          >
-            Skip for now
-          </Button>
-          {next ? <span className="brief-review__next">Next: {label(next)}</span> : <span />}
-          <Button variant="ghost" size="compact" disabled={!undo} onClick={() => void runUndo()}>
-            Undo the last decision
-          </Button>
-        </footer>
+        {current?.kind === 'name-match' ? (
+          next ? (
+            <p className="brief-review__sub">Next: {label(next)}</p>
+          ) : null
+        ) : (
+          <footer className="brief-review__foot">
+            <Button
+              variant="ghost"
+              size="compact"
+              disabled={!current || !next}
+              onClick={() => {
+                if (!current) return;
+                setSkipped((now) => new Set(now).add(refOf(current)));
+                setChosen(next ? refOf(next) : null);
+                setStatus(null);
+              }}
+            >
+              Skip for now
+            </Button>
+            {next ? <span className="brief-review__next">Next: {label(next)}</span> : <span />}
+            <Button variant="ghost" size="compact" disabled={!undo} onClick={() => void runUndo()}>
+              Undo the last decision
+            </Button>
+          </footer>
+        )}
       </div>
     </div>
   );

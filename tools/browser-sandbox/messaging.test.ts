@@ -270,6 +270,15 @@ describe('browser sandbox messaging', () => {
     const afterSend = await handlers.chatHistory?.({ conversation: ref, limit: 25 });
     expect(afterSend?.messages.at(-1)?.preview).toBe('I will post the revised pricing tiers.');
     const sentId = afterSend?.messages.at(-1)?.id;
+    // The send's destination is the conversation of the record this send saved; a send the sandbox does not hold stops.
+    const send = { source: 'slack' as const, accountId: ref.accountId, draftId: draft.id };
+    if (result?.state !== 'acknowledged') throw new Error('Expected an acknowledged Slack send');
+    expect(await handlers.newMessageDestination?.({ ...send, attemptId: result.id })).toEqual({
+      state: 'ready',
+      recordId: sentId,
+      conversation: row.conversation,
+    });
+    expect(await handlers.newMessageDestination?.({ ...send, attemptId: 'absent' })).toEqual({ state: 'stopped' });
     const contactId = row.representative.who?.contact?.id;
     expect(contactId).toBeTruthy();
     expect(

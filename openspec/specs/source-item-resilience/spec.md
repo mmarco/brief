@@ -55,22 +55,23 @@ Brief SHALL store each set-aside item with its source account, its kind, its pro
 - **THEN** the held record stays as it is and is not marked deleted
 
 ### Requirement: A whole account stops only for a failure of a whole page
-Brief SHALL show "Brief needs an update" and stop an account only when a page, a list or a page control does not have the expected form, or when more than 3 items of one kind, and more than a quarter of the items of that kind that a run read, fail their form check. A chat view in which more than 3 chats and more than a quarter of the due chats do not open SHALL count as such a page. One item, or a few items, of an unexpected form SHALL be set aside as "One failed item does not stop its page, its source or its account" defines. The check of a stopped account, its "Check again" action and the rule that nothing is lost SHALL stay as they are. Every provider's account row SHALL offer "Check again" while the account is stopped.
+
+Brief SHALL limit an unreadable source page, list, paging control or widespread form failure to that source on its account. More than three distinct items of one kind and more than one quarter of that kind read during the run SHALL trigger the widespread form rule. More than three chats and more than one quarter of due chats failing to open SHALL trigger the same source pause. A confirmed shared sign-out or incompatible shared identity page SHALL stop the provider account. A source failure SHALL preserve held records and the last committed checkpoint. Settings SHALL offer Check again at the scope that failed.
 
 #### Scenario: The list itself has another form
-- **WHEN** the provider's answer for a page is not a list of the expected form
-- **THEN** the account shows "Brief needs an update", nothing of that answer is stored, and no record is removed
+- **WHEN** a reader receives an unrecognized source list
+- **THEN** only that source pauses on the affected account and the failed read gives no deletion evidence
 
 #### Scenario: Most items fail in the same way
-- **WHEN** 20 of the 50 messages that a run read fail their form check
-- **THEN** the account shows "Brief needs an update", and none of the 20 is set aside
+- **WHEN** 20 of 50 messages fail their form checks
+- **THEN** the mail source pauses, the failed batch contributes no set-aside items, and healthy siblings continue
 
 #### Scenario: A stopped Apple Account
-- **WHEN** the Apple Account shows "Brief needs an update"
-- **THEN** its row offers "Check again"
+- **WHEN** the shared Apple identity page has an incompatible form
+- **THEN** the Apple account offers Check again and its readers wait
 
 ### Requirement: A row reports each failure by its kind
-Brief SHALL give every failure one of 3 kinds. A failure of the account means that no source of the account can be read: a lost sign-in or a changed page. A failure of the source means that this source could not be read in that run: no answer, a request to slow down, or a refusal of the whole mailbox, calendar list or address book. A failure of a part means that the source is connected and one or more items are set aside. The text of a row SHALL name the kind: a failure of a part SHALL give the number of set-aside items and SHALL leave the source shown as connected. The text SHALL NOT say or imply that a connection is lost when only a part failed. No error code, class name or provider text SHALL reach a page: every failure code that Brief can record SHALL have its own plain text, and a code without one SHALL read as a general failure. A source of a stopped account SHALL say that it waits for the account, and SHALL NOT tell the user to sign in when a sign-in does not help.
+Brief SHALL give every failure one of 3 kinds. A failure of the account means that no source of the account can be read: a confirmed lost sign-in or a failure of the shared identity check. A failure of the source means that this source could not be read in that run: a changed source page, widespread item form failures, no answer, a request to slow down, or a refusal of the whole mailbox, calendar list or address book. A failure of a part means that the source is connected and one or more items are set aside. The text of a row SHALL name the kind: a failure of a part SHALL give the number of set-aside items and SHALL leave the source shown as connected. The text SHALL NOT say or imply that a connection is lost when only a part failed. No error code, class name or provider text SHALL reach a page: every failure code that Brief can record SHALL have its own plain text, and a code without one SHALL read as a general failure. A source of a stopped account SHALL say that it waits for the account, and SHALL NOT tell the user to sign in when a sign-in does not help.
 
 #### Scenario: A part failed
 - **WHEN** Outlook Mail holds 5,424 messages and 2 conversations are set aside
@@ -81,7 +82,7 @@ Brief SHALL give every failure one of 3 kinds. A failure of the account means th
 - **THEN** the row says that the import stopped because the provider did not answer, and that Brief tries again
 
 #### Scenario: A sibling source of a stopped account
-- **WHEN** an Apple Account shows "Brief needs an update" because of Apple Notes
+- **WHEN** an Apple Account shows "Brief needs an update" because its shared identity page changed
 - **THEN** Apple Contacts says that it waits for the account, and does not say "sign in again"
 
 #### Scenario: An unknown code
@@ -93,14 +94,14 @@ Brief SHALL give every failure one of 3 kinds. A failure of the account means th
 - **THEN** the row says that the data is protected and that Brief cannot read it, and does not say that Brief waits to retry
 
 ### Requirement: A failure shows only while nothing was committed after it
-Brief SHALL show a failure of a source on its row only until a later run of that account commits a page or completes. A failure SHALL be recorded in the same way for a run that Connect, Reimport or the start of Brief began as for a scheduled check. A restart of Brief SHALL NOT be necessary to clear a failure. The Content page and the chat notice SHALL follow the same rule.
+Brief SHALL show a failure of a source on its row only until a later run of that account commits a page or completes. For a source reader incompatibility, Brief SHALL clear the warning only after a valid read through the affected operation. A failure SHALL be recorded in the same way for a run that Connect, Reimport or the start of Brief began as for a scheduled check. A restart of Brief SHALL NOT be necessary to clear a failure. The Content page and the chat notice SHALL follow the same rule.
 
 #### Scenario: A later run goes on
-- **WHEN** a run of Gmail fails and the next run commits a page
+- **WHEN** a run of Gmail fails transiently and the next run commits a page
 - **THEN** the Gmail row shows the import state again, with no failure text
 
 #### Scenario: A failure at the start of Brief
-- **WHEN** the first run after the start of Brief fails for iMessage and a scheduled check later imports messages
+- **WHEN** the first run after the start of Brief fails transiently for iMessage and a scheduled check later imports messages
 - **THEN** the iMessage row and the chat notice show no failure
 
 ### Requirement: File downloads take turns
@@ -111,8 +112,28 @@ A file whose download fails for a reason of that file SHALL NOT stop the downloa
 - **THEN** the 40 older files download, and the row shows 1 file that needs attention
 
 ### Requirement: Every source passes the same proof
-Brief SHALL have one acceptance suite that gives each source connector the same 5 faults on fixture data: 1 item of an unexpected form, 1 item that the provider never gives, 1 container that fails, 1 page of an unexpected form, and 1 set-aside item that the provider gives at a later run. A source SHALL be accepted only when, for the first 3 faults, the walk completes, the other items are stored, the failed part is in the set-aside list and the account stays connected; when, for the 4th fault, the account stops and nothing is lost; and when, for the 5th fault, the item is stored and leaves the list. A new source SHALL pass the suite before it ships.
+Brief SHALL have one acceptance suite that gives each source connector the same 5 faults on fixture data: 1 item of an unexpected form, 1 item that the provider never gives, 1 container that fails, 1 page of an unexpected form, and 1 set-aside item that the provider gives at a later run. A source SHALL be accepted only when, for the first 3 faults, the walk completes, the other items are stored, the failed part is in the set-aside list and the account stays connected; when, for the 4th fault, only that source on that account pauses, healthy siblings remain eligible and nothing is lost; and when, for the 5th fault, the item is stored and leaves the list. A new source SHALL pass the suite before it ships.
 
 #### Scenario: A new source
 - **WHEN** a source is added to Brief
 - **THEN** its connector runs in the acceptance suite and passes the 5 faults
+
+### Requirement: Every source recovers through its affected read
+
+Brief SHALL keep source warnings across restart and retry through the affected operation automatically and on explicit retry. Each connector SHALL apply item and container isolation to its fallback reads. Recovery SHALL honor current binding, generation and enabled state.
+
+#### Scenario: Gmail requests thread details for a known message
+- **WHEN** an isolated detail lookup fails its form check twice
+- **THEN** Gmail sets the affected item aside and commits valid mail
+
+#### Scenario: A local or browser reader remains incompatible
+- **WHEN** an unrelated read succeeds after a source pause
+- **THEN** the source warning persists until a valid retry exercises the affected operation
+
+#### Scenario: An earlier build stopped the provider account
+- **WHEN** shared identity is verified and recovery resolves or reclassifies all recorded stopping causes
+- **THEN** Brief preserves proven source warnings and independent failures, releases sibling blocks caused by the old shared stop, and resumes eligible imports at their checkpoints
+
+#### Scenario: The account changes during a retry
+- **WHEN** the user disconnects or replaces the source binding before the read settles
+- **THEN** the earlier run cannot resume the source or clear the new binding's warning

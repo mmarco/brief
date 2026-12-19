@@ -4,8 +4,7 @@
  * that matches no card). The Apple Contacts run imports them as read-only Apple groups with their members, as the
  * removed local reader did. A group removed at iCloud leaves Brief at the next run, through the change set.
  *
- * Stock Electron on a temporary profile. Apple Calendar has no fixture (D10): the spec holds its check back and does
- * the user's Check again, as `apple-notes-source-content.spec.ts` does.
+ * Stock Electron uses a temporary profile. Apple Contacts imports independently of Calendar.
  */
 import { test, expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -15,6 +14,8 @@ import Database from 'better-sqlite3';
 import { connectAppleFixture } from './helpers/appleBrowserFixture';
 
 const CHECK_MS = 180_000;
+
+test.skip(process.platform !== 'darwin', 'Apple Contacts acquisition requires macOS');
 
 interface ContactsControl {
   __briefBrowserFixture: { icloud: { contacts: { removeGroup(id: string): void } } };
@@ -30,7 +31,7 @@ test('iCloud contact groups arrive with their members, and a group removed at iC
     app = await electron.launch({
       args: ['.', `--user-data-dir=${dir}`],
       timeout: 30_000,
-      env: { ...process.env, BRIEF_CONTACTS_FIXTURE: 'groups', BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1' },
+      env: { ...process.env, BRIEF_CONTACTS_FIXTURE: 'groups', BRIEF_OLLAMA_ORIGIN: 'http://127.0.0.1:1' },
     });
     const running = app;
     const page: Page = await running.firstWindow();
@@ -53,7 +54,7 @@ test('iCloud contact groups arrive with their members, and a group removed at iC
           })
           .sort((a, b) => a.name.localeCompare(b.name)),
       );
-    /** Holds the Calendar check back, makes the Contacts check due, does Check again and wakes the scheduler. */
+    /** Makes the fixture Contacts check due and wakes the scheduler. */
     const runContacts = async (): Promise<void> => {
       const db = new Database(join(dir, 'brief.db'));
       let contacts: string | undefined;
@@ -61,17 +62,12 @@ test('iCloud contact groups arrive with their members, and a group removed at iC
         const account = (source: string) =>
           db.prepare('SELECT id FROM source_accounts WHERE source=?').pluck().get(source) as string | undefined;
         contacts = account('apple-contacts');
-        // A block of its own cause, which Check again does not lift (see `holdAppleCalendarBack`).
-        db.prepare(
-          "UPDATE source_sync_schedule SET blocked_reason='unavailable',error_code='held-by-test',next_eligible_at=? WHERE account_id=?",
-        ).run(Date.now() + 86_400_000, account('apple-calendar') ?? '');
         db.prepare(
           'UPDATE source_sync_schedule SET next_eligible_at=0,failure_count=0,error_code=NULL,blocked_reason=NULL WHERE account_id=?',
         ).run(contacts ?? '');
       } finally {
         db.close();
       }
-      if (contacts) await page.evaluate((id) => window.brief.checkBrowserAccount('apple-contacts', id), contacts);
       await running.evaluate(({ powerMonitor }) => {
         powerMonitor.emit('suspend');
         powerMonitor.emit('resume');

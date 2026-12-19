@@ -16,6 +16,7 @@ import type {
   ChatFavorite,
   ChatThread,
 } from '../../src/shared/web/chat';
+import { CHAT_SOURCES, type ChatSource } from '../../src/shared/web/chat';
 import type { SourceConversationRef, ChatRecipient } from '../../src/shared/web/chatRecipient';
 import type { InboxConversationRef } from '../../src/shared/web/inboxConversationRef';
 import type { MessageStarState } from '../../src/shared/web/messageStars';
@@ -32,7 +33,7 @@ import { effectiveBucket } from './attention';
 import { visibleRecords } from './records';
 
 const MAIL = new Set(['gmail', 'apple-mail', 'outlook-mail']);
-const CHAT = new Set(['slack', 'whatsapp', 'imessage']);
+const CHAT = new Set<string>(CHAT_SOURCES);
 const EMPTY_FIELDS: ComposeFields = { to: '', cc: '', bcc: '', subject: '', markdown: '' };
 type PageScope = Parameters<NonNullable<PreviewHandlers['listInboxConversations']>>[0];
 
@@ -280,16 +281,16 @@ export function createMessagingHandlers(workspace: SandboxWorkspace, runtime: Sa
   const chatNavigation = (): ChatNavigationState => {
     const choice = runtime.read<{
       mode: 'chat' | 'brief';
-      sources: Array<'slack' | 'whatsapp' | 'imessage'>;
+      sources: ChatSource[];
       hiddenAccountIds: string[];
-    }>('chat-navigation', { mode: 'chat', sources: ['slack', 'whatsapp', 'imessage'], hiddenAccountIds: [] });
+    }>('chat-navigation', { mode: 'chat', sources: [...CHAT_SOURCES], hiddenAccountIds: [] });
     return {
       ...choice,
       accountIds: workspace.accounts
         .filter(
           (account) =>
             CHAT.has(account.source) &&
-            choice.sources.includes(account.source as 'slack' | 'whatsapp' | 'imessage') &&
+            choice.sources.includes(account.source as ChatSource) &&
             !choice.hiddenAccountIds.includes(account.id) &&
             visibleAccount(account.id),
         )
@@ -300,7 +301,7 @@ export function createMessagingHandlers(workspace: SandboxWorkspace, runtime: Sa
     workspace.conversations.filter(
       (row) =>
         CHAT.has(row.conversation.source) &&
-        scope.sources.includes(row.conversation.source as 'slack' | 'whatsapp' | 'imessage') &&
+        scope.sources.includes(row.conversation.source as ChatSource) &&
         (scope.accountIds.length === 0 || scope.accountIds.includes(row.conversation.accountId)) &&
         visibleAccount(row.conversation.accountId),
     );
@@ -312,7 +313,7 @@ export function createMessagingHandlers(workspace: SandboxWorkspace, runtime: Sa
       accountId: row.conversation.accountId,
       nativeConversationId: row.conversation.identity.id,
       label: item.label ?? item.who?.name ?? item.title ?? 'Conversation',
-      kind: source === 'slack' ? 'channel' : 'direct',
+      kind: workspace.conversationKinds[row.key] ?? (source === 'slack' ? 'channel' : 'direct'),
       newest: item.timestamp,
       count: rowRecords(row).length || row.messageCount,
       unread: readRow(row).unreadCount,
@@ -1170,6 +1171,41 @@ export function createMessagingHandlers(workspace: SandboxWorkspace, runtime: Sa
         ? [{ name: 'shipit', image: null, animated: false, aliasChar: '🚀' }]
         : [],
     slackSendAttempt: (id) => slackAttempts()[id] ?? null,
+    /**
+     * Where a new message's send opens, by the record this sandbox saved for it: a sent record is named by its send
+     * (`<conversation key>:sent:<id>`, or `sandbox-sent-<id>` for mail without a conversation). The id is the Slack
+     * attempt, the mail compose session, or a WhatsApp or Messages batch's first part. Until the record exists the
+     * send waits; a send this sandbox does not hold is stopped.
+     */
+    newMessageDestination: ({ source, accountId, draftId, attemptId }) => {
+      const sentId =
+        source === 'whatsapp'
+          ? whatsappBatches()[attemptId]?.draftId === draftId
+            ? whatsappBatches()[attemptId]?.operations[0]?.id
+            : undefined
+          : source === 'imessage'
+            ? imessageBatches()[attemptId]?.draftId === draftId
+              ? imessageBatches()[attemptId]?.parts[0]?.id
+              : undefined
+            : source === 'slack'
+              ? slackAttempts()[attemptId]?.draftId === draftId
+                ? attemptId
+                : undefined
+              : drafts()[attemptId]
+                ? attemptId
+                : undefined;
+      if (!sentId || !visibleAccount(accountId)) return { state: 'stopped' };
+      const record = sent().find(
+        (item) =>
+          item.source === source &&
+          item.accountId === accountId &&
+          (item.id === `sandbox-sent-${sentId}` || item.id.endsWith(`:sent:${sentId}`)),
+      );
+      const row = record ? rowForRecord(record.id) : undefined;
+      return record && row
+        ? { state: 'ready', recordId: record.id, conversation: row.conversation }
+        : { state: 'waiting' };
+    },
     slackSendAttempts: ({ accountId, draftId, cursor, limit }) => {
       const all = Object.values(slackAttempts())
         .filter((attempt) => attempt.accountId === accountId && (!draftId || attempt.draftId === draftId))

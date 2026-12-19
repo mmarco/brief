@@ -1,7 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import type { PriorityAnswer, PriorityMatchText } from '../../db/inbox/priorityAnswers';
-import { DEFAULT_LLM_SETTINGS, type PriorityClassifierRoute } from '../../shared/web/types/settings';
+import {
+  DEFAULT_MATCHING_MODELS,
+  DEFAULT_SHORTLIST_MODEL,
+  type PriorityClassifierRoute,
+} from '../../shared/web/types/settings';
 import { RankedSession, type RankedSessionDeps } from './rankedSession';
+
+/** OpenRouter's default stages (simplify-ai-provider-settings D1). */
+const SHORTLIST = { provider: 'openrouter' as const, model: DEFAULT_SHORTLIST_MODEL };
+const OPENROUTER_DECISION: PriorityClassifierRoute = {
+  provider: 'openrouter',
+  kind: 'decision',
+  model: DEFAULT_MATCHING_MODELS.openrouter.id,
+};
 
 type Sent = { url: string; body: Record<string, unknown>; headers: Headers; redirect: RequestInit['redirect'] };
 type Target = { id: string; text: string; conversation: string };
@@ -53,7 +65,7 @@ function harness(input: {
         const target = byId.get(id)!;
         return input.readInput?.(target) ?? { kind: 'text', text: target.text };
       }),
-    routes: () => ({ reranker: DEFAULT_LLM_SETTINGS.priorityReranker, classifier: input.classifier }),
+    routes: () => ({ shortlist: SHORTLIST, classifier: input.classifier }),
     gate: () => ({ tryStartMatch: () => ({ ok: true }), providerWait: () => {} }),
     options: (route) => ({ provider: route.provider, model: route.model, apiKey: 'synthetic-key', fetchImpl }),
     write: async (answers) => {
@@ -89,7 +101,7 @@ describe('ranked provider session', () => {
         { id: 'local-a', text: 'Plan the launch', conversation: 'same-thread' },
         { id: 'local-b', text: 'Set the date', conversation: 'same-thread' },
       ],
-      classifier: DEFAULT_LLM_SETTINGS.priorityClassifier,
+      classifier: OPENROUTER_DECISION,
       respond: (request) => {
         if (request.url.endsWith('/rerank')) return rerank(request, [0.9, 0.8]);
         return Response.json({ answers: { '1': { noul: 0.8 } } });
@@ -139,7 +151,7 @@ describe('ranked provider session', () => {
         { id: 'local-a', text: 'Which date launches?', conversation: 'same-thread' },
         { id: 'local-b', text: 'Confirm the launch invite', conversation: 'same-thread' },
       ],
-      classifier: DEFAULT_LLM_SETTINGS.priorityClassifier,
+      classifier: OPENROUTER_DECISION,
       respond: (request) => {
         if (request.url.endsWith('/rerank')) return rerank(request, [0.9, 0.6]);
         const state = request.body.state;
@@ -220,7 +232,7 @@ describe('ranked provider session', () => {
     const flow = harness({
       priorities: ['Plan launch', 'Hire designer'],
       targets: [{ id: 'local-a', text: 'Schedule launch', conversation: 'thread' }],
-      classifier: DEFAULT_LLM_SETTINGS.priorityClassifier,
+      classifier: OPENROUTER_DECISION,
       respond: (request) => {
         if (request.url.endsWith('/rerank')) return rerank(request, [0.8]);
         if (String(request.body.state).startsWith('['))
@@ -244,7 +256,7 @@ describe('ranked provider session', () => {
     const flow = harness({
       priorities: ['Plan launch', 'Hire designer'],
       targets: many,
-      classifier: DEFAULT_LLM_SETTINGS.priorityClassifier,
+      classifier: OPENROUTER_DECISION,
       readInput: (target) =>
         ranks === 2 || target.id === 'local-0'
           ? target.id === 'local-0'

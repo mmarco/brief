@@ -1,6 +1,15 @@
 # Review people and understand Inbox attention
 
-When an unfamiliar sender appears, Brief lets you decide who they are and how their messages should reach you. **People → Review** handles identity decisions. **People → Attention** shows the rules. **Inbox → Prioritized** shows the resulting conversations.
+People opens on **All contacts** even when reviews are waiting. **Review** shows identity decisions. **Attention rules** controls how messages reach you.
+
+## Compare similar names
+
+1. Open **People → Review → Possibly the same person**. You can also choose **Review matches** on a Contact to open that person's group.
+2. Compare the addresses, numbers and sources. Brief can suggest names with different accents, reversed order or an omitted middle name.
+3. Select the Contacts that belong together. Choose **Review merge**.
+4. Check which profile will remain. Confirm the merge.
+
+The other Contacts stay separate. **Keep all separate** dismisses this group. **Skip for now** leaves it in Review. Brief keeps earlier merges. Your source address books stay unchanged.
 
 ## Review a new sender
 
@@ -21,7 +30,7 @@ Check the identifier, the source of the suggested name and the latest held messa
 
 A Contact can inherit attention from Favorites, a group, or the Services or Everyone else default. A personal Contact override takes precedence. Unknown senders default to **Never**. Check the effective setting before changing a whole group. Inbox also considers the conversation and applicable message-type rules.
 
-Hover or focus a sender's name in Inbox to open their card. Select the available Contact's avatar, name or identity to open the profile. The name underlines when you hover or focus the link. Muted source and account details sit below it. For 1 eligible Contact, **Attention rules** offers **Always**, **By priority** and **Never**. **Reset** appears beside the heading only after a personal override. A shared identity gives each holder a profile link without an editable rule. An unavailable profile has no link. If the target message matches priorities, **Matched priority** lists them and marks a Today priority with **Today:**. The help stays closed until you open it. Opening the card does not mark the conversation read.
+Hover or focus a sender's name in Inbox to open their card. Choose **View profile** on the Contact card. When you open a profile from a conversation, the reply box prefers a unique direct destination on the same account. Check the recipient before you send. The card shows the source and account together below the name. Only **View profile** opens the profile. For 1 eligible Contact, **Attention rules** offers **Always**, **By priority** and **Never**. **Reset** appears beside the heading only after a personal override. A shared identity gives each holder a profile link without an editable rule. An unavailable profile has no link. A sender that no Contact holds shows **Find in People** in place of **View profile**. If the target message matches priorities, **Matched priority** lists them and marks a Today priority with **Today:**. The help stays closed until you open it. Opening the card does not mark the conversation read.
 
 <DiagramFigure name="inbox-attention" title="Where an incoming message appears" :height="348" />
 

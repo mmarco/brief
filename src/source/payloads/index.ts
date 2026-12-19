@@ -20,6 +20,7 @@ import { validateImessagePayload, type ImessagePayload } from './imessage';
 import { validateObsidianPayload, type ObsidianPayload } from './obsidian';
 import { validateOutlookMailPayload, type OutlookMailPayload } from './outlook-mail';
 import { validateSlackPayload, type SlackPayload } from './slack';
+import { validateTeamsPayload, type TeamsPayload } from './teams';
 import { validateWhatsappPayload, type WhatsappPayload } from './whatsapp';
 export interface SourcePayloads {
   gmail: GmailPayload;
@@ -35,6 +36,7 @@ export interface SourcePayloads {
   'google-contacts': GoogleContactsPayload;
   'google-drive': GoogleDrivePayload;
   'outlook-mail': OutlookMailPayload;
+  teams: TeamsPayload;
 }
 /**
  * A kind's own checks, run on a payload that passed the shared ones
@@ -57,4 +59,5 @@ export const PAYLOAD_VALIDATORS: Record<SourceKind, PayloadValidator> = {
   obsidian: validateObsidianPayload,
   slack: validateSlackPayload,
   'outlook-mail': validateOutlookMailPayload,
+  teams: validateTeamsPayload,
 };

@@ -6,9 +6,11 @@ Organises Settings the way people hold their accounts: by brand, then by each ac
 ## Requirements
 
 ### Requirement: Settings lists Brief pages and brands
-Desktop Settings SHALL open Preferences beside the index. The first destinations SHALL be Preferences and Search and Assistant. **People and priorities** SHALL group People and Priority rules. **Accounts & sources** SHALL contain Apple (macOS only), Google, Microsoft, WhatsApp, Obsidian and Slack, in that order. A separate **Browse imported content** link SHALL sit at the bottom of the index, reachable by keyboard and touch. Each destination SHALL have visible selection and keyboard focus.
+Desktop Settings SHALL open Preferences beside the index. The first destinations SHALL be Preferences and Search and Assistant. **People and priorities** SHALL group People and Priority rules. **Accounts & sources** SHALL contain Apple (macOS only), Google, Microsoft, WhatsApp, Slack and Obsidian, in that order. A separate **Browse imported content** link SHALL sit at the bottom of the index, reachable by keyboard and touch. Each destination SHALL have visible selection and keyboard focus.
 
-The index SHALL show the connection state for every known account while Preferences is open, without a hover, brand selection or disclosure to reveal the indicators. Each source without an account SHALL retain a source-level indicator. The most urgent condition of each account or device grouping SHALL win in this order: failure, macOS permission, reconnect, admin approval, retention, importing, then connected or disconnected. The detailed state and count SHALL remain available on the source page. Failed reads SHALL NOT appear connected. Shape SHALL distinguish states independently of color. A short actionable error SHALL appear beside its affected account. Routine state wording SHALL be available on hover, keyboard focus and touch.
+The index SHALL show one selectable row per supported brand, including empty brands. The count, status and accessible text SHALL summarize the same accounts and device facts as the detail pane. Distinguish active and retained accounts. Prioritize failure, permission, reconnect, approval, retention, importing, then connected or disconnected. Preserve unavailable and stale states and visible keyboard focus. Settings SHALL keep the individual sign-in actions. It SHALL omit the Repair sign-ins box, group count, instructions, progress and results throughout Settings.
+
+A source detail page SHALL use the desktop navigation layout at 1040 CSS px and above. Below 1040 px it SHALL use the compact app navigation. Other Settings destinations SHALL retain the shared shell breakpoint.
 
 The address SHALL identify a chosen section. Existing addresses, Back, Forward and reload SHALL retain their destinations. Unknown sections SHALL open Preferences. At 700 CSS px wide and below, bare `/settings` SHALL show the index alone and an explicit section SHALL show its own page with a return to the index.
 
@@ -17,8 +19,8 @@ The address SHALL identify a chosen section. Existing addresses, Back, Forward a
 - **THEN** the Google page is shown again, and Back returns to the page shown before
 
 #### Scenario: Most urgent state in the summary
-- **WHEN** Apple has three connected accounts and Calendars access is not granted
-- **THEN** the Apple entry shows a permission indicator and names the calendar access needed
+- **WHEN** an iCloud account is connected and Messages needs Full Disk Access
+- **THEN** the Apple entry shows a permission indicator and names the access needed for Messages
 
 #### Scenario: Compact window
 - **WHEN** the window is 700px wide and the user opens `/settings`
@@ -45,8 +47,15 @@ The address SHALL identify a chosen section. Existing addresses, Back, Forward a
 #### Scenario: Two accounts at first load
 
 - **WHEN** one Google account is connected and Gmail on a second account needs access
-- **THEN** Preferences stays open and the index shows a distinct status for each account, with error text on the second account alone
-- **AND** focusing its indicator identifies the account and affected app, and choosing the account opens its block without starting an operation
+- **THEN** Preferences stays open and the single Google row reports two accounts and one needing attention
+- **AND** choosing Google shows both accounts, identifies the affected app, and starts no operation. An existing account link focuses its account
+
+#### Scenario: Multiple accounts need sign-in
+
+- **WHEN** two accounts need sign-in and the user opens Settings
+- **THEN** each account keeps its existing status and action, and the index and upgrade notice show no group repair controls
+- **AND** the upgrade notice keeps its information and Dismiss action
+- **AND** Inbox Sources still offers Repair sign-ins for both accounts
 
 ### Requirement: Every source belongs to exactly one brand
 Each source kind SHALL belong to exactly one brand:
@@ -66,14 +75,14 @@ A new source kind SHALL NOT ship without a brand. Moving a source between brands
 ### Requirement: Accounts and apps on a brand page
 A brand page SHALL show:
 - the brand name;
-- one line that says what Brief reads from the brand and that it writes only when the user asks;
+- access to the brand's read and write disclosures through its connection controls;
 - one block per account Brief knows for the brand, each shown once;
 - after the account blocks, the place where the user adds an account: the connect block for a brand that signs in through the browser, or one footer add action for a brand that does not;
 - beside it, the import window for the next addition where the brand's sources take one, and the "What to know" action.
 
 The page SHALL NOT print the disclosure of reads, writes and limits as a list of sentences. Each write that the provider supports SHALL be named in the brand's one line or in "What to know". A browser-session account needs no separate grant for a write: Gmail stars and Outlook flags are allowed for every held account.
 
-An account block SHALL put Work / Personal / Both directly beneath its identity with a 4 CSS px gap and no intervening row. Its View imported data action SHALL open Content with that exact account active. These controls SHALL stay with the account on narrow screens. An account block SHALL name the account the way its brand does and SHALL list one app row per source that account offers. An app row SHALL show exactly one state of that source for that account, with its record count and last check where the source reports them, and SHALL offer only the actions that state allows.
+An account block SHALL put Work / Personal / Both at the right edge of its desktop header. The identity SHALL appear at the left, immediately followed on the same line by any Sign-in needed warning and Sign in again button. At narrower widths, the controls SHALL remain readable, reachable and associated with that account. Its View imported data action SHALL open Content with that exact account active. These controls SHALL stay with the account on narrow screens. An account block SHALL name the account the way its brand does and SHALL combine a single offered service with its account in one unified row. Multiple services SHALL each have one compact line under the shared header. An app row SHALL show exactly one state of that source for that account, with its record count and last check where the source reports them, and SHALL offer only the actions that state allows.
 - The app row SHALL show, below the state, its file-copy progress and Search or Contact projection progress, where the source has them.
 - A failure SHALL be shown where it belongs: a failure of the account on the account's status line, a failure of the source on its app row, each with what failed and how to recover.
 - A pending keep or delete operation SHALL be shown on the account or app row it applies to, with Retry when it has stalled.
@@ -95,7 +104,7 @@ Every action SHALL run the same operation the current Settings runs for that sou
 
 #### Scenario: Google page states its one write
 - **WHEN** the user opens the Google page with a connected Google account
-- **THEN** the page's one line says that Brief writes only the Gmail drafts that the user writes, sends them when the user asks, and stars in Gmail the messages that the user stars
+- **THEN** the connection disclosure says that Brief writes only the Gmail drafts that the user writes, sends them when the user asks, and stars in Gmail the messages that the user stars
 - **AND** the page shows no grant or opt-in row for sending or for star sync
 
 #### Scenario: Provider writes stay explicit
@@ -111,8 +120,8 @@ Every action SHALL run the same operation the current Settings runs for that sou
 ### Requirement: The Apple page reflects this Mac
 On macOS the Apple page SHALL show the following blocks in order.
 
-1. **The Apple Account** — the one Apple Account that Brief reads through the browser, as one account block with its kind selector, its View imported data action and one app row each for iCloud Mail, Contacts, Calendar and Notes. When no Apple Account is connected, the connect block SHALL be shown in its place.
-2. **This Mac** — Messages, the only source that Brief reads on this Mac: its account "Messages on this Mac" when Brief holds one, its state, its import window, Full Disk Access (the only macOS permission that Brief asks for) with its granted, needed or not-asked-yet state and the System Settings action, and the connect, reimport and disconnect actions that its state allows. iCloud Mail, Contacts, Calendar and Notes SHALL NOT ask for a macOS permission.
+1. **This Mac** — Messages, the only source that Brief reads on this Mac: its account "Messages on this Mac" when Brief holds one, its state, its import window, Full Disk Access (the only macOS permission that Brief asks for) with its granted, needed or not-asked-yet state and the System Settings action, and the connect, reimport and disconnect actions that its state allows. iCloud Mail, Contacts, Calendar and Notes SHALL NOT ask for a macOS permission.
+2. **The Apple Account** — the one Apple Account that Brief reads through the browser, as one account block with its kind selector, its View imported data action and one app row each for iCloud Mail, Contacts, Calendar and Notes. When no Apple Account is connected, the connect block SHALL be shown in its place.
 
 Brief SHALL connect only 1 Apple Account. The connect block SHALL say so when one is connected. Apple accounts from different apps SHALL be shown in one block only when they share an exact stored identifier, never because their names are similar. The 4 iCloud apps share the Apple Account's address as their identifier.
 
@@ -138,7 +147,7 @@ Brief SHALL connect only 1 Apple Account. The connect block SHALL say so when on
 - **THEN** the Apple page, its connect block and its permission actions are absent, and direct unsupported source requests are refused by main before any native effect
 
 ### Requirement: WhatsApp and Obsidian pages
-The WhatsApp page SHALL offer the connect block with the title "Link a WhatsApp number" and the import window for new links. It SHALL keep, in "What to know", that Brief links through WhatsApp Web and sends only through an explicit supported action. Brief SHALL link only 1 WhatsApp number. The page SHALL show one account block for that number, with its app rows (the chats with their older-history coverage, and the photos and files with their download state) and the Link again, Check again, Disconnect or Delete imported messages actions its state allows. The Obsidian page SHALL offer "Add Obsidian vault" in the footer and SHALL show one account block per vault. Each vault block SHALL show the folder's name and path, the vault's Work, Personal or Both classification (Both maps to its stored Mixed context), its Notes app row, and the Reimport or Disconnect actions its state allows. Changing the context SHALL relabel the vault's notes as it does today.
+The WhatsApp page SHALL offer the connect block with the title "Link a WhatsApp number" and the import window for new links. It SHALL keep, in "What to know", that Brief links through WhatsApp Web and sends only through an explicit supported action. Brief SHALL link only 1 WhatsApp number. The page SHALL show one account block for that number, with chats, older-history coverage and available file download status in its unified row and the Link again, Check again, Disconnect or Delete imported messages actions its state allows. The Obsidian page SHALL offer "Add Obsidian vault" in the footer and SHALL show one account block per vault. Each vault block SHALL show the folder's name and path, the vault's Work, Personal or Both classification (Both maps to its stored Mixed context), its Notes import state in the same row, and the Reimport or Disconnect actions its state allows. Changing the context SHALL relabel the vault's notes as it does today.
 
 #### Scenario: WhatsApp link revoked
 - **WHEN** WhatsApp revoked the number's linked device
@@ -149,7 +158,7 @@ The WhatsApp page SHALL offer the connect block with the title "Link a WhatsApp 
 - **THEN** its block says the vault is unavailable, keeps its retained notes browsable in Content, and starts no import
 
 ### Requirement: Brief pages keep their settings
-Preferences SHALL hold Appearance (Light, Dark or System), the guided setup entry and the running product version. Search and Assistant SHALL have two tabs in order: Search (default) and AI provider. People SHALL expose its existing group-suggestion consent, backend disclosure and instructions. Priority rules SHALL open the existing People editor. AI provider SHALL hold, in this order: the provider, its key control and its data disclosure; an Ask section with the Ask model, the reasoning effort when the provider offers one, the local model status for Bonsai and the editable Ask instructions; an Inbox priority matching section with the matching switch, the decision model and its background data disclosure. Search SHALL hold semantic search (the embedding model, its download and its state) and a link to the debug page. A link to the former Ask tab or Inbox priority matching tab SHALL open the AI provider tab. Moving these settings SHALL NOT change their saved values, their defaults or when anything is downloaded or requested.
+Preferences SHALL hold Appearance (Light, Dark or System), the guided setup entry and the running product version. Search and Assistant SHALL have two tabs in order: Search (default) and AI provider. People SHALL expose its existing group-suggestion consent, backend disclosure and instructions. Priority rules SHALL open the existing People editor. AI provider SHALL hold, in this order: the row of AI vendors, the selected vendor's data disclosure and its key control or, for Ollama, its local status; an Ask section with the Ask model, the reasoning effort when the vendor offers one and the editable Ask instructions; an Inbox priority matching section with the matching switch, the Shortlist model on OpenRouter only, the Matching model, its background data disclosure, the matching consent for a cloud vendor and the two Slack history choices. Search SHALL hold semantic search (the embedding model, its download and its state) and a link to the debug page. A link to the former Ask tab or Inbox priority matching tab SHALL open the AI provider tab. Moving these settings SHALL NOT change their saved values or when anything is downloaded or requested.
 
 #### Scenario: Ask settings after the move
 - **WHEN** a profile with LLM API and a saved model opens Search and Assistant › AI provider
@@ -167,12 +176,12 @@ Preferences SHALL hold Appearance (Light, Dark or System), the guided setup entr
 The Microsoft page SHALL offer:
 - the connect block with the title "Connect a Microsoft account";
 - the import window (3, 6, 12 or 24 months) for the next Outlook Mail it connects;
-- one line saying that Brief reads Outlook Mail and sends and flags only when the user asks.
+- a connection disclosure saying that Brief reads Outlook Mail and sends and flags only when the user asks.
 
 **Account blocks:**
 - Each Microsoft account Brief holds, connected or with data kept, SHALL have one block naming its sign-in address.
 - The block SHALL show "Personal" for a personal Microsoft account, or "Work" with the organization's domain for a work or school account. This tenant detail SHALL remain separate from the editable account classification.
-- An account block SHALL list one app row per Microsoft source Brief supports. In this release that is Outlook Mail only; sources Brief does not support SHALL be absent, not shown as placeholders.
+- An account block SHALL combine Outlook Mail and the account controls in one row while Outlook Mail is its only service. In this release that is Outlook Mail only; sources Brief does not support SHALL be absent, not shown as placeholders.
 
 **Status:** the account's status line SHALL show its connection state, and the Outlook Mail row SHALL show its import state and what Brief holds:
 
@@ -189,11 +198,11 @@ The Microsoft page SHALL offer:
 
 #### Scenario: Brand summary
 - **WHEN** one Microsoft account needs a sign-in and another is importing
-- **THEN** the Microsoft item in the Settings list shows the sign-in indicator and the affected account
+- **THEN** the Microsoft item in the Settings list shows the sign-in indicator and the number of accounts needing sign-in
 
 ### Requirement: All Settings flows use the reviewed component treatments
 
-Settings and the linked setup, source, model, diagnostic, rule-editing, Content and retention states SHALL follow the frozen design references. The connect block, the account block and the sign-in phases SHALL follow the reference pages of the canvas "Settings · Connection flow and status", which replace the earlier frames of the same surfaces. Each frame that is still in force, and each of the new reference pages, SHALL score at least 95 out of 100 under the per-frame acceptance procedure in design.md. Existing permissions, status details, native handoffs, real progress and recovery actions SHALL remain usable at desktop and compact widths. Icon-only controls SHALL have accessible names, keyboard focus and a touch equivalent.
+Settings and the linked setup, source, model, diagnostic, rule-editing, Content and retention states SHALL follow the frozen design references. The connect block, the account block and the sign-in phases SHALL follow the reference pages of the canvas "Settings · Connection flow and status", which replace the earlier frames of the same surfaces. Each frame that is still in force, and each of the new reference pages, SHALL score at least 95 out of 100 under the per-frame acceptance procedure in design.md. For the six brand compositions, the Compact accounts canvas supersedes earlier frames. Each brand SHALL pass at 1440 and 1040 CSS px with at least 95% similarity for the composition and each critical crop under this change's design procedure. Existing permissions, status details, native handoffs, real progress and recovery actions SHALL remain usable at desktop and compact widths. Icon-only controls SHALL have accessible names, keyboard focus and a touch equivalent.
 
 #### Scenario: Source disclosure and recovery
 - **WHEN** the user opens a source, starts a sign-in, encounters a permission error, or chooses to disconnect
@@ -204,38 +213,82 @@ Settings and the linked setup, source, model, diagnostic, rule-editing, Content 
 - **THEN** the same information available on hover is reachable, and dismissal returns focus to the trigger without changing an account
 
 ### Requirement: One connect block for every source that signs in through the browser
-The Google, Microsoft, Slack, WhatsApp and Apple pages SHALL each show one connect block where the user starts a sign-in. The block SHALL have a title that names what is connected, 1 state line, 1 action and 4 steps in this order: the browser opens, the user signs in, the user closes the window, Brief checks. The second step SHALL use the provider's own act: scanning the code for WhatsApp, signing in for the others. Before a sign-in the block SHALL say that the account is not connected and, for Google and Apple, which apps a sign-in connects. The block SHALL NOT print the facts about sign-in alerts, passkeys, terms and limits as a list of sentences. It SHALL offer them through 1 "What to know" action beside the block, and that action SHALL be reachable by keyboard. The Drive disclosure SHALL stay visible in the Google block before a sign-in starts. The first import window SHALL be 1 row beside the block. iMessage and Obsidian SHALL keep their own connect steps.
+
+The Google, Microsoft, Slack, WhatsApp and Apple pages SHALL each show one connect block where the user starts a sign-in. The block SHALL show what a sign-in connects, the connection state and the available action. Before a sign-in, the block SHALL show **Not connected**. For Google and Apple, the block SHALL also name the apps the sign-in connects. The block SHALL offer **What to know** for sign-in alerts, passkeys, terms, limits and the import pause. The action SHALL be reachable by keyboard. The Drive disclosure SHALL remain visible in the Google block before a sign-in starts. The first import window SHALL appear in one row beside the block. iMessage and Obsidian SHALL keep their own connect steps.
 
 #### Scenario: Before connecting
-- **WHEN** the user opens the Microsoft page with no sign-in in progress
-- **THEN** the connect block says "Not connected", offers Connect, and shows the 4 steps as not started
+
+- **WHEN** the user opens the Microsoft page before a sign-in starts
+- **THEN** the connect block shows **Not connected**, offers **Connect**, and shows the first import window and **What to know**
 
 #### Scenario: The facts
-- **WHEN** the user selects "What to know" on the Apple page
-- **THEN** Brief shows the facts about sign-in alerts, passkeys, terms and the limits of the source, and the page itself does not list them
+
+- **WHEN** the user selects **What to know** on the Apple page
+- **THEN** Brief shows the facts about sign-in alerts, passkeys, terms and its source limits in the disclosure
 
 #### Scenario: Google and Drive
-- **WHEN** the user opens the Google page before a sign-in
-- **THEN** the connect block names Gmail, Calendar, Contacts and Drive, and the Drive disclosure is visible without a further action
+
+- **WHEN** the user opens the Google page before a sign-in starts
+- **THEN** the connect block names Gmail, Calendar, Contacts and Drive, and shows the Drive disclosure
 
 ### Requirement: The connect block shows each phase of a sign-in
-From the moment the user selects Connect, Reconnect or Sign in again, the connect block SHALL show the phase that the sign-in is in. While Brief waits for running imports to pause and starts the browser, the block SHALL say that the browser is opening and SHALL mark the first step as current. While the browser window is open, the block SHALL tell the user to sign in and then close the window, and SHALL mark the second step as current. After the window closed, and until Brief knows the result, the block SHALL say that Brief checks which account is signed in, and SHALL mark the fourth step as current. The block SHALL offer Cancel while the browser is opening or open. The phase SHALL follow what happened, and SHALL NOT be shown from a timer. The same phases SHALL show for every source that signs in through the browser, in Settings, in Setup and in the session that repairs sign-ins.
+
+When the user requests a visible browser sign-in, Brief SHALL show the active phase in a takeover that covers the whole Brief window. Brief SHALL use it for **Connect**, **Reconnect**, **Sign in again**, **Try again**, and **Repair sign-ins**. Brief SHALL use the same takeover in Setup and when Teams opens a Microsoft sign-in. The phase SHALL follow the request and browser session. A timer SHALL NOT set the phase.
+
+The takeover SHALL block all other Brief controls and navigation, including keyboard shortcuts. Brief SHALL keep keyboard focus inside the takeover and announce phase changes. Chrome SHALL remain available for the user's sign-in. The takeover SHALL offer **Cancel** while Chrome opens or stays open. After the request ends, Brief SHALL return to the originating screen and show the existing result. It SHALL restore focus to the initiating control if that control is still available. Otherwise, it SHALL move focus to the result or its heading.
 
 #### Scenario: The browser is opening
-- **WHEN** the user selects Connect and imports of other accounts are still pausing
-- **THEN** the block says that the browser is opening and that imports pause until the window closes, and offers Cancel
+
+- **WHEN** the user asks Brief to open Chrome for sign-in
+- **THEN** Brief immediately shows **Browser is loading…** and tells the user to sign in in Chrome and then close the Chrome window
+- **AND** only the takeover is interactive in Brief
+
+#### Scenario: Reconnect for one account
+
+- **WHEN** the user selects **Sign in again** for a browser account
+- **THEN** the same takeover identifies the provider and prevents a second request while the first is active
+
+#### Scenario: Retry a sign-in
+
+- **WHEN** the user selects **Try again** after a failed browser sign-in
+- **THEN** the takeover shows **Browser is loading…** while Chrome opens, and Brief shows the new result when the request ends
 
 #### Scenario: The browser is open
-- **WHEN** the browser window is on screen
-- **THEN** the block tells the user to sign in in the browser and then close the window
+
+- **WHEN** Chrome opens
+- **THEN** Brief shows **Finish signing in**, tells the user to sign in to the provider in Chrome, and tells them to close the Chrome window to return to Brief
+- **AND** for WhatsApp, Brief tells the user to scan the QR code in Chrome with WhatsApp on their phone
+
+#### Scenario: Repair covers several accounts
+
+- **WHEN** **Repair sign-ins** opens one Chrome window for several accounts
+- **THEN** one takeover tells the user to sign in to the accounts they want to repair, follow the instructions in Chrome, and close the Chrome window when finished
 
 #### Scenario: The window closed
-- **WHEN** the user closes the browser window
-- **THEN** the block says that Brief checks which account is signed in, until the result is known
+
+- **WHEN** the user closes Chrome and Brief is still checking the sign-in
+- **THEN** Brief keeps the takeover in place and shows **Checking your sign-in…**
+- **AND** when the check ends, Brief restores the originating screen with the result
 
 #### Scenario: Cancel
-- **WHEN** the user selects Cancel while the browser is open
-- **THEN** the browser window closes, the block returns to "Not connected", and no account is connected
+
+- **WHEN** the user selects **Cancel** while Chrome opens or stays open
+- **THEN** Brief ends that session without connecting an account and restores the originating screen after cancellation settles
+
+#### Scenario: The browser cannot open
+
+- **WHEN** Brief refuses the sign-in, Chrome is unavailable, or the request settles before a window opens
+- **THEN** Brief removes the takeover and shows the existing result on the originating screen
+
+#### Scenario: The session times out or fails
+
+- **WHEN** the browser session times out or the sign-in fails
+- **THEN** Brief removes the takeover, shows the existing result, and permits a retry when the result offers one
+
+#### Scenario: An action uses a signed-in account without opening Chrome
+
+- **WHEN** the user selects a signed-in identity from Brief’s existing account list and the action uses that session without opening Chrome
+- **THEN** Brief leaves the existing account selection flow available
 
 ### Requirement: The connect block states the result of a sign-in
 When a sign-in ends, the block SHALL state the result. When an account was connected, the page SHALL show that account's block as connected, and the connect block SHALL return to its first state. When no account was connected, the block SHALL say that the source is not connected and SHALL name the reason in plain words: no account was signed in when the window closed, another account was signed in than the one asked for, the limit of accounts of the provider is reached, the account is connected already, the browser is not installed, another sign-in is in progress, the user cancelled, or the window stayed open past its time limit. The step that failed SHALL be marked as failed. The block SHALL offer "Try again" after a failure that the user can repair. The result SHALL stay until the user starts another sign-in or leaves the page. When several signed-in accounts are found and none is new, the block SHALL offer the list to choose from, as it does today.
@@ -253,7 +306,7 @@ When a sign-in ends, the block SHALL state the result. When an account was conne
 - **THEN** the account's block shows "Connected" and its apps show their import state
 
 ### Requirement: Each account shows its connection and what Brief holds
-Each connected or kept account of every source SHALL show 1 block in the same form: the account's name, 1 connection status line, the account's actions, and 1 row for each app of the account. The connection status line SHALL say 1 of: connected with the time of the last check, sign-in needed, stopped because Brief needs an update, disconnected with data kept. It SHALL be separate from the import state of the apps. Each app row SHALL say what Brief holds: the count of records in the app's own noun, how far back they reach where the source has a window, and the import state when an import runs. A row whose count is not known yet SHALL say so and SHALL NOT show zero. The action for the status SHALL be on the status line: Sign in again for a needed sign-in, Check again for a stopped account. "View imported data" and Disconnect SHALL be labelled actions of the block.
+Each connected or kept account of every source SHALL show 1 block in the same form: the account's name, 1 connection status line, the account's actions, and a unified entry for a single service or one compact line per service for multiple services. The connection status line SHALL say 1 of: checking connection, temporarily unavailable, connected with the time of the last check, confirmed sign-in needed, stopped because Brief needs an update, disconnected with data kept. It SHALL be separate from the import state of the apps. Each app row SHALL say what Brief holds: the count of records in the app's own noun, how far back they reach where the source has a window, and the import state when an import runs. A row whose count is not known yet SHALL say so and SHALL NOT show zero. The action for the status SHALL be on the status line: Sign in again for a needed sign-in, Check again for a stopped account. The borderless account menu SHALL precede the kind selector and contain View imported data and any eligible disconnect or retained-data action. For supported accounts the menu SHALL include a checked item for images and PDFs in Search and Ask. Google Drive SHALL disconnect with its account.
 
 #### Scenario: A connected Google account
 - **WHEN** a Google account is connected and Gmail is importing
@@ -267,6 +320,14 @@ Each connected or kept account of every source SHALL show 1 block in the same fo
 - **WHEN** a Slack workspace shows "Brief needs an update"
 - **THEN** its status line says that it is stopped and offers "Check again", and its rows say what Brief keeps
 
+#### Scenario: An old warning is being verified
+- **WHEN** an enabled account previously marked connected has an older sync authentication warning and awaits its launch check
+- **THEN** the account shows Checking connection, stays out of Repair sign-ins and returns to Connected after newer exact-identity confirmation
+
+#### Scenario: Exclude account files from the account menu
+- **WHEN** a user clears the file choice in Account actions
+- **THEN** Brief excludes that account’s files and preserves the choices of other accounts
+
 ### Requirement: Set-aside parts are shown on their app's row
 When parts of an app are set aside (source-item-resilience), the app's row SHALL say that the app is connected, how many records Brief holds and how many parts are set aside, and SHALL offer an action that shows them. The list SHALL give for each part its kind, the reason in plain words, when it first failed and when Brief tries it again. It SHALL NOT show a provider identifier or an error code. The connection status line of the account SHALL stay "Connected".
 
@@ -276,7 +337,7 @@ When parts of an app are set aside (source-item-resilience), the app's row SHALL
 
 ### Requirement: Present manageable accounts
 
-Settings SHALL omit confirmed retired connections. The existing deletion lifecycle SHALL govern their deleted records and evidence. Settings SHALL preserve ambiguous accounts, Messages on this Mac, and Obsidian. Multiple accounts SHALL form an initially expanded, keyboard-accessible group. A collapsed group SHALL report its count and actionable status. Single accounts SHALL appear directly.
+Settings SHALL omit confirmed retired connections. The existing deletion lifecycle SHALL govern their deleted records and evidence. Settings SHALL preserve ambiguous accounts, Messages on this Mac, and Obsidian. Manageable accounts SHALL appear directly as stacked entries. An account-specific link SHALL reach its entry without an expander.
 
 #### Scenario: Deleted local Apple imports
 
@@ -302,3 +363,36 @@ Settings SHALL use friendly account names, source-specific counts, a single conn
 - **WHEN** a person inspects the source Settings
 - **THEN** the import-window controls show abbreviated months, minute ages use “min”, and a coverage detail starts with “Back to”
 - **AND** the applicable rows use “iCloud Mail”, “Chats” and “cards”, the iCloud Mail More menu offers Disconnect, and “What to know” uses the ink color
+
+### Requirement: Show connection progress separately from service sync
+
+Settings SHALL show a shared progress summary, a status for each enabled account and separate access and sync details for each service. Settings SHALL distinguish current evidence from earlier successful checks. Settings SHALL offer **Check all connections** and **Check now** for an eligible unresolved account.
+
+#### Scenario: Compact connection summary
+- **WHEN** the user views the connection count in Settings or Inbox
+- **THEN** Brief shows a refresh icon beside the count without a permanent explanation or a separate text button
+- **AND** pointer hover or keyboard focus shows what Check all connections does and the applicable retry timing
+
+#### Scenario: The first snapshot contains a retryable import error
+- **WHEN** Brief starts verification with an older transient import error
+- **THEN** the navigation and account show “Checking connection” and the summary counts each enabled identity once
+- **AND** the service retains the last successful sync and any delay without an “Import stopped” alarm
+
+#### Scenario: The connection check is inconclusive
+- **WHEN** Brief schedules a silent retry
+- **THEN** Settings shows the remaining time, explains automatic retry and offers “Check now” when allowed
+- **AND** the account stays out of Repair sign-ins until Brief confirms sign-out
+
+#### Scenario: A confirmed problem needs action
+- **WHEN** Brief confirms a sign-out, denied permission or adapter stop during a batch
+- **THEN** Settings immediately shows the affected account or service and its existing recovery action even while others check
+- **AND** other accounts continue and imported records remain available
+
+#### Scenario: The user checks all accounts
+- **WHEN** the user selects “Check all connections”
+- **THEN** Settings shows progress, joins current checks and keeps existing confirmed blockers visible
+- **AND** it shows “All accounts connected” only after all enabled connections have current evidence and separately names any pending or delayed services
+
+#### Scenario: The status read fails
+- **WHEN** Settings cannot get a fresh snapshot
+- **THEN** it labels previous results as stale or shows status unavailable and does not claim current success or sign-out

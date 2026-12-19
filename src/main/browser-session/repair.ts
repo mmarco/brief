@@ -30,7 +30,8 @@ import type { SignedInIdentity } from './identity';
 import { ChromeUnavailableError, type BrowserSession } from './index';
 import { ACCOUNT_LIMITS, accountLimit } from './limits';
 import { newIdentities } from './signedInIdentities';
-import { providerSessionStillNeeded, readIdentitiesHidden, signInUrl } from './signIn';
+import { identitiesBefore, markSessionUnusable, recordSignedIn } from './signedInRecord';
+import { providerSessionStillNeeded, readIdentityListHidden, signInUrl, signInWindowTiming } from './signIn';
 import type { VisibleSessionEnd } from './visibility';
 
 /** What a repair uses of the browser session. */
@@ -39,6 +40,9 @@ export type RepairSession = Pick<BrowserSession, 'visibility' | 'origins' | 'rem
 export interface BrowserRepairDeps {
   db: Db;
   now(): number;
+  profileExists?(): boolean;
+  log?(line: string): void;
+  monotonic?(): number;
   /** The browser session. Rejects with `ChromeUnavailableError` while Chrome is unavailable. */
   session(): Promise<RepairSession>;
   /** How long one identity read of a loaded app page waits for its signals. */
@@ -107,12 +111,13 @@ export async function runBrowserRepair(
   deps: BrowserRepairDeps,
   onProgress: (progress: BrowserRepairProgress) => void,
 ): Promise<BrowserRepairResult> {
+  const timing = signInWindowTiming(deps);
   // `opening` comes first: the start of the browser session can take time.
   deps.onPhase?.('opening');
   const accounts = [...new Map(request.accounts.map((account) => [keyOf(account), account])).values()];
   let results: BrowserRepairOutcomes = accounts.map((account) => ({ account, label: null, outcome: 'failed' }));
   try {
-    const { result, ended } = await repair(accounts, deps, onProgress);
+    const { result, ended } = await repair(accounts, deps, onProgress, timing);
     results =
       result.kind === 'closed'
         ? result.progress.map((entry) => ({
@@ -127,6 +132,7 @@ export async function runBrowserRepair(
           }));
     return result;
   } finally {
+    timing.write();
     deps.onPhase?.('done', results);
   }
 }
@@ -135,6 +141,7 @@ async function repair(
   accounts: readonly BrowserAccountKey[],
   deps: BrowserRepairDeps,
   onProgress: (progress: BrowserRepairProgress) => void,
+  timing: ReturnType<typeof signInWindowTiming>,
 ): Promise<{ result: BrowserRepairResult; ended?: VisibleSessionEnd }> {
   const { db } = deps;
   const entries = new Map<string, Entry>(
@@ -151,6 +158,7 @@ async function repair(
   let session: RepairSession;
   try {
     session = await deps.session();
+    timing.sessionReady();
   } catch (error) {
     if (error instanceof ChromeUnavailableError) return { result: { kind: 'unavailable', reason: error.reason } };
     throw error;
@@ -162,16 +170,23 @@ async function repair(
       : ({ provider: plan.provider, mode: 'connect' } as const);
     return signInUrl(signIn, session.origins(plan.provider));
   });
-  const readAll = async (browser: AttachedBrowser): Promise<Identities> => {
-    const found: Identities = new Map();
-    for (const provider of providers)
-      found.set(
-        provider,
-        await readIdentitiesHidden(browser, provider, session.origins(provider), {
-          ...(deps.probeTimeoutMs !== undefined ? { probeTimeoutMs: deps.probeTimeoutMs } : {}),
-        }),
-      );
-    return found;
+  const profileExists = deps.profileExists?.() ?? true;
+  const remembered: Identities = new Map();
+  const live: BrowserProvider[] = [];
+  const sources = providers.map((provider) => {
+    const initial = identitiesBefore(db, provider, profileExists);
+    if (initial.source === 'live') live.push(provider);
+    else remembered.set(provider, initial.identities);
+    return initial.source;
+  });
+  const read = (browser: AttachedBrowser, provider: BrowserProvider) =>
+    readIdentityListHidden(browser, provider, session.origins(provider), {
+      ...(deps.probeTimeoutMs !== undefined ? { probeTimeoutMs: deps.probeTimeoutMs } : {}),
+    });
+  const readBefore = async (browser: AttachedBrowser): Promise<Identities> => {
+    const before = new Map(remembered);
+    for (const provider of live) before.set(provider, (await read(browser, provider)).identities);
+    return before;
   };
 
   /** Binds each plan's account whose identity is signed in. Returns the providers of a wrong sign-in. */
@@ -216,10 +231,20 @@ async function repair(
       urls,
       ...(deps.signal ? { signal: deps.signal } : {}),
       ...(deps.onPhase ? { onPhase: deps.onPhase } : {}),
-      before: readAll,
+      ...(live.length > 0 ? { before: readBefore } : {}),
+      shown: () => {
+        timing.shown(`repair window providers=${providers.join(',')} before=${sources.join(',')}`);
+        markSessionUnusable(db, providers);
+      },
       after: async (browser, { before, ended }) => {
         if (ended === 'cancelled') return;
-        wrong = bind(before ?? new Map(), await readAll(browser));
+        const after: Identities = new Map();
+        for (const provider of providers) {
+          const { identities, complete } = await read(browser, provider);
+          if (complete) recordSignedIn(db, provider, identities, deps.now());
+          after.set(provider, identities);
+        }
+        wrong = bind(before ?? remembered, after);
       },
     });
     if (shown.kind === 'busy') return { result: { kind: 'busy' } };

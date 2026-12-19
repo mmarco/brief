@@ -22,6 +22,17 @@
   max-height: 42px;
   object-fit: contain;
 }
+.brief-theme .message-media-strip--whatsapp {
+  max-width: 100%;
+}
+.brief-theme .message-media-strip--whatsapp .message-media-strip__preview {
+  width: min(168px, 100%);
+  height: 144px;
+  flex: 0 1 168px;
+}
+.brief-theme .message-media-strip--whatsapp .message-media-strip__preview img {
+  max-height: 126px;
+}
 
 /* One line per child: source line, subject line, then for mail the history slot, a rule and the envelope (D9). */
 .brief-theme .reader-pane-header {
@@ -105,7 +116,7 @@
 }
 .brief-theme .reader-pane-header--messages {
   --brief-type-reader-heading: var(--brief-type-title);
-  background: var(--brief-paper);
+  background: var(--brief-surface);
 }
 .brief-theme .reader-pane-header--messages .reader-pane-title {
   background: transparent;
@@ -513,17 +524,6 @@
 .brief-theme .chat-message--slack .chat-message__bubble .chat-reactions {
   margin-top: 4px;
 }
-.brief-theme .chat-message--slack .chat-reactions .message-reaction-chip {
-  min-height: 32px;
-  border-radius: 999px;
-  background: var(--brief-paper);
-}
-.brief-theme
-  .chat-message--slack
-  .chat-reactions
-  .message-reaction-chip:is([data-self], :hover, [aria-expanded='true']) {
-  background: var(--brief-hover);
-}
 .brief-theme .chat-message--slack .chat-message__thread-summary {
   display: flex;
   flex-wrap: wrap;
@@ -644,33 +644,6 @@
   font: var(--brief-type-label);
 }
 
-.brief-theme .chat-conversation-page[data-source='whatsapp'] {
-  min-height: 0;
-  overflow: auto;
-  background: var(--brief-paper);
-}
-.brief-theme
-  .chat-conversation-page[data-source='whatsapp']
-  > :is(.chat-conversation-header, .chat-conversation-columns, .chat-source-notice, .chat-page-content) {
-  width: min(760px, 100%);
-  margin-inline: auto;
-  border-inline: 1px solid var(--brief-outline);
-  background: var(--brief-surface);
-}
-.brief-theme .chat-conversation-page[data-source='whatsapp'] > .chat-conversation-header {
-  min-height: 84px;
-  padding: 16px 24px;
-  background: var(--brief-paper);
-}
-.brief-theme .chat-conversation-page[data-source='whatsapp'] > .chat-conversation-columns {
-  flex: none;
-  border-block-end: 1px solid var(--brief-outline);
-}
-.brief-theme .chat-conversation-page[data-source='whatsapp'] .chat-history {
-  flex: none;
-  height: 420px;
-  min-height: 0;
-}
 .brief-theme .chat-conversation-page[data-source='whatsapp'] .chat-history__boundary:has(.chat-history__start-label) {
   height: 0;
   padding: 0;
@@ -796,8 +769,47 @@
 .brief-theme .chat-page .chat-thread-pane .chat-composer--timeline {
   padding-inline: 16px;
 }
-.brief-theme .chat-page .chat-composer--timeline .composer-format-row {
-  margin-block-end: 16px;
+.brief-theme .chat-composer .chat-rich-editor__toolbar {
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 3px 8px;
+  border: 1px solid var(--brief-outline);
+  margin: 0;
+  background: var(--brief-surface);
+}
+.brief-theme .chat-composer .chat-rich-editor__toolbar .composer-format-row {
+  margin: 0;
+  min-width: 0;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+}
+.brief-theme .chat-composer .chat-rich-editor__source-toggle {
+  border: 0;
+  margin: 0;
+  margin-inline-start: auto;
+  padding: 4px;
+  color: var(--brief-muted);
+}
+.brief-theme .chat-composer:has(.chat-rich-editor__toolbar) :is(.chat-rich-editor, textarea) {
+  border: 1px solid var(--brief-outline);
+  border-block: 0;
+  border-radius: 0;
+  padding: 10px 12px;
+  font: var(--brief-type-body-line);
+}
+.brief-theme .chat-composer--timeline:has(.chat-rich-editor__toolbar) .chat-rich-editor {
+  min-height: 72px;
+}
+.brief-theme .chat-composer:has(.chat-rich-editor__toolbar) .chat-composer__actions {
+  margin-block-start: 0;
+  border: 1px solid var(--brief-outline);
+  border-block-start: 0;
+  padding: 6px 10px;
+  background: var(--brief-surface);
+}
+.brief-theme .chat-composer:has(.chat-rich-editor__toolbar) .chat-composer__timeline-note {
+  order: 0;
 }
 .brief-theme .chat-page .chat-composer--timeline textarea {
   min-height: 88px;
@@ -814,14 +826,13 @@
   color: var(--brief-muted);
   font: var(--brief-type-small);
 }
-.brief-theme .chat-page .chat-composer--timeline .chat-send:disabled {
-  min-height: 30px;
+.brief-theme .chat-page .chat-composer--timeline .chat-send:disabled:not([aria-busy='true']) {
   border: 1px dashed var(--brief-outline);
   background: var(--brief-surface);
   color: var(--brief-muted);
 }
 .brief-theme .chat-page .chat-thread-pane .chat-composer--timeline .chat-composer__actions {
-  margin-block-start: 3px;
+  margin-block-start: 0;
 }
 .brief-theme .chat-page .chat-composer--timeline[data-source='whatsapp'] {
   padding-block-start: 16px;
@@ -1211,7 +1222,7 @@
   margin-top: 12px;
   color: var(--brief-muted);
 }
-.brief-theme .reader-pane--expanded > .inbox-conversation-reader {
+.brief-theme .reader-pane--expanded > .inbox-conversation-reader:has(.inbox-email-history) {
   width: 100%;
   max-width: 760px;
   margin-inline: auto;
@@ -1237,4 +1248,140 @@
   flex: 1;
   min-height: 0;
   height: auto !important;
+}
+
+.brief-theme .import-issues {
+  margin: 12px 0;
+  padding: 12px 14px;
+  border: 1px solid var(--brief-outline);
+  border-radius: 8px;
+  color: var(--brief-ink);
+  background: var(--brief-surface);
+}
+.brief-theme .import-issues > summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.brief-theme .import-issues__body {
+  display: grid;
+  gap: 10px;
+  margin-top: 12px;
+}
+.brief-theme .import-issues__item p {
+  margin: 3px 0;
+}
+.brief-theme .import-issues__body button {
+  justify-self: start;
+}
+
+/* Right-aligned bubbles have no visible sender line to reserve space for a toolbar. */
+.brief-theme
+  .chat-conversation-page
+  .chat-message--outgoing:is(.chat-message--whatsapp, .chat-message--imessage):not(
+    .chat-message--inline-actions,
+    .chat-message--compact-reply,
+    .chat-message--contact-actions
+  ) {
+  container: outgoing-message / inline-size;
+}
+@container outgoing-message (min-width: 510px) {
+  .brief-theme
+    .chat-conversation-page
+    .chat-message--outgoing:is(.chat-message--whatsapp, .chat-message--imessage)
+    > .chat-message__content {
+    position: relative;
+    max-width: min(560px, calc(100% - 245px));
+  }
+  .brief-theme
+    .chat-conversation-page
+    .chat-message--outgoing:is(.chat-message--whatsapp, .chat-message--imessage)
+    > .chat-message__content
+    > .chat-message-actions {
+    inset-inline-end: calc(100% + 6px);
+    top: 0;
+    padding: 0;
+    width: max-content;
+  }
+}
+@container outgoing-message (width < 510px) {
+  .brief-theme
+    .chat-conversation-page
+    .chat-message--outgoing:is(.chat-message--whatsapp, .chat-message--imessage)
+    > .chat-message__content
+    > .chat-message-actions {
+    position: static;
+    flex-wrap: wrap;
+    width: fit-content;
+    margin-inline-start: auto;
+    padding: 0;
+  }
+  .brief-theme .chat-conversation-page .chat-message--outgoing > .chat-message__content > .chat-message__bubble {
+    margin-inline-start: auto;
+    width: fit-content;
+  }
+}
+
+/* The Teams entry of the shared message toolbar (TeamsMessageEntry): held files, the reaction picker, the editor and
+   the delete dialog. */
+.teams-file {
+  display: block;
+  width: min(100%, 620px);
+  box-sizing: border-box;
+  margin-top: 6px;
+  padding: 8px 12px;
+  border: 1px solid var(--brief-outline);
+  background: var(--brief-surface);
+  color: var(--brief-muted);
+  font: var(--brief-type-small);
+}
+.teams-reaction-picker.brief-ui-popover {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  width: auto;
+  padding: 4px;
+}
+.teams-delete-action {
+  color: var(--error);
+}
+.teams-message-editor {
+  border: 1px solid var(--brief-action);
+  background: var(--brief-surface);
+  padding: 8px 12px 10px;
+}
+.teams-message-editor__actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+.teams-delete-preview {
+  border: 1px solid var(--brief-outline);
+  padding: 18px 20px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 45vh;
+  overflow: auto;
+}
+.teams-delete-preview p {
+  margin: 6px 0 0;
+}
+.teams-delete-buttons {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.brief-ui-overlay:has(+ .teams-delete-dialog) {
+  background: color-mix(in srgb, var(--brief-paper) 22%, transparent);
+}
+.teams-delete-dialog h2 {
+  margin: 0;
+  font: var(--brief-type-list-title);
+}
+@media (min-width: 901px) {
+  body:has(.shell:not(.shell--collapsed, .shell--compact)) .teams-delete-dialog {
+    left: calc(50% + 128px);
+  }
 }

@@ -29,6 +29,7 @@ export interface SetAsideSheetProps {
   accountId: string;
   /** The set-aside counts of the status facts, by kind. */
   counts: SetAsideCounts;
+  compact?: boolean;
   /** The test id of the action. The Sheet adds `-sheet`, `-list`, `-loading`, `-failed` and `-empty`. */
   testId: string;
   /** The time the lines count from. Default: the time the Sheet opens. */
@@ -46,6 +47,7 @@ export function SetAsideSheet({
   appName,
   accountId,
   counts,
+  compact = false,
   testId,
   now,
   read = readSourceSetAside,
@@ -86,12 +88,12 @@ export function SetAsideSheet({
       <SheetTrigger asChild>
         <Button
           type="button"
-          variant="secondary"
+          variant={compact ? 'ghost' : 'secondary'}
           size="compact"
-          aria-label={setAsideActionName(appName, counts, source)}
+          aria-label={compact ? `Review set aside for ${appName}` : setAsideActionName(appName, counts, source)}
           data-testid={testId}
         >
-          {setAsideActionLabel(setAsideTotal(counts))}
+          {compact ? 'Review set aside' : setAsideActionLabel(setAsideTotal(counts))}
         </Button>
       </SheetTrigger>
       <SheetContent

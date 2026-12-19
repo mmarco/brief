@@ -1,7 +1,7 @@
 /**
  * The OpenAI chat-completions wire format, owned once (openspec
- * add-llmapi-ask-backend, design D2). llama-server (llamacpp.ts) and the
- * llmapi.ai gateway (llmapi.ts) both speak it; each adapter passes only what
+ * add-llmapi-ask-backend, design D2). The user's Ollama (ollama.ts), the
+ * llmapi.ai gateway (llmapi.ts), OpenRouter and OpenAI speak it; each adapter passes only what
  * differs: its URL rule, headers, extra body fields and error text.
  *
  *   SSE ──▶ readLines('\n' ONLY) ──▶ `data: {chunk}` ──▶ ToolChatDelta
@@ -65,7 +65,7 @@ const CALL_FIELDS = new Set(['index', 'id', 'type', 'function']);
 
 export interface ChatCompletionStream extends Omit<OpenStream, 'body'> {
   body: Record<string, unknown>;
-  /** The name a mid-stream `error` chunk is attributed to ("llama-server: …"). */
+  /** The name a mid-stream `error` chunk is attributed to ("Ollama: …"). */
   errorLabel: string;
   /** Keep a call's extra fields on `ToolCall.replay`. */
   captureReplay?: boolean | undefined;

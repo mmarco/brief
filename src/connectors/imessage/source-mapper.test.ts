@@ -1,8 +1,11 @@
+import { runWithSourceReadTrace } from '../../shared/node/sourceReadTrace';
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { validatePayload } from '../../source/contract';
 import {
+  readImsgChats,
+  readImsgMessages,
   mapImessageSource,
   validateImsgChats,
   validateImsgMessages,
@@ -250,5 +253,21 @@ describe('mapImessageSource', () => {
         .join('\n');
       expect(imports).not.toMatch(/apple-contacts|entity-resolution|native/);
     }
+  });
+});
+
+it('recovers a local reader only when the same helper response validates', async () => {
+  const reads = new Set<string>();
+  await runWithSourceReadTrace(reads, async () => {
+    expect(() => readImsgChats({})).toThrowError(
+      expect.objectContaining({ code: 'source-needs-update', recoveryOperation: 'imessage.chats' }),
+    );
+    expect(() => readImsgMessages({}, 7)).toThrowError(
+      expect.objectContaining({ code: 'imessage-chat-unreadable', itemKey: '7' }),
+    );
+    readImsgMessages({ messages: [] }, 7);
+    expect(reads.has('imessage.chats')).toBe(false);
+    readImsgChats({ chats: [] });
+    expect(reads.has('imessage.chats')).toBe(true);
   });
 });

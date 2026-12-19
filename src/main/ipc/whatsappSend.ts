@@ -38,6 +38,9 @@ import type { BackfillClient } from '../workers/backfill-client';
 import type { ReaderPort } from '../workers/reader-protocol';
 import type { WhatsappExecutionContext } from '../workers/whatsappSendWorker';
 import { fencedRead } from './accountFence';
+import { liveTestSendRefusal } from '../liveTestGuard';
+import { whatsappChatAudience } from '../liveTestRecipients';
+import { requestConversationImport } from '../conversationImport';
 import type { SendEvent } from './events';
 import type { DomainHandlers } from './registry';
 
@@ -119,7 +122,36 @@ export function createWhatsappSendIpc(deps: WhatsappSendIpcDeps) {
     return inspected;
   };
 
+  /**
+   * The live test send guard (add-personal-test-profiles D12), before a send is recorded: before a batch is accepted,
+   * before a retry or repeat makes a successor, and before Send remaining authorizes a part. Only a direct chat passes;
+   * a group, a new group and every other chat is refused. A refusal records nothing; the draft keeps its text.
+   */
+  const refuseOutsideAllowlist = (targetJid: string | null, context: WhatsappExecutionContext): void => {
+    const refusal = liveTestSendRefusal({
+      sourceKind: 'whatsapp',
+      ...whatsappChatAudience(targetJid),
+      self: [context.accountJid],
+    });
+    if (refusal) throw new Error(refusal);
+  };
+
+  /**
+   * After the first part of a batch is dispatched, the chat imports at once (messaging-polish D6). A created group
+   * names its chat only once its creation is bound, so the batch is read again.
+   */
+  const importChat = (batch: WhatsappBatch, context: WhatsappExecutionContext): void => {
+    const targetJid = getWhatsappBatch(need(), context.accountId, batch.id)?.targetJid ?? batch.targetJid;
+    if (targetJid)
+      requestConversationImport({
+        accountId: context.accountId,
+        generation: context.accountGeneration,
+        source: 'whatsapp',
+        nativeConversationId: targetJid,
+      });
+  };
   const execute = async (batch: WhatsappBatch, context: WhatsappExecutionContext): Promise<WhatsappSendResult> => {
+    let dispatched = false;
     for (const part of batch.operations) {
       const authorizationId = whatsappPreparedAuthorization(need(), part.id);
       if (!authorizationId) break;
@@ -133,6 +165,10 @@ export function createWhatsappSendIpc(deps: WhatsappSendIpcDeps) {
         );
       }
       changed(context.accountId, batch.id);
+      if (outcome.state === 'sent' && !dispatched) {
+        dispatched = true;
+        importChat(batch, context);
+      }
       if (outcome.state !== 'sent')
         return outcome.state === 'failed-before-dispatch' || outcome.state === 'uncertain'
           ? { state: outcome.state, operationId: outcome.id, code: outcome.errorCode ?? 'whatsapp-send-unavailable' }
@@ -225,6 +261,7 @@ export function createWhatsappSendIpc(deps: WhatsappSendIpcDeps) {
         now,
       });
       if (!same(context, binding(context.accountId))) throw new Error('whatsapp-send-stale');
+      refuseOutsideAllowlist(snapshot.targetJid, context);
       const batch = await writeWithoutHolding(db, () => {
         if (!same(context, binding(context.accountId))) throw new Error('whatsapp-send-stale');
         return acceptWhatsappSend(db, snapshot, now());
@@ -282,6 +319,7 @@ export function createWhatsappSendIpc(deps: WhatsappSendIpcDeps) {
       return { state: 'uncertain', operationId: action.operationId, code: 'whatsapp-group-user-resolved' };
     }
     if (action.action === 'retry' || action.action === 'repeat-uncertain') {
+      refuseOutsideAllowlist(getWhatsappBatch(db, context.accountId, located.batchId)?.targetJid ?? null, context);
       const batch = await writeWithoutHolding(db, () =>
         retryWhatsappOperation(
           db,
@@ -299,6 +337,8 @@ export function createWhatsappSendIpc(deps: WhatsappSendIpcDeps) {
     }
     const batch = getWhatsappBatch(db, context.accountId, action.batchId);
     if (!batch) throw new Error('whatsapp-send-batch-missing');
+    refuseOutsideAllowlist(batch.targetJid, context);
+    let dispatched = false;
     for (const part of batch.operations) {
       if (part.state !== 'prepared') continue;
       const authority = await writeWithoutHolding(db, () =>
@@ -315,6 +355,10 @@ export function createWhatsappSendIpc(deps: WhatsappSendIpcDeps) {
       );
       const outcome = await deps.backfill().whatsappSend({ action: 'execute', ...authority }, context);
       changed(context.accountId, batch.id);
+      if (outcome.state === 'sent' && !dispatched) {
+        dispatched = true;
+        importChat(batch, context);
+      }
       if (outcome.state !== 'sent')
         return outcome.state === 'failed-before-dispatch' || outcome.state === 'uncertain'
           ? { state: outcome.state, operationId: outcome.id, code: outcome.errorCode ?? 'whatsapp-send-unavailable' }

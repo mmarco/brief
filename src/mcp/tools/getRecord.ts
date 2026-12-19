@@ -1,3 +1,4 @@
+import { teamsCitation } from '../../db/teams/teamsAsk';
 /**
  * `get_record`: records whole: sanitized text, participants with roles and
  * typed metadata, through the same reader and entry shape Ask freezes (D45).
@@ -11,7 +12,7 @@ import { getSourceRecord } from '../../db/source/sourceRecords';
 import { readProvenancedRetrievalSource, sourceEligibleSql } from '../../db/source/sourceRetrieval';
 import { sourceEntryFromRead } from '../sources';
 import { accountLabels } from './search';
-import { citeToken, toolRecord } from './records';
+import { askCited, citeToken, toolRecord } from './records';
 import { isAllDayMetadata } from '../../shared/web/sourceRetrieval';
 import { fail, type SentRecord, type ToolDeps, type ToolOutcome } from './types';
 import { readAttachmentFacts } from '../../db/source/sourceAttachments';
@@ -19,11 +20,20 @@ import { obsidianNoteFacts } from '../../db/obsidian/obsidian';
 import { replyThreadKeysOf, slackReplyParent, threadOf } from '../../db/threads';
 import { assertNever } from '../../shared/web/assertNever';
 import type { DriveReadOutcome } from '../../shared/web/googleDriveRead';
+import { readFileEvidence } from '../../db/fileIndex/read';
+import { filePageForTool, type SentFile } from './files';
 
 export const GET_RECORD_MAX_IDS = 20;
+export const GET_FILE_MAX_PAGES = 5;
+export interface GetFileArgs {
+  id: string;
+  revision: string;
+  page?: number | undefined;
+  limit?: number | undefined;
+}
 
 export const GET_RECORD_DESCRIPTION =
-  "Read eligible Content records whole by id from search, list_records or a resolved Obsidian link: pass every id you need in one call (ids, up to 20), not one call per record. Sent and filed mail remain readable even when absent from Brief's Inbox; Apple Mail's Mailbox and Outlook Mail's Folder metadata reflect the last committed folder check. Each record comes back with its full sanitized imported text, participants, thread, dates, calendar fields, body status and source-reported attachment descriptors with kind and known availability. A Google Drive record carries its metadata, plus text only from an earlier explicit read while the file is unchanged. Pass read_files: true only when the user asks to read a Drive file or asks about what it says: Brief then fetches each Drive id's current text from Google (Docs and Slides as text, the first tab of a Sheet, plain-text files; other types cannot be read), stores it as that file's evidence and returns it with driveRead (its outcome); the text is sent to this backend. A metadata question, or a file the user did not ask about, is never read. A file Brief no longer holds as current (Deleted at source, or not found) is not fetched again. Previews and online Search matches are never file contents. For an Obsidian note (the user's own writing) it also returns `obsidian`: vault, folder, note date and its source, tags, typed properties and links; a resolved link carries the linked note's record id to read next. The tool never reads image contents or sends attachment bytes or paths. A Slack thread reply names the message it replies to (repliesTo) when that message is imported, and a Slack record in a reply chain carries replyThreadId, for list_records to read the whole chain. Nothing is shortened. A record whose source proved it deleted (a deleted WhatsApp message, a note missing from its vault, mail deleted at the provider) still comes back whole as the last version Brief acquired, labelled sourceStatus Deleted at source with its version: historical evidence, not current source state; a record without sourceStatus is current. An unknown id, a record deleted from Brief or one of an account being deleted is not returned: its id is listed under notFound (in the order given), while the records found are returned in the order given; its text is unavailable, and not-found does not show that the source never held it.";
+  "For a Teams result, use its exact saved revision ID to read the message text. Read eligible Content records whole by id from search, list_records or a resolved Obsidian link: pass every id you need in one call (ids, up to 20), not one call per record. Sent and filed mail remain readable even when absent from Brief's Inbox; Apple Mail's Mailbox and Outlook Mail's Folder metadata reflect the last committed folder check. Each record comes back with its full sanitized imported text, participants, thread, dates, calendar fields, body status and source-reported attachment descriptors with kind and known availability. A Google Drive record carries its metadata, plus text only from an earlier explicit read while the file is unchanged. Pass read_files: true only when the user asks to read a Drive file or asks about what it says: Brief then fetches each Drive id's current text from Google (Docs and Slides as text, the first tab of a Sheet, plain-text files; other types cannot be read), stores it as that file's evidence and returns it with driveRead (its outcome); the text is sent to this backend. A metadata question, or a file the user did not ask about, is never read. A file Brief no longer holds as current (Deleted at source, or not found) is not fetched again. Previews and online Search matches are never file contents. For an Obsidian note (the user's own writing) it also returns `obsidian`: vault, folder, note date and its source, tags, typed properties and links; a resolved link carries the linked note's record id to read next. The tool never reads image contents or sends attachment bytes or paths. A Slack thread reply names the message it replies to (repliesTo) when that message is imported, and a Slack record in a reply chain carries replyThreadId, for list_records to read the whole chain. Nothing is shortened. A record whose source proved it deleted (a deleted WhatsApp message, a note missing from its vault, mail deleted at the provider) still comes back whole as the last version Brief acquired, labelled sourceStatus Deleted at source with its version: historical evidence, not current source state; a record without sourceStatus is current. An unknown id, a record deleted from Brief or one of an account being deleted is not returned: its id is listed under notFound (in the order given), while the records found are returned in the order given; its text is unavailable, and not-found does not show that the source never held it. Alternatively pass file with the exact id and revision from search; page and limit read at most five adjacent indexed pages. The result includes bounded native text, OCR and visual description with status and a page-specific cite token. Use nextPage for continuation. File and ids are mutually exclusive. This does not fetch bytes or start indexing; read_files remains Drive-only.";
 
 const NOT_FOUND =
   'Record not found: it may have been deleted from Brief (its text is no longer available), or its account is being deleted.';
@@ -44,10 +54,42 @@ const DRIVE_READ_NOTES: Record<DriveReadOutcome, string> = {
 /** The tool: each distinct id in order, in one read snapshot; an error only when none is found. */
 export async function getRecords(
   deps: ToolDeps,
-  args: { ids: string[]; read_files?: boolean | null | undefined },
+  args: { ids?: string[] | undefined; read_files?: boolean | null | undefined; file?: GetFileArgs | null | undefined },
   signal?: AbortSignal,
 ): Promise<ToolOutcome> {
-  const ids = [...new Set(args.ids)];
+  if (args.file) {
+    if (args.ids?.length || args.read_files) return fail('file is mutually exclusive with ids and read_files');
+    return deps.db.transaction((): ToolOutcome => {
+      const page = args.file!.page ?? 1;
+      const limit = args.file!.limit ?? 1;
+      if (
+        !Number.isSafeInteger(page) ||
+        page < 1 ||
+        !Number.isSafeInteger(limit) ||
+        limit < 1 ||
+        limit > GET_FILE_MAX_PAGES
+      )
+        return fail(`file: page must be positive and limit must be 1–${GET_FILE_MAX_PAGES}`);
+      const first = readFileEvidence(deps.db, args.file!.id, args.file!.revision, page);
+      if (!first) return fail('File revision or page unavailable');
+      const sent: SentFile[] = [];
+      const pages = [];
+      for (let n = page; n < page + limit && n <= first.pageCount; n++) {
+        const evidence = n === page ? first : readFileEvidence(deps.db, first.id, first.revision, n);
+        if (!evidence) break;
+        const data = filePageForTool(evidence);
+        pages.push(data);
+        sent.push({ evidence, sentText: JSON.stringify(data) });
+      }
+      return {
+        ok: true,
+        sent: [],
+        files: sent,
+        data: { files: pages, nextPage: page + pages.length <= first.pageCount ? page + pages.length : null },
+      };
+    })();
+  }
+  const ids = [...new Set(args.ids ?? [])];
   if (!ids.length || ids.length > GET_RECORD_MAX_IDS) return fail(`ids: pass 1 to ${GET_RECORD_MAX_IDS} record ids`);
   // An explicit read of the Drive ids first (read_files): each commits its file's current text before the snapshot.
   const reads = new Map<string, DriveReadOutcome>();
@@ -87,8 +129,17 @@ export async function getRecords(
 
 /** The single whole-record read, also used by list_records' whole pages. */
 export function readRecordWhole(deps: ToolDeps, id: string): ToolOutcome {
+  const read = readSharedRecordWhole(deps, id.startsWith('teams:') ? teamsCitation(deps.db, id)?.recordId : id);
+  if (!read.ok || read.sent.length !== 1) return read;
+  // A Teams record goes to Ask under its Teams citation, whichever ID asked for it (unify-teams-shared-surfaces 7.2).
+  const cited = askCited(deps.db, read.sent[0]!, read.data as { id: string });
+  return cited ? { ...read, sent: [cited.sent], data: cited.data } : fail(NOT_FOUND);
+}
+
+function readSharedRecordWhole(deps: ToolDeps, id: string | undefined): ToolOutcome {
   // Callers hold one read transaction: the source revision and its attachment facts are one snapshot.
   const { db } = deps;
+  if (id === undefined) return fail(NOT_FOUND);
   const held = db
     .prepare(
       `SELECT r.account_id accountId FROM source_records r JOIN source_connections c ON c.account_id=r.account_id WHERE r.id=? AND ${sourceEligibleSql('r', 'c', 'retrieval')}`,
@@ -143,6 +194,7 @@ export function readRecordWhole(deps: ToolDeps, id: string): ToolOutcome {
     case 'google-calendar':
     case 'google-contacts':
     case 'slack':
+    case 'teams':
       break;
     default:
       assertNever(read.source);

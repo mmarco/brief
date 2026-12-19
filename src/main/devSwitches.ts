@@ -26,7 +26,9 @@ export function devSwitchesCompiled(): boolean {
 /**
  * The `BRIEF_*` names a build without development switches keeps. They tune
  * Ask and classification and give a local attacker nothing new. A name that is
- * not here is removed at start, so a new development name is safe by default.
+ * not here is removed at start, so a new development name is safe by default. The live test send guard's names
+ * (`BRIEF_LIVE_TEST_GUARD`, `BRIEF_PERSONAL_ROOT`, and `BRIEF_LIVE_TESTS` of its Playwright project) are development
+ * names: do not add them.
  */
 export const PRODUCTION_ENV_NAMES: ReadonlySet<string> = new Set([
   'BRIEF_WORK_DOMAINS',
@@ -35,7 +37,6 @@ export const PRODUCTION_ENV_NAMES: ReadonlySet<string> = new Set([
   'BRIEF_LLM_MODEL_LLMAPI',
   'BRIEF_LLM_EFFORT_LLMAPI',
   'BRIEF_LLM_MAX_OUTPUT',
-  'BRIEF_LLM_LLAMACPP_URL',
 ]);
 
 /** The helper fixtures' knobs, which their stub binaries read. */

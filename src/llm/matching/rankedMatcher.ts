@@ -4,9 +4,11 @@ import { openRouterDecide } from '../decisions/openRouterDecisions.js';
 import { type DecisionFailure, type DecisionRequest, type DecisionResult } from '../decisions/types.js';
 import { llmapiDecide } from '../providers/llmapi.js';
 import { isAbortError, parseRetryAfter } from '../providers/types.js';
+import { localOllamaRequest, userOllamaOrigin } from '../../main/localOllama.js';
 
 export interface MatchingModelOptions {
-  provider: 'openrouter' | 'openai' | 'llmapi' | 'anthropic';
+  /** Ollama runs only the structured chat format (D3); its `apiKey` is unused. */
+  provider: 'openrouter' | 'openai' | 'llmapi' | 'anthropic' | 'ollama';
   model: string;
   apiKey: string;
   fetchImpl?: typeof fetch | undefined;
@@ -38,7 +40,7 @@ export function supportsMatchingRoute(
   kind: 'rerank' | 'decision' | 'chat',
 ): boolean {
   if (kind === 'rerank') return provider === 'openrouter';
-  if (kind === 'chat') return provider === 'openrouter' || provider === 'anthropic';
+  if (kind === 'chat') return provider === 'openrouter' || provider === 'anthropic' || provider === 'ollama';
   return provider === 'openrouter' || provider === 'openai' || provider === 'llmapi';
 }
 
@@ -213,6 +215,23 @@ export async function classifyConversation(
       },
       signal,
     );
+  } else if (opts.provider === 'ollama') {
+    // Ollama's native structured output (D3): `format` is the schema, one answer, the model's own sampling.
+    posted = await postOllama(
+      opts,
+      {
+        model: opts.model,
+        stream: false,
+        format: classificationSchema,
+        messages: [
+          { role: 'system', content: CLASSIFY_SYSTEM },
+          { role: 'user', content: input },
+        ],
+        // Only the context window: Ollama's default is smaller than a full batch (MAX_CHAT_REQUEST_BYTES).
+        options: { num_ctx: ollamaContextLength(Buffer.byteLength(CLASSIFY_SYSTEM) + Buffer.byteLength(input)) },
+      },
+      signal,
+    );
   } else {
     posted = await postAnthropic(
       opts,
@@ -229,7 +248,12 @@ export async function classifyConversation(
   if (!posted.ok) return posted;
   const body = posted.body;
   if (!isRecord(body)) return { ok: false, reason: 'unreadable' };
-  const content = opts.provider === 'openrouter' ? openRouterContent(body) : anthropicContent(body);
+  const content =
+    opts.provider === 'openrouter'
+      ? openRouterContent(body)
+      : opts.provider === 'ollama'
+        ? ollamaContent(body)
+        : anthropicContent(body);
   if (content === null) return { ok: false, reason: 'unreadable' };
   let parsed: unknown;
   try {
@@ -265,7 +289,8 @@ export async function classifyConversation(
     seen.add(key);
     pairs.push({ targetId, priorityId, score });
   }
-  return { ok: true, coveredTargetIds: coveredTargetIds as string[], pairs, inputTokens: readInputTokens(body) };
+  const inputTokens = opts.provider === 'ollama' ? ollamaInputTokens(body) : readInputTokens(body);
+  return { ok: true, coveredTargetIds: coveredTargetIds as string[], pairs, inputTokens };
 }
 
 function openRouterContent(body: Record<string, unknown>): string | null {
@@ -279,6 +304,78 @@ function openRouterContent(body: Record<string, unknown>): string | null {
     return null;
   const message = choices[0]['message'];
   return isRecord(message) && typeof message['content'] === 'string' ? message['content'] : null;
+}
+
+/** `/api/chat` with `stream: false`: one finished message. A cut-off answer (`done_reason` other than stop) is unread. */
+function ollamaContent(body: Record<string, unknown>): string | null {
+  if (body['done'] !== true || (body['done_reason'] !== undefined && body['done_reason'] !== 'stop')) return null;
+  const message = body['message'];
+  return isRecord(message) && typeof message['content'] === 'string' ? message['content'] : null;
+}
+
+function ollamaInputTokens(body: Record<string, unknown>): number {
+  const tokens = body['prompt_eval_count'];
+  return typeof tokens === 'number' && Number.isFinite(tokens) && tokens >= 0 ? tokens : 0;
+}
+
+const OLLAMA_MIN_CONTEXT = 4096;
+const OLLAMA_MAX_CONTEXT = 32_768;
+/** Room for the structured answer: every covered target ID and the listed pairs. */
+const OLLAMA_ANSWER_TOKENS = 4096;
+
+/**
+ * The `num_ctx` for one Ollama matching request of `promptBytes`: one token per 2 bytes (safe for text outside Latin
+ * script and for JSON punctuation) plus room for the answer, rounded up to a power of two and clamped to 4096-32768.
+ * A full batch (48 KB) fits in 32768.
+ */
+export function ollamaContextLength(promptBytes: number): number {
+  const tokens = Math.ceil(promptBytes / 2) + OLLAMA_ANSWER_TOKENS;
+  let size = OLLAMA_MIN_CONTEXT;
+  while (size < tokens && size < OLLAMA_MAX_CONTEXT) size *= 2;
+  return size;
+}
+
+/**
+ * A local model may take minutes for one conversation; this bounds a stuck one. Stop and a vendor change still end it
+ * through the caller's signal.
+ */
+export const OLLAMA_MATCHING_DEADLINE_MS = 600_000;
+
+/**
+ * One request to the user's Ollama at the standard address (`userOllamaOrigin`; a build with development switches
+ * accepts a test-only loopback override), through the loopback guard (no redirect, no credentials). Never Brief's own
+ * embedding runtime (D4).
+ */
+async function postOllama(
+  opts: MatchingModelOptions,
+  body: unknown,
+  signal: AbortSignal,
+): Promise<{ ok: true; body: unknown } | DecisionFailure> {
+  const failures = new Map<Error, DecisionFailure['reason']>();
+  try {
+    const answer = await localOllamaRequest(
+      '/api/chat',
+      { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) },
+      {
+        transport: opts.fetchImpl ?? fetch,
+        deadlineMs: OLLAMA_MATCHING_DEADLINE_MS,
+        signal,
+        origin: userOllamaOrigin(),
+        fail: (code) => {
+          const error = new Error(code);
+          failures.set(error, code === 'invalid-model-response' ? 'unreadable' : 'unavailable');
+          return error;
+        },
+      },
+    );
+    if (!answer.ok)
+      return { ok: false, reason: answer.status >= 400 && answer.status < 500 ? 'unreadable' : 'unavailable' };
+    return { ok: true, body: answer.payload };
+  } catch (error) {
+    if (isAbortError(error) || signal.aborted) throw error;
+    const reason = error instanceof Error ? failures.get(error) : undefined;
+    return { ok: false, reason: reason ?? 'unavailable' };
+  }
 }
 
 function anthropicContent(body: Record<string, unknown>): string | null {

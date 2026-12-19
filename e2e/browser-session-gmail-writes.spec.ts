@@ -4,7 +4,7 @@
  *
  *   - BRIEF_GMAIL_FIXTURE=1 selects fixture mode; BRIEF_GMAIL_FIXTURE_COMPOSE=1 is the compose fixture switch.
  *
- * A draft is saved to Gmail's Drafts, a send goes through Gmail's own compose form past Undo, a reply in a thread with
+ * A new message is saved in Brief, then Send uses Gmail's compose form. A reply in a thread with
  * unread mail saves (the thread becomes read), a reply in a read thread joins its thread, and a star sets the STARRED
  * label. Then the provider signs the account out: a send dispatches nothing and the composer offers Reconnect. The test plays the user through `globalThis.__briefBrowserFixture` in main.
  */
@@ -13,7 +13,7 @@ import Database from 'better-sqlite3';
 import { join } from 'node:path';
 import { createTestProfile } from './helpers/profileOwnership';
 import { addRecipient, closeEmailFixture, readerReplyBox, toolbarReply } from './helpers/emailComposeFixture';
-import { emailActions } from './helpers/inbox';
+import { emailActions, expectEmailText } from './helpers/inbox';
 import { signInInWindow } from './helpers/browserSessionWindow';
 
 const EMAIL = 'fixture-user@gmail.com';
@@ -101,22 +101,29 @@ async function signIn(app: ElectronApplication, page: Page, profileDir: string):
     .toBe('complete');
 }
 
-/** Types into the rich editor and waits until Gmail's Drafts holds the text. */
-async function writeAndSave(app: ElectronApplication, region: ReturnType<typeof composer>, text: string) {
+/** Type into the editor and wait for the selected save destination. */
+async function writeAndSave(
+  app: ElectronApplication,
+  region: ReturnType<typeof composer>,
+  text: string,
+  saveTo: 'brief' | 'gmail' = 'gmail',
+) {
   const editor = region.getByRole('textbox', { name: 'editable markdown' });
   await editor.click();
   await editor.press(process.platform === 'win32' ? 'Control+Home' : 'Meta+ArrowUp');
   await region.page().keyboard.insertText(text);
   await expect(editor).toContainText(text);
-  await expect
-    .poll(async () => (await drafts(app)).some((d) => d.text.includes(text)), {
-      timeout: 20_000,
-    })
-    .toBe(true);
-  await expect(status(region)).toHaveText('Saved to Gmail', { timeout: 20_000 });
+  await expect(status(region)).toHaveText(saveTo === 'brief' ? 'Saved in Brief' : 'Saved to Gmail', {
+    timeout: 20_000,
+  });
+  if (saveTo === 'brief') expect((await drafts(app)).some((draft) => draft.text.includes(text))).toBe(false);
+  else
+    await expect
+      .poll(async () => (await drafts(app)).some((draft) => draft.text.includes(text)), { timeout: 20_000 })
+      .toBe(true);
 }
 
-test('Gmail drafts, sends with Undo, replies in an unread thread and in a read thread and stars through the browser session', async () => {
+test('Gmail drafts, sends without a countdown, replies in an unread thread and in a read thread and stars through the browser session', async () => {
   test.setTimeout(420_000);
   const profile = createTestProfile();
   let app: ElectronApplication | undefined;
@@ -126,17 +133,19 @@ test('Gmail drafts, sends with Undo, replies in an unread thread and in a read t
     const running = app;
     await signIn(running, page, profile.profileDir);
 
-    // 1. A new message: autosave to Gmail's Drafts, then Send past Undo through Gmail's own compose form.
+    // 1. A new message stays in Brief until Send starts and uses Gmail's own compose form.
     const subject = 'Offsite logistics';
     const body = 'Are we still on for the offsite?';
     await go(page, '/inbox/compose?source=gmail');
     const fresh = composer(page, 'New message');
     await addRecipient(fresh, 'To', 'dana@example.com');
     await fresh.getByLabel('Subject', { exact: true }).fill(subject);
-    await writeAndSave(running, fresh, body);
+    await writeAndSave(running, fresh, body, 'brief');
     await fresh.getByRole('button', { name: 'Send', exact: true }).click();
-    await expect(fresh.getByRole('button', { name: 'Undo', exact: true })).toBeVisible();
+    await expect(fresh.getByRole('button', { name: 'Undo', exact: true })).toHaveCount(0);
     await expect(fresh).toHaveCount(0, { timeout: CHECK_MS });
+    await expect(page).toHaveURL(/#\/inbox\/sent\?.*record=/);
+    await expectEmailText(page.getByTestId('inbox-email-history'), body, { timeout: CHECK_MS });
     expect(await sendCalls(running)).toBe(1);
     await expect.poll(async () => (await sentWith(running, subject)).length).toBe(1);
 
@@ -177,7 +186,7 @@ test('Gmail drafts, sends with Undo, replies in an unread thread and in a read t
     await expect(box).toBeVisible();
     await writeAndSave(running, box, reply);
     await box.getByRole('button', { name: 'Send', exact: true }).click();
-    await expect(box.getByRole('button', { name: 'Undo', exact: true })).toBeVisible();
+    await expect(box.getByRole('button', { name: 'Undo', exact: true })).toHaveCount(0);
     await expect(box.getByRole('textbox', { name: 'editable markdown' })).not.toContainText(reply, {
       timeout: CHECK_MS,
     });
@@ -225,13 +234,14 @@ test('Gmail drafts, sends with Undo, replies in an unread thread and in a read t
     const editor = blocked.getByRole('textbox', { name: 'editable markdown' });
     await editor.click();
     await page.keyboard.insertText('Kept while signed out.');
-    // The save cannot reach Gmail: the text stays in Brief.
-    await expect(status(blocked)).toContainText('Not saved to Gmail', { timeout: 30_000 });
+    // Brief saves the text locally while the Gmail session needs sign-in.
+    await expect(status(blocked)).toHaveText('Saved in Brief', { timeout: 30_000 });
+    expect((await drafts(restarted)).some((draft) => draft.text.includes('Kept while signed out.'))).toBe(false);
     await blocked.getByRole('button', { name: 'Send', exact: true }).click();
     await expect(blocked).toContainText('Reconnect this account in Settings.', { timeout: 30_000 });
     await expect(editor).toContainText('Kept while signed out.');
     expect(await sendCalls(restarted)).toBe(0);
-    // The draft that Gmail never saved makes quit ask before it leaves.
+    // The draft remains in Brief when the fixture session ends.
     await closeEmailFixture({ app: restarted, page });
     app = undefined;
   } finally {

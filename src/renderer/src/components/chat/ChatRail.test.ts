@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -114,6 +115,68 @@ function bridge(over: Record<string, unknown>) {
   });
 }
 const button = (label: string) => container!.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+// unify-teams-shared-surfaces task 4.3: Teams rows come from the shared reads, in main's order, with one set of page
+// controls and no Teams read of its own.
+it('renders Teams and Slack rows in the order main returned, with one More conversations and no Teams favorites pager', async () => {
+  const teams = (id: string, kind: SourceConversation['kind'] = 'channel'): SourceConversation => ({
+    ...row(id, kind),
+    source: 'teams',
+    accountId: 't',
+  });
+  const readTeamsView = vi.fn();
+  const chatConversations = vi.fn(async ({ order }: { order?: string }) =>
+    order === 'recent'
+      ? // Times that a client sort by time or by label would reorder: the rail keeps main's order.
+        page([
+          { ...row('zulu'), newest: 1 },
+          { ...teams('Alpha'), newest: 3 },
+          { ...row('mike'), newest: 2 },
+        ])
+      : page([teams('Alpha'), row('bravo'), teams('Charlie', 'group')], 'next'),
+  );
+  const favorite = (id: string, source: ChatSource, label: string) => ({
+    id,
+    target: { kind: 'conversation' as const, conversation: { source, accountId: 'a', nativeConversationId: id } },
+    label,
+    available: true,
+    createdAt: 1,
+    conversationKind: 'channel' as const,
+  });
+  bridge({
+    readTeamsView,
+    chatConversations,
+    chatFavorites: async () => ({
+      items: [favorite('f1', 'teams', 'Design'), favorite('f2', 'slack', 'general')],
+      total: 2,
+      nextCursor: null,
+    }),
+  });
+  state.navigation.sources = ['slack', 'teams'];
+  await render();
+  const recent = () =>
+    [...container!.querySelectorAll('[data-testid="chat-recent-list"] .chat-rail-row__label')].map(
+      (n) => n.textContent,
+    );
+  expect(recent()).toEqual(['zulu', 'Alpha', 'mike']);
+  const teamsRow = container!.querySelector('[data-testid="chat-recent-list"] a[data-navigation-key*="teams"]');
+  expect(teamsRow?.querySelector('.chat-source-logo, img, [data-source]')).not.toBeNull();
+  expect(teamsRow?.getAttribute('href')).toContain('source=teams');
+  expect(teamsRow?.getAttribute('title')).toBe('Alpha · MS Teams');
+  expect(container!.querySelector('[data-testid="chat-favorite-list"] a')?.getAttribute('title')).toBe(
+    'Design · MS Teams',
+  );
+  await act(async () => button('Show all conversations').click());
+  expect(recent()).toEqual(['Alpha', 'bravo', 'Charlie']);
+  const more = [...container!.querySelectorAll('button')].filter((b) => b.textContent === 'More conversations');
+  expect(more).toHaveLength(1);
+  const favorites = container!.querySelector('[data-testid="chat-favorite-list"]')!;
+  expect([...favorites.querySelectorAll('.chat-rail-row__label')].map((n) => n.textContent)).toEqual([
+    'Design',
+    'general',
+  ]);
+  expect(container!.textContent).not.toContain('More Teams favorites');
+  expect(readTeamsView).not.toHaveBeenCalled();
+});
 it('requests one mixed recent catalog and reuses alphabetical pages across remounts', async () => {
   const direct = row('Latest DM', 'direct');
   const channel = row('Release', 'channel');
@@ -353,4 +416,20 @@ it('shows the source marks without a chevron, and a chevron alone when no source
   } finally {
     state.navigation.sources = before;
   }
+});
+
+// Value: protects=the Manage sources menu shows above the People menu of the icon rail, which is a popover;
+// fails_when=the menu's layer is at or below the popover layer (the menu then opens behind the People menu);
+// why_new=Teams regression fix 2026-12-14
+it('layers the Manage sources menu above the popover that can hold the rail', () => {
+  const layer = (css: string, selector: string): number => {
+    // The first rule of this selector that sets a layer; a grouped rule can end with the same selector.
+    const rules = css.split(`\n${selector} {`).slice(1);
+    const value = rules.map((rest) => /z-index: (\d+);/.exec(rest.slice(0, rest.indexOf('}')))?.[1]).find(Boolean);
+    expect(value).toBeDefined();
+    return Number(value);
+  };
+  const popover = layer(readFileSync('src/renderer/src/components/ui/ui.css', 'utf8'), '.brief-ui-popover');
+  const menu = layer(readFileSync('src/renderer/src/styles/chat.css', 'utf8'), '.chat-source-menu.brief-ui-menu');
+  expect(menu).toBeGreaterThan(popover);
 });

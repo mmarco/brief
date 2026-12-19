@@ -52,11 +52,11 @@ Body text SHALL remain readable independently of media preparation. Reopening SH
 
 ### Requirement: Open-source controls own viewing
 
-Media viewing SHALL use maintained open-source library components and their shipped controls for image navigation, zoom and fullscreen, video playback and seeking, audio playback and seeking, and PDF page navigation, zoom and document search. Browser-provided controls through a library's video support SHALL remain permitted. Brief SHALL NOT implement its own image viewer, gesture engine, carousel navigation controls, audio/video playback controls or PDF viewer controls. Images SHALL preserve their aspect ratio. Audio and video SHALL NOT autoplay. Controls SHALL be keyboard reachable and usable in narrow readers, both appearances and at 200 percent zoom. An explicit full PDF viewer action SHALL open the complete supplied document viewer in a separate local window. A Knowledge file preview MAY display the selected PDF and its supplied page and zoom controls within the pane under the embedded PDF boundary.
+Media viewing SHALL use maintained open-source library components and their shipped controls for image navigation, zoom and fullscreen in standalone galleries, video playback and seeking, audio playback and seeking, and PDF page navigation, zoom and document search. In Inbox and Chat image previews, Brief SHALL provide a Full screen control that hides the controls inside the reader pane. Standalone galleries SHALL retain their existing fullscreen behavior. Browser-provided controls through a library's video support SHALL remain permitted. Brief SHALL NOT implement its own image viewer, gesture engine, carousel navigation controls, audio/video playback controls or PDF viewer controls. Images SHALL preserve their aspect ratio. Audio and video SHALL NOT autoplay. Controls SHALL be keyboard reachable and usable in narrow readers, both appearances and at 200 percent zoom. An explicit full PDF viewer action SHALL open the complete supplied document viewer in a separate local window. A Knowledge file preview MAY display the selected PDF and its supplied page and zoom controls within the pane under the embedded PDF boundary.
 
 #### Scenario: Photo and video in one detail
 
-- **WHEN** a detail contains a supported photo and video
+- **WHEN** a standalone detail contains a supported photo and video
 - **THEN** the library lets the user navigate the media, zoom the photo, enter fullscreen and play or seek the video using its supplied controls
 - **AND** opening the detail does not begin video playback
 
@@ -71,6 +71,63 @@ Media viewing SHALL use maintained open-source library components and their ship
 - **WHEN** the user opens a supported voice message and activates View PDF for a document
 - **THEN** audio remains paused until activated, its supplied controls allow playback and seeking, and a separate local PDF window provides the library's page, zoom and search controls
 - **AND** document search stays local to that viewer and creates no Search index or Ask result
+
+### Requirement: Image previews stay in the originating reader pane
+
+When the user activates an image attachment thumbnail in Inbox or Chat, Brief SHALL open one preview across the visible bounds of the originating reader pane. The preview SHALL fit the entire image at its original aspect ratio on open. It SHALL keep adjacent panes usable. It SHALL NOT enter browser, window or system fullscreen, resize the application window, open another window or add a navigation history entry. Brief SHALL use the same rules for each source that offers these thumbnails.
+
+#### Scenario: Open a photo in a scrolled conversation
+
+- **WHEN** the user clicks an image thumbnail in an Inbox message or activates it with the keyboard in Chat
+- **THEN** the selected photo opens over the reader, including its header and composer where present
+- **AND** the message row does not expand or move the conversation
+- **AND** one set of controls provides zoom, available file actions, Full screen and Close
+- **AND** a single photo has no redundant position indicator
+
+#### Scenario: Full screen stays inside the reader
+
+- **WHEN** the user activates Full screen in the preview
+- **THEN** the controls disappear and the photo can use the entire reader pane
+- **AND** the same item remains selected and the bounds of the preview do not change
+- **AND** the list and adjacent panes stay visible and usable
+- **AND** Brief does not request browser, window or system fullscreen
+
+#### Scenario: Reveal the controls and exit Full screen
+
+- **WHEN** the user moves the pointer over the preview or uses the keyboard within it in Full screen
+- **THEN** the controls reappear without changing the selected item
+- **AND** controls stay visible while the user interacts with them or a menu is open
+- **AND** Exit full screen or Escape with no menu open returns to the same preview with controls visible
+- **AND** Close dismisses the preview from either mode
+
+#### Scenario: Inspect a photo in a separate thread
+
+- **WHEN** the user opens a thumbnail in a separate thread pane and resizes that pane
+- **THEN** only the thread pane contains the preview and its controls
+- **AND** the user can still use the conversation beside it
+- **AND** the image and controls stay within the pane in both appearances and at 200 percent zoom
+
+#### Scenario: Close and resume reading
+
+- **WHEN** the user opens a preview with a draft in the composer
+- **THEN** focus moves to a preview control and the covered content cannot receive input
+- **AND** Escape dismisses an open preview menu first
+- **AND** Close or Escape in the normal preview with no menu open restores the same draft, selected message and reading position
+- **AND** focus returns to the original thumbnail or to the same reader if the thumbnail has left the list
+
+#### Scenario: Leave or replace a preview
+
+- **WHEN** the user closes the preview, selects another item or leaves the reader
+- **THEN** Brief stops playback and releases the previous selection's preview access
+- **AND** late results cannot show the old media or change the new selection
+- **AND** a cancelled attempt to leave the reader preserves the preview
+
+#### Scenario: The file is unavailable or access ends
+
+- **WHEN** a file is absent, its preparation fails or Brief loses permission to show it
+- **THEN** Brief removes the image and offers only actions allowed for that file's current state
+- **AND** the user can close the preview or select another available item
+- **AND** Brief does not fetch remote content automatically
 
 ### Requirement: Acquisition policies remain independent of display
 The source-sync size rule SHALL govern message attachment acquisition independently of the open view. Preparing a viewer SHALL NOT reconnect an account, prompt for a new permission, trigger a reimport or silently retry a cancelled or failed transfer.

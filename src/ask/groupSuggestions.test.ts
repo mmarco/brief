@@ -120,9 +120,15 @@ describe('resolveGroupSuggestionRoute', () => {
       fingerprint: 'anthropic:claude-x',
       route: { backend: 'anthropic', modelId: 'claude-x' },
     });
-    expect(resolveGroupSuggestionRoute({ backend: 'llamacpp', modelId: null, llmapiEffort: null }, {})).toMatchObject({
+    expect(
+      resolveGroupSuggestionRoute(
+        { backend: 'ollama', modelId: null, llmapiEffort: null, ollamaDefault: 'qwen3:14b' },
+        {},
+      ),
+    ).toMatchObject({
       ready: true,
-      fingerprint: 'llamacpp:default',
+      fingerprint: 'ollama:default',
+      route: { backend: 'ollama', modelId: 'qwen3:14b' },
     });
   });
 });

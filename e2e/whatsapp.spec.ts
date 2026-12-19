@@ -7,9 +7,12 @@
  * the stock Electron; the dev bundle is not involved.
  */
 import { test, expect, type ElectronApplication, type Page } from '@playwright/test';
+import sharp from 'sharp';
+import type { WaFixtureChat } from '../src/connectors/whatsapp/browser/__fixtures__/whatsappWeb';
 import Database from 'better-sqlite3';
 import { join } from 'node:path';
 import { connectInProcess } from '../src/mcp/inProcess';
+import { conversationHref } from '../src/shared/web/chat';
 import { createTestProfile } from './helpers/profileOwnership';
 import { openContent, openSettings } from './helpers/settings';
 import {
@@ -61,6 +64,90 @@ async function signInAgain(
   expect(connected.error).toBeUndefined();
 }
 
+test('WhatsApp: a captionless portrait and a captioned landscape open from enlarged previews', async () => {
+  test.setTimeout(180000);
+  const profile = createTestProfile();
+  const dir = profile.profileDir;
+  const { q } = queries(dir);
+  let app: ElectronApplication | undefined;
+  try {
+    const launched = await launchWhatsappFixture(dir, []);
+    app = launched.app;
+    const { page } = launched;
+    await openSettings(page, 'whatsapp');
+    const running = app;
+    await pairWhatsappFixture(running, dir, () => page.getByTestId('add-whatsapp-account').click(), {
+      beforePairing: async () => {
+        const images = await Promise.all(
+          [80, 160].map(async (width) =>
+            (
+              await sharp({ create: { width, height: 240 - width, channels: 3, background: '#439787' } })
+                .png()
+                .toBuffer()
+            ).toString('base64'),
+          ),
+        );
+        await running.evaluate((_electron, pngs) => {
+          const fixture = (globalThis as unknown as { __briefBrowserFixture: { whatsapp: { chats: WaFixtureChat[] } } })
+            .__briefBrowserFixture.whatsapp;
+          const family = fixture.chats.find((c) => c.name === 'Family')!;
+          pngs.forEach((png, i) => {
+            const message = family.messages.find((m) => m.id === 'FAM' + (i + 1))!;
+            message.kind = 'image';
+            message.media = { mime: 'image/png', bytes: Buffer.from(png, 'base64') };
+            if (!i) delete message.text;
+          });
+        }, images);
+      },
+    });
+    await expect
+      .poll(() => queries(dir).n("SELECT count(*) n FROM whatsapp_messages WHERE message_id IN ('FAM1','FAM2')"), {
+        timeout: CHECK_MS,
+      })
+      .toBe(2);
+    const fam2 = q<{ id: string }>("SELECT record_id id FROM whatsapp_messages WHERE message_id='FAM2'").id;
+    const fam1 = q<{ id: string }>("SELECT record_id id FROM whatsapp_messages WHERE message_id='FAM1'").id;
+    for (const id of [fam1, fam2]) {
+      await expect
+        .poll(() => page.evaluate((id) => window.brief.inspectContent(id), id), { timeout: 30000 })
+        .toMatchObject({ attachments: [{ mediaType: 'image', state: 'downloaded' }] });
+      const target = await page.evaluate((id) => window.brief.chatRecordTarget(id), id);
+      expect(target).not.toBeNull();
+      await page.evaluate(
+        (href) => {
+          location.hash = href;
+        },
+        conversationHref(target!.conversation, id, target!.parentId ?? undefined),
+      );
+      const message = page.locator(`[data-chat-record="${id}"]`);
+      await expect(message).toBeVisible({ timeout: 30000 });
+      const preview = message.locator('.message-media-strip--whatsapp button');
+      await expect(preview).toBeVisible({ timeout: 30000 });
+      await expect(message).not.toContainText(/this item has no body/i);
+      await expect(preview).toHaveCSS('width', '168px');
+      await expect(preview).toHaveCSS('height', '144px');
+      await expect(preview.locator('img')).toHaveCSS('max-height', '126px', { timeout: 30000 });
+      await expect
+        .poll(() => preview.locator('img').evaluate((img: HTMLImageElement) => img.naturalWidth))
+        .toBeGreaterThan(0);
+      await preview.click();
+      const viewer = page.getByTestId('pane-media-preview');
+      await expect(viewer.locator('.yarl__slide_current img')).toBeVisible();
+      await expect(message.locator('.yarl__slide_current img')).toHaveCount(0);
+      if (id === fam2) await expect(message).toContainText('The lake');
+      await viewer.getByRole('button', { name: 'Close preview' }).click();
+      await expect(preview).toBeFocused();
+    }
+    await page.setViewportSize({ width: 380, height: 720 });
+    const strip = page.locator(`[data-chat-record="${fam2}"] .message-media-strip--whatsapp`);
+    await expect(strip).toHaveCSS('flex-wrap', 'wrap');
+    await expect.poll(() => strip.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  } finally {
+    await app?.close();
+    profile.cleanup();
+  }
+});
+
 test('WhatsApp: pair, import, Content, media, Contacts, the number limit, Sign in again and Disconnect', async ({}, testInfo) => {
   test.setTimeout(480_000);
   const profile = createTestProfile();
@@ -82,7 +169,9 @@ test('WhatsApp: pair, import, Content, media, Contacts, the number limit, Sign i
         whatsappFixture(running).addChat({
           jid: SILVA.jid,
           name: SILVA.name,
-          messages: [{ id: 'SILVA1', at: Date.now() - 3_600_000, text: 'The place', senderName: SILVA.name }],
+          messages: [
+            { id: 'SILVA1', at: Date.now() - 3_600_000, text: 'The place', offscreen: true, senderName: SILVA.name },
+          ],
         }),
     });
     await expect(page.getByTestId(`account-whatsapp-${ACCOUNT_KEY}`)).toBeVisible({ timeout: 30_000 });
@@ -135,6 +224,17 @@ test('WhatsApp: pair, import, Content, media, Contacts, the number limit, Sign i
 
     // ── While Brief is closed, the phone ends the session: Sign in again needed, records kept ──
     await app.close();
+    // Reproduce a pre-fix body on this closed, owned fixture only.
+    const legacy = new Database(join(dir, 'brief.db'), { fileMustExist: true });
+    try {
+      legacy
+        .prepare(
+          "UPDATE whatsapp_messages SET body='',normalized_body='',body_status='failed',normalized_status='failed' WHERE record_id=?",
+        )
+        .run(silva1);
+    } finally {
+      legacy.close();
+    }
     ({ app, page } = await launchWhatsappFixture(dir, output));
     await expect.poll(() => stateOf(page), { timeout: CHECK_MS }).not.toBe('connected');
     await openSettings(page, 'whatsapp');
@@ -144,6 +244,19 @@ test('WhatsApp: pair, import, Content, media, Contacts, the number limit, Sign i
     // ── Sign in again: Dee deleted her message for everyone and Ana wrote again; no duplicates ──
     const fixture = whatsappFixture(app);
     await signInAgain(app, page, dir, async () => {
+      await fixture.addChat({
+        jid: SILVA.jid,
+        name: SILVA.name,
+        messages: [
+          {
+            id: 'SILVA1',
+            at: Date.now() - 3_600_000,
+            text: 'Recovered meeting place 👋',
+            offscreen: true,
+            senderName: SILVA.name,
+          },
+        ],
+      });
       await fixture.revoke('15550005555@c.us', 'DEE1');
       await fixture.add(ANA_PAGE, { id: 'ANA5', at: Date.now(), text: 'Lunch tomorrow?', senderName: 'Ana' });
     });
@@ -161,6 +274,19 @@ test('WhatsApp: pair, import, Content, media, Contacts, the number limit, Sign i
         'SELECT count(*) n FROM (SELECT account_id,chat_jid,message_id FROM whatsapp_messages GROUP BY 1,2,3 HAVING count(*)>1)',
       ),
     ).toBe(0);
+    await expect
+      .poll(
+        async () =>
+          ((await page.evaluate(() => window.brief.search('Recovered meeting place'))).sourceHits ?? []).some(
+            (hit) => hit.recordId === silva1,
+          ),
+        { timeout: CHECK_MS },
+      )
+      .toBe(true);
+    expect(await page.evaluate((id) => window.brief.inspectContent(id), silva1)).toMatchObject({
+      bodyMd: 'Recovered meeting place 👋',
+    });
+    expect(await fixture.sends()).toHaveLength(0);
     // retain-deleted-source-records: the deleted message stays in Search and in Ask's tools as imported, labelled.
     const dee1 = q<{ id: string }>("SELECT record_id id FROM whatsapp_messages WHERE message_id='DEE1'").id;
     await expect
@@ -194,6 +320,7 @@ test('WhatsApp: pair, import, Content, media, Contacts, the number limit, Sign i
 
     // ── Disconnect with Keep: the messages stay across a relaunch ──
     await openSettings(page, 'whatsapp');
+    await page.getByTestId(`account-whatsapp-${ACCOUNT_KEY}-menu`).click();
     await page.getByTestId(`disconnect-whatsapp-${ACCOUNT_KEY}`).click();
     await page.getByTestId('disconnect-dialog-whatsapp').getByTestId('confirm-disconnect').click();
     await expect.poll(() => stateOf(page), { timeout: CHECK_MS }).toBe('disconnected-retained');

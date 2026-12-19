@@ -43,7 +43,7 @@ export type ImsgCapability = 'read' | 'write' | 'send';
  * verifying imsg actually exposes it.
  */
 export const ALLOWED_METHODS: Record<ImsgCapability, readonly string[]> = {
-  read: ['chats.list', 'messages.history', 'watch.subscribe', 'watch.unsubscribe', 'search'],
+  read: ['chats.list', 'messages.history', 'messages.after', 'watch.subscribe', 'watch.unsubscribe', 'search'],
   write: ['send', 'react', 'edit', 'unsend', 'chat.create'],
   send: ['send'],
 } as const;

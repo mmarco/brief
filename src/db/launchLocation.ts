@@ -43,6 +43,14 @@ function savedHref(db: Db): string | null {
 export function resolveLaunchLocation(db: Db): LaunchLocation {
   const href = savedHref(db);
   if (href === null) return { href: null, reason: 'none' };
+  // A new window enters People afresh. Only an explicit review action carries focus.
+  const route = parse(href);
+  if (
+    route?.segments.length === 1 &&
+    (route.segments[0] === 'attention-rules' ||
+      (route.segments[0] === 'contacts' && ['review', 'attention'].includes(route.params.get('view') ?? '')))
+  )
+    return { href: '/contacts' };
   return available(db, href) ? { href } : { href: null, reason: 'unavailable' };
 }
 

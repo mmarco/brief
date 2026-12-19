@@ -25,12 +25,12 @@ export interface SignedInIdentitiesOptions {
 const MAX_GOOGLE_ACCOUNTS = 10;
 
 /** Runs inside the page: the workspace, user and name of every Slack workspace that the client holds. */
-function slackTeamsInPage(): Array<{ team: string; user: string; name: string | null }> {
+function slackTeamsInPage(): Array<{ team: string; user: string; name: string | null }> | null {
   const g = globalThis as unknown as { localStorage: { getItem(key: string): string | null } };
   try {
     const config = JSON.parse(g.localStorage.getItem('localConfig_v2') ?? 'null') as { teams?: unknown } | null;
     const teams = config?.teams;
-    if (!teams || typeof teams !== 'object') return [];
+    if (!teams || typeof teams !== 'object') return null;
     return Object.entries(teams as Record<string, { id?: unknown; user_id?: unknown; name?: unknown }>).flatMap(
       ([id, team]) =>
         typeof team?.user_id === 'string'
@@ -44,7 +44,7 @@ function slackTeamsInPage(): Array<{ team: string; user: string; name: string | 
           : [],
     );
   } catch {
-    return [];
+    return null;
   }
 }
 
@@ -54,37 +54,53 @@ export async function readSignedInIdentities(
   origins: ProviderOriginSet,
   o: SignedInIdentitiesOptions = {},
 ): Promise<SignedInIdentity[]> {
+  return (await readSignedInIdentityList(page, provider, origins, o)).identities;
+}
+
+/** A partial list can serve the current request, but cannot describe the profile for a later request. */
+export async function readSignedInIdentityList(
+  page: Page,
+  provider: BrowserProvider,
+  origins: ProviderOriginSet,
+  o: SignedInIdentitiesOptions = {},
+): Promise<{ identities: SignedInIdentity[]; complete: boolean }> {
   const options = o.timeoutMs !== undefined ? { timeoutMs: o.timeoutMs } : {};
-  const found: SignedInIdentity[] = [];
+  const identities: SignedInIdentity[] = [];
+  let complete = true;
   if (provider === 'google') {
     const max = o.max ?? MAX_GOOGLE_ACCOUNTS;
     for (let index = 0; index < max; index++) {
       await page
         .goto(`${identityOrigin('google', origins)}/mail/u/${index}/`, { waitUntil: 'domcontentloaded' })
-        .catch(() => undefined);
+        .catch(() => {
+          complete = false;
+        });
       const read = await readSignedInIdentity(page, 'google', origins, { ...options, navigate: false });
+      if (read.kind === 'needs-update') complete = false;
       // A number past the last account shows the sign-in page or an account that is already in the list.
-      if (read.kind !== 'signed-in' || found.some((i) => i.accountKey === read.identity.accountKey)) break;
-      found.push(read.identity);
+      if (read.kind !== 'signed-in' || identities.some((i) => i.accountKey === read.identity.accountKey)) break;
+      identities.push(read.identity);
     }
-    return found;
+    return { identities, complete };
   }
   const read = await readSignedInIdentity(page, provider, origins, options);
-  if (read.kind !== 'signed-in') return found;
-  found.push(read.identity);
-  if (provider !== 'slack') return found;
-  const teams = await page.evaluate(slackTeamsInPage).catch(() => []);
+  if (read.kind !== 'signed-in') return { identities, complete: read.kind === 'signed-out' };
+  identities.push(read.identity);
+  if (provider !== 'slack') return { identities, complete };
+  const teams = await page.evaluate(slackTeamsInPage).catch(() => null);
+  if (!teams) return { identities, complete: false };
   for (const team of teams) {
     let key: string;
     try {
       key = slackAccountKey(team.team, team.user);
     } catch {
+      complete = false;
       continue;
     }
-    if (!found.some((i) => i.accountKey === key))
-      found.push({ provider, accountKey: key, label: team.name ?? team.team, tenant: null });
+    if (!identities.some((i) => i.accountKey === key))
+      identities.push({ provider, accountKey: key, label: team.name ?? team.team, tenant: null });
   }
-  return found;
+  return { identities, complete };
 }
 
 /** The identities of `after` that `before` does not have: the ones that the user signed in. */

@@ -16,7 +16,7 @@ import {
 } from '../../db/recordListing';
 import { ragIndexing } from '../../db/rag/indexer';
 import { resolveBounds } from './dates';
-import { snippetSent, toolRecord } from './records';
+import { askCited, snippetSent, toolRecord } from './records';
 import { fail, type SentRecord, type ToolDeps, type ToolOutcome } from './types';
 import { readRecordWhole } from './getRecord';
 import type { RetrievalMetadata } from '../../shared/web/sourceRetrieval';
@@ -28,6 +28,7 @@ import {
   peopleScopeNote,
   recordScopeOf,
   resolveToolScope,
+  defaultUnreadFrom,
   toolGroupScope,
   UNKNOWN_CONTACT,
   windowFields,
@@ -35,13 +36,15 @@ import {
 import { sharedPartiesOf } from './records';
 import { resolveContactId } from '../../db/contacts/contactClustering';
 import { isSlackProfileRecord } from '../../db/cardRecords';
+import { fileCoverage } from '../../db/fileIndex/read';
 
 const LIST_RECORDS_DESCRIPTION_BASE =
-  "List currently indexed eligible Content newest first by sources, from/to dates, Contact ID and role, group or relationship, threadId (one mail thread, chat or Slack conversation, from list_threads), replyThreadId (one Slack reply chain, its parent and replies, from a Slack record's replyThreadId) or source-reported mediaKind; leave out every filter the question does not ask for. group (the name of one of the user's groups, listed in Brief's context) or relationship (a word such as \"manager\" or \"sister\", who a person is to the user) narrows to records with a party among those people; a record from an address or number several Contacts share counts for each of them and is reported under sharedParties. For Standard Inbox or unread questions: inbox: true lists only Brief's Standard Inbox items, unread: true only those Standard Inbox shows as unread (the user's own read choice in Brief wins; nothing is marked read; unread defaults to the last 30 days; tell the user the default was used; when the user names a period, pass from/to for it), and mentionsMe: true only records that mention the user directly (Slack @mentions; @here and @channel do not count; other sources report none). Unread is not evidence of urgency or a reply obligation. These filters cannot verify the complete Prioritized Needs your attention bucket; state that limitation when asked. Without inbox or unread this is not limited to Brief's Inbox: sent and source-filed mail and outgoing chats remain eligible. whole: true returns each record's whole text instead of a snippet, to read a chat, thread or Slack reply chain in one call. Slack lists its messages; its profile cards are listed only when a card source is named too. Google Drive entries are imported metadata, with text only from an earlier explicit read; this tool does not list live Google file-content matches or fetch file bodies. For recent records pass a from date and an exclusive to date; take relative dates from Brief's context (local date and time zone), not UTC. For photos use image, which excludes stickers and videos; attachment metadata is not image interpretation. Pass nextCursor alone for the next page: it retains every first-page filter and rejects conflicting changes. A null nextCursor ends the indexed listing, not necessarily the underlying source history. Indexing and unknown media coverage qualify absence. A record retained after its source proved it deleted (a WhatsApp message deleted by its sender or the user, a note missing from its Obsidian vault, mail deleted at the provider) is still returned once, as the last version Brief acquired, labelled sourceStatus Deleted at source with its version: historical evidence, never current source state or new activity. A record without sourceStatus is current. inbox, unread and mentionsMe list current records only. Records deleted from Brief and notes excluded in Obsidian are never listed. An Obsidian note lists by its note date, a day.";
+  "List currently indexed eligible Content newest first by sources, from/to dates, Contact ID and role, group or relationship, threadId (one mail thread, chat or Slack conversation, from list_threads), replyThreadId (one Slack reply chain, its parent and replies, from a Slack record's replyThreadId) or source-reported mediaKind; leave out every filter the question does not ask for. group (the name of one of the user's groups, listed in Brief's context) or relationship (a word such as \"manager\" or \"sister\", who a person is to the user) narrows to records with a party among those people; a record from an address or number several Contacts share counts for each of them and is reported under sharedParties. For Standard Inbox or unread questions: inbox: true lists only Brief's Standard Inbox items, unread: true only those Standard Inbox shows as unread (the user's own read choice in Brief wins; nothing is marked read; unread covers only the last 30 days. Tell the user about this limit. Use from/to to narrow the period), and mentionsMe: true only records that mention the user directly (Slack @mentions; @here and @channel do not count; other sources report none). Unread is not evidence of urgency or a reply obligation. These filters cannot verify the complete Prioritized Needs your attention bucket; state that limitation when asked. Without inbox or unread this is not limited to Brief's Inbox: sent and source-filed mail and outgoing chats remain eligible. whole: true returns each record's whole text instead of a snippet, to read a chat, thread or Slack reply chain in one call. Slack lists its messages; its profile cards are listed only when a card source is named too. Google Drive entries are imported metadata, with text only from an earlier explicit read; this tool does not list live Google file-content matches or fetch file bodies. For recent records pass a from date and an exclusive to date; take relative dates from Brief's context (local date and time zone), not UTC. For photos use image, which excludes stickers and videos; attachment metadata is not image interpretation. Pass nextCursor alone for the next page: it retains every first-page filter and rejects conflicting changes. A null nextCursor ends the indexed listing, not necessarily the underlying source history. Indexing and unknown media coverage qualify absence. A record retained after its source proved it deleted (a WhatsApp message deleted by its sender or the user, a note missing from its Obsidian vault, mail deleted at the provider) is still returned once, as the last version Brief acquired, labelled sourceStatus Deleted at source with its version: historical evidence, never current source state or new activity. A record without sourceStatus is current. inbox, unread and mentionsMe list current records only. Records deleted from Brief and notes excluded in Obsidian are never listed. An Obsidian note lists by its note date, a day.";
 export const LIST_RECORDS_DEFAULT = 20;
-export const LIST_RECORDS_DESCRIPTION = `${LIST_RECORDS_DESCRIPTION_BASE} For group filters use a Brief or imported Contact Group scopeName from brief_context. A duplicate bare group name is ambiguous; the tool returns qualified choices. Imported groups are read-only source membership and may be incomplete.`;
+export const LIST_RECORDS_DESCRIPTION = `${LIST_RECORDS_DESCRIPTION_BASE} For group filters use a Brief or imported Contact Group scopeName from brief_context. A duplicate bare name returns qualified choices. Imported groups are read-only and may be incomplete. fileCoverage separately reports indexed file and page counts; records and nextCursor retain their existing meaning. Unknown, skipped and partial file coverage limits absence claims.`;
 
 export interface ListRecordsArgs {
+  files?: boolean | undefined;
   sources?: RetrievalMetadata['source'][] | undefined;
   from?: string | undefined;
   to?: string | undefined;
@@ -83,6 +86,8 @@ export async function listRecordsTool(deps: ToolDeps, given: ListRecordsArgs): P
         return fail('cursor: whole differs from the first page; start again without one');
       whole = decoded.whole === true;
       scope = { ...decoded.scope };
+      if (scope.unread && scope.unreadDay !== deps.zone + '/' + defaultUnreadFrom(deps.now(), deps.zone))
+        return fail('cursor: unread dates changed. Please start again without one');
       if (JSON.stringify(deps.meetings) !== JSON.stringify(scope.meetings))
         return fail('cursor: meeting scope differs; start again without one');
       if (scope.contactId) scope.contactId = resolveContactId(deps.db, scope.contactId);
@@ -147,22 +152,27 @@ export async function listRecordsTool(deps: ToolDeps, given: ListRecordsArgs): P
           page.records.map((r) => r.recordId),
         );
     const sent: SentRecord[] = [];
-    const records = page.records.map((r) => {
+    const records = page.records.flatMap((r) => {
       // A whole page reads each record as get_record does, in this same snapshot (D46: nothing is shortened).
       const read = whole ? readRecordWhole(deps, r.recordId) : null;
       if (read?.ok) {
         sent.push(...read.sent);
-        return read.data;
+        return [read.data];
       }
-      sent.push(
+      // A Teams record goes to Ask under its Teams citation (unify-teams-shared-surfaces 7.2).
+      const cited = askCited(
+        deps.db,
         snippetSent(r, attachments.get(r.recordId), r.source === 'slack' && isSlackProfileRecord(deps.db, r.recordId)),
+        {
+          ...toolRecord(r, r.accountLabel, deps.zone),
+          snippet: r.snippet,
+          attachments: attachments.get(r.recordId),
+          ...(shared.has(r.recordId) ? { sharedParties: shared.get(r.recordId) } : {}),
+        },
       );
-      return {
-        ...toolRecord(r, r.accountLabel, deps.zone),
-        snippet: r.snippet,
-        attachments: attachments.get(r.recordId),
-        ...(shared.has(r.recordId) ? { sharedParties: shared.get(r.recordId) } : {}),
-      };
+      if (!cited) return [];
+      sent.push(cited.sent);
+      return [cited.data];
     });
     return {
       ok: true,
@@ -175,6 +185,7 @@ export async function listRecordsTool(deps: ToolDeps, given: ListRecordsArgs): P
         ...peopleScopeNote(deps.db, scope),
         ...ignoredFields(ignored),
         coverage: 'currently-indexed',
+        ...(args.files ? { fileCoverage: fileCoverage(deps.db, scope) } : {}),
         ...(indexing
           ? { indexing: true, incomplete: 'Records are still being indexed; the listing may be incomplete.' }
           : {}),

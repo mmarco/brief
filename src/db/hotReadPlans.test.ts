@@ -6,7 +6,8 @@
  * order is forced in the SQL (`INDEXED BY`, `CROSS JOIN`); the plan, not a
  * timing, is what this pins.
  */
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { commitTeamsPage, teamsTestMessage } from './testing/teams';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { open, type Db } from './index';
 import { listRecords, type ListRecordsQuery, type RecordScope } from './recordListing';
 import { countRecords, COUNT_GROUP_BY } from './recordCounts';
@@ -36,7 +37,10 @@ let db: Db;
 beforeEach(() => {
   db = open(':memory:');
 });
-afterEach(() => db.close());
+afterEach(() => {
+  vi.restoreAllMocks();
+  db.close();
+});
 
 /** Every statement `run` executes whose SQL `matches`, with the arguments it ran with. */
 function statements(matches: (sql: string) => boolean, run: () => void): Array<{ sql: string; args: unknown[] }> {
@@ -216,6 +220,7 @@ it('reads count_records and list_threads from their rag_documents index, never s
 it('reads unread, mentionsMe and a reply chain from their candidates and inbox on the timestamp walk, for list_records and count_records (add-ask-attention-filters)', async () => {
   const contactId = await seed();
   const now = Date.UTC(2026, 9, 1);
+  vi.spyOn(Date, 'now').mockReturnValue(now);
   for (const source of ['apple-mail', 'imessage', 'whatsapp'] as const)
     seedRecord(db, source, 'u1', {
       edit: (p) => {
@@ -417,12 +422,7 @@ it('reads unread, mentionsMe and a reply chain from their candidates and inbox o
     expect(seen, groupBy).toHaveLength(1);
     const details = plan(seen[0]!).map((l) => l.detail);
     // Every account's walk reads its own unread rows; documents follow by key; nothing walks the corpus or scans a message table.
-    for (const index of [
-      'gmail_messages_unread',
-      'apple_mail_messages_unread',
-      'imessage_messages_account_time',
-      'whatsapp_messages_account_time',
-    ])
+    for (const index of ['gmail_messages_unread', 'apple_mail_messages_unread', 'imessage_messages_account_time'])
       expect(
         details.some(
           (d) =>
@@ -455,7 +455,9 @@ it('reads unread, mentionsMe and a reply chain from their candidates and inbox o
   const datedDetails = plan(dated[0]!).map((l) => l.detail);
   for (const index of ['gmail_messages_unread', 'apple_mail_messages_unread'])
     expect(
-      datedDetails.some((d) => new RegExp(`INDEX ${index} \\(account_id=\\? AND timestamp>\\?\\)`).test(d)),
+      datedDetails.some((d) =>
+        new RegExp(`INDEX ${index} \\(account_id=\\? AND timestamp>\\? AND timestamp<\\?\\)`).test(d),
+      ),
       index,
     ).toBe(true);
   // Without the new filters a read is today's statement: no candidate list, Inbox, mention or reply-chain term (the chain is only a returned column).
@@ -556,15 +558,19 @@ it("reads the Unread filter from each source's unread rows first, never walking 
       if (p.source === 'outlook-mail') p.isRead = false;
     },
   });
+  commitTeamsPage(db, 'tenant:alex@example.org', {
+    conversations: [{ kind: 'direct', id: 'dm', name: 'Mina Torres' }],
+    messages: [teamsTestMessage('dm', 'u1', 1_790_000_000_000, { read: false })],
+  });
   const accounts = db
     .prepare(
-      "SELECT id,source FROM source_accounts WHERE source IN ('gmail','apple-mail','outlook-mail','imessage','whatsapp','slack')",
+      "SELECT id,source FROM source_accounts WHERE source IN ('gmail','apple-mail','outlook-mail','imessage','whatsapp','slack','teams')",
     )
     .all() as Array<{ id: string; source: InboxSource }>;
-  expect(accounts).toHaveLength(6);
+  expect(accounts).toHaveLength(7);
   const run = (read: () => unknown) =>
     statements(
-      (sql) => /FROM (gmail|apple_mail|outlook_mail|imessage|whatsapp|slack)_messages m\b/.test(sql),
+      (sql) => /FROM (gmail|apple_mail|outlook_mail|imessage|whatsapp|slack|teams)_messages m\b/.test(sql),
       () => {
         read();
       },
@@ -603,12 +609,14 @@ it("reads the Unread filter from each source's unread rows first, never walking 
     // The account's held rows Outlook marks unread (migration 072), never another account's.
     'outlook-mail': [/^SEARCH u USING COVERING INDEX outlook_mail_messages_unread \(account_id=\?\)$/],
     imessage: [/^SEARCH u USING COVERING INDEX imessage_messages_account_time \(account_id=\? AND timestamp>\?\)$/],
-    whatsapp: [/^SEARCH u USING COVERING INDEX whatsapp_messages_account_time \(account_id=\? AND timestamp>\?\)$/],
+    whatsapp: [], // The observation index is the only provider candidate walk.
     // A conversation from its read point over its (account, conversation, ts) key; a thread over its own index (migration 060), never the conversation's key.
     slack: [
       /^SEARCH u USING COVERING INDEX slack_chat_history \(account_id=\? AND conversation_id=\? AND ts>\?\)$/,
       /^SEARCH u USING INDEX slack_messages_thread \(account_id=\? AND conversation_id=\? AND thread_ts=\? AND ts>\?\)$/,
     ],
+    // The account's received messages Teams marks unread (migration 128), never the account's other messages.
+    teams: [/^SEARCH u USING INDEX teams_messages_unread \(account_id=\?\)$/],
   };
   for (const statement of seen) {
     const source = sourceOf(statement),
@@ -623,6 +631,10 @@ it("reads the Unread filter from each source's unread rows first, never walking 
     expect(details.filter((d) => /^SCAN /.test(d))).toEqual([
       'SCAN record_read_state USING COVERING INDEX record_read_state_unread',
     ]);
+    if (source === 'whatsapp')
+      expect(details.some((d) => d.startsWith('SEARCH chat_read_observations') && d.includes('account_id=?'))).toBe(
+        true,
+      );
     const read = details.filter((d) => /^(SCAN|SEARCH) u /.test(d));
     expect(read).toHaveLength(candidates[source].length);
     candidates[source].forEach((pattern, i) => expect(read[i]).toMatch(pattern));
@@ -705,7 +717,8 @@ it("reads one Slack thread from its own index, bounds Ask's dated Slack candidat
   } finally {
     delete (db as unknown as { prepare?: unknown }).prepare;
   }
-  expect(updates).toHaveLength(2);
+  expect(updates).toHaveLength(1);
+  expect(updates[0]).toContain('LIMIT 100');
   for (const sql of updates) {
     const details = (db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(now, t.account, 25_000_000) as Plan[]).map(
       (row) => row.detail,
@@ -838,7 +851,7 @@ it('groups the Inbox per account in one pass and reads the page by seeks, never 
     const seen = statements(
       (sql) => tables.test(sql),
       () => {
-        listInboxConversations(db, { limit: 50, unread });
+        listInboxConversations(db, { limit: 50, unread }, 2000);
       },
     );
     // No statement per listed group or row: one grouping statement per account, then the page and its targets.
@@ -1160,7 +1173,7 @@ it('reads each chat list and feed walk with its own walk, held rows once from so
   // window's start; the Unread lists and the remaining unread walks start from their unread candidates by key, as
   // the Unread test above pins; the feed's hydration reads its ids. The registry term adds only its list subquery.
   const time =
-    /^SEARCH m USING INDEX (imessage|whatsapp|slack)_messages_account_time \(account_id=\?( AND timestamp>\?)?\)$/;
+    /^SEARCH m USING INDEX (imessage|whatsapp|slack)_messages_account_time \(account_id=\?( AND timestamp>\?( AND timestamp<\?)?)?\)$/;
   const byKey = /^SEARCH m USING INDEX sqlite_autoindex_(imessage|whatsapp|slack)_messages_1 \(record_id=\?\)$/;
   let walked = 0;
   for (const s of held) {
@@ -1247,7 +1260,9 @@ it('counts chat threads with unread replies in one statement per account over th
   const seen = statements(
     () => true,
     () => {
-      expect(countChatThreads(db, { scope: { sources: ['slack'], accountIds: [] }, unreadReplies: true })).toBe(1);
+      expect(
+        countChatThreads(db, { scope: { sources: ['slack'], accountIds: [] }, unreadReplies: true }, 1_790_000_300_000),
+      ).toBe(1);
     },
   );
   const counts = seen.filter((s) => s.sql.includes('FROM json_each(@roots) j'));
@@ -1441,6 +1456,18 @@ it('walks each Drafts and Sent stream down its own index without sorting', async
     expect(details.filter((d) => /TEMP B-TREE/.test(d))).toEqual([]);
     expect(outerLoop(plan(s))[0]).toMatch(new RegExp(`USING (COVERING )?INDEX ${indexes.exec(s.sql)![1]} `));
   }
+  // A Teams draft's pending mark seeks the account's pending attempts (teams_pending), and a new Teams chat's key and
+  // people seek their rows: each draft row adds seeks only, never a scan of attempts, accounts or recipients.
+  const drafts = walks.find((s) => s.sql.includes('INDEXED BY chat_drafts_updated'))!;
+  // The aliases: `a` is teams_attempts, then source_accounts; `p` is chat_draft_recipients.
+  const inner = plan(drafts)
+    .map((l) => l.detail)
+    .filter((d) => /^(SEARCH|SCAN) (a|p)\b/.test(d));
+  expect(inner).toEqual([
+    'SEARCH a USING INDEX teams_pending (account_id=?)',
+    expect.stringMatching(/^SEARCH a USING (COVERING )?INDEX \w+ \(id=\?\)$/),
+    expect.stringMatching(/^SEARCH p USING (COVERING )?INDEX \w+ \(draft_id=\?\)$/),
+  ]);
   // One role lookup per Apple Mail account per page (two pages here): a skip-scan of the covering mailbox index,
   // one seek per distinct key (the first at account_id=?, each next past the last key), never a walk of the
   // account's messages and no temporary B-tree.
@@ -1467,7 +1494,10 @@ it('counts Gmail Inbox and unread members in one covering walk, and checks every
     seedRecord(db, 'gmail', key, {
       accountKey: account,
       edit: (p) => {
-        if (p.source === 'gmail') p.labels = [...labels];
+        if (p.source === 'gmail') {
+          p.labels = [...labels];
+          p.timestamp = Date.now();
+        }
       },
     });
   for (const [key, direction] of [
@@ -1516,9 +1546,10 @@ it('counts Gmail Inbox and unread members in one covering walk, and checks every
   for (const s of gmailMembers) {
     const lines = plan(s);
     expect(outerLoop(lines)).toEqual(['SEARCH m USING COVERING INDEX gmail_messages_inbox (account_id=?)']);
-    expect(lines.some((l) => /gmail_messages_account_time|sqlite_autoindex_gmail_messages_1/.test(l.detail))).toBe(
-      false,
-    );
+    expect(
+      lines.some((l) => l.detail.startsWith('SEARCH active USING') && l.detail.includes('gmail_messages_account_time')),
+    ).toBe(true);
+    expect(lines.some((l) => /sqlite_autoindex_gmail_messages_1/.test(l.detail))).toBe(false);
   }
   // Slack's Inbox members: one covering walk of the account's incoming rows (070's slack_messages_incoming).
   const slackMembers = seen.filter((s) =>
@@ -1563,7 +1594,7 @@ it("reads Outlook Mail's Inbox, Unread and history from its own indexes", async 
   const counts = statements(
     (sql) => /^SELECT count\(\*\) n\b/.test(sql) && outlook(sql),
     () => {
-      expect(inboxFilterCounts(db).map((r) => [r.source, r.all, r.unread])).toEqual([['outlook-mail', 510, 170]]);
+      expect(inboxFilterCounts(db, 2000).map((r) => [r.source, r.all, r.unread])).toEqual([['outlook-mail', 510, 170]]);
     },
   );
   const members = counts.filter((s) => s.sql.includes('provider_inbox=1') && !s.sql.includes('provider_unread=1'));
@@ -1836,4 +1867,74 @@ it('keeps the timestamp walk for a mixed Ask listing with future series selectio
   const details = plan(read!).map((row) => row.detail);
   expect(details.some((line) => line.includes('rag_documents_timestamp'))).toBe(true);
   expect(details.some((line) => line.includes('CORRELATED LIST SUBQUERY'))).toBe(false);
+});
+
+// Value: protects=the Teams channel membership rule finds an earlier reason of a discussion by the thread key (its
+// replies by parent over teams_thread, its root by the unique message key) and the Teams thread count reads the
+// account's mentions and own messages over their partial indexes; fails_when=the rule seeks only on (account_id,
+// conversation) and walks the channel per candidate, or the count walks every Teams message of the account;
+// why_new=review D4; seam=EXPLAIN QUERY PLAN over the statements the reads run
+it('seeks the Teams discussion reason by the thread key and counts Teams threads over partial indexes', async () => {
+  const at = 1_790_000_000_000;
+  const account = commitTeamsPage(db, 'tenant:alex@example.org', {
+    conversations: [{ kind: 'channel', id: 'general', teamId: 'team', name: 'General' }],
+    messages: [
+      teamsTestMessage('general', 'root', at, { mentionsSelf: true }),
+      teamsTestMessage('general', 'reply', at + 1, { parent: 'root' }),
+      teamsTestMessage('general', 'own', at + 2, { own: true }),
+      teamsTestMessage('general', 'own-reply', at + 3, { parent: 'own' }),
+    ],
+  });
+  const membership = statements(
+    (sql) => sql.includes('FROM teams_messages earlier'),
+    () => {
+      inboxAccountCounts(db);
+      listInboxSource(db, { source: 'teams', accountId: account, limit: 50 });
+    },
+  );
+  expect(membership.length).toBeGreaterThan(0);
+  for (const statement of membership) {
+    const details = plan(statement).map((l) => l.detail);
+    // Replies of the discussion by their parent, and the root by its unique key: both seek past the conversation.
+    expect(
+      details.some((d) =>
+        /^SEARCH earlier USING INDEX teams_thread \(account_id=\? AND conversation=\? AND parent=\?/.test(d),
+      ),
+    ).toBe(true);
+    expect(
+      details.some((d) =>
+        /^SEARCH earlier USING INDEX sqlite_autoindex_teams_messages_\d \(account_id=\? AND conversation=\? AND message=\?\)$/.test(
+          d,
+        ),
+      ),
+    ).toBe(true);
+    // Never a seek on the conversation alone, which walks the whole channel per candidate.
+    expect(
+      details.filter((d) => /^SEARCH earlier USING \S* ?INDEX \S+ \(account_id=\? AND conversation=\?\)$/.test(d)),
+    ).toEqual([]);
+  }
+  const { countChatThreads } = await import('./chat/chatThreads');
+  const counts = statements(
+    (sql) => sql.includes('FROM teams_messages m') && sql.includes('chat_follow_overrides'),
+    () => {
+      expect(countChatThreads(db, { scope: { sources: ['teams'], accountIds: [] } })).toBe(2);
+    },
+  );
+  expect(counts).toHaveLength(1);
+  const details = plan(counts[0]!).map((l) => l.detail);
+  // No arm walks the account's Teams messages: mentions and own messages each read their partial index.
+  expect(details.filter((d) => /^SCAN (m|reply|o|u|teams_messages|chat_follow_overrides)\b/.test(d))).toEqual([]);
+  expect(
+    details.filter((d) =>
+      /^SEARCH m USING (COVERING )?INDEX (teams_chat_history|teams_history|teams_thread|sqlite_autoindex_teams_messages_\d) \(account_id=\?\)$/.test(
+        d,
+      ),
+    ),
+  ).toEqual([]);
+  expect(
+    details.some((d) => /^SEARCH m USING (COVERING )?INDEX teams_messages_mentions \(account_id=\?\)$/.test(d)),
+  ).toBe(true);
+  expect(
+    details.some((d) => /^SEARCH m USING (COVERING )?INDEX teams_messages_outgoing \(account_id=\?\)$/.test(d)),
+  ).toBe(true);
 });

@@ -37,6 +37,10 @@ export interface SandboxWorkspace {
   recordConversationKeys: Record<string, string>;
   conversationMessages: Record<string, string[]>;
   threadParentIds: Record<string, string>;
+  /** A chat conversation's kind where its source names one (Teams: direct, group or channel), by conversation key. */
+  conversationKinds: Record<string, 'direct' | 'group' | 'channel'>;
+  /** Records that mention the user (a Teams @mention). */
+  mentionsSelf: string[];
   media: Record<string, Array<{ id: string; filename: string; mimeType: string; dataUrl: string }>>;
 }
 
@@ -89,6 +93,7 @@ export function phoneForContact(contactId: string): string {
   return PHONES[contactId.replace(/^sandbox-contact-/, '')] ?? '+14155550199';
 }
 
+/** A Teams member is a Contact through the member's verified work email, so Teams uses the mail identity. */
 export function identityForContact(contactId: string, source: InspectionSource): string {
   const handle = contactId.replace(/^sandbox-contact-/, '');
   if (source === 'imessage' || source === 'whatsapp') return phoneForContact(contactId);
@@ -121,6 +126,7 @@ const ACCOUNTS: SandboxAccount[] = [
   },
   { id: 'sandbox-slack-work', source: 'slack', label: 'Lumen workspace', kind: 'work' },
   { id: 'sandbox-slack-community', source: 'slack', label: 'Design community', kind: 'personal' },
+  { id: 'sandbox-teams-work', source: 'teams', label: 'Lumen Teams', kind: 'work', address: 'alex@lumen.example' },
   { id: 'sandbox-imessage', source: 'imessage', label: 'Messages', kind: 'personal' },
   { id: 'sandbox-whatsapp', source: 'whatsapp', label: 'WhatsApp', kind: 'personal' },
   { id: 'sandbox-google-calendar', source: 'google-calendar', label: 'Lumen calendar', kind: 'work' },
@@ -146,6 +152,12 @@ interface Seed {
   label?: string;
   context?: InspectionItem['context'];
   eventHours?: number;
+  /** A chat conversation's kind where the source names one (Teams). */
+  chatKind?: 'direct' | 'group' | 'channel';
+  /** The seed this message replies to in a channel thread. */
+  replyTo?: string;
+  /** The message mentions the user. */
+  mentionsSelf?: true;
 }
 
 const SEEDS: Seed[] = [
@@ -454,6 +466,73 @@ const SEEDS: Seed[] = [
     people: ['service'],
     conversationId: 'billing',
   },
+  // Microsoft Teams: a direct chat with Anna, the launch group chat that mentions Alex, and a channel thread.
+  {
+    id: 'teams-anna-chat',
+    source: 'teams',
+    accountId: 'sandbox-teams-work',
+    title: null,
+    label: 'Anna Lopez',
+    body: 'Anna: Can you share the seat-limit copy for the Team tier before the Q3 pricing offsite?',
+    ageHours: 1.2,
+    people: ['anna'],
+    conversationId: '19:anna-alex@unq.gbl.spaces',
+    chatKind: 'direct',
+    unread: true,
+  },
+  {
+    id: 'teams-anna-chat-reply',
+    source: 'teams',
+    accountId: 'sandbox-teams-work',
+    title: null,
+    label: 'Anna Lopez',
+    body: 'Alex: Yes. I will send the seat-limit copy with the onboarding conversion cut this afternoon.',
+    ageHours: 1.1,
+    people: ['anna'],
+    conversationId: '19:anna-alex@unq.gbl.spaces',
+    chatKind: 'direct',
+    direction: 'outgoing',
+  },
+  {
+    id: 'teams-launch-mention',
+    source: 'teams',
+    accountId: 'sandbox-teams-work',
+    title: 'Launch crew',
+    label: 'Launch crew',
+    body: 'Dev: @Alex Rivera can you confirm the rollback drill time before I update the launch checklist?',
+    ageHours: 2.6,
+    people: ['dev', 'theo'],
+    conversationId: '19:launch-crew@thread.v2',
+    chatKind: 'group',
+    unread: true,
+    mentionsSelf: true,
+  },
+  {
+    id: 'teams-rollout-post',
+    source: 'teams',
+    accountId: 'sandbox-teams-work',
+    title: 'Launch › Rollout',
+    label: 'Launch › Rollout',
+    body: 'Theo: The rollback drill is Monday at 10:00. Reply in this thread with any blockers for the on-call rollout.',
+    ageHours: 3.5,
+    people: ['theo', 'dev'],
+    conversationId: '19:launch-rollout@thread.tacv2',
+    chatKind: 'channel',
+  },
+  {
+    id: 'teams-rollout-reply',
+    source: 'teams',
+    accountId: 'sandbox-teams-work',
+    title: 'Launch › Rollout',
+    label: 'Launch › Rollout',
+    body: 'Alex: No blockers from product. I will hold the rollout note until the drill is done.',
+    ageHours: 3.2,
+    people: ['theo'],
+    conversationId: '19:launch-rollout@thread.tacv2',
+    chatKind: 'channel',
+    direction: 'outgoing',
+    replyTo: 'teams-rollout-post',
+  },
 ];
 
 function rowPerson(person: ContactSummary, source: InspectionSource, direction: Seed['direction']): RowPerson {
@@ -493,8 +572,10 @@ function recordOf(seed: Seed): InspectionItem {
     ...(seed.label ? { label: seed.label } : {}),
     ...(seed.unread !== undefined ? { unread: seed.unread } : {}),
     ...(seed.direction ? { direction: seed.direction } : {}),
-    ...(seed.id === 'pricing-slack-question' ? { thread: 'parent' as const } : {}),
-    ...(seed.id === 'pricing-anna-slack' ? { thread: 'reply' as const } : {}),
+    ...(seed.id === 'pricing-slack-question' || SEEDS.some((item) => item.replyTo === seed.id)
+      ? { thread: 'parent' as const }
+      : {}),
+    ...(seed.id === 'pricing-anna-slack' || seed.replyTo ? { thread: 'reply' as const } : {}),
     ...(when ? { when } : {}),
     ...(first
       ? {
@@ -521,11 +602,13 @@ export function createWorkspace(): SandboxWorkspace {
   }
   const recordConversationKeys: Record<string, string> = {};
   const conversationMessages: Record<string, string[]> = {};
+  const conversationKinds: SandboxWorkspace['conversationKinds'] = {};
   for (const seed of SEEDS) {
     if (!seed.conversationId) continue;
     const key = `${seed.source}:${seed.accountId}:${seed.conversationId}`;
     recordConversationKeys[`sandbox-${seed.id}`] = key;
     (conversationMessages[key] ??= []).push(`sandbox-${seed.id}`);
+    if (seed.chatKind) conversationKinds[key] = seed.chatKind;
   }
   const conversations: InboxConversationRow[] = Object.entries(conversationMessages).map(([key, ids]) => {
     const grouped = ids
@@ -601,7 +684,14 @@ export function createWorkspace(): SandboxWorkspace {
     ],
     recordConversationKeys,
     conversationMessages,
-    threadParentIds: { 'sandbox-pricing-anna-slack': 'sandbox-pricing-slack-question' },
+    threadParentIds: {
+      'sandbox-pricing-anna-slack': 'sandbox-pricing-slack-question',
+      ...Object.fromEntries(
+        SEEDS.flatMap((seed) => (seed.replyTo ? [[`sandbox-${seed.id}`, `sandbox-${seed.replyTo}`]] : [])),
+      ),
+    },
+    conversationKinds,
+    mentionsSelf: SEEDS.flatMap((seed) => (seed.mentionsSelf ? [`sandbox-${seed.id}`] : [])),
     media: {
       'sandbox-pricing-anna-email': [
         {

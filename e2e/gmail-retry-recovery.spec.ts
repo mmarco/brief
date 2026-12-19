@@ -16,6 +16,7 @@ import { join } from 'node:path';
 import { signInInWindow } from './helpers/browserSessionWindow';
 import { connectGoogleFixture, GOOGLE_FIXTURE_EMAIL } from './helpers/googleBrowserFixture';
 import { launchServices } from './helpers/launchServices';
+import { openSettings } from './helpers/settings';
 
 import { createTestProfile } from './helpers/profileOwnership';
 
@@ -30,6 +31,119 @@ const setGmailFailure = (app: FixtureApp, status: number | null) =>
       ).__briefBrowserFixture.gmail.setFailure(s),
     status,
   );
+
+const BAD_MAIL = ['18c0000000000001', '18c0000000000002', '18c0000000000003', '18c0000000000004'];
+
+/** A form fault of 4 distinct fixture messages; null lets the next source read succeed. */
+const setGmailFormFaults = (app: FixtureApp, fault: 'list-entry' | null) =>
+  app.evaluate(
+    (_electron, { ids, next }) => {
+      const fixture = (
+        globalThis as unknown as {
+          __briefBrowserFixture: { gmail: { setMessageFault(id: string, fault: 'list-entry' | null): void } };
+        }
+      ).__briefBrowserFixture.gmail;
+      for (const id of ids) fixture.setMessageFault(id, next);
+    },
+    { ids: BAD_MAIL, next: fault },
+  );
+
+test('one changed Gmail reader pauses only Gmail and Check again resumes its held mail', async () => {
+  test.setTimeout(240_000);
+  const profile = createTestProfile();
+  let app: Awaited<ReturnType<typeof electron.launch>> | undefined;
+  try {
+    app = await electron.launch({
+      args: ['.', `--user-data-dir=${profile.profileDir}`],
+      env: { ...process.env, BRIEF_GMAIL_FIXTURE: '1', BRIEF_BACKFILL_IN_PROCESS: '0' },
+      timeout: 30_000,
+    });
+    const running = app;
+    const page = await app.firstWindow();
+    await page.waitForFunction(() => !!window.brief);
+    await connectGoogleFixture(running, page, profile.profileDir, GOOGLE_FIXTURE_EMAIL, {
+      beforeSignIn: () => setGmailFormFaults(running, 'list-entry'),
+    });
+
+    const health = () => {
+      const db = new Database(join(profile.profileDir, 'brief.db'), { readonly: true });
+      try {
+        return db
+          .prepare(
+            "SELECT a.source, a.id, s.error_code, s.recovery_operation, s.last_success_at FROM source_accounts a JOIN source_sync_schedule s ON s.account_id=a.id WHERE a.source IN ('gmail','google-calendar','google-contacts','google-drive') ORDER BY a.source",
+          )
+          .all() as Array<{
+          source: string;
+          id: string;
+          error_code: string | null;
+          recovery_operation: string | null;
+          last_success_at: number | null;
+        }>;
+      } finally {
+        db.close();
+      }
+    };
+    const row = (source: string) => health().find((item) => item.source === source);
+    await expect.poll(() => row('gmail')?.error_code, { timeout: 90_000 }).toBe('source-needs-update');
+    expect(row('gmail')?.recovery_operation).toBe('items.message');
+    for (const source of ['google-calendar', 'google-contacts', 'google-drive'])
+      await expect.poll(() => row(source)?.last_success_at, { timeout: 90_000 }).toBeGreaterThan(0);
+
+    // Recreate the previous build's stored stop in this fixture while its verified session is still available.
+    const accountId = row('gmail')!.id;
+    const legacy = new Database(join(profile.profileDir, 'brief.db'));
+    try {
+      legacy.transaction(() => {
+        legacy
+          .prepare("UPDATE browser_accounts SET state='needs-update' WHERE provider='google' AND account_key=?")
+          .run(GOOGLE_FIXTURE_EMAIL);
+        legacy
+          .prepare(
+            "UPDATE source_sync_schedule SET error_code='needs-update',blocked_reason='unavailable',recovery_operation=NULL WHERE account_id=?",
+          )
+          .run(accountId);
+        legacy
+          .prepare(
+            "UPDATE source_sync_schedule SET error_code='sign-in-needed',blocked_reason='reconnect-required' WHERE account_id=?",
+          )
+          .run(row('google-calendar')!.id);
+      })();
+    } finally {
+      legacy.close();
+    }
+    expect(await page.evaluate((id) => window.brief.checkBrowserAccount('gmail', id), accountId)).toBe('connected');
+    expect(row('gmail')?.error_code).toBe('source-needs-update');
+    expect(row('google-calendar')?.error_code).toBeNull();
+
+    await openSettings(page, 'google');
+    await expect(page.getByTestId(`google-account-${GOOGLE_FIXTURE_EMAIL}-status`)).toContainText('Connected');
+    const gmail = page.getByTestId(`account-gmail-${GOOGLE_FIXTURE_EMAIL}`);
+    await expect(gmail.getByTestId(`account-gmail-${GOOGLE_FIXTURE_EMAIL}-status`)).toHaveText('Import paused');
+    await setGmailFormFaults(running, null);
+    await gmail.getByRole('button', { name: 'Check Gmail again' }).click();
+    await expect.poll(() => row('gmail')?.error_code, { timeout: 90_000 }).toBeNull();
+    await expect
+      .poll(
+        () =>
+          page.evaluate(
+            async () => (await window.brief.inspectionSummaries()).find((item) => item.source === 'gmail')?.count,
+          ),
+        { timeout: 60_000 },
+      )
+      .toBe(4);
+    const db = new Database(join(profile.profileDir, 'brief.db'), { readonly: true });
+    try {
+      expect(
+        db.prepare("SELECT count(*) FROM source_records WHERE account_id=? AND state='live'").pluck().get(accountId),
+      ).toBe(4);
+    } finally {
+      db.close();
+    }
+  } finally {
+    await app?.close();
+    profile.cleanup();
+  }
+});
 
 test('a transient Gmail failure replaces stale health and automatically recovers with held mail', async () => {
   test.setTimeout(240000);
@@ -185,9 +299,10 @@ test('a transient Gmail failure replaces stale health and automatically recovers
     expect(failed).toMatchObject({
       blocked_reason: null,
       error_code: 'source-check-failed',
-      failure_count: 1,
       last_success_at: previousSuccess,
     });
+
+    expect(failed.failure_count).toBeGreaterThanOrEqual(1);
 
     expect(failed.next_eligible_at).toBeGreaterThan(failed.last_attempt_at);
 

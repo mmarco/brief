@@ -57,6 +57,7 @@ export interface SlackThreadTarget {
  * of a reply, its set-aside key and its reason code.
  */
 export interface SlackMessageTarget {
+  repair?: boolean;
   conversationId: string;
   ts: string;
   threadTs?: string;

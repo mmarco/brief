@@ -6,7 +6,8 @@
  */
 import { test, expect } from '@playwright/test';
 import { join } from 'node:path';
-import { launchServices } from './helpers/launchServices';
+import { launchStockElectron } from './helpers/stockElectronLaunch';
+import { connectGmailDefaultSix } from './helpers/fixtureMailSources';
 import { createTestProfile } from './helpers/profileOwnership';
 
 test("a runtime that can't start shows unavailable with Retry, and Search stays lexical", async () => {
@@ -14,16 +15,16 @@ test("a runtime that can't start shows unavailable with Retry, and Search stays 
   test.setTimeout(120_000);
   const ownedProfile = createTestProfile();
   const dir = ownedProfile.profileDir;
-  let app: Awaited<ReturnType<typeof launchServices>> | undefined;
+  let app: Awaited<ReturnType<typeof launchStockElectron>> | undefined;
   try {
-    app = await launchServices(dir, {
+    app = await launchStockElectron(dir, {
       BRIEF_GMAIL_FIXTURE: '1',
       BRIEF_OLLAMA_BINARY: join(dir, 'missing', 'ollama'),
     });
     const page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief);
-    const connected = await page.evaluate(() => window.brief.connectConnector('gmail'));
-    expect(connected.status, connected.error ?? '').toBe('connected');
+    // Gmail signs in through the browser-session fixture with the removed gog fixture's default six.
+    await connectGmailDefaultSix(app, page, dir);
 
     await page.evaluate(() => {
       location.hash = '/settings/search';
@@ -34,7 +35,8 @@ test("a runtime that can't start shows unavailable with Retry, and Search stays 
       "The search model's runtime couldn't start. Retry, and keyword search keeps working meanwhile.",
     );
     await expect(section.getByRole('button', { name: 'Retry download and use' })).toBeEnabled();
-    await expect(section).toContainText('Model: Nomic Embed Text v1.5 · off.');
+    // The model line lost its "Model:" prefix in the Settings reorganization (#314).
+    await expect(section).toContainText('Nomic Embed Text v1.5 · off.');
     const snapshot = await page.evaluate(() => window.brief.getSourceEmbeddings());
     expect(snapshot).toMatchObject({ phase: 'unavailable', error: 'runtime-start-failed', enabled: false });
 

@@ -86,9 +86,9 @@ describe('duplicate check', () => {
     db.close();
   });
 
-  // Value: protects=the shipped migration list is pinned; fails_when=109 is not registered or a version is skipped; why_new=the two migration lineages now occupy 105–109; seam=none
-  test('the shipped list is exactly versions 1–109, one entry each (pinned, not derived)', () => {
-    expect(MIGRATIONS.map((m) => m.version)).toEqual(Array.from({ length: 109 }, (_, i) => i + 1));
+  // Value: protects=the shipped migration list is pinned; fails_when=112–132 are not registered or a version is skipped; why_new=file content indexing (129), chat read observations (130), chat send dismissals (131) and WhatsApp message links (132); seam=none
+  test('the shipped list is exactly versions 1–132, one entry each (pinned, not derived)', () => {
+    expect(MIGRATIONS.map((m) => m.version)).toEqual(Array.from({ length: 132 }, (_, i) => i + 1));
   });
 
   test('102 preserves an older verified attachment while adding request intent', () => {

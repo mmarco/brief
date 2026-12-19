@@ -9,13 +9,22 @@ import { ChatMessageView } from './ChatMessageView';
 import presentation from './__fixtures__/presentation.json';
 import { setBriefForTests } from '../../lib/brief.js';
 import { resetMessageReactionsForTests } from '../../lib/useMessageReaction';
+import { TeamsChatProvider } from './teamsChat';
+import { teamsMessage } from '../../../preview/data/chatExamples';
 import type { SlackDetail, WhatsappDetail } from '../../../../shared/web/sourceInspection';
+// Action fixtures use October 1. Keep them inside the 30-day read window.
+vi.mock('../../lib/useReadDay', () => ({ useReadDay: () => Date.UTC(2026, 9, 2) }));
 const chatRefresh = vi.hoisted(() => vi.fn());
 vi.mock('../../lib/chatState', () => ({ useOptionalChatState: () => ({ refresh: chatRefresh }) }));
+// The shared media viewer draws nothing here; its props say which record and file it would show.
+const contentMedia = vi.hoisted(() => vi.fn((_props: Record<string, unknown>) => null));
 vi.mock('../content-detail/ContentMedia', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../content-detail/ContentMedia')>()),
-  ContentMedia: () => null,
+  ContentMedia: (props: Record<string, unknown>) => contentMedia(props),
 }));
+// jsdom has no IntersectionObserver, so no thumbnail grant arrives; a test sets the granted stills here.
+const thumbnails = vi.hoisted(() => ({ map: new Map<string, Array<{ id: string; url: string | null }>>() }));
+vi.mock('../../lib/useVisibleAttachmentThumbnails', () => ({ useVisibleAttachmentThumbnails: () => thumbnails.map }));
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 beforeAll(() => {
   vi.stubGlobal(
@@ -97,22 +106,65 @@ it('keeps Inbox attachment-only messages under the sender with their actions ava
   const host = document.createElement('div');
   const root = createRoot(host);
   const message = { ...(presentation.slack as ChatMessage), bodyMd: null };
+  const errors = vi.spyOn(console, 'error');
   try {
     await act(async () =>
       root.render(
         React.createElement(
           MemoryRouter,
           null,
-          React.createElement(ChatMessageView, { message, inboxContext: true, actionLayout: 'inbox' }),
+          React.createElement(ChatMessageView, {
+            message,
+            inboxContext: true,
+            actionLayout: 'inbox',
+            deferMedia: true,
+          }),
         ),
       ),
     );
     const body = host.querySelector('header + .chat-message__bubble');
     expect(body?.querySelector('[data-testid="slack-files"]')?.textContent).toContain('actual.png');
     expect(body?.nextElementSibling?.getAttribute('aria-label')).toBe('Message actions');
+    expect(errors.mock.calls.some(([warning]) => String(warning).includes('same key'))).toBe(false);
   } finally {
+    errors.mockRestore();
     await act(async () => root.unmount());
   }
+});
+
+it('shows a WhatsApp attachment without an empty notice and keeps other sources unchanged', async () => {
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const base = presentation.whatsapp as ChatMessage;
+  if (base.detail?.source !== 'whatsapp') throw new Error('Expected WhatsApp fixture');
+  const file = {
+    id: 'photo',
+    mediaType: 'image',
+    filename: 'photo.jpg',
+    mimeType: 'image/jpeg',
+    state: 'unavailable',
+    size: null,
+    bytes: null,
+    error: 'whatsapp-media-not-downloadable',
+  } as NonNullable<typeof base.detail>['attachments'][number];
+  const message = {
+    ...base,
+    bodyMd: null,
+    detail: { ...base.detail, bodyStatus: 'source-empty' as const, attachments: [file] },
+  };
+  const render = async (value: ChatMessage) =>
+    act(async () =>
+      root.render(React.createElement(MemoryRouter, null, React.createElement(ChatMessageView, { message: value }))),
+    );
+  await render(message);
+  expect(host.querySelector('[data-testid="content-body-notice-source-empty"]')).toBeNull();
+  expect(host.textContent).toContain('photo.jpg');
+  await render({ ...message, detail: { ...message.detail, attachments: [] } });
+  expect(host.querySelector('[data-testid="content-body-notice-source-empty"]')).not.toBeNull();
+  const slack = presentation.slack as ChatMessage;
+  await render({ ...slack, bodyMd: null, detail: { ...slack.detail!, bodyStatus: 'source-empty' } });
+  expect(host.querySelector('[data-testid="content-body-notice-source-empty"]')).not.toBeNull();
+  await act(async () => root.unmount());
 });
 
 it('opens the exact Slack record from a separate held reply summary', async () => {
@@ -460,6 +512,44 @@ it('uses the WhatsApp self flag when showing reaction attribution', async () => 
     expect(chip?.textContent).toBe('👍 1');
     await act(async () => chip?.focus());
     expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('Me');
+  } finally {
+    await done();
+    host.remove();
+  }
+});
+
+// Value: protects=a sender no Contact holds previews its recorded number, the source's suggested name and the group
+// (messaging-polish D1); fails_when=the sender name stays plain text, the card names a Contact or offers View profile;
+// seam=ChatMessageView with a fixture-shaped WhatsApp group message.
+it('WhatsApp group sender with no Contact opens the no-Contact card', async () => {
+  const base = presentation.whatsapp as ChatMessage;
+  const detail = base.detail;
+  if (detail?.source !== 'whatsapp') throw new Error('Expected WhatsApp fixture');
+  const { host, done } = await renderMessage({
+    ...base,
+    detail: {
+      ...detail,
+      attachments: [],
+      quoted: null,
+      chat: { name: 'Harbor Lofts Residents', kind: 'group', contact: null },
+      participants: [
+        { role: 'sender', self: false, name: 'Lena', address: '+15550142290', contact: null },
+        { role: 'to', self: true, name: null, address: '+14155552699', contact: null },
+      ],
+    },
+  });
+  document.body.append(host);
+  try {
+    const trigger = host.querySelector<HTMLElement>('header [data-contact-profile-trigger]');
+    expect(trigger?.textContent).toBe('Lena');
+    await act(async () => trigger!.focus());
+    const card = document.querySelector('[role="dialog"]');
+    expect(card?.getAttribute('aria-label')).toBe('Profile for +15550142290');
+    expect(card?.querySelector('strong')?.textContent).toBe('+15550142290');
+    expect(card?.textContent).toContain('~ Lena');
+    expect(card?.querySelector('.contact-profile-card__origin')?.textContent).toBe('WhatsApp · Harbor Lofts Residents');
+    expect(card?.querySelector('a')?.getAttribute('href')).toBe('/contacts?query=%2B15550142290&status=all');
+    expect(card?.textContent).not.toContain('View profile');
   } finally {
     await done();
     host.remove();
@@ -814,11 +904,21 @@ it('leaves Reply off a Slack reply in its Thread only, and offers Copy message f
     );
     return items;
   };
-  expect(await menu({ ...reply, id: 'text' })).toEqual(['articleOpen record', 'content_copyCopy message']);
+  expect(await menu({ ...reply, id: 'text' })).toEqual([
+    'articleOpen record',
+    'content_copyCopy message',
+    'deleteDelete from Brief',
+  ]);
   expect(await menu({ ...reply, id: 'deleted', deleted: true })).toEqual(['articleOpen record']);
-  expect(await menu({ ...reply, id: 'empty', bodyMd: null })).toEqual(['articleOpen record']);
+  expect(await menu({ ...reply, id: 'empty', bodyMd: null })).toEqual([
+    'articleOpen record',
+    'deleteDelete from Brief',
+  ]);
   // A body cut short by the read is not the whole message.
-  expect(await menu({ ...reply, id: 'long', abbreviated: true })).toEqual(['articleOpen record']);
+  expect(await menu({ ...reply, id: 'long', abbreviated: true })).toEqual([
+    'articleOpen record',
+    'deleteDelete from Brief',
+  ]);
   act(() => root.unmount());
   host.remove();
 });
@@ -966,5 +1066,570 @@ describe('the floating Inbox message toolbar', () => {
       '.brief-theme .reader-chat-day + .chat-action-message.chat-message--inline-actions:not(.chat-message--compact-reply) .chat-message__content > .chat-message-actions',
     );
     expect(text).toContain('translate: none;');
+  });
+});
+
+// unify-teams-shared-surfaces task 4.5: a Teams message uses the shared view and toolbar. The Teams action owner adds
+// edit, delete and reactions only where its held grant allows; rendering sends nothing to Teams.
+describe('Teams messages', () => {
+  const render = async (
+    message: ChatMessage,
+    kind: 'channel' | 'direct',
+    owned: boolean,
+    previewFiles: { message: string; fileId: string }[] = [],
+  ) => {
+    const teamsAction = vi.fn(),
+      previewTeamsFile = vi.fn(async () => null),
+      setMessageStar = vi.fn(async (recordId: string, starred: boolean) => ({
+        recordId,
+        starred,
+        sync: 'local',
+        failure: null,
+        providerOrigin: null,
+      })),
+      markChatRecords = vi.fn();
+    const teamsMessagePermissions = vi.fn(async (_a: string, _c: string, _r: string | null, ids: { id: string }[]) => ({
+      send: true,
+      owned: owned ? ids.map((m) => ({ id: m.id, revision: 1, edit: true, delete: true })) : [],
+      reactions: ids.map((m) => ({ id: m.id, revision: 1, choices: ['👍', '❤️'], current: null })),
+      previewFiles,
+    }));
+    setBriefForTests({
+      teamsAction,
+      previewTeamsFile,
+      setMessageStar,
+      markChatRecords,
+      teamsMessagePermissions,
+      messageStarStates: async (ids: string[]) =>
+        ids.map((recordId) => ({ recordId, starred: false, sync: 'provider', failure: null, providerOrigin: null })),
+      readTeamsView: async () => ({
+        accounts: [{ key: 'tenant:alex', address: 'alex@example.org' }],
+        conversations: [
+          {
+            id: message.conversation.nativeConversationId,
+            kind,
+            teamId: kind === 'channel' ? 't' : null,
+            name: 'Design',
+          },
+        ],
+        messages: [],
+        more: false,
+        older: false,
+      }),
+    } as never);
+    const host = document.createElement('div'),
+      root = createRoot(host);
+    document.body.append(host);
+    await act(async () =>
+      root.render(
+        React.createElement(
+          MemoryRouter,
+          null,
+          React.createElement(
+            TeamsChatProvider,
+            { accountKey: 'tenant:alex', conversation: message.conversation.nativeConversationId, revision: 0 },
+            React.createElement(ChatMessageView, { message }),
+          ),
+        ),
+      ),
+    );
+    for (let i = 0; i < 3; i++) await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+    return {
+      host,
+      root,
+      teamsAction,
+      previewTeamsFile,
+      setMessageStar,
+      markChatRecords,
+      teamsMessagePermissions,
+    };
+  };
+  const openMenu = async (host: HTMLElement) =>
+    act(async () =>
+      host
+        .querySelector<HTMLButtonElement>('button[aria-label="Show more"]')!
+        .dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })),
+    );
+  // Each item's label, without its icon's ligature text.
+  const menuText = () =>
+    [...document.body.querySelectorAll('[role=menuitem]')].map((item) =>
+      [...item.childNodes]
+        .filter((node) => node.nodeType === Node.TEXT_NODE)
+        .map((node) => node.textContent)
+        .join('')
+        .trim(),
+    );
+
+  it('renders a Teams post with the shared toolbar and offers edit and delete only for an owned revision', async () => {
+    const post = teamsMessage({ direction: 'outgoing', files: ['notes.pdf'] });
+    const owned = await render(post, 'channel', true);
+    expect(owned.host.querySelector('article.chat-message--teams')).not.toBeNull();
+    expect(owned.host.querySelector('[role=group][aria-label="Message actions"]')).not.toBeNull();
+    expect(owned.host.textContent).toContain('notes.pdf');
+    // A channel post takes no reaction; a post with a file cannot be edited.
+    expect(owned.host.querySelector('button[aria-label="React"]')).toBeNull();
+    await openMenu(owned.host);
+    expect(menuText()).toContain('Delete post');
+    expect(menuText().some((text) => text?.startsWith('Edit'))).toBe(false);
+    expect(owned.teamsAction).not.toHaveBeenCalled();
+    expect(owned.markChatRecords).not.toHaveBeenCalled();
+    act(() => owned.root.unmount());
+    owned.host.remove();
+
+    const other = await render(teamsMessage(), 'channel', false);
+    await openMenu(other.host);
+    // Local removal remains available without a Teams edit or delete grant.
+    expect(menuText()).toContain('Delete from Brief');
+    expect(menuText().filter((text) => /Edit|Delete/.test(text ?? ''))).toEqual(['Delete from Brief']);
+    act(() => other.root.unmount());
+    other.host.remove();
+  });
+
+  // unify-teams-shared-surfaces 5.10: a Teams message star is the shared Brief star of its record, kept Only in Brief.
+  it('stars a Teams message through the shared star write, never a Teams-only call', async () => {
+    const { host, root, setMessageStar, teamsAction } = await render(teamsMessage(), 'direct', false);
+    for (let i = 0; i < 5; i++) await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
+    const star = host.querySelector<HTMLButtonElement>('button[aria-label="Star"]');
+    expect(star).not.toBeNull();
+    await act(async () => star!.click());
+    for (let i = 0; i < 3; i++) await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(setMessageStar).toHaveBeenCalledWith(teamsMessage().id, true);
+    expect(teamsAction).not.toHaveBeenCalled();
+    act(() => root.unmount());
+    host.remove();
+  });
+
+  it('offers the Teams reactions in a chat, and sends one only when the user picks it', async () => {
+    const chat = teamsMessage({
+      conversation: { source: 'teams', accountId: 'teams', nativeConversationId: '19:chat' },
+    });
+    const { host, root, teamsAction } = await render(chat, 'direct', false);
+    const react = host.querySelector<HTMLButtonElement>('button[aria-label="React"]');
+    expect(react).not.toBeNull();
+    expect(teamsAction).not.toHaveBeenCalled();
+    teamsAction.mockResolvedValue('confirmed');
+    await act(async () => react!.click());
+    // The selector engine does not match an emoji in an attribute value, so the label is compared here.
+    const thumbs = [...document.body.querySelectorAll('button')].find(
+      (b) => b.getAttribute('aria-label') === 'React with 👍',
+    );
+    await act(async () => thumbs!.click());
+    expect(teamsAction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        accountKey: 'tenant:alex',
+        action: { conversation: '19:chat', message: 'post', revision: 1, kind: 'reaction', emoji: '👍' },
+      }),
+    );
+    act(() => root.unmount());
+    host.remove();
+  });
+
+  // Value: protects=a Teams delete needs a second explicit action, and an uncertain result is never retried from the
+  // same message; fails_when=the menu deletes at once, or offers Delete again after an uncertain result; why_new=moved
+  // from the earlier Teams reader tests (TeamsMessageActions.test.ts) when unify-teams-shared-surfaces 6.1 deleted it;
+  // seam=none
+  it('asks for a second action before a delete, and offers no retry after an uncertain result', async () => {
+    const post = teamsMessage({ direction: 'outgoing' });
+    const { host, root, teamsAction } = await render(post, 'channel', true);
+    teamsAction.mockResolvedValue('uncertain');
+    await openMenu(host);
+    const remove = [...document.body.querySelectorAll<HTMLElement>('[role=menuitem]')].find((item) =>
+      item.textContent?.includes('Delete post'),
+    );
+    await act(async () => remove!.click());
+    const confirm = document.body.querySelector('[role=dialog]');
+    expect(confirm?.textContent).toContain('Delete this post?');
+    expect(document.activeElement?.textContent).toBe('Cancel');
+    expect(teamsAction).not.toHaveBeenCalled();
+    await act(async () =>
+      [...confirm!.querySelectorAll('button')].find((b) => b.textContent?.endsWith('Delete post'))!.click(),
+    );
+    expect(teamsAction).toHaveBeenCalledTimes(1);
+    expect(teamsAction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        accountKey: 'tenant:alex',
+        action: expect.objectContaining({ kind: 'delete', message: 'post', revision: 1, confirmed: true }),
+      }),
+    );
+    expect(host.textContent).toContain('Couldn’t confirm');
+    await openMenu(host);
+    // Local removal remains available without a Teams edit or delete grant.
+    expect(menuText()).toContain('Delete from Brief');
+    expect(menuText().filter((text) => /Edit|Delete/.test(text ?? ''))).toEqual(['Delete from Brief']);
+    expect(teamsAction).toHaveBeenCalledTimes(1);
+    act(() => root.unmount());
+    host.remove();
+  });
+
+  // Cancel on the editor and closing the delete dialog give focus back to the message's toolbar menu button.
+  it('returns focus to the toolbar after Cancel on an edit or a delete', async () => {
+    const post = teamsMessage({ direction: 'outgoing' });
+    const { host, root, teamsAction } = await render(post, 'channel', true);
+    const more = host.querySelector<HTMLButtonElement>('button[aria-label="Show more"]')!;
+    const choose = async (label: string) => {
+      await openMenu(host);
+      await act(async () =>
+        [...document.body.querySelectorAll<HTMLElement>('[role=menuitem]')]
+          .find((item) => item.textContent?.includes(label))!
+          .click(),
+      );
+      for (let i = 0; i < 3; i++) await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+    };
+    await choose('Edit post');
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Edit post');
+    await act(async () => [...host.querySelectorAll('button')].find((b) => b.textContent === 'Cancel')!.click());
+    for (let i = 0; i < 3; i++) await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(document.activeElement).toBe(more);
+
+    await choose('Delete post');
+    expect(document.activeElement?.textContent).toBe('Cancel');
+    await act(async () =>
+      [...document.body.querySelector('[role=dialog]')!.querySelectorAll('button')]
+        .find((b) => b.textContent === 'Cancel')!
+        .click(),
+    );
+    for (let i = 0; i < 3; i++) await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(document.body.querySelector('[role=dialog]')).toBeNull();
+    expect(document.activeElement).toBe(more);
+    expect(teamsAction).not.toHaveBeenCalled();
+    act(() => root.unmount());
+    host.remove();
+  });
+
+  // A virtualized history remounts a row when it scrolls back into view. The uncertain state of a change comes from
+  // main's held grants (pending), not from the row's own state, so the remounted row still offers no second change.
+  it('offers no change again after an uncertain delete when the row remounts', async () => {
+    const post = teamsMessage({ direction: 'outgoing' });
+    const pending = new Set<string>();
+    const teamsAction = vi.fn(async () => {
+      pending.add('post');
+      return 'uncertain' as const;
+    });
+    setBriefForTests({
+      teamsAction,
+      markChatRecords: vi.fn(),
+      teamsMessagePermissions: vi.fn(async (_a: string, _c: string, _r: string | null, ids: { id: string }[]) => ({
+        send: true,
+        owned: ids.filter((m) => !pending.has(m.id)).map((m) => ({ id: m.id, revision: 1, edit: true, delete: true })),
+        ...(ids.some((m) => pending.has(m.id))
+          ? { pending: ids.filter((m) => pending.has(m.id)).map((m) => m.id) }
+          : {}),
+      })),
+      messageStarStates: async (ids: string[]) =>
+        ids.map((recordId) => ({ recordId, starred: false, sync: 'provider', failure: null, providerOrigin: null })),
+      readTeamsView: async () => ({
+        accounts: [{ key: 'tenant:alex', address: 'alex@example.org' }],
+        conversations: [{ id: post.conversation.nativeConversationId, kind: 'channel', teamId: 't', name: 'Design' }],
+        messages: [],
+        more: false,
+        older: false,
+      }),
+    } as never);
+    const host = document.createElement('div'),
+      root = createRoot(host);
+    document.body.append(host);
+    const show = async (row: boolean) => {
+      await act(async () =>
+        root.render(
+          React.createElement(
+            MemoryRouter,
+            null,
+            React.createElement(
+              TeamsChatProvider,
+              { accountKey: 'tenant:alex', conversation: post.conversation.nativeConversationId, revision: 0 },
+              row ? React.createElement(ChatMessageView, { message: post }) : null,
+            ),
+          ),
+        ),
+      );
+      for (let i = 0; i < 3; i++) await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+    };
+    try {
+      await show(true);
+      await openMenu(host);
+      await act(async () =>
+        [...document.body.querySelectorAll<HTMLElement>('[role=menuitem]')]
+          .find((item) => item.textContent?.includes('Delete post'))!
+          .click(),
+      );
+      const confirm = document.body.querySelector('[role=dialog]')!;
+      await act(async () =>
+        [...confirm.querySelectorAll('button')].find((b) => b.textContent?.endsWith('Delete post'))!.click(),
+      );
+      expect(host.textContent).toContain('Couldn’t confirm');
+      // The row scrolls out of the virtualized history and back in.
+      await show(false);
+      await show(true);
+      expect(host.textContent).toContain('Couldn’t confirm the change. Check Teams before trying again.');
+      await openMenu(host);
+      // Local removal remains available without a Teams edit or delete grant.
+      expect(menuText()).toContain('Delete from Brief');
+      expect(menuText().filter((text) => /Edit|Delete/.test(text ?? ''))).toEqual(['Delete from Brief']);
+      expect(teamsAction).toHaveBeenCalledTimes(1);
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+    }
+  });
+
+  // Value: protects=a held Teams file opens only through its stored ID and an exact grant; fails_when=a file of another
+  // message's grant gets a preview, or the preview sends anything but stored IDs; why_new=moved from the earlier Teams
+  // reader tests (TeamsPanel.test.ts) when unify-teams-shared-surfaces 6.1 deleted it; seam=none
+  it('previews a held file only through its stored ID and an exact grant', async () => {
+    const post = teamsMessage({ files: ['notes.pdf'] });
+    const granted = await render(post, 'channel', false, [{ message: 'post', fileId: 'file-0' }]);
+    const preview = [...granted.host.querySelectorAll('button')].find((b) => b.textContent === 'Preview notes.pdf');
+    await act(async () => preview!.click());
+    expect(granted.previewTeamsFile).toHaveBeenCalledWith(
+      'tenant:alex',
+      post.conversation.nativeConversationId,
+      'post',
+      'file-0',
+    );
+    act(() => granted.root.unmount());
+    granted.host.remove();
+
+    const other = await render(post, 'channel', false, [{ message: 'other', fileId: 'file-0' }]);
+    expect(other.host.textContent).toContain('notes.pdf');
+    expect([...other.host.querySelectorAll('button')].some((b) => b.textContent === 'Preview notes.pdf')).toBe(false);
+    expect(other.previewTeamsFile).not.toHaveBeenCalled();
+    act(() => other.root.unmount());
+    other.host.remove();
+  });
+});
+
+// Value: protects=a quoted sender no Contact holds previews its recorded number in Chat (messaging-polish D1, Task 2
+// review Important 1); fails_when=the "Replying to" name stays plain text; seam=ChatMessageView.
+it('WhatsApp quoted sender with no Contact opens the no-Contact card', async () => {
+  const base = presentation.whatsapp as ChatMessage;
+  const detail = base.detail;
+  if (detail?.source !== 'whatsapp') throw new Error('Expected WhatsApp fixture');
+  const { host, done } = await renderMessage({
+    ...base,
+    detail: {
+      ...detail,
+      attachments: [],
+      chat: { name: 'Harbor Lofts Residents', kind: 'group', contact: null },
+      quoted: { messageId: 'q1', sender: 'Lena', senderAddress: '+15550142290', senderContact: null, preview: 'Hi' },
+    },
+  });
+  document.body.append(host);
+  try {
+    const trigger = host.querySelector<HTMLElement>('.chat-message__quote [data-contact-profile-trigger]');
+    expect(trigger?.textContent).toBe('Lena');
+    await act(async () => trigger!.focus());
+    const card = document.querySelector('[role="dialog"]');
+    expect(card?.getAttribute('aria-label')).toBe('Profile for +15550142290');
+    expect(card?.querySelector('.contact-profile-card__origin')?.textContent).toBe('WhatsApp · Harbor Lofts Residents');
+  } finally {
+    await done();
+    host.remove();
+  }
+});
+
+// messaging-polish D3: the loaded members of 1 WhatsApp album draw as 1 grid, and each member keeps its own record.
+describe('WhatsApp album grid', () => {
+  const setMessageStar = vi.fn(async (recordId: string, starred: boolean) => ({
+    recordId,
+    starred,
+    sync: 'local',
+    failure: null,
+    providerOrigin: null,
+  }));
+  const member = (n: number, over: { caption?: string; hdOf?: string } = {}): ChatMessage => {
+    const base = presentation.whatsapp as ChatMessage;
+    if (base.detail?.source !== 'whatsapp') throw new Error('Expected WhatsApp fixture');
+    const id = over.hdOf ? `whatsapp:hd-${n}` : `whatsapp:album-${n}`;
+    const caption = over.caption ?? null;
+    return {
+      ...base,
+      id,
+      nativeId: over.hdOf ? `HDCOPY${n}` : `ALBUMMEMBER${n}`,
+      parentId: null,
+      timestamp: base.timestamp + n,
+      bodyMd: caption,
+      preview: caption ?? '',
+      detail: {
+        ...base.detail,
+        id,
+        quoted: null,
+        forwarded: false,
+        editedAt: null,
+        bodyMd: caption,
+        bodyStatus: caption ? 'ok' : 'source-empty',
+        reactions: [],
+        attachments: [
+          {
+            id: over.hdOf ? `hd-file-${n}` : `file-${n}`,
+            mediaType: 'image',
+            filename: `photo-${n}.jpg`,
+            mimeType: 'image/jpeg',
+            size: 10,
+            bytes: 10,
+            state: 'downloaded',
+            error: null,
+          },
+        ],
+        albumKey: over.hdOf ? null : 'ALBUM1',
+        hdOfKey: over.hdOf ?? null,
+      },
+    };
+  };
+  const album = (count: number): ChatMessage[] =>
+    Array.from({ length: count }, (_, i) => member(i + 1, i === 0 ? { caption: 'Lake weekend' } : {}));
+  async function show(members: ChatMessage[], hdCopies?: Map<string, ChatMessage>) {
+    setMessageStar.mockClear();
+    contentMedia.mockClear();
+    setBriefForTests({
+      setMessageStar,
+      markChatRecords: vi.fn(),
+      messageStarStates: async (ids: string[]) =>
+        ids.map((recordId) => ({ recordId, starred: false, sync: 'local', failure: null, providerOrigin: null })),
+      onMessageReactionsChanged: () => () => undefined,
+    } as never);
+    const host = document.createElement('div'),
+      root = createRoot(host);
+    document.body.append(host);
+    const render = async () =>
+      act(async () =>
+        root.render(
+          React.createElement(
+            MemoryRouter,
+            null,
+            React.createElement(ChatMessageView, { message: members[0]!, album: { members, hdCopies } }),
+          ),
+        ),
+      );
+    await render();
+    return {
+      host,
+      render,
+      tiles: () => [...host.querySelectorAll<HTMLElement>('.album-grid__tile')],
+      done: async () => {
+        await act(async () => root.unmount());
+        host.remove();
+      },
+    };
+  }
+  const settle = async (rounds = 5) => {
+    for (let i = 0; i < rounds; i++) await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
+  };
+
+  // Value: protects=one album shows as one message with its caption once (spec "Four photos with a caption");
+  // fails_when=each member draws its own row, the caption repeats, or a captionless member says it has no body.
+  it('four members render 2×2 with the caption once and no empty-body text', async () => {
+    const { host, tiles, done } = await show(album(4));
+    try {
+      expect(host.querySelectorAll('article')).toHaveLength(1);
+      expect(host.querySelectorAll('header strong')).toHaveLength(1);
+      expect(host.querySelector('.album-grid__tiles')?.getAttribute('data-count')).toBe('4');
+      expect(tiles().map((tile) => tile.dataset.albumMember)).toEqual(album(4).map((m) => m.id));
+      expect(host.querySelector('.album-grid__caption')?.textContent).toBe('Lake weekend');
+      expect(host.textContent?.split('Lake weekend')).toHaveLength(2);
+      expect(host.querySelector('[data-testid^="content-body-notice"]')).toBeNull();
+      expect(host.textContent).not.toMatch(/has no body/i);
+      expect(host.querySelector('.album-grid__more')).toBeNull();
+      // The row has no toolbar of its own: each tile carries its member's.
+      expect(host.querySelector('.chat-message__content > .chat-message-actions')).toBeNull();
+      expect(tiles().map((tile) => tile.querySelectorAll('.chat-message-actions').length)).toEqual([1, 1, 1, 1]);
+    } finally {
+      await done();
+    }
+  });
+
+  // Value: protects=an album of more than four shows four tiles and counts the rest (spec "Six photos").
+  it('six members show +2', async () => {
+    const { host, tiles, done } = await show(album(6));
+    try {
+      expect(tiles()).toHaveLength(4);
+      const more = host.querySelectorAll('.album-grid__more');
+      expect(more).toHaveLength(1);
+      expect(more[0]?.textContent).toBe('+2');
+      expect(more[0]?.closest('.album-grid__tile')).toBe(tiles()[3]);
+      expect(tiles()[3]?.querySelector('.album-grid__open')?.getAttribute('aria-label')).toBe(
+        'Open photo-4.jpg, 4 of 6, 2 more',
+      );
+    } finally {
+      await done();
+    }
+  });
+
+  // Value: protects=opening a tile opens that member in the shared viewer, which reaches every loaded member
+  // (spec "Six photos"); fails_when=the viewer opens at another member or cannot reach members 5 and 6.
+  it('tile 2 opens the viewer and reaches member 6', async () => {
+    const members = album(6);
+    const { host, tiles, done } = await show(members);
+    try {
+      await act(async () => tiles()[1]!.querySelector<HTMLButtonElement>('.album-grid__open')!.click());
+      expect(host.querySelector('.album-grid__position')?.textContent).toBe('2 of 6');
+      expect(contentMedia).toHaveBeenLastCalledWith(
+        expect.objectContaining({ recordId: members[1]!.id, selectedFileId: 'file-2', whatsapp: true }),
+      );
+      const next = host.querySelector<HTMLButtonElement>('button[aria-label="Next item"]')!;
+      for (let i = 0; i < 4; i++) await act(async () => next.click());
+      expect(host.querySelector('.album-grid__position')?.textContent).toBe('6 of 6');
+      expect(contentMedia).toHaveBeenLastCalledWith(
+        expect.objectContaining({ recordId: members[5]!.id, selectedFileId: 'file-6' }),
+      );
+      expect(next.disabled).toBe(true);
+      // Member 6 has no tile; the viewer carries its own actions.
+      expect(host.querySelector('.album-grid__viewer')?.getAttribute('data-album-member')).toBe(members[5]!.id);
+      expect(host.querySelector('.album-grid__viewer .chat-message-actions')).not.toBeNull();
+      await act(async () =>
+        [...host.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === 'Close preview')!.click(),
+      );
+      expect(host.querySelector('.album-grid__viewer')).toBeNull();
+    } finally {
+      await done();
+    }
+  });
+
+  // Value: protects=each member stays its own record (spec "Act on one member"); fails_when=a star on one tile writes
+  // another member or the album's first record.
+  it('star on tile 2 changes only member 2', async () => {
+    const members = album(4);
+    const { tiles, done } = await show(members);
+    try {
+      await settle();
+      const star = tiles()[1]!.querySelector<HTMLButtonElement>('button[aria-label="Star"]');
+      expect(star).not.toBeNull();
+      await act(async () => star!.click());
+      await settle(3);
+      expect(setMessageStar).toHaveBeenCalledTimes(1);
+      expect(setMessageStar).toHaveBeenCalledWith(members[1]!.id, true);
+    } finally {
+      await done();
+    }
+  });
+
+  // Value: protects=controller ruling 1: a member's tile and viewer prefer its HD copy's media when that copy has a
+  // thumbnail grant, else the original's; fails_when=the tile ignores a granted HD copy or needs one to show anything.
+  it("the tile uses the HD copy's thumbnail when granted", async () => {
+    const members = album(3);
+    const hd = member(2, { hdOf: members[1]!.nativeId });
+    thumbnails.map = new Map([
+      [members[1]!.id, [{ id: 'file-2', url: 'blob:original-2' }]],
+      [hd.id, [{ id: 'hd-file-2', url: 'blob:hd-2' }]],
+    ]);
+    const { tiles, render, done } = await show(members, new Map([[members[1]!.id, hd]]));
+    try {
+      expect(tiles()[1]?.dataset.albumMember).toBe(members[1]!.id);
+      expect(tiles()[1]?.querySelector('img')?.getAttribute('src')).toBe('blob:hd-2');
+      expect(tiles()[0]?.querySelector('img')).toBeNull();
+      await act(async () => tiles()[1]!.querySelector<HTMLButtonElement>('.album-grid__open')!.click());
+      expect(contentMedia).toHaveBeenLastCalledWith(
+        expect.objectContaining({ recordId: hd.id, selectedFileId: 'hd-file-2' }),
+      );
+      // Without a grant for the HD copy, the original's still and file show.
+      thumbnails.map = new Map([[members[1]!.id, [{ id: 'file-2', url: 'blob:original-2' }]]]);
+      await render();
+      expect(tiles()[1]?.querySelector('img')?.getAttribute('src')).toBe('blob:original-2');
+      expect(contentMedia).toHaveBeenLastCalledWith(
+        expect.objectContaining({ recordId: members[1]!.id, selectedFileId: 'file-2' }),
+      );
+    } finally {
+      thumbnails.map = new Map();
+      await done();
+    }
   });
 });

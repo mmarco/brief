@@ -7,7 +7,7 @@ import { test, expect, _electron as electron, type Page } from '@playwright/test
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { connectGoogleFixture } from './helpers/googleBrowserFixture';
-import { addGmailMessages, referenceGmailMessages } from './helpers/gmailFixtureMail';
+import { addGmailMessages, referenceGmailMessages, fixtureFile } from './helpers/gmailFixtureMail';
 import { launchServices } from './helpers/launchServices';
 import { createTestProfile } from './helpers/profileOwnership';
 import { settledInboxFixtures } from './helpers/inbox';
@@ -63,7 +63,15 @@ test('Knowledge opens an older attachment message and preserves the read choice'
     await page.waitForFunction(() => !!window.brief);
     await page.setViewportSize({ width: 1440, height: 900 });
     await connectGoogleFixture(launched, page, dir, undefined, {
-      beforeSignIn: () => addGmailMessages(launched, referenceGmailMessages()),
+      beforeSignIn: () =>
+        addGmailMessages(
+          launched,
+          referenceGmailMessages().map((mail) =>
+            mail.files?.some((f) => f.filename === 'q3-pricing.xlsx')
+              ? { ...mail, files: [...mail.files, fixtureFile('pricing-notes.txt', 'text/plain', 'Review')] }
+              : mail,
+          ),
+        ),
     });
     await settledInboxFixtures(page, ['gmail']);
     await go(page, '#/knowledge');
@@ -77,9 +85,14 @@ test('Knowledge opens an older attachment message and preserves the read choice'
     expect(sibling?.key.kind).toBe('attachment');
     if (item?.key.kind !== 'attachment' || sibling?.key.kind !== 'attachment')
       throw Error('Expected both fixture attachments');
-    transferState(item.key.attachmentId, 'pending');
+    const { attachmentId } = item.key;
+    transferState(attachmentId, 'pending');
     transferState(sibling.key.attachmentId, 'cancelled');
     const before = choices(item.key.recordId);
+    const group = page.getByRole('button', { name: /Q3 pricing review.*2 files/i });
+    await expect(group).toHaveAttribute('aria-expanded', 'false');
+    await group.press('Enter');
+    await expect(group).toHaveAttribute('aria-expanded', 'true');
     const row = page.locator('.knowledge-row__open').filter({ hasText: 'q3-pricing.xlsx' });
     await expect(row).toBeVisible();
     const sourceIcon = row.locator('..').locator('.attachment-source-icon');
@@ -89,10 +102,20 @@ test('Knowledge opens an older attachment message and preserves the read choice'
     await expect(page.getByRole('tooltip')).toContainText('Gmail');
     await row.click();
     await expect(page.getByTestId('knowledge-file-preview')).toBeVisible();
+    const context = page.getByRole('complementary', { name: 'Source message' });
+    await expect(context.getByTestId('inbox-email-history')).toContainText('q3-pricing.xlsx');
+    await group.click();
+    await expect(row).toHaveCount(0);
+    await expect(page.getByTestId('knowledge-file-preview')).toBeVisible();
+    await page.getByRole('button', { name: 'Table view' }).click();
+    await page.getByRole('button', { name: 'Inbox view' }).click();
+    await expect(row).toHaveAttribute('aria-current', 'true');
+    await expect(context.getByTestId('inbox-email-history')).toContainText('q3-pricing.xlsx');
+    expect(choices(item.key.recordId)).toEqual(before);
     expect(transferState(item.key.attachmentId)).toBe('pending');
-    await page.getByRole('button', { name: 'Download', exact: true }).click();
+    await page.getByTestId('knowledge-detail').getByRole('button', { name: 'Download', exact: true }).click();
     await expect
-      .poll(() => transferState(item.key.attachmentId), { timeout: 30_000 })
+      .poll(() => transferState(attachmentId), { timeout: 30_000 })
       .toMatch(/^(pending|downloading|downloaded)$/);
     expect(transferState(sibling.key.attachmentId)).toBe('cancelled');
     await expect(page.getByTestId('knowledge-file-preview')).toBeVisible();
@@ -103,7 +126,7 @@ test('Knowledge opens an older attachment message and preserves the read choice'
     await expect(page.locator(`[data-attachment-id="${item.key.attachmentId}"]`)).toBeVisible();
     await expect(page.locator(`[data-attachment-id="${item.key.attachmentId}"]`)).toBeInViewport();
     expect(choices(item.key.recordId)).toEqual(before);
-    await expect.poll(() => transferState(item.key.attachmentId), { timeout: 30_000 }).toBe('downloaded');
+    await expect.poll(() => transferState(attachmentId), { timeout: 30_000 }).toBe('downloaded');
     await expect(
       page.locator(`[data-attachment-id="${item.key.attachmentId}"]`).getByRole('button', { name: 'File actions' }),
     ).toBeVisible();
@@ -116,6 +139,11 @@ test('Knowledge opens an older attachment message and preserves the read choice'
     expect(transferState(item.key.attachmentId)).toBe('cancelled');
     expect(transferState(sibling.key.attachmentId)).toBe('cancelled');
     await page.getByRole('button', { name: 'Back to file' }).click();
+    await expect(page.getByTestId('knowledge-file-preview')).toBeVisible();
+    await page.getByRole('button', { name: 'Close reader' }).click();
+    await expect(row).toBeVisible();
+    await page.setViewportSize({ width: 720, height: 800 });
+    await row.click();
     await expect(page.getByTestId('knowledge-file-preview')).toBeVisible();
     await page.getByRole('button', { name: 'Close reader' }).click();
     await expect(row).toBeVisible();

@@ -14,7 +14,7 @@ import { openSettings } from './helpers/settings';
 import { connectGoogleFixture } from './helpers/googleBrowserFixture';
 import { addGmailMessages, fixtureFile } from './helpers/gmailFixtureMail';
 import { readFileSync } from 'node:fs';
-import { APPLE_FIXTURE_EMAIL, connectAppleFixture, holdAppleCalendarBack } from './helpers/appleBrowserFixture';
+import { APPLE_FIXTURE_EMAIL, connectAppleFixture, waitForAppleCalendarPause } from './helpers/appleBrowserFixture';
 import { launchStockElectron } from './helpers/stockElectronLaunch';
 
 const sources =
@@ -37,7 +37,7 @@ const env = {
   BRIEF_APPLE_NOTES_FIXTURE: '1',
   BRIEF_IMESSAGE_FIXTURE: '1',
   BRIEF_OBSIDIAN_FIXTURE: '1',
-  BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
+  BRIEF_OLLAMA_ORIGIN: 'http://127.0.0.1:1',
 };
 const rich =
   '# Reader heading\n\n**Bold** *emphasis* ~~old~~\n\n> Quoted evidence\n\n1. First\n   - Nested\n\n- [x] Done\n- [ ] Pending\n\n[safe](https://example.com/markdown) [forged](/ask/forged)\n\n![remote](https://remote.invalid/image)\n\n| Name | Evidence | More |\n| --- | --- | --- |\n| Anna | ' +
@@ -232,7 +232,7 @@ test('Markdown is shared by retained source Content, Inbox and frozen Ask reader
                 { source, key: APPLE_FIXTURE_EMAIL },
               );
         expect(result.status, result.error).toBe('connected');
-        await holdAppleCalendarBack(page, dir, source);
+        await waitForAppleCalendarPause(page);
       } else await page.evaluate((id) => window.brief.connectConnector(id), source);
       await expect
         .poll(

@@ -66,5 +66,9 @@ export function accountImporting(db: Db, source: SourceKind, accountId: string):
       const row = slackAccount(db, accountId);
       return !row?.first_import_done_at || slackConversationsImporting(db, accountId) > 0;
     }
+    case 'teams':
+      return (
+        db.prepare('SELECT phase FROM teams_account_state WHERE account_id=?').pluck().get(accountId) === 'importing'
+      );
   }
 }

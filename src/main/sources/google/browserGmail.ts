@@ -1,3 +1,4 @@
+import type { BrowserFeature } from '../../../shared/web/browserFeatures';
 /**
  * The Google sources in main (add-browser-session-sources tasks 4.5, 6.1 to 6.3, 17.2). A Google account connects
  * through the browser sign-in (D3), and its Gmail, Google Calendar, Google Contacts and Google Drive runs read the
@@ -40,6 +41,7 @@ export interface GoogleBrowserPort {
     accountKey: string,
     run: (page: Page, origins: ProviderOriginSet) => Promise<T>,
     signal: AbortSignal,
+    feature: BrowserFeature,
   ): Promise<T>;
   /** The account's browser state, or null for an account with no browser session. */
   state(accountKey: string): BrowserAccountState | null;
@@ -75,7 +77,10 @@ export function gmailBrowserDraftWriter(
   signal: AbortSignal,
 ): GmailDraftWriter {
   const key = gmailMailboxKey(accountKey);
-  const run = async <T>(write: (writer: GmailDraftWriter) => Promise<T>): Promise<T> => {
+  const run = async <T>(
+    write: (writer: GmailDraftWriter) => Promise<T>,
+    feature: BrowserFeature = 'gmail.draft',
+  ): Promise<T> => {
     if (port.state(key) !== 'connected') throw new GmailWriteNotStartedError('reconnect-needed');
     try {
       return await port.withAccountPage(
@@ -92,6 +97,7 @@ export function gmailBrowserDraftWriter(
             }),
           ),
         signal,
+        feature,
       );
     } catch (error) {
       // No page for the account: its session is not usable, or Chrome is not available. Nothing changed at Gmail.
@@ -114,7 +120,7 @@ export function gmailBrowserDraftWriter(
     getDraft: (draftId) => run((w) => w.getDraft(draftId)),
     findDraftByMessageId: (messageId) => run((w) => w.findDraftByMessageId(messageId)),
     currentDraftId: (draftId, messageId) => run((w) => w.currentDraftId!(draftId, messageId)),
-    sendDraft: (draftId, expected) => run((w) => w.sendDraft(draftId, expected)),
+    sendDraft: (draftId, expected) => run((w) => w.sendDraft(draftId, expected), 'gmail.send'),
     deleteDraft: (draftId) => run((w) => w.deleteDraft(draftId)),
   };
 }
@@ -143,6 +149,7 @@ export async function gmailBrowserDownload(
         account: key,
       }).downloadSourceAttachment(messageId, attachmentId, destination, signal),
     signal,
+    'gmail.files',
   );
 }
 
@@ -170,6 +177,7 @@ export function gmailBrowserStarWriter(
               writeSignal,
             ),
           signal,
+          'gmail.star',
         );
       } catch (error) {
         if (error instanceof Error && error.name === 'AccountNotUsableError') return { ok: false, failure: 'consent' };

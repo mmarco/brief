@@ -104,7 +104,7 @@ describe('the worker lease broker', () => {
     const leases = fakeLeases();
     const broker = createWorkerLeaseBroker(() => leases.source);
     const worker = new FakeWorker();
-    broker.receive({ type: 'browser-lease-request', requestId: 'r1', account: GOOGLE }, worker);
+    broker.receive({ type: 'browser-lease-request', requestId: 'r1', account: GOOGLE, feature: 'gmail.sync' }, worker);
     await flush();
     expect(worker.leaseReplies()).toEqual([
       { type: 'browser-lease-grant', requestId: 'r1', targetId: 'target-google', endpoint: ENDPOINT },
@@ -118,7 +118,7 @@ describe('the worker lease broker', () => {
     const leases = fakeLeases();
     const broker = createWorkerLeaseBroker(() => leases.source);
     const worker = new FakeWorker();
-    broker.receive({ type: 'browser-lease-request', requestId: 'r1', account: GOOGLE }, worker);
+    broker.receive({ type: 'browser-lease-request', requestId: 'r1', account: GOOGLE, feature: 'gmail.sync' }, worker);
     await flush();
     leases.yields.get('L1')!();
     expect(worker.sent.at(-1)).toEqual({ type: 'browser-lease-yield', requestId: 'r1' });
@@ -138,12 +138,24 @@ describe('the worker lease broker', () => {
     const leases = fakeLeases();
     const broker = createWorkerLeaseBroker(() => leases.source);
     const worker = new FakeWorker();
-    broker.receive({ type: 'browser-lease-request', requestId: 'r1', account: GOOGLE, purpose: 'check' }, worker);
+    broker.receive(
+      { type: 'browser-lease-request', requestId: 'r1', account: GOOGLE, feature: 'gmail.sync', purpose: 'check' },
+      worker,
+    );
     await flush();
     await runAsBrowserCheck('gmail-acct', GOOGLE, async () => {
-      broker.receive({ type: 'browser-lease-request', requestId: 'r2', account: GOOGLE, purpose: 'check' }, worker);
-      broker.receive({ type: 'browser-lease-request', requestId: 'r3', account: GOOGLE }, worker);
-      broker.receive({ type: 'browser-lease-request', requestId: 'r4', account: SLACK, purpose: 'check' }, worker);
+      broker.receive(
+        { type: 'browser-lease-request', requestId: 'r2', account: GOOGLE, feature: 'gmail.sync', purpose: 'check' },
+        worker,
+      );
+      broker.receive(
+        { type: 'browser-lease-request', requestId: 'r3', account: GOOGLE, feature: 'gmail.sync' },
+        worker,
+      );
+      broker.receive(
+        { type: 'browser-lease-request', requestId: 'r4', account: SLACK, feature: 'slack.history', purpose: 'check' },
+        worker,
+      );
       await flush();
     });
     expect(leases.purposes).toEqual([undefined, 'check', undefined, undefined]);
@@ -153,7 +165,10 @@ describe('the worker lease broker', () => {
     const leases = fakeLeases({ usable: (account) => account.provider !== 'slack' });
     const broker = createWorkerLeaseBroker(() => leases.source);
     const worker = new FakeWorker();
-    broker.receive({ type: 'browser-lease-request', requestId: 'r1', account: SLACK }, worker);
+    broker.receive(
+      { type: 'browser-lease-request', requestId: 'r1', account: SLACK, feature: 'slack.history' },
+      worker,
+    );
     await flush();
     expect(worker.leaseReplies()).toEqual([{ type: 'browser-lease-denied', requestId: 'r1', reason: 'not-usable' }]);
   });
@@ -163,7 +178,7 @@ describe('the worker lease broker', () => {
       throw new Error('Google Chrome is necessary for this source (not-installed)');
     });
     const worker = new FakeWorker();
-    broker.receive({ type: 'browser-lease-request', requestId: 'r1', account: GOOGLE }, worker);
+    broker.receive({ type: 'browser-lease-request', requestId: 'r1', account: GOOGLE, feature: 'gmail.sync' }, worker);
     await flush();
     expect(worker.leaseReplies()).toEqual([{ type: 'browser-lease-denied', requestId: 'r1', reason: 'not-usable' }]);
   });
@@ -172,7 +187,7 @@ describe('the worker lease broker', () => {
     const leases = fakeLeases();
     const broker = createWorkerLeaseBroker(() => leases.source);
     const worker = new FakeWorker();
-    broker.receive({ type: 'browser-lease-request', requestId: 7, account: GOOGLE }, worker);
+    broker.receive({ type: 'browser-lease-request', requestId: 7, account: GOOGLE, feature: 'gmail.sync' }, worker);
     broker.receive({ type: 'gmail-read-hold' }, worker);
     broker.receive(null, worker);
     await flush();
@@ -184,9 +199,9 @@ describe('the worker lease broker', () => {
     const broker = createWorkerLeaseBroker(() => leases.source);
     const first = new FakeWorker();
     const second = new FakeWorker();
-    broker.receive({ type: 'browser-lease-request', requestId: 'a', account: GOOGLE }, first);
-    broker.receive({ type: 'browser-lease-request', requestId: 'b', account: SLACK }, first);
-    broker.receive({ type: 'browser-lease-request', requestId: 'c', account: GOOGLE }, second);
+    broker.receive({ type: 'browser-lease-request', requestId: 'a', account: GOOGLE, feature: 'gmail.sync' }, first);
+    broker.receive({ type: 'browser-lease-request', requestId: 'b', account: SLACK, feature: 'slack.history' }, first);
+    broker.receive({ type: 'browser-lease-request', requestId: 'c', account: GOOGLE, feature: 'gmail.sync' }, second);
     await flush();
     expect(leases.held.size).toBe(3);
     broker.releaseOwner(first);
@@ -217,8 +232,8 @@ describe('the backfill client with browser leases', () => {
     const run = client.run(RUN);
     run.catch(() => undefined);
     const worker = workers[0]!;
-    worker.emit({ type: 'browser-lease-request', requestId: 'r1', account: GOOGLE });
-    worker.emit({ type: 'browser-lease-request', requestId: 'r2', account: SLACK });
+    worker.emit({ type: 'browser-lease-request', requestId: 'r1', account: GOOGLE, feature: 'gmail.sync' });
+    worker.emit({ type: 'browser-lease-request', requestId: 'r2', account: SLACK, feature: 'slack.history' });
     await flush();
     expect(worker.leaseReplies().map((m) => m.type)).toEqual(['browser-lease-grant', 'browser-lease-grant']);
     expect(leases.held.size).toBe(2);
@@ -248,7 +263,7 @@ describe('the backfill client with browser leases', () => {
     const { client, workers } = makeClient(() => source);
     client.run(RUN).catch(() => undefined);
     const worker = workers[0]!;
-    worker.emit({ type: 'browser-lease-request', requestId: 'r1', account: GOOGLE });
+    worker.emit({ type: 'browser-lease-request', requestId: 'r1', account: GOOGLE, feature: 'gmail.sync' });
     await flush();
     expect(grant).not.toBeNull();
     worker.exit(1);

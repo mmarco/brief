@@ -52,6 +52,29 @@ describe('validateWhatsappPayload', () => {
     expect(check(deleted)).toBeNull();
   });
 
+  it('accepts an album link and an HD link in the message-id pattern (messaging-polish D2)', () => {
+    expect(check((d) => (d.album = { key: '3A00000000000000AAAA' }))).toBeNull();
+    expect(check((d) => (d.hdOf = { key: '3EB0C431C26A1916E07E' }))).toBeNull();
+    expect(check((d) => (d.album = { key: 'A'.repeat(128) }))).toBeNull();
+  });
+
+  it.each<[string, Edit, string]>([
+    ['an album key with a space', (d) => (d.album = { key: 'bad key' }), 'invalid-whatsapp-link'],
+    ['an album key under 4 characters', (d) => (d.album = { key: 'abc' }), 'invalid-whatsapp-link'],
+    ['an album key over 128 characters', (d) => (d.album = { key: 'A'.repeat(129) }), 'invalid-whatsapp-link'],
+    ['an album that is not an object', (d) => (d.album = '3A00000000000000AAAA'), 'invalid-object'],
+    ['an album without a key', (d) => (d.album = {}), 'invalid-whatsapp-link'],
+    ['an HD key with a colon', (d) => (d.hdOf = { key: 'id:3A00' }), 'invalid-whatsapp-link'],
+    ['an HD link that is null', (d) => (d.hdOf = null), 'invalid-object'],
+    [
+      'a deleted message that keeps its album link',
+      (d) => (deleted(d), (d.album = { key: '3A00000000000000AAAA' })),
+      'whatsapp-deleted-carries-content',
+    ],
+  ])('an invalid key fails validation: %s', (_case, edit, code) => {
+    expect(check(edit)).toBe(code);
+  });
+
   it.each<[string, Edit, string]>([
     ['an unknown direction', (d) => (d.direction = null), 'invalid-direction'],
     ['a message without a chat', (d) => (d.chatKey = ''), 'empty-key'],

@@ -212,6 +212,13 @@ export function placeOf(
         people: null,
       };
     }
+    // A Teams record names no parties: its place is its conversation's name.
+    case 'teams':
+      return {
+        sender: m.direction === 'outgoing' ? senderLead(conversationSender({ metadata: m }, parties), parties) : null,
+        where: label(m.chatName),
+        people: null,
+      };
     case 'gmail':
     case 'outlook-mail':
     case 'apple-mail': {

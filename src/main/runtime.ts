@@ -1,3 +1,4 @@
+import { connectedTabs } from './browser-session/featureTabs';
 /**
  * MainRuntime owns the mutable services shared by main's IPC, source, media and
  * worker modules. index.ts owns process lifecycle and the order of boot and
@@ -14,7 +15,8 @@ import { appleMailFileJobs } from './storage/appleMailFileStore.js';
 import { imessageFileJobs } from './storage/imessageFileStore.js';
 import { whatsappFileJobs } from './storage/whatsappFileStore.js';
 
-import { BrowserWindow, dialog, protocol, safeStorage, session, shell, type App } from 'electron';
+import { BrowserWindow, dialog, net, protocol, safeStorage, session, shell, type App } from 'electron';
+import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { RetrievalClient } from './workers/retrieval-client.js';
 import { ReaderClient } from './workers/reader-client.js';
@@ -29,15 +31,24 @@ import { ModelAcquisition } from './modelAcquisition.js';
 import { createMainEmbeddingRuntime, resolveOllamaRuntimePlan } from './embeddingRuntimeHost.js';
 import { DEFAULT_EMBEDDING_MODEL } from '../shared/web/embeddingModels.js';
 import { SourceSyncCoordinator } from './sourceSyncCoordinator';
-import { SourceSyncScheduler, type SyncKey, type SyncRunResult } from './sourceSyncScheduler';
+import { SourceSyncScheduler, type SyncKey, type SyncRunResult, type SyncTrigger } from './sourceSyncScheduler';
+import { installConversationImport } from './conversationImport';
 import { sourceSyncPort, syncRunFailure } from './sourceSyncRuntime';
 import { createConnectorStatusNotifier, createConnectorStatusSetter } from './connectorStatusNotifier';
 import { describeSyncError, safeSyncError } from './sourceSyncErrors';
 import { enabledImessageAccounts } from '../db/imessage/imessageAccounts.js';
 import { readPrefs, updatePrefs } from './prefs-store.js';
 import { GroupSuggestionScheduler } from './contacts/groupSuggestionScheduler.js';
-import { createPriorityRuntime, type PriorityRuntime } from './priorities/priorityRuntime.js';
+import { createPriorityRuntime, rankedRoutesOf, type PriorityRuntime } from './priorities/priorityRuntime.js';
+import { priorityRowSummaryRoute } from './priorities/priorityRowSummaryRoute.js';
 import { backgroundAskStep } from './askProviders.js';
+import { createOllamaCatalogRetry, ollamaRetryActive } from './ollamaCatalogRetry.js';
+import {
+  cachedOllamaCatalog,
+  newestOllamaModel,
+  onOllamaDefaultsChange,
+  readOllamaCatalog,
+} from '../llm/ollamaModels.js';
 import { generateRowSummaries } from '../ask/priorityRowSummaries.js';
 import { resolveGroupSuggestionRoute } from '../ask/groupSuggestions.js';
 import { DEFAULT_GROUP_SUGGESTION_SETTINGS } from '../shared/web/contactGroupSuggestions.js';
@@ -50,7 +61,7 @@ import {
   sourceAccountIds,
 } from '../db/source/sourceAccounts.js';
 import { createGoogleSources } from './sources/google/sources.js';
-import { createImessageSource } from './sources/imessage/module.js';
+import { createImessageSource, imessageChatDbPath, imessageFixtureOn } from './sources/imessage/module.js';
 import { setWhatsappWriteWaiting } from './workers/whatsappWork.js';
 import { imessageSendContext } from './ipc/imessageSendContext.js';
 import { createWhatsappSource } from './sources/whatsapp/module.js';
@@ -60,6 +71,8 @@ import { PROVIDER_ORIGINS } from '../shared/node/browser-session/providerOrigins
 import { createSlackSource } from './sources/slack/module.js';
 import type { SlackBrowserPort } from './sources/slack/runtime.js';
 import { createOutlookMailSource } from './sources/microsoft/outlookMail.js';
+import { teamsBrowserCapability } from './sources/microsoft/teamsAccess.js';
+import { createTeamsSourceRuntime, type TeamsSourceRuntime } from './sources/microsoft/teamsSource.js';
 import {
   outlookBrowserStarWriter,
   setMicrosoftBrowserPort,
@@ -73,7 +86,7 @@ import { PLANNED_BOOT_ORDER, buildSourceModules, isSourceKind } from './sources/
 import type { SourceKind } from '../source/contract.js';
 import { createStorageRoutine, type StorageRoutine } from './storage/storageMaintenance.js';
 import { createDevFixtures } from './devFixtures.js';
-import { installDevFixtures } from './devFixturePort.js';
+import { devFixtures, installDevFixtures } from './devFixturePort.js';
 import { RunSlots } from './sources/runSlots.js';
 import type { Handlers, SenderCheck } from './ipc/registry.js';
 import { composeHandlers } from './ipc/compose.js';
@@ -135,9 +148,8 @@ import { readOpenRouterStructuredModels } from '../llm/openRouterModels.js';
 import { readOpenRouterDecisionModels } from '../llm/openRouterDecisionModels.js';
 import type { AskModelList } from '../shared/web/askBackends.js';
 import { decisionModelOf, type DecisionProviderId } from '../shared/web/decisionProviders.js';
-import { createMainLocalAskModel } from './localAskModelHost.js';
-import type { LocalAskModel } from './localAskModel.js';
 import { createMainBrowserSession, type LazyBrowserSession } from './browser-session/index.js';
+import { browserProfileDir } from './browser-session/profile.js';
 import { dbSiteDataJournal } from './browser-session/siteData.js';
 import { browserAccountUsable } from './browser-session/leases.js';
 import { setAppleComposePort } from './sources/apple/icloudCompose.js';
@@ -145,12 +157,15 @@ import { releaseBrowserSession } from './browser-session/disconnect.js';
 import { runBrowserSessionUpgrade, type UpgradeReport } from './browser-session/upgrade.js';
 import { createUpgradeNotice, runAppleLocalRemoval } from './browser-session/appleUpgrade.js';
 import { browserAccountOfRun, createBrowserRepair } from './browser-session/repairIpc.js';
+
+import { createVerificationRuntime, type VerificationRuntime } from './browser-session/verificationRuntime.js';
+import { verifyBrowserIdentity } from './browser-session/verificationRead.js';
 import { systemClock } from './browser-session/clock.js';
 import { createBrowserUpdateCheck, identityCheckRead, type BrowserUpdateCheck } from './browser-session/updateCheck.js';
 import { recordBrowserRunStop } from './browser-session/runFailure.js';
 import { runBrowserSignIn, type BrowserSignInRequest, type BrowserSignInResult } from './browser-session/signIn.js';
 import { createSignedInChoices } from './browser-session/signedInChoices.js';
-import { SIGN_IN_SOURCE, createSignInProgress } from './browser-session/signInProgress.js';
+import { SIGN_IN_SOURCE, createSignInProgress, signInRequestContext } from './browser-session/signInProgress.js';
 import type { BrowserSignInResultEntry } from '../shared/web/browserSession.js';
 import { buildGmailStarWriter, setGoogleBrowserPort, type GoogleBrowserPort } from './sources/google/browserGmail.js';
 import { createIcloudSources, type AppleBrowserPort } from './sources/apple/icloud.js';
@@ -179,6 +194,7 @@ export interface MainRuntime {
   retrieval: { get(): RetrievalClient | undefined; create(): void; stop(): Promise<void> };
   sources: {
     modules: Record<SourceKind, SourceModule>;
+    teamsSource: TeamsSourceRuntime;
     control: ReturnType<typeof createSourceControl>;
     runs: RunSlots;
     bootPlan(): string[];
@@ -207,15 +223,11 @@ export interface MainRuntime {
   /** stop() ends the search model's runtime on quit when Brief spawned it (self-contained-mac-install D4). */
   embeddings: { boot(): Promise<void>; stop(): Promise<void> };
   /**
-   * The Brief-managed local Ask model (self-contained-mac-install D5): boot() starts Brief's own llama-server when
-   * Bonsai is selected and a verified model is there; stop() ends only a server Brief started, on quit.
-   */
-  localAsk: { boot(): void; stop(): Promise<void> };
-  /**
    * The one Brief-owned Chrome, its page leases and its sign-in window (add-browser-session-sources D1). Created on
-   * first use, so boot starts no Chrome; shutdown() on quit stops a Chrome that a use started.
+   * first use. A launch check can start it after the window opens. Shutdown ends it on quit.
    */
   browserSession: LazyBrowserSession;
+  browserVerification: VerificationRuntime;
   /**
    * Boot: the upgrade pass of accounts connected before the browser session (add-browser-session-sources D9 step 2).
    * It runs for a provider only while all its sources use the browser path, and once. Null when no profile is open.
@@ -249,8 +261,7 @@ export interface MainRuntime {
   priorities: PriorityRuntime;
   /**
    * Mail compose: beforeQuit() asks the window to close every composer without a pending Send and runs `proceed` once
-   * the quit may go on (R76, src/main/composeQuit.ts). stop() first drains a pending Send (REV-32, D4): its Undo
-   * countdown finishes, it dispatches once and its result is awaited up to QUIT_SEND_SETTLE_MS (then Outcome
+   * the quit may go on (R76, src/main/composeQuit.ts). stop() first drains a pending Send (REV-32, D4): it dispatches once and its result is awaited up to QUIT_SEND_SETTLE_MS (then Outcome
    * unknown); only then does it stop the sender and the sessions, and wait for saves in flight. The quit waits for it
    * up to quitBoundMs (QUIT_COMPOSE_BOUND_MS) before closing the database.
    */
@@ -303,7 +314,13 @@ export function composeMain(deps: MainDeps): MainRuntime {
     anthropic: createProviderGate({ now: () => Date.now() }),
     openrouter: createProviderGate({ now: () => Date.now() }),
     openai: createProviderGate({ now: () => Date.now() }),
+    // Matching on Ollama (simplify-ai-provider-settings D3): an Ask answer on Ollama holds it.
+    ollama: createProviderGate({ now: () => Date.now() }),
   };
+  // The Ollama model when none is saved (D4): the newest installed one in the last catalog read. Read on every route and
+  // matching check, so it makes no request; Settings, Ask and matching refresh the catalog (src/llm/ollamaModels.ts).
+  const ollamaAskDefault = (): string | null => newestOllamaModel(cachedOllamaCatalog()?.ask ?? []);
+  const ollamaMatchingDefault = (): string | null => newestOllamaModel(cachedOllamaCatalog()?.matching ?? []);
   // The OpenAI account's models, read with the usable key (a saved key wins over OPENAI_API_KEY; unify-ai-provider D7).
   // Settings and matching share this one cached read; Settings' key save and removal reset it.
   const openAiModels = createOpenAiModels({ apiKey: () => askKeys().resolveRouterEnv().OPENAI_API_KEY });
@@ -315,13 +332,6 @@ export function composeMain(deps: MainDeps): MainRuntime {
       : provider === 'openrouter'
         ? readOpenRouterDecisionModels()
         : openAiModels.decisionModels();
-  // Built on first use, after the dev fixtures are installed and the profile's paths are settled.
-  let localAskModelInstance: LocalAskModel | null = null;
-  const localAskModel = (): LocalAskModel =>
-    (localAskModelInstance ??= createMainLocalAskModel({
-      userData: deps.paths.userData,
-      selected: () => readPrefs(deps.paths.prefs()).llm?.ask.backend === 'llamacpp',
-    }));
   let db: Db | undefined;
   const dbAccess = (): Db | undefined => db;
   let firstWindowCreated = false;
@@ -347,6 +357,7 @@ export function composeMain(deps: MainDeps): MainRuntime {
 
   /** Settings re-reads the statuses on this hint (src/main/connectorStatusNotifier.ts). */
   const connectorStatusNotifier = createConnectorStatusNotifier(() => {
+    browserVerification.reconcile();
     sendToWindows('onConnectorStatusChanged');
   });
 
@@ -413,6 +424,7 @@ export function composeMain(deps: MainDeps): MainRuntime {
         backend: ask.backend,
         modelId: ask.models[ask.backend],
         llmapiEffort: ask.backend === 'llmapi' ? ask.efforts.llmapi : null,
+        ollamaDefault: ask.backend === 'ollama' ? ollamaAskDefault() : null,
       },
     };
   }
@@ -422,7 +434,7 @@ export function composeMain(deps: MainDeps): MainRuntime {
         if (groupSuggestionScheduler) return;
         const routerEnv = () => askKeys().resolveRouterEnv();
         // Counted in the shared llmapi.ai limiter, never holding matching (add-inbox-priorities D3).
-        const step = backgroundAskStep(routerEnv, () => localAskModel().baseUrl(), llmapiLimiter);
+        const step = backgroundAskStep(routerEnv, llmapiLimiter);
         groupSuggestionScheduler = new GroupSuggestionScheduler({
           db: dbAccess,
           settings: groupSuggestionSettings,
@@ -448,24 +460,35 @@ export function composeMain(deps: MainDeps): MainRuntime {
       settingsChanged: () => groupSuggestionScheduler?.settingsChanged(),
     };
   }
-  // Matching stages have independent routes and require Settings-saved keys. Main shares each provider's gate with Ask.
+  // Matching follows the saved vendor (simplify-ai-provider-settings D1, D3): a cloud vendor needs its own Settings-saved
+  // key, Ollama none. Main shares each vendor's gate with Ask.
   const llmSettings = () => readPrefs(deps.paths.prefs()).llm ?? DEFAULT_LLM_SETTINGS;
   // The coordinator reserves a provider-gate slot before dispatch, including the LLM API request count.
-  const rowSummaryStep = backgroundAskStep(
-    () => askKeys().resolveRouterEnv(),
-    () => localAskModel().baseUrl(),
-  );
+  const rowSummaryStep = backgroundAskStep(() => askKeys().resolveRouterEnv());
+  // While Ollama is the vendor, matching is on and the last read cannot serve matching, read it again on the matcher's
+  // backoff, so matching resumes by itself once Ollama runs (D4). The timer never holds the process open; quit stops it.
+  const ollamaCatalogRetry = createOllamaCatalogRetry({
+    active: () => ollamaRetryActive(llmSettings()),
+    read: () => readOllamaCatalog({ refresh: true }),
+    clock: {
+      setTimeout: (fn, ms) => setTimeout(fn, ms).unref(),
+      clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+    },
+  });
   const priorityMatching = createPriorityRuntime({
     structuredModels: readOpenRouterStructuredModels,
+    ollamaCatalog: () => readOllamaCatalog({ refresh: true }),
+    // Each readiness check also arms the Ollama re-read when needed: a switch to Ollama while it is stopped included.
     rankedRoutes: () => {
-      const s = llmSettings();
-      return { reranker: s.priorityReranker, classifier: s.priorityClassifier, consent: s.priorityMatchingConsent };
+      ollamaCatalogRetry.check();
+      return rankedRoutesOf(llmSettings(), ollamaMatchingDefault);
     },
     rankedKey: (provider) =>
       askKeys().keyStatus()[provider] === 'saved'
         ? askKeys().resolveRouterEnv()[ASK_KEY_ENV_NAMES[provider]]?.trim()
         : undefined,
     rankedGate: (provider) => (provider === 'llmapi' ? llmapiLimiter : matchingGates[provider]),
+    // A cloud vendor's capacity; on Ollama the runtime keeps one request open, so Ask comes first (matchingCapacity).
     capacity: () =>
       BrowserWindow.getAllWindows().some((w) => {
         if (w.isDestroyed() || !w.isVisible() || w.isMinimized() || w.webContents.isDestroyed()) return false;
@@ -476,22 +499,17 @@ export function composeMain(deps: MainDeps): MainRuntime {
         : 4,
     summaryRoute: () => {
       const ask = groupSuggestionSettings().ask;
-      // Background summaries require the selected cloud key in Settings, as matching does.
-      if (ask.backend !== 'llamacpp' && askKeys().keyStatus()[ask.backend] !== 'saved') return null;
-      const result = resolveGroupSuggestionRoute(ask, askKeys().resolveRouterEnv());
-      if (!result.ready) return null;
-      const route = result.route;
-      const backend = route.backend;
-      if (backend !== 'llmapi' && backend !== 'openai' && backend !== 'openrouter') return null;
-      return {
-        fingerprint: JSON.stringify([backend, route.modelId]),
-        gate: backend === 'llmapi' ? llmapiLimiter : matchingGates[backend],
-        generate: (bodies, signal) => generateRowSummaries(bodies, route.modelId, rowSummaryStep(route), signal),
-      };
+      return priorityRowSummaryRoute({
+        backend: ask.backend,
+        keyStatus: (backend) => askKeys().keyStatus()[backend],
+        resolve: () => resolveGroupSuggestionRoute(ask, askKeys().resolveRouterEnv()),
+        gate: (backend) => (backend === 'llmapi' ? llmapiLimiter : matchingGates[backend]),
+        generate: (route, bodies, signal) => generateRowSummaries(bodies, route.modelId, rowSummaryStep(route), signal),
+      });
     },
     db: dbAccess,
     reader: () => readerClient?.get('background'),
-    provider: () => llmSettings().priorityClassifier.provider,
+    provider: () => llmSettings().ask.backend,
     keyStatus: (provider) => askKeys().keyStatus()[provider],
     preference: () => llmSettings().priorityMatching,
     apiKey: (provider) => askKeys().resolveRouterEnv()[ASK_KEY_ENV_NAMES[provider]]?.trim(),
@@ -500,6 +518,13 @@ export function composeMain(deps: MainDeps): MainRuntime {
     gateFor: (provider) => (provider === 'llmapi' ? llmapiLimiter : matchingGates[provider]),
     profileRoot: deps.paths.userData,
   });
+  // A read that changes Ollama's state or its newest model reaches matching at once while Ollama is the vendor (D4).
+  onOllamaDefaultsChange(() => {
+    if (llmSettings().ask.backend === 'ollama') void priorityMatching.settingsChanged();
+    ollamaCatalogRetry.check();
+  });
+  // The first read, at start, gives Ask, matching and row summaries their default Ollama model.
+  if (llmSettings().ask.backend === 'ollama') void readOllamaCatalog({ refresh: true });
   let contactProjectionTimer: ReturnType<typeof setTimeout> | undefined;
   let contactProjectionStopped = false;
   function scheduleContactProjection(delayMs: number): void {
@@ -559,7 +584,8 @@ export function composeMain(deps: MainDeps): MainRuntime {
   /** The backfill worker, the one backfill entry point and source-change announcements (src/main/sourceBackfill.ts). */
   /** Each import's progress, in memory only, for Settings (src/main/importProgressStore.ts). */
   const importProgress = new ImportProgressStore();
-  /** The one Brief-owned Chrome, created on first use (add-browser-session-sources D1). Boot starts no Chrome. */
+  const browserProfileExists = () => existsSync(browserProfileDir(deps.paths.userData));
+  /** The one Brief-owned Chrome, created when the first browser operation needs it. */
   const browserSession = createMainBrowserSession({
     userData: deps.paths.userData,
     siteDataJournal: dbSiteDataJournal(() => {
@@ -579,6 +605,7 @@ export function composeMain(deps: MainDeps): MainRuntime {
     db: dbAccess,
     now: () => Date.now(),
     session: () => browserSession.get(),
+    profileExists: browserProfileExists,
     send: (event, progress) => {
       if (event === 'onBrowserRepairProgress') sendToWindows('onBrowserRepairProgress', progress ?? []);
       else {
@@ -588,16 +615,64 @@ export function composeMain(deps: MainDeps): MainRuntime {
     },
     // A repaired Google account's enabled apps resume (task 6.6); `google` exists before any repair can start.
     repaired: (account) => {
+      browserVerification.reconcile();
       if (account.provider === 'google') google.resumeBrowserAccount(account.accountKey);
     },
     signInProgress,
+  });
+  let activeChecks = 0;
+  let lastTabCount = '';
+  const browserVerification = createVerificationRuntime({
+    reconcileTabs: () => {
+      const active = browserSession.current();
+      if (!db || (!active && !connectedTabs(db).length)) return;
+      void browserSession
+        .get()
+        .then(async (session) => {
+          await session.leases.reconcile(db ? connectedTabs(db) : []);
+          if (isDev) {
+            const counts = session.leases.tabCounts();
+            const value = counts.open + '/' + counts.enabled;
+            if (value !== lastTabCount) {
+              console.log('[connections] feature tabs', value);
+              lastTabCount = value;
+            }
+          }
+        })
+        .catch(() => undefined);
+    },
+    messagesPath: () => (imessageFixtureOn() ? null : imessageChatDbPath()),
+    db: dbAccess,
+    online: () => net.isOnline(),
+    read: async (identity, signal) => {
+      if (isDev) console.log('[connections] checking', ++activeChecks);
+      try {
+        const result = await verifyBrowserIdentity(() => browserSession.get(), identity, signal);
+        if (isDev) console.log('[connections] outcome', result);
+        return result;
+      } finally {
+        if (isDev) activeChecks--;
+      }
+    },
+    changed: () => connectorStatusNotifier.changed(),
+    // The durable browser stop denies further acquisition for every service sharing this identity.
+    stopped: (identity, outcome) => browserRepair.runFailed(identity, outcome),
+    resumed: () => sourceSyncScheduler?.wake(),
   });
   /** The signed-in sessions that a Connect found and did not bind, which Settings lists for the user to choose (D3). */
   const signedInChoices = createSignedInChoices();
   /** Every browser sign-in of a source: the visible window, or the binding of a chosen session. */
   const signInAndRecord = async (request: BrowserSignInRequest, open: Db): Promise<BrowserSignInResult> => {
+    const attempt = request.mode === 'choose' ? undefined : signInProgress.begin();
+    const requestId = attempt && signInRequestContext.getStore();
+    const signal =
+      attempt && request.signal
+        ? AbortSignal.any([attempt.signal, request.signal])
+        : (attempt?.signal ?? request.signal);
     const report = signInProgress.reporter({
       provider: request.provider,
+      ...(attempt ? { attemptId: attempt.id } : {}),
+      ...(requestId ? { requestId } : {}),
       source: SIGN_IN_SOURCE[request.provider],
       mode: request.mode,
       accountKey: request.expected?.accountKey ?? null,
@@ -605,15 +680,24 @@ export function composeMain(deps: MainDeps): MainRuntime {
     // `done` goes out after the signed-in choices are recorded, so a window that reads them on `done` sees them.
     let done: BrowserSignInResultEntry | undefined;
     try {
-      const result = await runBrowserSignIn(request, {
-        db: open,
-        now: () => Date.now(),
-        session: () => browserSession.get(),
-        onPhase: (phase, entry) => (phase === 'done' ? (done = entry) : report(phase)),
-      });
+      const result = await runBrowserSignIn(
+        { ...request, ...(signal ? { signal } : {}) },
+        {
+          db: open,
+          now: () => Date.now(),
+          session: () => browserSession.get(),
+          profileExists: browserProfileExists,
+          onPhase: (phase, entry) => {
+            if (phase === 'checking' || phase === 'done') attempt?.finish();
+            if (phase === 'done') done = entry;
+            else report(phase);
+          },
+        },
+      );
       signedInChoices.record(request.provider, result);
       return result;
     } finally {
+      attempt?.finish();
       report('done', done);
     }
   };
@@ -635,6 +719,7 @@ export function composeMain(deps: MainDeps): MainRuntime {
       });
     },
     changed: () => {
+      browserVerification.reconcile();
       sendToWindows('onBrowserRepairCandidatesChanged');
       sendToWindows('onConnectorStatusChanged');
     },
@@ -644,14 +729,18 @@ export function composeMain(deps: MainDeps): MainRuntime {
       if (account.provider === 'google') google.resumeBrowserAccount(account.accountKey);
     },
   });
+  // Reader requests run on the foreground path. Use the last committed snapshot without disk I/O per read.
+  let downloadLimits = readPrefs(deps.paths.prefs()).automaticDownloads ?? {};
   const sourceBackfill = createSourceBackfill({
+    automaticDownloads: () => downloadLimits,
+    onAuthenticatedRead: browserVerification.activity,
     db: dbAccess,
     coordinator: sourceSyncCoordinator,
     importProgress,
     browserLeases: () => browserSession.get(),
-    onRunFailure: (source, accountId, error) => {
+    onRunFailure: (source, accountId, generation, error) => {
       // The acceptance suite runs the same 2 steps (src/index/testing/browserResilienceHarness.ts).
-      const stop = db ? recordBrowserRunStop(db, source, accountId, error) : null;
+      const stop = db ? recordBrowserRunStop(db, source, accountId, generation, error) : null;
       if (stop) browserRepair.runFailed(stop.account, stop.category);
     },
     onSourceDataChanged: (accountId) => {
@@ -703,12 +792,13 @@ export function composeMain(deps: MainDeps): MainRuntime {
         origins: session.origins('google'),
       };
     },
-    withAccountPage: async (accountKey, run, signal) => {
+    withAccountPage: async (accountKey, run, signal, feature) => {
       const session = await browserSession.get();
       return session.withAccountPage(
         { provider: 'google', accountKey },
         (page) => run(page, session.origins('google')),
         signal,
+        { feature },
       );
     },
     state: (accountKey) => (db ? browserAccountState(db, { provider: 'google', accountKey }) : null),
@@ -825,12 +915,13 @@ export function composeMain(deps: MainDeps): MainRuntime {
         origins: session.origins('microsoft'),
       };
     },
-    withAccountPage: async (accountKey, run, signal) => {
+    withAccountPage: async (accountKey, run, signal, feature) => {
       const session = await browserSession.get();
       return session.withAccountPage(
         { provider: 'microsoft', accountKey },
         (page) => run(page, session.origins('microsoft')),
         signal,
+        { feature },
       );
     },
     state: (accountKey) => (db ? browserAccountState(db, { provider: 'microsoft', accountKey }) : null),
@@ -839,6 +930,33 @@ export function composeMain(deps: MainDeps): MainRuntime {
   };
   setMicrosoftBrowserPort(microsoftBrowser);
   const outlookMail = createOutlookMailSource(sourceContext, microsoftBrowser);
+  const teamsSource = createTeamsSourceRuntime({
+    db: () => db,
+    browser: microsoftBrowser,
+    runHistory: async (work, signal) => {
+      try {
+        return await sourceBackfill.client().teamsHistory(work, signal);
+      } finally {
+        // A partial page can contain new evidence even if the next page failed.
+        if (!signal.aborted) priorityMatching.matcher.notifyChange();
+      }
+    },
+    browserCatalog: !devFixtures()?.teamsHistory?.(deps.paths.userData),
+    statusChanged: () => connectorStatusNotifier.changed(),
+    releaseBrowserSession: async (accountKey) => {
+      if (!db) throw new Error('DB not open');
+      await releaseBrowserSession(
+        { provider: 'microsoft', accountKey },
+        {
+          db,
+          userData: deps.paths.userData,
+          session: browserSession,
+          now: () => Date.now(),
+          sessionsGone: (provider) => signedInChoices.dismiss(provider),
+        },
+      );
+    },
+  });
   /** The 4 Apple sources on the browser path (add-browser-session-sources tasks 10.3, 11.5): 1 Apple connection. */
   const appleBrowser: AppleBrowserPort = {
     signIn: async (request) => (db ? signInAndRecord(request, db) : { kind: 'unavailable', reason: 'database-closed' }),
@@ -854,12 +972,13 @@ export function composeMain(deps: MainDeps): MainRuntime {
   };
   // Apple Mail compose on the browser path (task 10.4): the Apple Account's page under its lease.
   setAppleComposePort({
-    withAccountPage: async (accountKey, run, signal) => {
+    withAccountPage: async (accountKey, run, signal, feature) => {
       const session = await browserSession.get();
       return session.withAccountPage(
         { provider: 'apple', accountKey },
         (page) => run(page, session.origins('apple')),
         signal,
+        { feature },
       );
     },
     state: appleBrowser.state,
@@ -887,10 +1006,13 @@ export function composeMain(deps: MainDeps): MainRuntime {
     obsidian: obsidian.module,
     slack: slack.module,
     'outlook-mail': outlookMail.module,
+    teams: teamsSource.module,
   });
 
   /** Settings' source operations, retention replay and scheduled keys (src/main/sourceControl.ts). */
   const sourceControl = createSourceControl({
+    verification: browserVerification,
+    verificationFor: browserVerification.verificationFor,
     // A Disconnect (Delete or Keep) starting on an email account aborts its star writes in flight: the provider request
     // is cancelled and the star ends Not synced, with no success claimed (message-stars "Account removal").
     quiesceEmailAccount: (accountId) => {
@@ -1032,13 +1154,16 @@ export function composeMain(deps: MainDeps): MainRuntime {
     quiesceAccount: (accountId) => emailCompose.quiesceAccount(accountId),
   });
 
-  /** A source account's ordinary scheduled run: its source module's `runScheduled`. A throw becomes its result. */
-  async function runScheduledSource(key: SyncKey): Promise<SyncRunResult> {
+  /**
+   * A source account's scheduled run: its source module's `runScheduled`, narrowed to the request's conversations when
+   * it has a scope (messaging-polish D6). A throw becomes its result.
+   */
+  async function runScheduledSource(key: SyncKey & Pick<SyncTrigger, 'scope'>): Promise<SyncRunResult> {
     try {
       const source = getSourceAccount(db!, key.accountId).source;
       const scheduled = isSourceKind(source) ? SOURCE_MODULES[source].runScheduled : undefined;
       if (!scheduled) throw new Error('not-scheduled-source');
-      return await scheduled(key.accountId, key.generation, key.executionKey);
+      return await scheduled(key.accountId, key.generation, key.executionKey, key.scope);
     } catch (error) {
       return syncRunFailure(error);
     }
@@ -1062,6 +1187,12 @@ export function composeMain(deps: MainDeps): MainRuntime {
     );
     // D10: a hold that ends (lifted, or its lease lapsed) lets the held account's run start at once.
     onGmailReadsLifted(() => sourceSyncScheduler?.wake());
+    // messaging-polish D6: a dispatched send asks for an import of its conversation through this scheduler.
+    installConversationImport({
+      db: () => db,
+      request: (trigger) => sourceSyncScheduler?.request(trigger),
+      executionKey: (source, accountId) => sourceControl.scheduledKey(source, accountId),
+    });
   }
 
   /** Which sources boot resumes (src/main/bootConnectors.ts), from what this launch knows. */
@@ -1187,8 +1318,16 @@ export function composeMain(deps: MainDeps): MainRuntime {
         console.warn('[stars] interrupted star repair failed');
       }
     }
+    const teamsActions =
+      devFixtures()?.teamsActions?.(deps.paths.userData) ??
+      teamsBrowserCapability(() => db, microsoftBrowser, teamsSource.refresh);
     register(
       composeHandlers({
+        onAutomaticDownloadsChanged: (overrides) => {
+          downloadLimits = overrides;
+          sourceBackfill.forked()?.updateAutomaticDownloads(overrides);
+        },
+        teamsActions,
         groupSuggestions: () => groupSuggestionScheduler,
         priorities: priorityMatching,
         announceInbox,
@@ -1201,6 +1340,7 @@ export function composeMain(deps: MainDeps): MainRuntime {
           return { allowed: source === 'gmail' };
         },
         chatBackfill: sourceBackfill.client,
+        teamsSource,
         whatsappSendBrowser: (accountId) => whatsapp.sendBrowser(accountId),
         db: dbAccess,
         retrieval: () => retrievalClient,
@@ -1219,6 +1359,7 @@ export function composeMain(deps: MainDeps): MainRuntime {
           repair: browserRepair,
           signedInChoices: () => signedInChoices.list(),
           signInProgress: () => signInProgress.current(),
+          cancelSignIn: (attemptId) => signInProgress.cancel(attemptId),
           dismissSignedInChoice: (provider) => {
             signedInChoices.dismiss(provider);
             sendToWindows('onConnectorStatusChanged');
@@ -1270,7 +1411,6 @@ export function composeMain(deps: MainDeps): MainRuntime {
         },
         sourceEmbeddings,
         askKeys: askKeys(),
-        localAskModel: localAskModel(),
         llmapiLimiter,
         matchingGates,
         openAiModels,
@@ -1320,7 +1460,15 @@ export function composeMain(deps: MainDeps): MainRuntime {
       get: (lane: ReadLane = 'foreground') => readerClient?.get(lane),
       create() {
         readerClient = new ReaderLanes(
-          (lane) => new ReaderClient(deps.forks.readerWorker, deps.paths.db(), undefined, undefined, `reader-${lane}`),
+          (lane) =>
+            new ReaderClient(
+              deps.forks.readerWorker,
+              deps.paths.db(),
+              undefined,
+              undefined,
+              `reader-${lane}`,
+              () => downloadLimits,
+            ),
         );
       },
       stop() {
@@ -1385,6 +1533,7 @@ export function composeMain(deps: MainDeps): MainRuntime {
   function createSourcesState() {
     return {
       modules: SOURCE_MODULES,
+      teamsSource,
       control: sourceControl,
       runs: sourceRuns,
       bootPlan,
@@ -1481,20 +1630,9 @@ export function composeMain(deps: MainDeps): MainRuntime {
     storage: storageRoutine,
     media: createMediaState(),
     embeddings: createEmbeddingState(),
-    localAsk: {
-      boot: () => {
-        if (readPrefs(deps.paths.prefs()).llm?.ask.backend !== 'llamacpp') return;
-        void localAskModel()
-          .start()
-          .catch((err: unknown) =>
-            console.warn('[local-ask] boot start failed', err instanceof Error ? err.message : err),
-          );
-      },
-      // Never built means never started: nothing to stop.
-      stop: () => localAskModelInstance?.stop() ?? Promise.resolve(),
-    },
     browserSession,
     browserUpdateCheck,
+    browserVerification,
     browserUpgrade: async () =>
       db ? runBrowserSessionUpgrade({ db, userData: deps.paths.userData, now: () => Date.now() }) : null,
     appleLocalRemoval: async () => {
@@ -1508,7 +1646,14 @@ export function composeMain(deps: MainDeps): MainRuntime {
     },
     projection: createProjectionState(),
     groupSuggestions: createGroupSuggestionsState(),
-    priorities: priorityMatching,
+    priorities: {
+      ...priorityMatching,
+      // Quit also cancels the Ollama re-read timer, so no catalog read starts after the database closes.
+      stop: () => {
+        ollamaCatalogRetry.stop();
+        return priorityMatching.stop();
+      },
+    },
     compose: {
       beforeQuit: (proceed) => composeQuit.beforeQuit(proceed),
       stop: () => emailCompose.stop(),

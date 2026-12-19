@@ -17,7 +17,7 @@ for (const host of ['page', 'pane'] as const) {
     try {
       const page = await lab.launch();
       await page.setViewportSize({ width: 1440, height: 1000 });
-      await lab.selectBackend('llamacpp');
+      await lab.selectBackend('ollama');
       const contactId =
         host === 'pane'
           ? (await page.evaluate(() => window.brief.createContact({ name: 'Ask Pilot', identities: [] }))).contactId

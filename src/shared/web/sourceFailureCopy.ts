@@ -52,6 +52,7 @@ const ACCOUNT_SIGN_IN = 'Sign in again to continue.';
 
 /** Codes whose meaning is their own. */
 const BY_CODE: Readonly<Record<string, CodeCopy>> = {
+  'source-needs-update': { what: 'Brief could not read the data returned by this source' },
   'source-check-failed': { what: 'the last check did not finish' },
   'disabled-account': { what: 'the account is turned off in Brief' },
   'run-stalled': { what: 'the check stopped making progress and was ended' },
@@ -197,6 +198,16 @@ const BY_CODE: Readonly<Record<string, CodeCopy>> = {
   'invalid-outlook-mail-cursor': { what: 'Brief could not use its saved place in the mailbox' },
   'invalid-outlook-mail-id': { what: 'Outlook gave an id that Brief cannot use' },
   'invalid-outlook-mail-attachment': { what: '1 attachment has a form that Brief cannot read', retried: true },
+  'outlook-mail-attachment-http-rejected': { what: 'Outlook refused 1 attachment download', retried: false },
+  'outlook-mail-attachment-item-refused': { what: 'Outlook could not give 1 attachment', retried: false },
+  'outlook-mail-attachment-shape-changed': {
+    what: '1 attachment response has a form that Brief cannot read',
+    retried: true,
+  },
+  'outlook-mail-attachment-missing-bytes': {
+    what: 'Outlook did not provide the contents of 1 attachment',
+    retried: false,
+  },
   'outlook-call-not-allowed': { what: 'Brief refused a read that it does not allow' },
   // Gmail compose: a failure of a draft or a send.
   'draft-gone': { what: 'the draft is no longer there' },

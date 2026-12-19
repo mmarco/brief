@@ -11,7 +11,7 @@
  * set's `deletes.groupIds` removes a held group. A group that a read does not list stays.
  *
  * 1 card of another form, and 1 listed card that iCloud does not give while the sync token stays, are set aside as 1
- * contact, and the other cards are stored (make-source-imports-resilient 12.2). The run's tally stops the account when
+ * contact, and the other cards are stored (make-source-imports-resilient 12.2). The run's tally pauses this reader when
  * many cards of a read have another form. The retry unit is the next full read of the cards (D6): a due contact that
  * the read gives in its normal form is stored and leaves the list, and a due contact that the address book no longer
  * lists leaves the list with no change.
@@ -19,6 +19,7 @@
 import { randomUUID } from 'node:crypto';
 import { requireSource, type JsonValue, type SourceEnvelope, type SourceMutation } from '../../../source/contract';
 import type { SetAsideItem } from '../../../source/itemErrors';
+import { observeSourceRead } from '../../../shared/node/sourceReadTrace';
 import { BrowserNeedsUpdateError } from '../../../shared/node/browser-session/errors';
 import { ItemFaultTally } from '../../shared/itemGuard';
 import { mapAppleContactsCard } from '../source-mapper';
@@ -131,14 +132,15 @@ export class IcloudContactsSourceConnector {
     // never data. A card of another form with no id is in `missing` too.
     if (read.cards.length + keyedBad.length + missing.length !== read.listed)
       throw new BrowserNeedsUpdateError('icloud.contacts.cards');
+    observeSourceRead('icloud.contacts.cards');
     // 1 tally for the run: many cards of another form, or many listed cards that iCloud does not give, mean a changed
     // card read (D2, review S2). Every listed card counts as 1 read before the failures, so a few odd cards of a large
     // address book never stop the account (review M1). A card of another form with no id is in `missing`: it counts
     // there once.
     const tally = new ItemFaultTally();
     tally.read('contact', read.listed);
-    for (let i = 0; i < keyedBad.length; i++) tally.failed('contact', CARD_UNREADABLE);
-    for (let i = 0; i < missing.length; i++) tally.failed('contact', CARD_MISSING);
+    for (const key of keyedBad) tally.failed('contact', CARD_UNREADABLE, key);
+    for (const key of missing) tally.failed('contact', CARD_MISSING, key);
     tally.check();
     const setAside: SetAsideItem[] = [
       ...keyedBad.map((key): SetAsideItem => ({ kind: 'contact', key, code: CARD_UNREADABLE })),

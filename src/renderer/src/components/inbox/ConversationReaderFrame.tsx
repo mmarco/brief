@@ -1,3 +1,4 @@
+import { PaneMediaPreview } from '../content-detail/PaneMediaPreview';
 import { useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import { ReaderLayoutContext } from '../../lib/inboxReaderAnchor';
 import type { SourceKind } from '../../../../shared/web/sourceDescriptors';
@@ -9,6 +10,7 @@ import { Icon } from '../ui/Icon';
 import { formatRecordDate } from '../../lib/listDate';
 
 import type { ReaderHeading } from './conversationReaderPort';
+import { DmHeading } from '../chat/DmHeading';
 import { ReaderMailEnvelope } from './ReaderMailEnvelope';
 import {
   ReaderMailActionsContext,
@@ -19,6 +21,7 @@ import {
 import '../../styles/source-readers.css';
 
 export interface ConversationReaderFrameProps {
+  previewKey?: string;
   heading?: ReaderHeading | undefined;
   /** The title of a host with no source record (a file added to Brief); `heading.title` wins. */
   title?: string | undefined;
@@ -29,6 +32,7 @@ export interface ConversationReaderFrameProps {
   timestamp?: number | null | undefined;
   unread?: boolean | undefined;
   onToggleRead?: (() => void) | undefined;
+  closeLabel?: string;
   onClose(): void;
   children: ReactNode;
   readerOpen?: boolean | undefined;
@@ -56,8 +60,10 @@ export function ConversationReaderFrame({
   heading,
   title,
   onClose,
+  closeLabel = 'Close reader',
   children,
   readerOpen = true,
+  previewKey,
   closeOnEscape = readerOpen,
   actions,
   headingRef,
@@ -120,101 +126,116 @@ export function ConversationReaderFrame({
                   else onClose();
                 }}
               >
-                {readerOpen && (
-                  <div
-                    className={`brief-inbox__reader-head reader-pane-header${isMail ? ' reader-pane-header--mail' : ''}${source === 'imessage' ? ' reader-pane-header--messages' : ''}`}
-                    data-testid="inbox-reader-bar"
-                  >
-                    {/* Mail order (D9): source line, subject line, history slot, rule, envelope. */}
-                    <div className="reader-pane-source-line">
-                      <div className="reader-pane-meta">
-                        {source && attachmentSource ? (
-                          <AttachmentSourceIcon source={source} account={accountLabel} />
-                        ) : source ? (
-                          <span
-                            className="brief-inbox__reader-source"
-                            title={source === 'imessage' ? (accountLabel ?? undefined) : undefined}
-                          >
-                            <SourceLogo source={source} size={16} />
-                            <strong>
-                              {source === 'apple-contacts'
-                                ? 'Apple Contacts'
-                                : source === 'google-contacts'
-                                  ? 'Google Contacts'
-                                  : CONTENT_SOURCE_LABELS[source]}
-                            </strong>
+                <PaneMediaPreview readerKey={previewKey}>
+                  {readerOpen && (
+                    <div
+                      className={`brief-inbox__reader-head reader-pane-header${isMail ? ' reader-pane-header--mail' : ''}${source === 'imessage' ? ' reader-pane-header--messages' : ''}`}
+                      data-testid="inbox-reader-bar"
+                    >
+                      {/* Mail order (D9): source line, subject line, history slot, rule, envelope. */}
+                      <div className="reader-pane-source-line">
+                        <div className="reader-pane-meta">
+                          {source && attachmentSource ? (
+                            <AttachmentSourceIcon source={source} account={accountLabel} />
+                          ) : source ? (
                             <span
-                              className="brief-inbox__reader-account"
-                              title={source === 'imessage' ? undefined : (accountLabel ?? undefined)}
+                              className="brief-inbox__reader-source"
+                              title={source === 'imessage' ? (accountLabel ?? undefined) : undefined}
                             >
-                              {source === 'imessage'
-                                ? ` · iMessage${conversationKind ? ` · ${conversationKind === 'direct' ? 'Direct' : 'Group'} conversation` : ''}`
-                                : accountLabel}
+                              <SourceLogo source={source} size={16} />
+                              <strong>
+                                {source === 'apple-contacts'
+                                  ? 'Apple Contacts'
+                                  : source === 'google-contacts'
+                                    ? 'Google Contacts'
+                                    : CONTENT_SOURCE_LABELS[source]}
+                              </strong>
+                              <span
+                                className="brief-inbox__reader-account"
+                                title={source === 'imessage' ? undefined : (accountLabel ?? undefined)}
+                              >
+                                {source === 'imessage'
+                                  ? ` · iMessage${conversationKind ? ` · ${conversationKind === 'direct' ? 'Direct' : 'Group'} conversation` : ''}`
+                                  : accountLabel}
+                              </span>
                             </span>
-                          </span>
-                        ) : (
-                          <span />
-                        )}
-                      </div>
-                      <span className="reader-pane-end" data-testid="reader-header-end">
-                        {date !== null && Number.isFinite(date) && (
-                          <time className="brief-inbox__reader-date" dateTime={new Date(date).toISOString()}>
-                            {formatRecordDate(date, false)}
-                          </time>
-                        )}
-                        {/* A detail in this frame draws its "Open in …" link here (OpenInSource). */}
-                        <span
-                          ref={setSourceLinkSlot}
-                          className="reader-source-link-slot"
-                          data-testid="reader-source-link"
-                        />
-                        {actions}
-                        <span className="brief-inbox__reader-actions" data-testid="reader-pane-controls">
-                          {layout && (
+                          ) : (
+                            <span />
+                          )}
+                        </div>
+                        <span className="reader-pane-end" data-testid="reader-header-end">
+                          {date !== null && Number.isFinite(date) && (
+                            <time className="brief-inbox__reader-date" dateTime={new Date(date).toISOString()}>
+                              {formatRecordDate(date, false)}
+                            </time>
+                          )}
+                          {/* A detail in this frame draws its "Open in …" link here (OpenInSource). */}
+                          <span
+                            ref={setSourceLinkSlot}
+                            className="reader-source-link-slot"
+                            data-testid="reader-source-link"
+                          />
+                          {actions}
+                          <span className="brief-inbox__reader-actions" data-testid="reader-pane-controls">
+                            {layout && (
+                              <IconButton
+                                ref={toggle}
+                                variant="ghost"
+                                size="compact"
+                                className="reader-pane-expand"
+                                label={layout.expanded ? 'Restore split view' : 'Expand reader'}
+                                title={layout.expanded ? 'Restore split view' : 'Expand reader'}
+                                onClick={restoreWidth}
+                              >
+                                <Icon name={layout.expanded ? 'close_fullscreen' : 'open_in_full'} size={18} />
+                              </IconButton>
+                            )}
                             <IconButton
-                              ref={toggle}
                               variant="ghost"
                               size="compact"
-                              className="reader-pane-expand"
-                              label={layout.expanded ? 'Restore split view' : 'Expand reader'}
-                              title={layout.expanded ? 'Restore split view' : 'Expand reader'}
-                              onClick={restoreWidth}
+                              data-testid="inbox-close-reader"
+                              label={closeLabel}
+                              aria-keyshortcuts="Escape"
+                              title="Close (Esc)"
+                              onClick={onClose}
                             >
-                              <Icon name={layout.expanded ? 'close_fullscreen' : 'open_in_full'} size={18} />
+                              <Icon name="close" size={18} />
                             </IconButton>
-                          )}
-                          <IconButton
-                            variant="ghost"
-                            size="compact"
-                            data-testid="inbox-close-reader"
-                            label="Close reader"
-                            aria-keyshortcuts="Escape"
-                            title="Close (Esc)"
-                            onClick={onClose}
-                          >
-                            <Icon name="close" size={18} />
-                          </IconButton>
+                          </span>
                         </span>
-                      </span>
-                    </div>
-                    <div className="reader-pane-title-line">
-                      <h2 ref={headingRef} tabIndex={-1} className="reader-pane-title" title={heading?.title ?? title}>
-                        {heading?.title ?? title ?? 'Loading conversation…'}
-                      </h2>
-                    </div>
-                    {isMail && (
-                      <div ref={setMailHistorySlot} className="reader-pane-history" data-testid="reader-mail-history" />
-                    )}
-                    {heading?.mail && <div className="reader-pane-rule" aria-hidden="true" />}
-                    {isMail && (
-                      <div className="reader-pane-envelope-line">
-                        {heading?.mail && <ReaderMailEnvelope mail={heading.mail} timestamp={heading.timestamp} />}
-                        <div ref={setMailActionsSlot} className="reader-pane-mail-actions" />
                       </div>
-                    )}
-                  </div>
-                )}
-                {children}
+                      <div className="reader-pane-title-line">
+                        <h2
+                          ref={headingRef}
+                          tabIndex={-1}
+                          className="reader-pane-title"
+                          title={heading?.title ?? title}
+                        >
+                          <DmHeading
+                            title={heading?.title ?? title ?? 'Loading conversation…'}
+                            participants={heading?.headingParticipants}
+                            tail={heading?.headingTail}
+                          />
+                        </h2>
+                      </div>
+                      {isMail && (
+                        <div
+                          ref={setMailHistorySlot}
+                          className="reader-pane-history"
+                          data-testid="reader-mail-history"
+                        />
+                      )}
+                      {heading?.mail && <div className="reader-pane-rule" aria-hidden="true" />}
+                      {isMail && (
+                        <div className="reader-pane-envelope-line">
+                          {heading?.mail && <ReaderMailEnvelope mail={heading.mail} timestamp={heading.timestamp} />}
+                          <div ref={setMailActionsSlot} className="reader-pane-mail-actions" />
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  {children}
+                </PaneMediaPreview>
               </section>
             </ReaderMailHistoryContext.Provider>
           </ReaderStarShortcutContext.Provider>

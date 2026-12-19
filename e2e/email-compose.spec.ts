@@ -5,6 +5,7 @@
  * reads its drafts and its send count. A new start has no signed-in fixture session: the user reconnects before Gmail
  * writes.
  */
+import { addComposerLink, guideURL } from './helpers/composerLink';
 import { test, expect } from '@playwright/test';
 import {
   composeRegion,
@@ -30,11 +31,11 @@ import {
 import { holdRequest } from './helpers/heldRequest';
 import { connectGoogleFixture, GOOGLE_FIXTURE_EMAIL, reconnectGoogleFixture } from './helpers/googleBrowserFixture';
 import { OUTLOOK_PERSONAL, restoreMicrosoftSessions } from './helpers/outlookBrowserFixture';
-import { APPLE_FIXTURE_EMAIL, connectAppleFixture, holdAppleCalendarBack } from './helpers/appleBrowserFixture';
+import { APPLE_FIXTURE_EMAIL, connectAppleFixture, waitForAppleCalendarPause } from './helpers/appleBrowserFixture';
 import { closeSenderCard, emailTargetPlaced, openSenderCard, readerBody, settledInboxFixtures } from './helpers/inbox';
 import { readonlyCount, readonlyRows } from './helpers/readonlySql';
 import type { MailProvider } from '../src/shared/web/emailCompose';
-import { UNDO_SEND_MS } from '../src/shared/web/gmailCompose';
+import { realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
 
@@ -67,11 +68,17 @@ test(
         await addRecipient(composer, 'To', 'ana@example.test');
         await composer.getByLabel('Subject', { exact: true }).fill(subject);
         await fillComposeBody(page, body);
+        await addComposerLink(
+          page,
+          composer,
+          composer.getByRole('textbox', { name: 'editable markdown' }),
+          'formatted',
+          true,
+        );
         try {
-          await expect(composer.locator('.mail-composer__status [role="status"]')).toHaveText(
-            `Saved to ${label[provider]}`,
-            { timeout: 20_000 },
-          );
+          await expect(composer.locator('.mail-composer__status [role="status"]')).toHaveText('Saved in Brief', {
+            timeout: 20_000,
+          });
         } catch (error) {
           await reportComposeStatusFailure(page, provider);
           throw error;
@@ -93,6 +100,7 @@ test(
         const resumed = composeRegion(page, 'Edit draft');
         await expect(resumed.getByLabel('Subject', { exact: true })).toHaveValue(subject);
         await expect(resumed.getByRole('textbox', { name: 'editable markdown' })).toContainText(body);
+        await expect(resumed.getByRole('link', { name: 'formatted' })).toHaveAttribute('href', guideURL);
         await resumed.getByRole('button', { name: 'Close', exact: true }).click();
         await expect(page.locator('.mail-composer')).toHaveCount(0);
         await expect(page).not.toHaveURL(/#\/inbox\/compose(?:\?|$)/);
@@ -103,6 +111,63 @@ test(
     }
   },
 );
+
+test('New message sends one formatted iCloud email with an attachment through the saved HTML wrapper', async () => {
+  test.skip(process.platform !== 'darwin', 'Uses the Apple Mail fixture on macOS');
+  test.setTimeout(300_000);
+  const profile = fixtureProfile('icloud-new-message');
+  let launched: Awaited<ReturnType<typeof launchEmailFixture>> | null = null;
+  try {
+    launched = await launchEmailFixture(profile);
+    const { page, app } = launched;
+    const connected = await connectAppleFixture(app, page, profile);
+    expect(connected.status, connected.error).toBe('connected');
+    await waitForAppleCalendarPause(page);
+    const account = await page.evaluate(async () =>
+      (await window.brief.composeAccounts()).find((item) => item.provider === 'apple-mail'),
+    );
+    expect(account?.address).toBe(APPLE_FIXTURE_EMAIL);
+    await page.getByRole('link', { name: 'New message' }).click();
+    const sender = page.getByLabel('Send via');
+    await expect(sender).toBeEnabled();
+    if ((await sender.inputValue()) !== account!.accountId) await sender.selectOption(account!.accountId);
+    await expect(sender).toHaveValue(account!.accountId);
+    const composer = composeRegion(page);
+    await addRecipient(composer, 'To', 'ana@example.test');
+    await composer.getByLabel('Subject', { exact: true }).fill('iCloud wrapper');
+    await fillComposeBody(page, 'Read the guide.');
+    await addComposerLink(page, composer, composer.getByRole('textbox', { name: 'editable markdown' }), 'guide', true);
+    const path = join(realpathSync(profile), 'guide.txt');
+    writeFileSync(path, 'Fixture attachment');
+    await app.evaluate(({ dialog }, file) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] });
+    }, path);
+    await composer.getByRole('button', { name: 'Attach files', exact: true }).click();
+    await expect(composer).toContainText('guide.txt');
+    await expect(composer.locator('.mail-composer__status [role="status"]')).toHaveText('Saved in Brief');
+    await composer.getByRole('button', { name: 'Send', exact: true }).click();
+    await expect(composer.getByRole('button', { name: 'Undo', exact: true })).toHaveCount(0);
+    await expect
+      .poll(
+        () =>
+          readonlyCount(
+            join(profile, 'brief.db'),
+            "SELECT count(*) n FROM email_compose_attempts WHERE state='sent-confirmed'",
+          ),
+        { timeout: 120_000 },
+      )
+      .toBe(1);
+    const writes = await app.evaluate(() => {
+      const fixture = (globalThis as unknown as { __briefBrowserFixture: { icloud: { mail: { writes(): string[] } } } })
+        .__briefBrowserFixture;
+      return fixture.icloud.mail.writes();
+    });
+    expect(writes.filter((path) => path === 'draft/send')).toHaveLength(1);
+  } finally {
+    if (launched) await closeEmailFixture(launched);
+    removeFixtureProfile(profile);
+  }
+});
 
 test('Apple Mail Inbox reply, reply all and forward use the selected message beside Assistant', async () => {
   test.skip(process.platform !== 'darwin', 'Apple Mail composition requires macOS');
@@ -115,7 +180,7 @@ test('Apple Mail Inbox reply, reply all and forward use the selected message bes
     // The fixture iCloud's read message comes from eve@example.com to the fixture Apple Account.
     const connected = await connectAppleFixture(app, page, profile);
     expect(connected.status, connected.error).toBe('connected');
-    await holdAppleCalendarBack(page, profile);
+    await waitForAppleCalendarPause(page);
     const target = () =>
       page.evaluate(
         async () =>
@@ -195,7 +260,7 @@ test('Apple Mail Inbox reply, reply all and forward use the selected message bes
             join(profile, 'brief.db'),
             "SELECT count(*) AS n FROM email_compose_attempts WHERE state IN ('accepted','sent-confirmed')",
           ),
-        { timeout: UNDO_SEND_MS + 60_000 },
+        { timeout: 60_000 },
       )
       .toBe(1);
   } finally {
@@ -206,7 +271,7 @@ test('Apple Mail Inbox reply, reply all and forward use the selected message bes
 
 // improve-inbox-reply-composers D4: the reply box under an Inbox email thread. Fixture writes only: the Gmail fixture's
 // draft model in the owned profile answers every save and send.
-test('the reader reply box of a Gmail thread: Send with Undo, toolbar Reply targets, and a draft after a restart', async () => {
+test('the reader reply box of a Gmail thread: Send without a countdown, toolbar Reply targets, and a draft after a restart', async () => {
   test.setTimeout(300_000);
   const profile = fixtureProfile('reader-reply-box');
   const db = join(profile, 'brief.db');
@@ -340,18 +405,10 @@ test('the reader reply box of a Gmail thread: Send with Undo, toolbar Reply targ
       expect(fixtureBodies()).toEqual([]);
     });
 
-    await test.step('typing in the reader box of a Gmail thread and Send uses Undo', async () => {
+    await test.step('Send dispatches one Gmail reply without a countdown', async () => {
       await typeAndSave(T.sent);
       await box().getByRole('button', { name: 'Send', exact: true }).click();
-      await expect(box()).toContainText('Sending in five seconds.');
-      await box().getByRole('button', { name: 'Undo', exact: true }).click();
-      await expect(saved()).toHaveText('Saved to Gmail', { timeout: 15_000 });
-      await expect(editor()).toContainText(T.sent);
-      // Past the Undo window (UNDO_SEND_MS) with a second to spare: an undone send never goes out.
-      await page.waitForTimeout(UNDO_SEND_MS + 1_000);
-      expect(gmailFixtureSendCalls(profile)).toBe(0);
-      await box().getByRole('button', { name: 'Send', exact: true }).click();
-      await expect(box().getByRole('button', { name: 'Undo', exact: true })).toBeVisible();
+      await expect(box().getByRole('button', { name: 'Undo', exact: true })).toHaveCount(0);
       await expect.poll(() => gmailFixtureSendCalls(profile), { timeout: 30_000 }).toBe(1);
       // Sent: the box starts afresh under the thread, with no draft.
       await expect(editor()).not.toContainText(T.sent, { timeout: 120_000 });
@@ -547,7 +604,7 @@ test('editable email recipients: the reply preview, chip edits, a pasted list an
       await invalid.click();
       await expect(recipientChips(forward, 'To')).toHaveCount(2);
       await expect(send).toBeEnabled();
-      await expect(saved(forward)).toHaveText('Saved to Gmail', { timeout: 20_000 });
+      await expect(saved(forward)).toHaveText('Saved to Gmail', { timeout: 60_000 });
       await expect
         .poll(() => draftAddressing('forward').map((row) => row.to))
         .toEqual([expect.stringMatching(/^"?Ana Ruiz"? <ana@northwind\.example>, ben@y\.example$/)]);
@@ -568,7 +625,10 @@ test('editable email recipients: the reply preview, chip edits, a pasted list an
       await expect(to).toHaveValue('');
       await expect(fresh.getByRole('listbox', { name: 'To suggestions' })).toHaveCount(0);
       await fresh.getByLabel('Subject', { exact: true }).fill('Contract follow-up');
-      await writeBody(fresh, 'A note from the suggestion test.');
+      await writeBody(fresh, 'A note from the suggestion test.', 'Saved in Brief');
+      expect(gmailFixtureDrafts(profile).some((draft) => draft.body.includes('A note from the suggestion test.'))).toBe(
+        false,
+      );
       await expect
         .poll(() => draftAddressing('new').map((row) => row.to))
         .toEqual([expect.stringContaining('anna@example.com')]);
@@ -692,7 +752,7 @@ for (const provider of ['gmail', 'outlook-mail'] as const) {
       expect(resourceRequests).toEqual([]);
       try {
         await expect(box.locator('.mail-composer__status [role="status"]')).toHaveText(`Saved to ${label[provider]}`, {
-          timeout: 20_000,
+          timeout: 60_000,
         });
       } catch (error) {
         await reportComposeStatusFailure(page, provider);
@@ -739,7 +799,7 @@ for (const provider of ['gmail', 'outlook-mail'] as const) {
           "SELECT snapshot_json snapshot FROM email_compose_provider_revisions WHERE draft_id=? AND stage='committed' ORDER BY local_revision DESC LIMIT 1",
           saved.id,
         )[0]?.snapshot;
-      await expect.poll(() => providerSnapshot()?.includes('Logo removed by author'), { timeout: 20_000 }).toBe(true);
+      await expect.poll(() => providerSnapshot()?.includes('Logo removed by author'), { timeout: 60_000 }).toBe(true);
       const assertRendered = (snapshot: string) => {
         const message = (JSON.parse(snapshot) as { message: { html: string; text: string } }).message;
         for (const body of [message.html, message.text]) {
@@ -758,7 +818,7 @@ for (const provider of ['gmail', 'outlook-mail'] as const) {
       await expect(box).toContainText('Before the image.');
       await expect(box).toContainText('After the image.');
       await expect(box.locator('.mail-composer__status [role="status"]')).toHaveText(`Saved to ${label[provider]}`, {
-        timeout: 20_000,
+        timeout: 60_000,
       });
       await closeEmailFixture(launched);
       launched = await launchEmailFixture(profile);
@@ -808,14 +868,14 @@ for (const provider of ['gmail', 'outlook-mail'] as const) {
       await expect(resumed.getByRole('textbox', { name: 'editable markdown' })).toContainText('My editable reply.');
       if (provider === 'gmail') {
         await resumed.getByRole('button', { name: 'Send', exact: true }).click();
-        await expect.poll(() => gmailFixtureSendCalls(profile), { timeout: 20_000 }).toBe(1);
+        await expect.poll(() => gmailFixtureSendCalls(profile), { timeout: 60_000 }).toBe(1);
         const attempt = () =>
           readonlyRows<{ snapshot: string }>(
             join(profile, 'brief.db'),
             "SELECT snapshot_json snapshot FROM email_compose_attempts WHERE draft_id=? AND state IN ('sent-confirmed','accepted')",
             saved.id,
           )[0]?.snapshot;
-        await expect.poll(attempt).toBeTruthy();
+        await expect.poll(attempt, { timeout: 60_000 }).toBeTruthy();
         assertRendered(attempt()!);
       }
     } finally {

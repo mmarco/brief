@@ -5,7 +5,7 @@
  * the one owner of each rule (INBOX_WHERE, listWhere), so these tests compare
  * them with the Inbox page's own reads on the same profile.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { open, type Db } from '../index';
 import { indexAll, seedRecord, startChatUnreadAt } from '../rag/testing';
 import { listInboxFeed } from './inboxFeed';
@@ -31,9 +31,14 @@ const ANA = party('U1ANA', 'Anna');
 
 let db: Db;
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(NOW);
   db = open(':memory:');
 });
-afterEach(() => db.close());
+afterEach(() => {
+  vi.useRealTimers();
+  db.close();
+});
 
 /** Every Inbox source with members and non-members, a source without an Inbox, and Slack with read points. */
 function profile(): { slack: Record<string, string> } {

@@ -33,6 +33,9 @@ function one<T>(profile: string, sql: string, ...args: unknown[]): T | undefined
 const lastState = (profile: string): string | undefined =>
   one<{ state: string }>(profile, 'SELECT state FROM whatsapp_send_operations ORDER BY created_at DESC LIMIT 1')?.state;
 
+/** The send in the conversation, shown at its place with its state under it until the import (messaging-polish D4). */
+const pendingSend = (page: Page, body: string) => page.locator('[data-chat-send]').filter({ hasText: body });
+
 async function send(page: Page, body: string): Promise<void> {
   await page.getByRole('textbox', { name: 'Message', exact: true }).fill(body);
   await expect(page.locator('.chat-composer__status')).toContainText('Saved locally');
@@ -64,7 +67,7 @@ test('Check confirms an unacknowledged send once WhatsApp acknowledges it, and K
 
     // WhatsApp acknowledges the message; Check reads the chat and confirms it without a second send.
     await whatsappFixture(app).acknowledge();
-    await page.locator('.chat-send-status__batch').getByRole('button', { name: 'Check text delivery' }).click();
+    await pendingSend(page, body).getByRole('button', { name: 'Check delivery', exact: true }).click();
     await expect.poll(() => lastState(dir), { timeout: 60_000 }).toBe('sent');
     await expect
       .poll(() =>
@@ -127,19 +130,20 @@ test('an unacknowledged send stays uncertain at Check and never sends again, als
     await expect.poll(() => lastState(dir), { timeout: 90_000 }).toBe('uncertain');
 
     // WhatsApp still shows the clock: Check finds no acknowledged message and sends nothing.
-    await page.locator('.chat-send-status__batch').getByRole('button', { name: 'Check text delivery' }).click();
-    await expect(page.locator('.chat-send-status__batch')).toContainText('Delivery uncertain', { timeout: 60_000 });
-    // The status shows Delivery uncertain before the Check ends; the button is enabled again when it ends.
-    await expect(
-      page.locator('.chat-send-status__batch').getByRole('button', { name: 'Check text delivery' }),
-    ).toBeEnabled({ timeout: 60_000 });
+    await pendingSend(page, body).getByRole('button', { name: 'Check delivery', exact: true }).click();
+    await expect(pendingSend(page, body)).toContainText('Not confirmed by WhatsApp', { timeout: 60_000 });
+    // The state shows Not confirmed before the Check ends; the button is enabled again when it ends.
+    await expect(pendingSend(page, body).getByRole('button', { name: 'Check delivery', exact: true })).toBeEnabled({
+      timeout: 60_000,
+    });
     expect(lastState(dir)).toBe('uncertain');
     expect(await whatsappFixture(app).sends()).toHaveLength(1);
 
     await app.close();
     ({ app, page } = await launchWhatsappFixture(dir));
     await openConversation(page, account, ANA);
-    await expect(page.locator('.chat-send-status__batch')).toHaveCount(1);
+    await expect(pendingSend(page, body)).toHaveCount(1);
+    await expect(pendingSend(page, body)).toContainText('Not confirmed by WhatsApp');
     expect(lastState(dir)).toBe('uncertain');
     expect(count(dir, 'SELECT COUNT(*) n FROM whatsapp_send_wire_requests')).toBe(1);
     expect(

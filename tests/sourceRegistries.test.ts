@@ -39,6 +39,7 @@ import {
 } from '../src/shared/web/sourceDescriptors';
 import { groupOfSource } from '../src/shared/web/searchGroups';
 import { CHAT_SOURCES } from '../src/shared/web/chat';
+import { INBOX_GROUP_SOURCES } from '../src/shared/web/inboxConversations';
 
 const sorted = (xs: Iterable<string>): string[] => [...xs].sort();
 const ordered = (
@@ -368,6 +369,8 @@ describe('import walk order and window (show-import-progress D4)', () => {
       'google-drive': { reach: 'none', window: false },
       'apple-contacts': { reach: 'none', window: false },
       obsidian: { reach: 'none', window: false },
+      // Each selected conversation within the window: not ordered across conversations.
+      teams: { reach: 'none', window: true },
     };
     for (const kind of SOURCE_DESCRIPTOR_KINDS)
       expect({ kind, reach: SOURCE_DESCRIPTORS[kind].reach, window: SOURCE_DESCRIPTORS[kind].window }).toEqual({
@@ -391,6 +394,52 @@ describe('import walk order and window (show-import-progress D4)', () => {
       'google-drive': 'files',
       'apple-notes': 'notes',
       obsidian: 'notes',
+      teams: 'messages',
     });
+  });
+});
+
+// Value: protects=Teams is a source kind like the others (unify-teams-shared-surfaces D2); fails_when=the kind, its descriptor or its Microsoft lane is missing, or Teams reaches the shared Chat or Inbox feeds before their owners read it; why_new=new kind; seam=none
+describe('Microsoft Teams source kind (unify-teams-shared-surfaces task 1.1)', () => {
+  it('is a source kind with a Microsoft descriptor, a Content source and a Messages search source', () => {
+    expect(SOURCE_KINDS).toContain('teams');
+    expect(SOURCE_DESCRIPTORS.teams).toMatchObject({
+      displayName: 'Microsoft Teams',
+      brand: 'microsoft',
+      lane: 'microsoft',
+      card: false,
+      searchGroup: 'messages',
+    });
+    expect(INSPECTION_SOURCES).toContain('teams');
+    expect(groupOfSource('teams')).toBe('messages');
+    expect(brandOfSource('teams')).toBe('microsoft');
+    expect(db.prepare("SELECT 1 FROM source_kinds WHERE source='teams'").get()).toBeTruthy();
+  });
+
+  // Task 4.1 makes Teams a chat source; task 5.1 gives it its Inbox position after Slack, in Messaging only.
+  it('is a chat source and an Inbox source of Messaging, after Slack', () => {
+    expect(SOURCE_DESCRIPTORS.teams.chat).toBe(true);
+    expect(CHAT_SOURCES).toEqual(['slack', 'teams', 'whatsapp', 'imessage']);
+    expect(INBOX_FEED_SOURCES).toEqual([
+      'gmail',
+      'apple-mail',
+      'outlook-mail',
+      'imessage',
+      'whatsapp',
+      'slack',
+      'teams',
+    ]);
+    expect(INBOX_GROUP_SOURCES.messaging).toContain('teams');
+    expect(INBOX_GROUP_SOURCES.email).not.toContain('teams');
+  });
+
+  it('stores a Teams message record in the Teams tables and reads it back', () => {
+    const record = seedRecord(db, 'teams', 'registry');
+    expect(readRetrievalSource(db, getSourceRecord(db, record.id)!)).toMatchObject({
+      source: 'teams',
+      context: 'work',
+      metadata: { source: 'teams', chatKind: 'direct', direction: 'incoming' },
+    });
+    expect(db.prepare('SELECT count(*) FROM teams_messages WHERE record_id=?').pluck().get(record.id)).toBe(1);
   });
 });

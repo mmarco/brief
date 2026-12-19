@@ -20,6 +20,7 @@ const LOGO_URLS = {
   'slack.svg': new URL('../../assets/source-logos/slack.svg', import.meta.url).href,
   // Brief's generic envelope mark, not Microsoft's Outlook logo.
   'outlook.svg': new URL('../../assets/source-logos/outlook.svg', import.meta.url).href,
+  'chat-teams.webp': new URL('../../assets/source-logos/chat-teams.webp', import.meta.url).href,
 } satisfies Record<LogoId, string>;
 
 interface SourceLogoProps {
@@ -34,23 +35,17 @@ export function SourceLogo({ source, size = 16, showLabel = false, className = '
   const [failedSource, setFailedSource] = useState<string | null>(null);
   const descriptor = isDescriptorSource(source) ? SOURCE_DESCRIPTORS[source] : null;
   const label = descriptor?.displayName ?? (source ? `Unknown source: ${source}` : 'Unknown source');
-  const fallback = !descriptor || failedSource === source;
+  const imageUrl = descriptor ? LOGO_URLS[descriptor.logoId] : undefined;
   return (
     <span className={`brief-source-logo ${className}`} role="img" aria-label={label}>
-      {fallback ? (
+      {!imageUrl || failedSource === source ? (
         <span className="brief-source-logo__fallback" style={{ width: size, height: size }} aria-hidden="true">
           ?
         </span>
       ) : (
-        <img
-          src={LOGO_URLS[descriptor.logoId]}
-          alt=""
-          width={size}
-          height={size}
-          onError={() => setFailedSource(source)}
-        />
+        <img src={imageUrl} alt="" width={size} height={size} onError={() => setFailedSource(source)} />
       )}
-      {(showLabel || fallback) && (
+      {(showLabel || !descriptor) && (
         <span className="brief-source-logo__label" aria-hidden="true">
           {label}
         </span>

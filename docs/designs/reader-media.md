@@ -8,6 +8,10 @@ Obsidian details also display native images/videos read from the vault in place.
 They do not request format conversion, a private preview cache or PDF viewing;
 the expanded display paths below apply to the six acquired-copy sources.
 
+## Original email height
+
+Measure the script-free frame after load and when its document or body changes size. Reset the old height before measuring so the frame can shrink. Allow for horizontal scrollbars. Keep the reader as the vertical scroll owner.
+
 ## Libraries and supported display paths
 
 | Input | Display path | Library / engine |
@@ -33,6 +37,19 @@ player or navigation controls. Adjacent preload is zero, native preload is
 metadata only, autoplay is off and only the selected page is prepared. Stable
 attachment/page identities preserve selection as other attachments arrive.
 The gallery loads lazily and an error boundary preserves the text reader.
+
+## Image previews in Inbox and Chat
+
+Each reader owns a preview outside its scrolling history. A separate Slack thread has its own preview.
+The underlying reader stays mounted and inert. The list and neighboring panes stay usable.
+A thumbnail opens one file. A WhatsApp album opens at the selected member and keeps the order of the loaded members.
+The original message owns the actions even when an HD copy supplies the image.
+
+The inline YARL gallery supplies zoom and navigation. Only standalone galleries use the Fullscreen plugin.
+In a pane, **Full screen** hides the controls without a browser or window transition.
+Pointer movement reveals the controls for 2.5 seconds. Keyboard interaction keeps them visible.
+Escape closes a menu first, exits Full screen next and then closes the preview.
+**Close preview** dismisses either mode and restores focus. Closing or changing the selection releases the preview grant.
 
 ## Ownership, IPC and original verification
 
@@ -217,3 +234,9 @@ Notes, Calendar acquisition, CID/exact source layout, explicit remote loading,
 Office/archive viewers and OCR/transcription/retrieval extraction remain in
 TODOS.md. `gstack-shortcut(dec-reader-media-gallery)` retains its documented
 cost: an inline email image appears outside its original source position.
+
+## Search preparation
+
+Main sends verified bytes to a separate file analysis worker. The worker bounds decoded images to 64 million pixels. It applies image orientation, limits the long edge to 1536 pixels, flattens transparency on white, and emits JPEG without source metadata. For PDFs, it extracts native text from the selected one-based page and renders that page to JPEG. It does not reuse the isolated reader frame or its document grants.
+
+Local OCR uses packaged English Tesseract data and makes no network request. Nomic Vision uses a separate, explicitly downloaded ONNX file. The worker normalizes its 768-value output. If OCR or Vision is unavailable, the caller records the missing stage and can retain native text. The caller owns cancellation and revision checks before it publishes a result.

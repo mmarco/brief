@@ -2,23 +2,25 @@ import { test, expect } from '@playwright/test';
 import { mkdtempSync, rmSync, mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
-import { launchServices } from './helpers/launchServices';
+import { launchStockElectron } from './helpers/stockElectronLaunch';
+import { connectGmailDefaultSix } from './helpers/fixtureMailSources';
 import { openContactDetails } from './helpers/contactDetails';
 
 test('reviews observed names, approves into Known inheritance, undoes and links one identity', async () => {
   test.setTimeout(240_000);
   const dir = mkdtempSync(join(tmpdir(), 'brief-name-review-e2e-'));
-  let app: Awaited<ReturnType<typeof launchServices>> | undefined;
+  let app: Awaited<ReturnType<typeof launchStockElectron>> | undefined;
   const env = {
     BRIEF_GMAIL_FIXTURE: '1',
-    BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
+    BRIEF_OLLAMA_ORIGIN: 'http://127.0.0.1:1',
   };
   try {
-    app = await launchServices(dir, env);
+    app = await launchStockElectron(dir, env);
     const page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief);
     await page.setViewportSize({ width: 1440, height: 1000 });
-    expect((await page.evaluate(() => window.brief.connectConnector('gmail'))).status).toBe('connected');
+    // Gmail signs in through the browser-session fixture with the removed gog fixture's default six.
+    await connectGmailDefaultSix(app, page, dir);
     await expect
       .poll(
         async () =>
@@ -158,17 +160,18 @@ test('reviews observed names, approves into Known inheritance, undoes and links 
 test('Reset after approval updates the approval result', async () => {
   test.setTimeout(240_000);
   const dir = mkdtempSync(join(tmpdir(), 'brief-name-review-reset-e2e-'));
-  let app: Awaited<ReturnType<typeof launchServices>> | undefined;
+  let app: Awaited<ReturnType<typeof launchStockElectron>> | undefined;
   const env = {
     BRIEF_GMAIL_FIXTURE: '1',
-    BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
+    BRIEF_OLLAMA_ORIGIN: 'http://127.0.0.1:1',
   };
   try {
-    app = await launchServices(dir, env);
+    app = await launchStockElectron(dir, env);
     const page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief);
     await page.setViewportSize({ width: 1440, height: 1000 });
-    expect((await page.evaluate(() => window.brief.connectConnector('gmail'))).status).toBe('connected');
+    // Gmail signs in through the browser-session fixture with the removed gog fixture's default six.
+    await connectGmailDefaultSix(app, page, dir);
     await expect
       .poll(
         async () =>

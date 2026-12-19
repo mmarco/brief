@@ -15,12 +15,28 @@
  * process's current origin (setOllamaOrigin: main's runtime, or the value main
  * passes the retrieval worker). With neither, it fails as unavailable.
  */
+import { devSwitchesCompiled } from './devSwitches.js';
+
 /** The standard address of the user's own Ollama, which Brief prefers and never manages. */
 export const OLLAMA_ORIGIN = 'http://127.0.0.1:11434';
 const LOOPBACK_ORIGIN = /^http:\/\/127\.0\.0\.1:([1-9]\d{0,4})$/;
 export function isLoopbackOllamaOrigin(origin: string): boolean {
   const port = LOOPBACK_ORIGIN.exec(origin)?.[1];
   return port !== undefined && Number(port) <= 65535;
+}
+
+/**
+ * The address of the user's own Ollama as the AI vendor (Ask, the catalog, matching): OLLAMA_ORIGIN. A bundle built
+ * with development switches (the Electron specs' build) reads `BRIEF_OLLAMA_ORIGIN` first, so a spec can point Brief at
+ * its loopback stub (e2e/helpers/ollamaStub.cjs). Only a `http://127.0.0.1:<port>` value is accepted; any other value
+ * throws `invalid-ollama-origin`, so a test never falls back to a real Ollama. Every other build ignores the name, and
+ * its start removes it (src/main/devSwitches.ts). Brief's own embedding runtime does not use this.
+ */
+export function userOllamaOrigin(env: NodeJS.ProcessEnv = process.env, compiled = devSwitchesCompiled()): string {
+  const override = compiled ? env.BRIEF_OLLAMA_ORIGIN?.trim() : undefined;
+  if (!override) return OLLAMA_ORIGIN;
+  if (!isLoopbackOllamaOrigin(override)) throw new Error('invalid-ollama-origin');
+  return override;
 }
 let currentOrigin: string | null = null;
 /** This process's current runtime origin; null until a runtime is resolved. */

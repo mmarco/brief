@@ -9,6 +9,7 @@ import { setBriefForTests } from '../../lib/brief';
 import { brief } from '../../lib/brief';
 import type { AskThreadSelection, AskThreadTargetResult } from '../../../../shared/web/askThreadReader';
 import { inboxFilterCounts } from '../../lib/useInboxFilterCounts';
+import { teamsChannel, teamsMessage } from '../../../preview/data/chatExamples';
 vi.mock('../inbox/InboxChatReader', () => ({
   InboxChatReader: ({ selection, onRecord, onDisplayed, onReadChoice }: any) => {
     // Partial reader test double supplies only the fields and callbacks used by this scenario.
@@ -510,4 +511,44 @@ it('entry pane does not mark the cited message, and reopening the citation marks
   await act(async () => navigation.navigate('/ask/chat?thread=copy', { intent: 'drilldown' }));
   await display();
   expect(setRecordRead.mock.calls).toEqual([['selected', true]]);
+});
+
+// unify-teams-shared-surfaces task 4.5: the cited message is drawn with the shared message view, without a Teams action.
+it('opens the exact Teams reply from read-only evidence without Teams write controls', async () => {
+  const conversationRef = { source: 'teams' as const, accountId: 'teams-account', nativeConversationId: 'c' };
+  const reply = teamsMessage({
+    id: 'reply-record',
+    nativeId: 'r',
+    parentId: 'p',
+    bodyMd: 'Thursday',
+    conversation: { ...teamsChannel, ...conversationRef },
+  });
+  const result: AskThreadTargetResult = {
+    kind: 'teams',
+    target: {
+      name: 'Launch',
+      account: 'work',
+      conversation: 'c',
+      parent: 'p',
+      message: 'r',
+      revision: 1,
+      messages: [{ id: 'r', author: 'Mina', body: 'Thursday', reactions: [], files: [], replies: 0, sentAt: 1 }],
+      conversationRef,
+      history: [reply],
+      recordId: 'reply-record',
+    },
+  };
+  api(vi.fn(async () => result));
+  Object.assign(brief(), { teamsAction: vi.fn() });
+  await open(selection, vi.fn());
+  expect(host.querySelector('a[href*="source=teams"]')?.getAttribute('href')).toBe(
+    '/chat/conversation/teams-account/c?source=teams&message=reply-record&parent=p',
+  );
+  const cited = host.querySelector('[aria-current=true]');
+  expect(cited?.textContent).toContain('Thursday');
+  expect(cited?.querySelector('[data-chat-record="reply-record"]')).not.toBeNull();
+  const labels = [...(cited?.querySelectorAll('button') ?? [])].map((b) => b.getAttribute('aria-label') ?? '');
+  // The shared Star stays: it keeps a Brief star of the record, never a Teams write (unify-teams-shared-surfaces 5.10).
+  expect(labels.some((label) => /edit|delete|react/i.test(label))).toBe(false);
+  expect(brief().teamsAction).not.toHaveBeenCalled();
 });

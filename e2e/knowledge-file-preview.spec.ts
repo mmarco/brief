@@ -120,18 +120,27 @@ test('Knowledge previews acquired and added PDFs and keeps fallback file actions
     await connectMediaMail(app, page, profile);
     await settledInboxFixtures(page, ['gmail']);
     await go(page, '#/knowledge');
+    await page.getByRole('button', { name: 'UAT media, 2 files' }).click();
     const attached = page.locator('.knowledge-row__open').filter({ hasText: 'document.pdf' }).first();
     await attached.click();
     await expect(page.getByTestId('knowledge-file-preview')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Open source message' })).toBeVisible();
     // The file uses the shared reader header: source line, then the filename as the title, then one origin line.
-    const frame = page.getByTestId('conversation-reader-frame');
+    const frame = page.getByTestId('knowledge-detail').getByTestId('conversation-reader-frame');
+    await expect(page.getByRole('complementary', { name: 'Source message' })).toBeVisible();
+    await page.getByRole('button', { name: 'Hide message' }).click();
+    await expect(page.getByTestId('knowledge-file-preview')).toBeVisible();
+    await page.getByRole('button', { name: 'Show message' }).click();
     await expect(frame.locator('.reader-pane-title')).toHaveText('document.pdf');
     await expect(
       frame.getByTestId('knowledge-file-origin').getByRole('button', { name: 'Open source message' }),
     ).toBeVisible();
     await expect(frame.getByTestId('reader-header-end').getByRole('button', { name: 'Close reader' })).toBeVisible();
     await expect(page.getByTestId('knowledge-file-origin').locator('.brief-icon')).toHaveCount(0);
+    const searchDetails = page.getByTestId('knowledge-search-details');
+    await searchDetails.locator('summary').click();
+    await expect(searchDetails.getByRole('heading', { name: 'Document details' })).toBeVisible();
+    await expect(searchDetails.getByRole('heading', { name: /Page search details/ })).toBeVisible();
     await expect(page.getByTestId('knowledge-pdf-host')).toBeVisible({ timeout: 30_000 });
     await expect.poll(() => footerStaysOutsideDocumentScroll(app!), { timeout: 30_000 }).toBe(true);
     await expect.poll(() => pageControlsWork(app!), { timeout: 30_000 }).toBe(true);
@@ -184,11 +193,19 @@ test('Knowledge previews acquired and added PDFs and keeps fallback file actions
       main.webContents.setZoomFactor(1);
     });
     await page.setViewportSize({ width: 390, height: 844 });
+    const toggle = page.getByRole('button', { name: 'Show message', exact: true });
+    await toggle.click();
+    await expect(page.getByRole('dialog', { name: 'Source message' })).toBeVisible();
+    const dialog = page.getByRole('dialog', { name: 'Source message' });
+    await dialog.getByRole('button', { name: 'Close message pane' }).focus();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expect(toggle).toBeFocused();
     await expect(page.getByRole('button', { name: 'Open source message' })).toBeVisible();
     await page.getByRole('button', { name: 'File actions' }).click();
     await expect(page.getByRole('menu', { name: 'File actions' })).toBeVisible();
     await page.keyboard.press('Escape');
-    await page.getByRole('button', { name: 'Close reader' }).click();
+    await page.getByTestId('knowledge-detail').getByRole('button', { name: 'Close reader' }).click();
 
     await page.setViewportSize({ width: 1440, height: 900 });
     await app.evaluate(
@@ -209,13 +226,80 @@ test('Knowledge previews acquired and added PDFs and keeps fallback file actions
     await expect.poll(() => footerStaysOutsideDocumentScroll(app!), { timeout: 30_000 }).toBe(true);
     await expect(page.getByTestId('knowledge-file-preview')).toContainText('Added to Brief');
     await expect(page.getByRole('button', { name: 'Open source message' })).toHaveCount(0);
-    await page.getByRole('button', { name: 'Close reader' }).click();
+    await page.getByTestId('knowledge-detail').getByRole('button', { name: 'Close reader' }).click();
 
     await page.locator('.knowledge-row__open').filter({ hasText: 'preview-fallback.txt' }).click();
     await expect(page.getByRole('button', { name: 'File actions' })).toBeVisible();
     await expect(page.getByTestId('knowledge-pdf-host')).toHaveCount(0);
     await page.getByRole('button', { name: 'File actions' }).click();
     await expect(page.getByRole('menuitem', { name: 'Save a copy' })).toBeVisible();
+  } finally {
+    await app?.close();
+    owned.cleanup();
+  }
+});
+
+test('Automatic indexing restores eligible PDFs after Never and honors account exclusions', async () => {
+  test.setTimeout(210_000);
+  const owned = createTestProfile();
+  let app: Awaited<ReturnType<typeof launch>> | undefined;
+  try {
+    app = await launch(owned.profileDir, owned.root);
+    const page = await app.firstWindow();
+    await page.waitForFunction(() => !!window.brief);
+    await connectMediaMail(app, page, owned.profileDir);
+    await settledInboxFixtures(page, ['gmail']);
+    await page.evaluate(() =>
+      window.brief.setContactLevelDefaults({ unknown: 'quiet', everyone: 'quiet', services: 'quiet' }),
+    );
+    const coverage = () =>
+      page.evaluate(() =>
+        window.brief.fileIndexStatus().then((s) => s.coverage?.find((row) => row.source === 'gmail')),
+      );
+    await expect.poll(coverage, { timeout: 40000 }).toBeUndefined();
+    await page.evaluate(() =>
+      window.brief.setContactLevelDefaults({ unknown: 'usual', everyone: 'usual', services: 'usual' }),
+    );
+    await expect
+      .poll(() => page.evaluate(() => window.brief.fileIndexStatus().then((s) => s.completed)), { timeout: 90000 })
+      .toBeGreaterThanOrEqual(3);
+    const lookup = () =>
+      page.evaluate(async () =>
+        (await window.brief.search('"local search fixture"')).files?.find((f) => f.title === 'document.pdf'),
+      );
+    await expect.poll(lookup).toMatchObject({ page: 2, pageCount: 2 });
+    await expect.poll(coverage).toMatchObject({ local: 2, oldestLocal: expect.any(Number), provider: 0 });
+    const hit = (await lookup())!;
+    await go(page, '#/knowledge?' + new URLSearchParams({ file: hit.id, revision: hit.revision, page: '2' }));
+    const details = page.getByTestId('knowledge-search-details');
+    await details.locator('summary').click();
+    await expect(details.getByRole('heading', { name: /Page search details.*Page 2/ })).toBeVisible();
+    await expect(details).toContainText('local search fixture');
+    await page.evaluate(() =>
+      window.brief.setContactLevelDefaults({ unknown: 'quiet', everyone: 'quiet', services: 'quiet' }),
+    );
+    await expect.poll(lookup).toBeUndefined();
+    await expect.poll(coverage, { timeout: 40000 }).toBeUndefined();
+    await page.evaluate(() =>
+      window.brief.setContactLevelDefaults({ unknown: 'usual', everyone: 'usual', services: 'usual' }),
+    );
+    await expect.poll(lookup, { timeout: 50000 }).toMatchObject({ page: 2 });
+    await go(page, '#/settings/google');
+    const menu = page.getByRole('button', { name: /Account actions for/ }).first();
+    const choice = page.getByRole('menuitemcheckbox', { name: 'Include images and PDFs in Search and Ask' });
+    await expect(page.getByText('Include images and PDFs in Search and Ask')).toHaveCount(0);
+    await menu.click();
+    await expect(choice).toBeChecked();
+    await choice.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: test.info().outputPath('account.png') });
+    await choice.press('Space');
+    await expect(page.getByText('Files from this account are excluded.')).toBeVisible();
+    await expect.poll(lookup).toBeUndefined();
+    await page.reload();
+    await menu.click();
+    await expect(choice).toBeVisible();
+    await expect(choice).not.toBeChecked();
+    expect(await page.evaluate(() => window.brief.fileIndexStatus().then((s) => s.used))).toBe(0);
   } finally {
     await app?.close();
     owned.cleanup();
@@ -233,6 +317,7 @@ test('Knowledge previews the exact acquired PNG', async () => {
     await connectMediaMail(app, page, owned.profileDir);
     await settledInboxFixtures(page, ['gmail']);
     await go(page, '#/knowledge');
+    await page.getByRole('button', { name: 'UAT media, 2 files' }).click();
     await page.locator('.knowledge-row__open').filter({ hasText: 'photo.png' }).first().click();
     await expect(page.getByTestId('knowledge-file-preview').locator('img[alt="photo.png"]')).toBeVisible({
       timeout: 30_000,
@@ -260,7 +345,7 @@ test('Knowledge previews the exact acquired PNG', async () => {
       return { frame: Math.round(frame.right), close: Math.round(close.right), width: Math.round(frame.width) };
     });
     expect(narrow.close, JSON.stringify(narrow)).toBeLessThanOrEqual(narrow.frame);
-    await page.getByRole('button', { name: 'Close reader' }).click();
+    await page.getByTestId('knowledge-detail').getByRole('button', { name: 'Close reader' }).click();
 
     const addedPng = join(process.cwd(), 'src', 'connectors', 'testing', 'media', 'photo.png');
     const fakePng = join(owned.root, 'invalid.png');
@@ -283,11 +368,11 @@ test('Knowledge previews the exact acquired PNG', async () => {
     const preview = page.getByTestId('knowledge-file-preview').locator('img[alt="photo.png"]');
     await expect(preview).toBeVisible({ timeout: 30_000 });
     await expect.poll(() => preview.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
-    await page.getByRole('button', { name: 'Close reader' }).click();
+    await page.getByTestId('knowledge-detail').getByRole('button', { name: 'Close reader' }).click();
     await page.locator('.knowledge-row__open').filter({ hasText: 'invalid.png' }).click();
     await expect(page.getByTestId('knowledge-image-preview').locator('img')).toHaveCount(0);
     await expect(page.getByTestId('knowledge-file-preview')).toContainText('This image cannot be displayed in Brief.');
-    await page.getByRole('button', { name: 'Close reader' }).click();
+    await page.getByTestId('knowledge-detail').getByRole('button', { name: 'Close reader' }).click();
     await page.locator('.knowledge-row__open').filter({ hasText: 'oversized.png' }).click();
     await expect(page.getByTestId('knowledge-image-preview').locator('img')).toHaveCount(0);
     await expect(page.getByTestId('knowledge-file-preview')).toContainText('This image cannot be displayed in Brief.');

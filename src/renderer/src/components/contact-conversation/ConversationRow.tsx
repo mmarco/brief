@@ -1,6 +1,7 @@
 import { ChatMessageActions } from '../chat/ChatMessageActions.js';
 import { ChatMessageView } from '../chat/ChatMessageView.js';
-import { ContactProfileHover } from '../ContactProfileHover.js';
+import { ContactProfileHover, type UnresolvedIdentity } from '../ContactProfileHover.js';
+import { unresolvedIdentity } from '../content-detail/unresolvedParty.js';
 import { DrilldownLink as Link } from '../NavigationLink.js';
 import type { ConversationEntry } from '../../lib/conversationLayout.js';
 import type { ConversationParty } from '../../../../shared/web/types.js';
@@ -65,24 +66,45 @@ const partyContacts = (party: ConversationParty | undefined): Array<{ id: string
   return party.contactId ? [{ id: party.contactId, displayName: party.name ?? party.value }] : [];
 };
 
-function PartyLabel({ party, contactName }: { party: ConversationParty; contactName: string }): JSX.Element {
+/** A party no Contact holds previews its recorded identity; the user and this page's Contact need none. */
+const partyUnresolved = (
+  party: ConversationParty | undefined,
+  source: Row['source'],
+  conversationLabel?: string | null,
+): UnresolvedIdentity | undefined =>
+  !party || party.self || party.resource || party.matchedHere
+    ? undefined
+    : unresolvedIdentity(source, party.value, party.name, conversationLabel);
+
+function PartyLabel({
+  party,
+  contactName,
+  source,
+}: {
+  party: ConversationParty;
+  contactName: string;
+  source: Row['source'];
+}): JSX.Element {
   const name = party.self ? 'you' : party.matchedHere ? contactName : (party.name ?? party.value);
-  const contacts = partyContacts(party);
-  return contacts.length ? (
-    <ContactProfileHover contacts={contacts} identity={party.value}>
+  return (
+    <ContactProfileHover
+      contacts={partyContacts(party)}
+      identity={party.value}
+      unresolved={partyUnresolved(party, source)}
+    >
       {name}
     </ContactProfileHover>
-  ) : (
-    <>{name}</>
   );
 }
 
 function RecipientLine({
   parties,
   contactName,
+  source,
 }: {
   parties: readonly ConversationParty[];
   contactName: string;
+  source: Row['source'];
 }): JSX.Element | null {
   const unique = (roles: string[]): ConversationParty[] => [
     ...new Map(
@@ -99,7 +121,7 @@ function RecipientLine({
     people.map((party, index) => (
       <span key={`${party.role}-${party.value}-${index}`}>
         {index ? ', ' : null}
-        <PartyLabel party={party} contactName={contactName} />
+        <PartyLabel party={party} contactName={contactName} source={source} />
       </span>
     ));
   return (
@@ -361,7 +383,7 @@ export function ConversationEntryView({
   const bubble = EMAIL.has(row.source) ? (
     <div className="contact-conversation__bubble contact-conversation__bubble--mail">
       <h3>{row.title || '(No subject)'}</h3>
-      <RecipientLine parties={row.parties} contactName={context.contactName} />
+      <RecipientLine parties={row.parties} contactName={context.contactName} source={row.source} />
       <Body row={row} context={context} lines={4} />
       {media}
     </div>
@@ -419,17 +441,26 @@ export function ConversationEntryView({
         >
           {other && runStart ? (
             <p className="contact-conversation__sender">
-              {senderContacts.length ? (
-                <ContactProfileHover contacts={senderContacts} identity={row.sender.identity ?? undefined}>
-                  {senderLabel(row.sender, context.contactName)}
-                </ContactProfileHover>
-              ) : (
-                senderLabel(row.sender, context.contactName)
-              )}
+              <ContactProfileHover
+                contacts={senderContacts}
+                identity={row.sender.identity ?? undefined}
+                unresolved={
+                  senderParty
+                    ? partyUnresolved(
+                        senderParty,
+                        row.source,
+                        row.conversation?.kind === 'group' ? row.conversation.name : null,
+                      )
+                    : undefined
+                }
+              >
+                {senderLabel(row.sender, context.contactName)}
+              </ContactProfileHover>
             </p>
           ) : null}
           {(row.source === 'slack' || row.source === 'imessage' || row.source === 'whatsapp') && (
             <ChatMessageActions
+              timestamp={row.timestamp}
               recordId={row.recordId}
               density="mini"
               expected={{ source: row.source, accountId: row.accountId }}

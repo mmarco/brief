@@ -2,6 +2,22 @@
 
 See also: [SQLite keyword search](designs/sqlite-keyword-source-search.md).
 
+## File results
+
+Brief automatically processes supported local images and PDF pages within each source’s import window. It checks for arrivals and effective Inbox priority changes about every 30 seconds. Any effective Never rule blocks the file, including sender, conversation and message-type rules. When all Never rules clear, Brief indexes the eligible file again. In the source settings, open the **⋯** menu beside the account. Use **Include images and PDFs in Search and Ask**. Turning it off removes file matches for that account. Existing source exclusions apply until you include an account. Brief always includes files added directly to Brief. These files follow the global pause, processing mode and request limit. A filename without a local copy does not qualify.
+
+In **Settings → Search and Assistant → AI provider**, check the active provider. To change it, open a vendor tab and select **Activate vendor**. Under **Images and PDFs**, choose its vision model or turn off provider analysis across Brief. Select **Save** at the top of the tab. Each provider retains its own model. Brief sends one image or rendered page per request. The initial 1,000 requests per local calendar month are shared across providers. On the **Search** tab, open **Manage models** to check the local models. Select **Edit limit** to change the request limit or select **Unlimited**. Select **Save limit**. Open **Coverage by source** for file counts and dates. The remaining count uses the saved limit. At the limit, local extraction continues. The next month or an increase in the limit lets Brief resume missing descriptions. The oldest completed date per source describes processed files. Check the incomplete count for gaps and the separate provider count for cloud coverage.
+
+Search lists indexed images and PDF pages in a separate **Files** group. Each row identifies the file, source, best matching page, match type and excerpt. Links for other matching pages stay with that file. A file contributes once to the group count, even if several pages match. Source records remain in **Content** and keep their existing order.
+
+File links carry an opaque file ID, revision and one-based page. Knowledge resolves the current owned item before it opens the preview. If the file is no longer available, Knowledge does not substitute another revision. The PDF preview opens at the matching page. **Search details** shows page coverage, indexed text fields, model identity and missing stages. A visual match means the image or page embedding matched; its description is not proof of an exact fact.
+
+**Find in Knowledge** searches locally indexed file text within the selected view, source, account mode and filters. A matching PDF opens at its matching page. Indexing does not start from a Search or Knowledge read. File acquisition and processing use the source's existing local copy and explicit Settings choices.
+
+## Saved Teams messages
+
+Use **All** or **Messages** to find saved Teams text. Search reads Teams messages through the shared retrieval index, as it reads Slack messages (unify-teams-shared-surfaces). Brief has no separate Teams search path. Each Teams message is one result. A Teams hit opens the message in its conversation. A reply opens in its thread at the matching message. Back restores the search. The shared eligibility rule (`sourceEligibleSql`) excludes deleted text and messages of a conversation that the account no longer reaches. This search does not use a provider request. A Contact filter uses the shared Contact projection: a Teams sender matches a Contact by the sender's verified email. Ask finds Teams messages through the same index and cites them by their Teams citation IDs ([Ask](ask.md#teams-citations)).
+
 ## Search: the sqlite-rag-mcp port (migration 030)
 
 Search and Ask share ONE engine: a TypeScript port of
@@ -31,7 +47,7 @@ deliberate difference, and a new one is added there. Rules:
   (`+14155551234` against `(415) 555-1234`) misses unless it is a Contact's
   identity, and an all-CJK query returns nothing (CJK deferred, user decision
   2026-09-26).
-- **One document per source record, no files.** `documentText` renders title,
+- **One document per source record.** File pages use a separate index. `documentText` renders title,
   body (or preview), participants and metadata from the sanitized
   `readRetrievalSource` (`src/db/source/sourceRetrieval.ts`); `text_hash` is upstream's
   sha256 skip. Tables: `rag_documents`, `rag_chunks` (AUTOINCREMENT ids = vec0
@@ -152,12 +168,11 @@ deliberate difference, and a new one is added there. Rules:
   appended so rows never move. Saved Ask copies freeze their `place` in
   `finishToolCall` for the Sources rail.
 - **Embedding model:** Nomic Embed Text v1.5 (768) only; a saved Qwen selection
-  reads as Nomic, disabled, with `qwenRetired`. Downloaded only from Settings,
-  never on boot. Disabling keeps vectors; a changed artifact discards them.
+  reads as Nomic, disabled, with `qwenRetired`. Brief prepares Nomic Text and Vision automatically when eligible files are present. Users can retry downloads in Settings. Disabling preserves vectors. A changed artifact invalidates its vectors.
 - **Embedding runtime** (`src/main/embeddingRuntime.ts`,
   self-contained-mac-install D4): a compatible Ollama already answering on
   `127.0.0.1:11434` is used and never touched. Otherwise, on first need, main
-  starts the bundled Ollama (`ollama.lock.json`, v0.23.2 = the recipe's
+  starts the bundled Ollama on macOS and Windows ARM64 (`ollama.lock.json`, v0.23.2 = the recipe's
   `verifiedOllamaVersion`) on a free loopback port with its models in
   `<userData>/models/ollama`, and sends the origin to the retrieval worker
   (`embedding-origin`). The recipe's digests are identical under either, so

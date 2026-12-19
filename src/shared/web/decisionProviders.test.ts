@@ -22,11 +22,11 @@ describe('decision providers (unify-ai-provider D3)', () => {
     expect(OPENAI_DECISION_MODELS).toEqual(['gpt-6-luna']);
   });
 
-  it('has no decision provider for Anthropic and Bonsai', () => {
+  it('has no decision provider for Anthropic and Ollama', () => {
     expect(decisionProviderOf('anthropic')).toBeNull();
-    expect(decisionProviderOf('llamacpp')).toBeNull();
+    expect(decisionProviderOf('ollama')).toBeNull();
     expect(providerHasDecisions('anthropic')).toBe(false);
-    expect(providerHasDecisions('llamacpp')).toBe(false);
+    expect(providerHasDecisions('ollama')).toBe(false);
   });
 
   it('maps each decision provider to itself', () => {

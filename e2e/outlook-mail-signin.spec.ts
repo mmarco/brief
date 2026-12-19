@@ -42,7 +42,8 @@ test('Microsoft sign-in: Cancel leaves no account and no error, and a second Add
     app!.evaluate(() => (globalThis as Hooked).__briefBrowserFixture.signInPagesServed('microsoft'));
   const windowOpen = () => visibleChromePid(dir) !== null;
   const add = (page: Page) => page.getByTestId('add-microsoft');
-  const cancel = (page: Page) => page.getByTestId('cancel-outlook-mail');
+  const takeover = (page: Page) => page.getByTestId('browser-sign-in-takeover');
+  const cancel = (page: Page) => takeover(page).getByRole('button', { name: 'Cancel' });
 
   try {
     app = await electron.launch({
@@ -69,10 +70,11 @@ test('Microsoft sign-in: Cancel leaves no account and no error, and a second Add
     await add(page).click();
     await expect(cancel(page)).toBeVisible();
     await waitForSignInWindow(dir);
+    await expect(takeover(page)).toContainText('Sign in to Microsoft in Chrome.');
     await expect.poll(() => signInPages()).toBeGreaterThan(0);
     const firstPages = await signInPages();
     await cancel(page).click();
-    await expect(cancel(page)).toHaveCount(0);
+    await expect(takeover(page)).toHaveCount(0);
     await expect.poll(windowOpen, { timeout: 30_000 }).toBe(false);
 
     // No account appears, and no source (Outlook Mail included) shows an error.
@@ -91,7 +93,7 @@ test('Microsoft sign-in: Cancel leaves no account and no error, and a second Add
     await waitForSignInWindow(dir);
     await expect.poll(() => signInPages()).toBeGreaterThan(firstPages);
     await cancel(page).click();
-    await expect(cancel(page)).toHaveCount(0);
+    await expect(takeover(page)).toHaveCount(0);
     await expect.poll(windowOpen, { timeout: 30_000 }).toBe(false);
     await expect(page.locator('[data-testid^="microsoft-account-"]')).toHaveCount(0);
     await expect.poll(() => statuses(page)).toEqual(statusesBefore);

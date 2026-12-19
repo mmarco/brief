@@ -48,6 +48,12 @@ function harness(results: Turn[]) {
 }
 
 describe('WhatsApp checked helper turns', () => {
+  it('bounds startup when the worker repeatedly yields a committed page', async () => {
+    const { account, calls, checks } = harness(Array<boolean>(100).fill(true));
+    await checks.runImport(account, { sync: true });
+    expect(calls).toHaveLength(25);
+  });
+
   it('continues yielded import pages without repeating sync', async () => {
     const { account, calls, checks } = harness([true, true, false]);
     await checks.runImport(account, { sync: true });

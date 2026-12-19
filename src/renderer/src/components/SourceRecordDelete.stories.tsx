@@ -9,7 +9,21 @@ const meta = {
 } satisfies Meta<typeof SourceRecordDelete>;
 export default meta;
 type Story = StoryObj<typeof meta>;
-export const Trigger: Story = {};
+export const Trigger: Story = {
+  parameters: {
+    briefHandlers: {
+      sourceRecordDeletePreview: () => ({
+        source: 'gmail',
+        accountLabel: 'alex@example.test',
+        recordId: 'fictional-record',
+        token: 'preview',
+        versionCount: 2,
+        evidenceCount: 1,
+        ownedFileCount: 0,
+      }),
+    },
+  },
+};
 export const CleanupRunning: StoryObj = {
   parameters: {
     briefHandlers: {

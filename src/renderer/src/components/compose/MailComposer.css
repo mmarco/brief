@@ -242,3 +242,23 @@
   justify-content: flex-end;
   gap: var(--brief-space-2);
 }
+
+.mail-composer__footer .mail-composer__status[data-sending] {
+  flex: 1 1 0;
+  justify-content: flex-end;
+  order: 1;
+  font-variant-numeric: tabular-nums;
+}
+.mail-composer__status[data-sending] > [role='status'] {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mail-composer__footer .mail-composer__send {
+  min-width: 64px;
+  order: 2;
+}
+
+.mail-composer__footer .mail-composer__status[data-sending] {
+  flex-wrap: nowrap;
+}

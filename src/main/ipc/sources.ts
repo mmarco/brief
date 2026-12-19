@@ -8,6 +8,7 @@ import type { WhatsappHistory } from '../../shared/web/sourceStatusMetadata';
 import type { ConnectorState } from '../../shared/web/types.js';
 import type { SourceSyncSnapshot } from '../../shared/web/sourceSyncStatus.js';
 import type { SetAsideEntry } from '../../shared/web/setAsideKinds.js';
+import { signInRequestContext } from '../browser-session/signInProgress.js';
 import type { DomainHandlers } from './registry.js';
 
 /** The requests this module answers, derived from its handler object (no hand-kept list). */
@@ -17,6 +18,8 @@ export interface SourceOperations {
   retryRetention(operationId: string): Promise<'complete' | 'pending' | 'unavailable'>;
   statuses(): Promise<ConnectorState[]>;
   whatsappHistory(): Promise<WhatsappHistory>;
+  checkConnections(accountId?: string): void;
+  retryRead(accountId: string): boolean;
   syncStatus(): Promise<SourceSyncSnapshot[]>;
   /** The set-aside list of 1 account, with no key (make-source-imports-resilient task 2.5). */
   setAside(accountId: string): SetAsideEntry[] | Promise<SetAsideEntry[]>;
@@ -39,9 +42,15 @@ export function createSourcesIpc(ops: SourceOperations) {
     retrySourceRetention: (_e, operationId) => ops.retryRetention(operationId),
     getWhatsappHistory: () => ops.whatsappHistory(),
     listConnectorStatus: () => ops.statuses(),
+    checkConnections: (_event, { accountId }) => ops.checkConnections(accountId),
+    retrySourceRead: (_event, accountId) => ops.retryRead(accountId),
     listSourceSyncStatus: () => ops.syncStatus(),
     sourceSetAside: async (_e, accountId) => ops.setAside(accountId),
-    connectConnector: (_e, id, options) => ops.connect(id, options),
+    connectConnector: (_e, id, options) => {
+      if (!options?.browserSignInRequestId) return ops.connect(id, options);
+      const { browserSignInRequestId, ...connectOptions } = options;
+      return signInRequestContext.run(browserSignInRequestId, () => ops.connect(id, connectOptions));
+    },
     cancelConnect: (_e, id, options) => ops.cancel(id, options),
     disconnectConnector: (_e, id, options) => ops.disconnect(id, options),
     deleteSourceData: (_e, id, options) => ops.deleteRetained(id, options),

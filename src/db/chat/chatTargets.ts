@@ -52,3 +52,38 @@ export function chatNativeRecord(db: Db, conversation: SourceConversationRef, na
       .get(conversation.accountId, conversation.nativeConversationId, nativeId) as string | undefined) ?? null
   );
 }
+
+/**
+ * A Teams conversation link, in the shared form or in the form from before unify-teams-shared-surfaces. The earlier
+ * form names the Microsoft account key and the native message; the shared form names the Teams source account and the
+ * message record. This is the one place that converts between them: the answer names the source account for the
+ * shared Chat reads and the Microsoft key for the Teams action owner. Null when no Teams account matches.
+ */
+export function teamsConversationLink(
+  db: Db,
+  link: { accountId: string; nativeConversationId: string; message: string | null },
+): { conversation: SourceConversationRef; messageId: string | null; accountKey: string } | null {
+  const account = db
+    .prepare("SELECT id,account_key accountKey FROM source_accounts WHERE source='teams' AND (id=? OR account_key=?)")
+    .get(link.accountId, link.accountId) as { id: string; accountKey: string } | undefined;
+  if (!account) return null;
+  const conversation: SourceConversationRef = {
+    source: 'teams',
+    accountId: account.id,
+    nativeConversationId: link.nativeConversationId,
+  };
+  requireConversation(db, conversation);
+  const messageId =
+    link.message === null
+      ? null
+      : (chatNativeRecord(db, conversation, link.message) ??
+        (db
+          .prepare(
+            `SELECT m.record_id FROM teams_messages m JOIN source_records r ON r.id=m.record_id AND r.state='live'
+            WHERE m.record_id=? AND m.account_id=? AND m.conversation=?`,
+          )
+          .pluck()
+          .get(link.message, account.id, link.nativeConversationId) as string | undefined) ??
+        null);
+  return { conversation, messageId, accountKey: account.accountKey };
+}

@@ -3,12 +3,13 @@
  * the Threads feed, favorites, drafts, recipients and read jobs. Main fences
  * every one on the accounts' generations (src/main/ipc/chat.ts).
  */
+import { readTeamsView } from '../teams/teamsReads';
 import { page, type ReaderReads } from '../readerReads';
 import { getSlackSendAttempt, getSlackSendDraftAttempt, listSlackSendAttempts } from '../slack/slackSendAttempts';
 import { getWhatsappBatch, getWhatsappOperation, listWhatsappBatches } from '../whatsapp/whatsappSendReads';
 import { slackMentionSuggestions } from '../slack/slackMentions';
 import { chatFavoriteState, chatDiscussionState } from './chatTargetState';
-import { chatRecordTarget, chatNativeRecord } from './chatTargets';
+import { chatRecordTarget, chatNativeRecord, teamsConversationLink } from './chatTargets';
 import {
   listChatConversations,
   listRecentChatDirects,
@@ -19,10 +20,14 @@ import { readChatThreadExcerpts, readChatThreadReplies } from './chatThreadMessa
 import { listChatThreads } from './chatThreads';
 import { listChatFavorites } from './chatFavorites';
 import { getChatDraft, chatDraftForConversation } from './chatDrafts';
+import { newMessageDestination } from './newMessageDestination';
 import { chatRecipientSuggestions, matchChatRecipients, prepareChatDraftRecipients } from './chatRecipients';
 import { listChatReadJobs } from './chatReadJobs';
+import { listDismissedChatSends } from './chatSendDismissals';
 
 export const chatReads = {
+  newMessageDestination: page(newMessageDestination),
+  readTeamsView: page(readTeamsView),
   getWhatsappBatch: page(getWhatsappBatch),
   getImessageBatch: page(getImessageBatch),
   listImessageBatches: page(listImessageBatches),
@@ -31,6 +36,7 @@ export const chatReads = {
   getSlackSendAttempt: page(getSlackSendAttempt),
   getSlackSendDraftAttempt: page(getSlackSendDraftAttempt),
   listSlackSendAttempts: page(listSlackSendAttempts),
+  listDismissedChatSends: page(listDismissedChatSends),
   slackMentionSuggestions: page(slackMentionSuggestions),
   readChatThreadExcerpts: page(readChatThreadExcerpts),
   readChatThreadReplies: page(readChatThreadReplies),
@@ -38,6 +44,7 @@ export const chatReads = {
   chatDiscussionState: page(chatDiscussionState),
   chatRecordTarget: page(chatRecordTarget),
   chatNativeRecord: page(chatNativeRecord),
+  teamsConversationLink: page(teamsConversationLink),
   listChatConversations: page(listChatConversations),
   listRecentChatDirects: page(listRecentChatDirects),
   readChatHistory: page(readChatHistory),

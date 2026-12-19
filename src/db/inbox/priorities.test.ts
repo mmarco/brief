@@ -370,9 +370,17 @@ describe('A new day asks to keep or reset', () => {
 
 describe('state and revision', () => {
   it('persists context choices and moves mode revision only for effective mode changes', () => {
-    expect(priorityContextSettings(db)).toEqual({ historyEnabled: false, includeSentReplies: false, modeRevision: 0 });
+    expect(priorityContextSettings(db)).toMatchObject({
+      historyEnabled: false,
+      includeSentReplies: false,
+      modeRevision: 0,
+    });
     setPriorityContextSettings(db, { includeSentReplies: true });
-    expect(priorityContextSettings(db)).toEqual({ historyEnabled: false, includeSentReplies: true, modeRevision: 0 });
+    expect(priorityContextSettings(db)).toMatchObject({
+      historyEnabled: false,
+      includeSentReplies: true,
+      modeRevision: 0,
+    });
     setPriorityContextSettings(db, { historyEnabled: true });
     expect(priorityContextSettings(db).modeRevision).toBe(1);
     setPriorityContextSettings(db, { historyEnabled: true });
@@ -382,7 +390,11 @@ describe('state and revision', () => {
       suppressed.push(priorityContextSettings(db).modeRevision),
     );
     expect(suppressed).toEqual([2]);
-    expect(priorityContextSettings(db)).toEqual({ historyEnabled: true, includeSentReplies: false, modeRevision: 2 });
+    expect(priorityContextSettings(db)).toMatchObject({
+      historyEnabled: true,
+      includeSentReplies: false,
+      modeRevision: 2,
+    });
     setPriorityContextSettings(db, { historyEnabled: false }, () =>
       suppressed.push(priorityContextSettings(db).modeRevision),
     );

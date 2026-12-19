@@ -4,13 +4,13 @@
  */
 import type { AskBackendId } from '../../../../shared/web/askBackends';
 
-/** The AI provider's short name in sentences. */
+/** The AI vendor's short name in sentences (simplify-ai-provider-settings: Ollama replaces Bonsai). */
 export const AI_PROVIDER_NAME: Record<AskBackendId, string> = {
-  anthropic: 'Anthropic',
-  llmapi: 'LLM API',
   openrouter: 'OpenRouter',
+  anthropic: 'Anthropic',
   openai: 'OpenAI',
-  llamacpp: 'Bonsai',
+  ollama: 'Ollama',
+  llmapi: 'LLM API',
 };
 
 /** Who answers the key: llmapi.ai serves LLM API; the others are their own service. */
@@ -21,8 +21,16 @@ export function priorityKeyRefusedText(provider: AskBackendId): string {
   return `${KEY_SERVICE[provider]} refused the ${AI_PROVIDER_NAME[provider]} key.`;
 }
 
-/** The Priorities page's line while the provider serves no decision models (`unavailable`). */
+/** Said while Ollama is the vendor and matching has no model to use because Ollama does not answer (design copy). */
+export const PRIORITY_WAITS_FOR_OLLAMA = 'Matching waits until Ollama is running.';
+
+/**
+ * The Priorities page's line for `unavailable`. On Ollama, main reports it when no Matching model is saved and the
+ * catalog lists none, which is the case while Ollama is not running: matching waits for it. On another vendor (the
+ * legacy rule only), the vendor serves no decision models.
+ */
 export function priorityUnavailableText(provider: AskBackendId): string {
+  if (provider === 'ollama') return PRIORITY_WAITS_FOR_OLLAMA;
   return `Matching is off: ${AI_PROVIDER_NAME[provider]} has no decision models.`;
 }
 

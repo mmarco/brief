@@ -7,11 +7,12 @@ import { test, expect, _electron as electron, type ElectronApplication, type Pag
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import Database from 'better-sqlite3';
 import { connectAppleFixture } from './helpers/appleBrowserFixture';
 import { openContent } from './helpers/settings';
 
 const CHECK_MS = 120_000;
+
+test.skip(process.platform !== 'darwin', 'Apple Notes acquisition requires macOS');
 
 test('Apple Notes import, source Content, restart, Keep and Delete in an isolated profile', async () => {
   test.setTimeout(300_000);
@@ -40,55 +41,7 @@ test('Apple Notes import, source Content, restart, Keep and Delete in an isolate
     ).toMatchObject({ count: 0, phase: 'not-imported' });
     const state = await connectAppleFixture(app!, page, dir, 'apple-notes');
     expect(state.status, state.error).toBe('connected');
-    // Apple Calendar has no fixture (D10): its run moves the Apple Account to needs-update, which stops a Notes run that
-    // comes after it. So the spec holds the Calendar check back, makes the Notes check due, and does the user's Check
-    // again: the session is found again, and Notes runs alone. The hold is a block of its own cause: Check again runs the
-    // read of the source that stopped the account (D7), and Calendar has no fixture page, so Calendar must not be that
-    // source.
-    // The spec wakes the scheduler only after a Check again lifts a stop. A wake is a system suspend and resume, and the
-    // suspend aborts the scheduled runs in flight (src/main/index.ts). The Apple sources share one queue, and an Apple
-    // Mail run takes longer than one poll interval: a wake on every poll aborted Mail again and again, and Notes, queued
-    // behind it, never ran.
-    await expect
-      .poll(
-        async () => {
-          const n = await stored(page);
-          if (n > 0) return n;
-          const db = new Database(join(dir, 'brief.db'));
-          let notesAccount: string | undefined;
-          let accountState: string | undefined;
-          try {
-            const account = (source: string) =>
-              db.prepare('SELECT id FROM source_accounts WHERE source=?').pluck().get(source) as string | undefined;
-            notesAccount = account('apple-notes');
-            accountState = db.prepare("SELECT state FROM browser_accounts WHERE provider='apple'").pluck().get() as
-              string | undefined;
-            db.prepare(
-              "UPDATE source_sync_schedule SET blocked_reason='unavailable',error_code='held-by-test',next_eligible_at=? WHERE account_id=?",
-            ).run(Date.now() + 86_400_000, account('apple-calendar') ?? '');
-            db.prepare(
-              'UPDATE source_sync_schedule SET next_eligible_at=0,failure_count=0,error_code=NULL,blocked_reason=NULL WHERE account_id=?',
-            ).run(notesAccount ?? '');
-          } finally {
-            db.close();
-          }
-          if (notesAccount && accountState === 'needs-update') {
-            const outcome = await page.evaluate(
-              (id) => window.brief.checkBrowserAccount('apple-notes', id),
-              notesAccount,
-            );
-            // A changed due time does not re-arm the scheduler's timer: wake it as a system resume does, once per lift.
-            if (outcome === 'connected')
-              await app!.evaluate(({ powerMonitor }) => {
-                powerMonitor.emit('suspend');
-                powerMonitor.emit('resume');
-              });
-          }
-          return n;
-        },
-        { timeout: CHECK_MS, intervals: [5_000] },
-      )
-      .toBe(1);
+    await expect.poll(() => stored(page), { timeout: CHECK_MS }).toBe(1);
     // Knowledge: the note shows with its source, and no stored identifier. The account is the Apple Account: its address
     // is the account's own label.
     await page.evaluate(() => {

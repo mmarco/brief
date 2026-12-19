@@ -19,6 +19,7 @@
  * A folder's catch-up point is kept in the folder's stored link (`outlook_mail_folders.delta_link`), with the prefix
  * `owa:`. A link without the prefix, which the earlier Graph path stored, is ignored.
  */
+import { bodyDecision } from '../../source/messageBodyRecovery';
 import { createHash } from 'node:crypto';
 import type { Connector } from '../types';
 import {
@@ -33,6 +34,7 @@ import { SourceItemError, type SetAsideItem, type SetAsideKind } from '../../sou
 import { ALLOWED_BACKFILL_DAYS, DEFAULT_BACKFILL_DAYS } from '../../shared/web/backfillWindow';
 import { failureScope } from '../../shared/web/sourceFailureCodes';
 import { BrowserNeedsUpdateError, BrowserSignInNeededError } from '../../shared/node/browser-session/errors';
+import { AppPageUnavailableError } from '../../shared/node/browser-session/webApp';
 import type { Pacer } from '../../shared/node/browser-session/pacing';
 import { ItemFaultTally, readEach } from '../shared/itemGuard';
 import type {
@@ -43,7 +45,7 @@ import type {
 } from '../../source/payloads/outlook-mail';
 import { OutlookGraphError, type GraphAttachmentMeta, type GraphMessage } from './types';
 import { mapOutlookMessage } from './mapper';
-import { OWA_FOLDER_BATCH, type OutlookMailSourceClient } from './source-client';
+import { OWA_FOLDER_BATCH, type OwaConversationItem, type OutlookMailSourceClient } from './source-client';
 
 export const OUTLOOK_MAIL_STREAM = 'outlook-mail-v1';
 
@@ -80,6 +82,8 @@ export interface OwaCatchUpPoint {
 }
 
 export interface OwaCheckpoint {
+  bodyAfter?: string;
+  readAfter?: string;
   version: 2;
   kind: 'owa';
   days: number;
@@ -112,6 +116,18 @@ export interface OwaCheckpoint {
 }
 
 export interface OwaMailPorts {
+  recentInbox?(after: string, lower: number): { key: string; id: string; cursor: string }[];
+  storedItem?(key: string): ReturnType<typeof mapOutlookMessage> | undefined;
+  bodyState?(key: string):
+    | {
+        body: string;
+        provider_revision: string | null;
+        normalized_status: string;
+        message_id: string;
+        revision: number;
+      }
+    | undefined;
+  repairItems?(lower: number, after: string): Array<{ key: string; id: string; revision: number }>;
   progress(): { checkpoint: JsonValue; sequence: number };
   retained(ids: readonly string[]): Set<string>;
   retainedPage(after: string, limit: number): Array<{ id: string; nativeKey: string }>;
@@ -188,6 +204,8 @@ function parse(value: JsonValue): OwaCheckpoint | null {
   const saved = c.saved as unknown;
   requireSource(
     c.version === 2 &&
+      (c.readAfter === undefined || typeof c.readAfter === 'string') &&
+      (c.bodyAfter === undefined || typeof c.bodyAfter === 'string') &&
       typeof c.days === 'number' &&
       typeof c.lower === 'number' &&
       ['tree', 'walk', 'verify', 'done'].includes(c.phase) &&
@@ -266,6 +284,7 @@ export class OwaMailSourceConnector implements Connector<SourceEnvelope> {
       top: null,
       pointFound: false,
       reconcile: null,
+      readAfter: from?.readAfter ?? '',
       reconciled: from?.reconciled ?? null,
       verifyFolders: [],
       verifyAfter: '',
@@ -387,6 +406,26 @@ export class OwaMailSourceConnector implements Connector<SourceEnvelope> {
     const received = Date.parse(msg.receivedDateTime ?? '');
     if (!kept && (!folder.held || !(received >= lower))) return null;
     const payload = mapOutlookMessage(msg, folder, attachments, this.mapping());
+    const prior = kept ? this.o.ports.bodyState?.(key) : undefined;
+    if (prior && prior.body !== payload.body) {
+      requireSource(!!msg.changeKey, 'outlook-mail-body-fallback');
+      const same = prior.provider_revision === msg.changeKey;
+      // Change keys are opaque. Only the full item can confirm removal or a same-key correction.
+      const correction =
+        msg.bodyEvidence === 'full' && (prior.normalized_status !== 'ok' || msg.truncatedBody === prior.body);
+      const decision = bodyDecision(
+        prior.body,
+        payload.body,
+        same ? 'same' : 'newer',
+        !payload.body.trim() && prior.body.trim() && msg.bodyEvidence !== 'full'
+          ? 'incomplete'
+          : payload.body.trim()
+            ? 'complete'
+            : 'empty',
+        correction ? prior.body : undefined,
+      );
+      requireSource(decision === 'accept', 'outlook-mail-body-fallback');
+    }
     // The record keeps the key it was first imported under; `messageId` is the message's id now.
     return { type: 'upsert', payload: key === payload.nativeKey ? payload : { ...payload, nativeKey: key } };
   }
@@ -412,7 +451,7 @@ export class OwaMailSourceConnector implements Connector<SourceEnvelope> {
         ...(aside.containerKey !== undefined ? { containerKey: aside.containerKey } : {}),
         code: error.code,
       });
-      aside.tally.failed('message', error.code);
+      aside.tally.failed('message', error.code, m.message.id);
       aside.tally.check();
       return 'refused';
     }
@@ -471,6 +510,7 @@ export class OwaMailSourceConnector implements Connector<SourceEnvelope> {
   /** The run ends: a lost session, a changed page, throttling past its bound, a lost network or cancellation. */
   private runEnding(error: unknown): boolean {
     return (
+      error instanceof AppPageUnavailableError ||
       error instanceof BrowserSignInNeededError ||
       error instanceof BrowserNeedsUpdateError ||
       (error instanceof OutlookGraphError && RUN_ENDING_CODES.has(error.code)) ||
@@ -495,10 +535,11 @@ export class OwaMailSourceConnector implements Connector<SourceEnvelope> {
   ): SetAsideItem[] {
     tally.read(kind, good + bad.length);
     const out = bad.map(({ key, containerKey }, index): SetAsideItem => {
-      tally.failed(kind, code);
+      const itemKey = key ?? `page:${pageKey}:${index}`;
+      tally.failed(kind, code, itemKey);
       return {
         kind,
-        key: key ?? `page:${pageKey}:${index}`,
+        key: itemKey,
         ...(containerKey !== undefined ? { containerKey } : {}),
         code,
       };
@@ -506,6 +547,32 @@ export class OwaMailSourceConnector implements Connector<SourceEnvelope> {
     tally.check();
     return out;
   }
+  private async verifyConversationBody(item: OwaConversationItem, key: string): Promise<void> {
+    const { message } = item;
+    const prior = this.o.ports.bodyState?.(key);
+    const incomplete = message.bodyEvidence === 'missing' || message.bodyEvidence === 'truncated';
+    const replacement = !!prior && !!prior.body.trim() && prior.body !== message.body.content;
+    const needsProof = replacement && (!message.body.content.trim() || prior.provider_revision !== message.changeKey);
+    if (!incomplete && !needsProof) return;
+
+    // A conversation can lag behind the full item. Unrelated or stale answers cannot establish a body.
+    item.message = { ...message, bodyEvidence: 'missing' };
+    try {
+      const full = await this.o.client.message(message.id);
+      if (!full || full.id !== message.id || full.parentFolderId !== message.parentFolderId) return;
+      if (!message.changeKey || full.changeKey !== message.changeKey) return;
+      if (full.bodyEvidence === 'missing' || full.bodyEvidence === 'truncated') return;
+      if (full.hasAttachments && !item.attachments.length) item.attachments = await this.o.client.attachments(full.id);
+      item.message = {
+        ...full,
+        bodyEvidence: 'full',
+        ...(message.bodyEvidence === 'truncated' ? { truncatedBody: message.body.content } : {}),
+      };
+    } catch (error) {
+      if (this.runEnding(error)) throw error;
+    }
+  }
+
   /**
    * The messages of the conversations; every message read is noted as found in its folder. The conversations are read
    * in batches, and each is then given to the item guard (make-source-imports-resilient D3, D8): a conversation that
@@ -529,7 +596,7 @@ export class OwaMailSourceConnector implements Connector<SourceEnvelope> {
         // The batch's answer is the first try; the guard's second try asks for the conversation alone.
         const answer = first.get(id) ?? (await this.o.client.conversationItems([id]))[0];
         first.delete(id);
-        if (answer?.id !== id) throw new BrowserNeedsUpdateError('outlook.GetConversationItems');
+        if (answer?.id !== id) throw new SourceItemError(CONVERSATION_UNREADABLE, 'thread', id);
         if ('error' in answer) throw answer.error;
         return answer;
       },
@@ -552,6 +619,7 @@ export class OwaMailSourceConnector implements Connector<SourceEnvelope> {
       const found = this.seen.get(message.parentFolderId) ?? new Set<string>();
       found.add(key);
       this.seen.set(message.parentFolderId, found);
+      await this.verifyConversationBody(item, key);
       const m = this.mapped(item, retained.has(key), lower, key, {
         tally,
         into: setAside,
@@ -622,7 +690,7 @@ export class OwaMailSourceConnector implements Connector<SourceEnvelope> {
           if (r.value) mutations.push(r.value);
         } else if (this.runEnding(r.reason)) throw r.reason;
         else {
-          if (r.reason instanceof SourceItemError) tally.failed('message', r.reason.code);
+          if (r.reason instanceof SourceItemError) tally.failed('message', r.reason.code, slice[j]!);
           failed.push(slice[j]!);
         }
       }
@@ -770,19 +838,92 @@ export class OwaMailSourceConnector implements Connector<SourceEnvelope> {
       if (cp.phase === 'tree') {
         if (!treeRead) await this.loadTree();
         treeRead = false;
+        // Piggyback on the tree commit. Normal full-folder reconciliation covers readable legacy rows.
+        const candidates = this.o.ports.repairItems?.(cp.lower, cp.bodyAfter ?? '') ?? [];
+        const repairs: SourceMutation[] = [];
+        const deferred: SetAsideItem[] = [];
+        for (const candidate of candidates) {
+          this.o.signal?.throwIfAborted();
+          const { key, id, revision } = candidate;
+          try {
+            const msg = await this.o.client.message(id);
+            if (
+              !msg ||
+              msg.id !== id ||
+              !this.ref(msg.parentFolderId).held ||
+              msg.bodyEvidence === 'missing' ||
+              msg.bodyEvidence === 'truncated'
+            )
+              throw new NoVerdictError();
+            const prior = this.o.ports.bodyState?.(key);
+            if (
+              !prior ||
+              prior.revision !== revision ||
+              prior.message_id !== id ||
+              !msg.changeKey ||
+              msg.changeKey !== prior.provider_revision
+            )
+              continue;
+            if (!msg.body.content.trim() || msg.body.content === prior.body) continue;
+            const stored = this.o.ports.storedItem?.(key);
+            if (!stored || stored.folder.id !== msg.parentFolderId) continue;
+            const mutation = this.upsert({ ...msg, bodyEvidence: 'full' }, [], true, cp.lower, key);
+            if (mutation?.type === 'upsert' && mutation.payload.source === 'outlook-mail') {
+              const { body, bodyFormat, bodyStatus } = mutation.payload;
+              repairs.push({ type: 'upsert', payload: { ...stored, body, bodyFormat, bodyStatus } });
+            }
+          } catch (error) {
+            if (this.runEnding(error)) throw error;
+            deferred.push({ key: id, kind: 'message', code: MESSAGE_UNREADABLE });
+          }
+        }
+        // Refresh individual flags even when the folder catch-up point and item revision are unchanged.
+        const targets = this.o.ports.recentInbox?.(cp.readAfter ?? '', cp.lower) ?? [];
+        const flags = await this.o.client.messageReadFlags?.(targets.map((t) => t.id));
+        for (const { key, id } of targets) {
+          this.o.signal?.throwIfAborted();
+          const stored = this.o.ports.storedItem?.(key);
+          if (!stored || stored.folder.role !== 'inbox') continue;
+          try {
+            const flag = flags?.get(id);
+            const fresh = flags ? (flag ? { ...flag, id } : null) : await this.o.client.message(id);
+            if (
+              !fresh ||
+              fresh.id !== id ||
+              fresh.parentFolderId !== stored.folder.id ||
+              typeof fresh.isRead !== 'boolean' ||
+              fresh.isRead === stored.isRead
+            )
+              continue;
+            const pending = repairs.find((m) => m.type === 'upsert' && m.payload.nativeKey === key);
+            if (pending?.type === 'upsert' && pending.payload.source === 'outlook-mail')
+              pending.payload.isRead = fresh.isRead;
+            else repairs.push({ type: 'upsert', payload: { ...stored, isRead: fresh.isRead } });
+          } catch (error) {
+            if (this.runEnding(error)) throw error;
+            // Leave absent or unreadable items to the normal folder verification.
+          }
+        }
         // Reconciliation: 1 held folder in full each check, in turn.
         const reconcile = this.nextHeld(cp.reconciled) ?? this.nextHeld(null);
-        yield page({
-          ...cp,
-          phase: 'walk',
-          reconcile,
-          folder: this.nextHeld(null),
-          cursor: null,
-          mode: null,
-          top: null,
-          pointFound: false,
-          saved: null,
-        });
+        yield page(
+          {
+            ...cp,
+            phase: 'walk',
+            readAfter: targets.at(-1)?.cursor ?? '',
+            ...(candidates.length ? { bodyAfter: candidates.at(-1)!.key } : {}),
+            reconcile,
+            folder: this.nextHeld(null),
+            cursor: null,
+            mode: null,
+            top: null,
+            pointFound: false,
+            saved: null,
+          },
+          repairs,
+          false,
+          { setAside: deferred },
+        );
       } else if (cp.phase === 'walk') {
         const folderId = cp.folder;
         if (folderId === null) {

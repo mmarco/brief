@@ -1,17 +1,19 @@
 .brief-theme .settings-brand {
   display: flex;
   flex-direction: column;
-  min-height: calc(100dvh - 180px);
+  gap: 12px;
 }
-
-.brief-theme .settings-brand__add {
-  margin-top: auto;
-  padding-top: 16px;
-  border-top: 1px solid var(--brief-outline);
+.brief-theme .settings-brand > .account-block + .account-block,
+.brief-theme .settings-brand > .settings-account:has(> .account-block) + .account-block {
+  margin-top: 12px;
+}
+.brief-theme .settings-brand > .account-block + .settings-connect-group,
+.brief-theme .settings-brand > .account-block + .settings-account:not(.account-block) {
+  margin-top: 20px;
 }
 
 .brief-theme .settings-account__kind {
-  margin-top: 4px;
+  flex: none;
 }
 
 .brief-theme .settings-account__kind .brief-segmented {
@@ -37,69 +39,243 @@
   padding: var(--brief-space-3) 0 0;
 }
 
-/* The account block (clarify-source-connection-settings D3, Subframe "Per source · Status and what is imported"): the
-   name in Body 700 and the status line with its action on the left, the labelled actions on the right, then the app
-   rows at the full width. The selectors name both classes: settings.css loads after this file. */
+/* Keep the identity, connection state and repair in one reading row. The selector owns the right edge. */
 .brief-theme .settings-account.account-block {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  column-gap: 20px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  padding: 0 12px 8px;
+  border-color: var(--brief-outline);
 }
-
-.brief-theme .account-block > .settings-account__head,
-.brief-theme .account-block > .account-block__status {
-  grid-column: 1;
+.brief-theme .account-block[data-connection='sign-in-needed'] {
+  background: transparent;
+}
+.brief-theme .settings-account.account-block.account-block--single .settings-app {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.brief-theme .settings-brand .settings-import__steps {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+}
+.brief-theme .settings-brand .settings-import__steps [data-state='now'] {
+  background: var(--brief-hover);
+  padding: 2px 6px;
 }
 
 .brief-theme .account-block > .settings-account__head {
-  margin-bottom: var(--brief-space-1);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--brief-space-2) 24px;
+  margin-bottom: 0;
+  padding-block: 16px;
+  border-bottom: 1px solid var(--brief-outline);
+}
+
+.brief-theme .account-block__controls {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  min-width: 0;
+}
+
+.brief-theme .account-block__menu-trigger {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 34px;
+  min-height: 34px;
+  max-height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--brief-ink);
+  font: var(--brief-type-body-line);
+  cursor: pointer;
+}
+.brief-theme .account-block__menu-trigger:hover {
+  background: var(--brief-hover);
+}
+.brief-theme .account-block__menu-trigger:focus-visible {
+  outline: 2px solid var(--brief-focus);
+  outline-offset: 2px;
+}
+.brief-theme .account-block__menu-content .brief-ui-menu-item {
+  text-align: left;
+}
+
+.brief-theme .account-block .settings-account__who {
+  min-width: 0;
+}
+
+.brief-theme .account-block .settings-account__identity {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--brief-space-1) var(--brief-space-3);
+  min-width: 0;
 }
 
 .brief-theme .account-block .settings-account__title {
-  font: var(--brief-type-body-line);
-  font-weight: 700;
+  font: var(--brief-type-account-title);
 }
 
 .brief-theme .account-block > .account-block__apps {
-  grid-column: 1 / -1;
-  margin-top: var(--brief-space-2);
+  min-width: 0;
 }
 
 .brief-theme .settings-account.account-block .settings-app {
   margin-left: 0;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  padding: var(--brief-space-2) 0;
+}
+
+.brief-theme .account-block--single .settings-app:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+.brief-theme .settings-phase-details {
+  min-height: 0;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.brief-theme
+  .account-block[data-connection='sign-in-needed']
+  .account-block__status
+  .brief-status-mark:not([data-status='busy'])
+  .brief-status-mark__square {
+  border: 0;
+  background: transparent;
+  width: auto;
+  height: auto;
+}
+.brief-theme
+  .account-block:is([data-connection='connected'], [data-connection='kept'])
+  .account-block__status
+  .brief-status-mark:not([data-status='busy'])
+  .brief-status-mark__square {
+  display: none;
+}
+.brief-theme
+  .account-block[data-connection='sign-in-needed']
+  .account-block__status
+  .brief-status-mark:not([data-status='busy'])
+  .brief-status-mark__square::before {
+  content: '⚠';
+}
+.brief-theme .account-block .settings-account__identity {
+  column-gap: 8px;
+}
+.brief-theme .account-block__status {
+  column-gap: 6px;
+}
+.brief-theme .account-block .settings-account__kind .brief-segmented__option {
+  min-height: 32px;
+  padding-inline: 10px;
+}
+.brief-theme [data-testid='settings-apple-mac']:has(.account-block) {
+  padding: 0;
+  border: 0;
+}
+.brief-theme [data-testid='settings-apple-mac']:has(.account-block) > header {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.brief-theme .account-block [data-testid='settings-apple-permissions'] .settings-permission {
+  border: 0;
+  padding: 0;
+}
+.brief-theme [data-testid='settings-apple-permissions'] .settings-app__main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.brief-theme .account-block .settings-app__summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px var(--brief-space-3);
+}
+
+.brief-theme .account-block .settings-app__summary .brief-status-mark {
+  min-width: 0;
 }
 
 .brief-theme .account-block__status {
-  display: flex;
-  flex-wrap: wrap;
+  display: inline-flex;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: var(--brief-space-2) var(--brief-space-3);
-  min-height: 32px;
+  gap: var(--brief-space-1) var(--brief-space-2);
+  min-width: 0;
 }
 
 .brief-theme .account-block__actions {
   display: flex;
   flex-wrap: wrap;
   gap: var(--brief-space-2);
-  grid-column: 2;
-  grid-row: 1 / span 2;
-  align-self: center;
-  justify-content: flex-end;
+  justify-content: flex-start;
+}
+
+.brief-theme .account-block .settings-app--compact .settings-app__main {
+  justify-content: space-between;
+  gap: 2px 12px;
+}
+.brief-theme .account-block .settings-app--compact .settings-app__summary {
+  flex: none;
+}
+.brief-theme .account-block .settings-app--compact .settings-app__main > .settings-note {
+  margin-inline-start: auto;
+}
+.brief-theme .account-block .settings-app--compact .settings-app__main > .settings-app__meta {
+  flex-basis: 100%;
 }
 
 @media (max-width: 700px) {
   .brief-theme .settings-account__actions {
     width: 100%;
   }
-  /* On a narrow screen the labelled actions go under the status line. */
-  .brief-theme .settings-account.account-block {
+  .brief-theme .account-block > .settings-account__head {
     grid-template-columns: minmax(0, 1fr);
   }
-  .brief-theme .account-block__actions {
-    grid-column: 1;
-    grid-row: auto;
+  .brief-theme .settings-account__kind {
+    justify-self: start;
+  }
+  .brief-theme .account-block__controls {
     justify-content: flex-start;
-    padding-top: var(--brief-space-2);
+  }
+  .brief-theme .account-block__status {
+    flex-wrap: wrap;
+  }
+  .brief-theme .settings-account.account-block.account-block--single .settings-app {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .brief-theme .settings-account.account-block.account-block--single .settings-app__actions {
+    grid-column: 1;
+  }
+  .brief-theme .settings-account.account-block .settings-app {
+    grid-template-columns: 20px minmax(0, 1fr);
+  }
+  .brief-theme .settings-account.account-block .settings-app__actions {
+    grid-column: 2;
+    justify-content: flex-start;
   }
 }
 
@@ -140,4 +316,99 @@
   margin: 0;
   color: var(--brief-ink);
   font: var(--brief-type-body);
+}
+.brief-theme .settings-brand .settings-head__title {
+  gap: 12px;
+}
+.brief-theme .settings-brand .settings-head h2.page__title {
+  font: var(--brief-type-source-heading);
+}
+.brief-theme .settings-brand > .settings-head {
+  padding-bottom: 8px;
+}
+.brief-theme .settings-account.account-block .settings-app {
+  padding-block: 5px;
+  align-items: center;
+}
+.brief-theme .account-block .settings-app__main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+}
+.brief-theme .account-block:not(.account-block--single) .settings-app__main > .settings-note {
+  margin-inline-start: auto;
+}
+.brief-theme .account-block .settings-app__main > .settings-app__meta:not(:empty) {
+  flex-basis: 100%;
+}
+.brief-theme .account-block .settings-app__main > .settings-account__detail {
+  flex-basis: 100%;
+  margin: 0;
+}
+.brief-theme .account-block .settings-app__main > .settings-app__meta:empty {
+  display: none;
+}
+.brief-theme .settings-brand .settings-drive-facts,
+.brief-theme .settings-brand .settings-vault-facts {
+  font: var(--brief-type-small);
+  color: var(--brief-ink-soft);
+}
+.brief-theme .settings-brand summary {
+  cursor: pointer;
+}
+.brief-theme .account-block .settings-import {
+  border-top: 0;
+  padding-top: 0;
+}
+@media (min-width: 701px) and (max-width: 1100px) {
+  .brief-theme .account-block > .settings-account__head {
+    column-gap: 24px;
+  }
+  .brief-theme .account-block .settings-account__identity {
+    column-gap: 4px;
+  }
+  .brief-theme .account-block .account-block__status {
+    column-gap: 4px;
+  }
+}
+.brief-theme .account-block__status .brief-status-mark {
+  gap: 4px;
+}
+.brief-theme .settings-import:has(.settings-phase-details) {
+  padding-block: 4px 5px;
+}
+.brief-theme .account-block .account-block__status .brief-ui-button--compact {
+  min-height: 30px;
+}
+.brief-theme .account-block[data-connection='sign-in-needed'] .settings-account__identity {
+  column-gap: 6px;
+  padding-top: 1px;
+}
+.brief-theme .account-block__status .brief-ui-button--compact {
+  padding-inline: 11px;
+}
+@media (min-width: 701px) and (max-width: 1100px) {
+  .brief-theme .account-block[data-connection='sign-in-needed'] > .settings-account__head {
+    column-gap: 24px;
+  }
+  .brief-theme .account-block[data-connection='sign-in-needed'] .account-block__status {
+    column-gap: 8px;
+  }
+}
+/* Align the text baseline with the adjacent repair control. */
+.brief-theme .account-block[data-connection='sign-in-needed'] .settings-account__title {
+  padding-bottom: 2px;
+}
+.brief-theme .account-block[data-connection='sign-in-needed'] .account-block__status .brief-status-mark__label {
+  font-weight: 700;
+}
+.brief-theme .settings-account__identity > .brief-source-logo img {
+  width: 16px;
+  height: 16px;
+}
+@media (min-width: 701px) and (max-width: 1100px) {
+  .brief-theme .account-block--single .settings-account__identity > .brief-source-logo {
+    margin-inline-end: 4px;
+  }
 }

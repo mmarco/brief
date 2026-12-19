@@ -29,7 +29,7 @@ export const QUIT_STEP_BOUND_MS = 10_000;
 
 export interface QuitPlan {
   /**
-   * Mail compose's stop, which first drains a pending Send (REV-32, D4): its Undo countdown, then its dispatch bounded
+   * Mail compose's stop, which first drains a pending Send (REV-32, D4): its dispatch is bounded
    * by QUIT_SEND_SETTLE_MS. It runs before settle under its own bound, `composeBoundMs`, which outlasts the step bound.
    */
   compose?: () => Promise<unknown>;

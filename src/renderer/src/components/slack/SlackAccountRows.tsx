@@ -25,7 +25,7 @@ export const SLACK_ACCOUNT_STATE: Partial<Record<Account['state'], string>> = {
 export const SLACK_ACTION_LABEL: Record<SlackAccountAction, string> = {
   cancel: 'Cancel',
   'sign-in': 'Sign in again',
-  conversations: 'Choose conversations…',
+  conversations: 'Choose conversations',
   'check-again': BROWSER_CHECK_AGAIN_LABEL,
   disconnect: 'Disconnect…',
   delete: 'Delete imported messages',
@@ -71,7 +71,7 @@ export function sizeLabel(bytes: number): string {
 /** The Free up space line, only when main suggests it (100 MB or more, D120). */
 export function reclaimLine(reclaim: NonNullable<Account['slack']>['reclaim']): string | null {
   if (!reclaim?.suggest || reclaim.files <= 0) return null;
-  return `${sizeLabel(reclaim.bytes)} in ${reclaim.files.toLocaleString()} ${reclaim.files === 1 ? 'file' : 'files'} older than 3 months, not opened in Brief for 30 days.`;
+  return `${reclaim.files.toLocaleString()} downloaded ${reclaim.files === 1 ? 'file' : 'files'} · ${sizeLabel(reclaim.bytes)} recoverable`;
 }
 
 /** The confirmation's sentence: exactly what goes and what stays. */

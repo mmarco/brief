@@ -7,16 +7,17 @@ import type { MeetingSelection } from '../../shared/web/meetingSelection';
  * a missing or undeclared one at boot. Nothing here registers with ipcMain.
  */
 import { app, BrowserWindow, shell, dialog } from 'electron';
+import { fileIndexRuntime } from '../fileIndex/runtime';
 import { join } from 'node:path';
 import { createAskBackend } from '../../ask/backends/registry.js';
 import type { Db } from '../../db/index.js';
 import type { InspectionDetail } from '../../shared/web/sourceInspection.js';
 import type { RouterEnv } from '../../llm/askRoute.js';
 import type { AskKeyStore } from '../askKeys.js';
-import type { LocalAskModel } from '../localAskModel.js';
 import type { PriorityRuntime } from '../priorities/priorityRuntime.js';
 import { askProviders } from '../askProviders.js';
 import { readLlmapiModels } from '../../llm/llmapiModels.js';
+import { cachedOllamaCatalog, newestOllamaModel, readOllamaCatalog } from '../../llm/ollamaModels.js';
 import type { OpenAiModels } from '../../llm/openAiModels.js';
 import type { AskModelList } from '../../shared/web/askBackends.js';
 import type { DecisionProviderId } from '../../shared/web/decisionProviders.js';
@@ -74,10 +75,14 @@ import { createObsidianIpc, type ObsidianOperations } from './obsidian.js';
 import { createSlackIpc, type SlackOperations } from './slack.js';
 import { createSlackSendIpc } from './slackSend.js';
 import { createWhatsappSendIpc } from './whatsappSend.js';
+import { createTeamsIpc } from './teams.js';
+import type { TeamsActionCapability } from '../sources/microsoft/teamsCapability.js';
+import { createTeamsSourceIpc } from './teamsSource.js';
+import type { TeamsSourceRuntime } from '../sources/microsoft/teamsSource.js';
 import { whatsappSendContext } from './whatsappSendContext.js';
 import { createEmailComposeIpc, type EmailComposeIpcDeps } from './emailCompose.js';
 import { readSlackPicker } from './slackDisplay';
-import { createMediaIpc } from './media.js';
+import { createMediaIpc, createMediaAuthority } from './media.js';
 import type { ContentMedia } from '../media/contentMedia.js';
 import { mediaFrameTreeIsTrusted, mediaOwner } from '../media/sourceMediaProtocol';
 import { resolveSourceFile, type FileSource } from '../storage/sourceFileResolution';
@@ -85,6 +90,9 @@ import type { DrivePreviewStore } from '../google/googleDrivePreview.js';
 import { createDriveIpc } from './drive.js';
 
 export interface IpcDeps {
+  onAutomaticDownloadsChanged?: (
+    overrides: import('../../shared/web/messageAttachmentSize.js').AutomaticDownloadOverrides,
+  ) => void;
   /** The open database, or undefined before boot and after quit. */
   db(): Db | undefined;
   chatBackfill(): import('../workers/backfill-client.js').BackfillClient;
@@ -95,6 +103,9 @@ export interface IpcDeps {
   whatsappSendBrowser?(accountId: string): {
     browser: NonNullable<import('../workers/whatsappSendWorker.js').WhatsappExecutionContext['browser']> | null;
   };
+  /** Absent until controlled Teams native actions have provider evidence. */
+  teamsActions?: TeamsActionCapability;
+  teamsSource: TeamsSourceRuntime;
   retrieval(): RetrievalClient | undefined;
   /** The Content and Contacts reader; undefined before boot and after quit. */
   reader(): ReaderPort | undefined;
@@ -133,12 +144,10 @@ export interface IpcDeps {
   sourceEmbeddings(): SourceEmbeddingController;
   /** The cloud Ask keys saved in Settings (self-contained-mac-install D3); read per request, never sent to a window. */
   askKeys: AskKeyStore;
-  /** The local model Brief manages or finds running (self-contained-mac-install D5): its address and Settings' actions. */
-  localAskModel: LocalAskModel;
   /** Main's one llmapi.ai request limiter (add-inbox-priorities D3): Ask on LLM API records its requests and answers. */
   llmapiLimiter: LlmapiLimiter;
   /** The OpenRouter and OpenAI matching gates: an Ask answer on one of them holds matching there (unify-ai-provider D6). */
-  matchingGates: Partial<Record<'openrouter' | 'openai' | 'anthropic', AskHeldGate>>;
+  matchingGates: Partial<Record<'openrouter' | 'openai' | 'anthropic' | 'ollama', AskHeldGate>>;
   /** The OpenAI account's model lists (unify-ai-provider D7): runtime.ts holds the one cache that matching also reads. */
   openAiModels: OpenAiModels;
   /** The decision model list of one provider: the same cached readers that matching checks its model against. */
@@ -150,6 +159,7 @@ export interface IpcDeps {
 }
 
 export function composeHandlers(deps: IpcDeps): Handlers {
+  const mediaAuthority = createMediaAuthority(deps.media, deps.senderCheck);
   const { db } = deps;
   const announceChat = createChatLocalAnnouncer(sendToWindows);
   // ─── Ask and Chats (Stage 2) ─────────────────────────────────────────────
@@ -218,7 +228,7 @@ export function composeHandlers(deps: IpcDeps): Handlers {
   };
   // Read on every request, so a key saved or removed in Settings takes effect without a restart (D3).
   const routerEnv = (): RouterEnv => deps.askKeys.resolveRouterEnv();
-  const providers = askProviders(routerEnv, () => deps.localAskModel.baseUrl(), deps.llmapiLimiter, deps.matchingGates);
+  const providers = askProviders(routerEnv, deps.llmapiLimiter, deps.matchingGates);
   const ask = createAskIpc({
     db,
     windows: () => BrowserWindow.getAllWindows(),
@@ -226,6 +236,10 @@ export function composeHandlers(deps: IpcDeps): Handlers {
     tools: askTools,
     backend: (id) => createAskBackend(id, providers),
     env: routerEnv,
+    ollamaAskDefault: () => newestOllamaModel(cachedOllamaCatalog()?.ask ?? []),
+    refreshOllama: async () => {
+      await readOllamaCatalog({ refresh: true });
+    },
     announceChatsChanged,
   });
   askRef.abortChat = ask.abortChat;
@@ -295,6 +309,34 @@ export function composeHandlers(deps: IpcDeps): Handlers {
   });
 
   const knowledgePdf = deps.knowledgePdf;
+  const fileIndex = fileIndexRuntime({
+    db,
+    backfill: deps.chatBackfill,
+    resolve: (db, id) => resolveSourceFile(db, filesRoot, id),
+    keys: routerEnv,
+    vendor: () => {
+      const { ask } = readPrefs(prefsPath()).llm ?? DEFAULT_LLM_SETTINGS;
+      return {
+        backend: ask.backend,
+        model:
+          ask.models[ask.backend] ??
+          (ask.backend === 'ollama' ? newestOllamaModel(cachedOllamaCatalog()?.ask ?? []) : null) ??
+          '',
+      };
+    },
+    directory: () => join(app.getPath('userData'), 'models', 'vision'),
+    isolated:
+      deps.isDev &&
+      Object.keys(process.env).some(
+        (key) => /^BRIEF_.*(?:FIXTURE|STUB|_QA)/.test(key) && !!process.env[key] && process.env[key] !== '0',
+      ),
+    acquireText: async () => {
+      const controller = deps.sourceEmbeddings();
+      const state = controller.snapshot();
+      if (!state.enabled && !state.pending && !state.error && state.phase === 'off') await controller.downloadAndUse();
+    },
+  });
+  app.once('before-quit', fileIndex.stop);
   const knowledgeIpc = createKnowledgeIpc({
     db,
     media: deps.media,
@@ -381,6 +423,8 @@ export function composeHandlers(deps: IpcDeps): Handlers {
   });
 
   const settingsIpc = createSettingsIpc({
+    fileIndex,
+    ...(deps.onAutomaticDownloadsChanged ? { onAutomaticDownloadsChanged: deps.onAutomaticDownloadsChanged } : {}),
     prefsPath,
     db,
     onPriorityContextNarrowed: (current) => suppressDisallowedPriorityHistory(current, Date.now()),
@@ -397,7 +441,6 @@ export function composeHandlers(deps: IpcDeps): Handlers {
       void deps.priorities.settingsChanged();
       deps.announceInbox('priority-summary-route');
     },
-    localAskModel: deps.localAskModel,
     llmapiModels: () => readLlmapiModels(),
     openRouterModels: () => readOpenRouterModels(),
     openRouterStructuredModels: () => readOpenRouterStructuredModels(),
@@ -405,6 +448,7 @@ export function composeHandlers(deps: IpcDeps): Handlers {
     openAiModels: deps.openAiModels,
     askKeys: deps.askKeys,
     openExternal: (url) => shell.openExternal(url),
+    ollama: { openPath: (path) => shell.openPath(path) },
   });
   const fdaIpc = createFdaIpc({
     chatDbPath: imessageChatDbPath,
@@ -430,7 +474,7 @@ export function composeHandlers(deps: IpcDeps): Handlers {
       },
       reader,
     }),
-    createMediaIpc(deps.media, deps.senderCheck),
+    createMediaIpc(deps.media, deps.senderCheck, mediaAuthority),
     createDriveIpc({
       db,
       preview: deps.drivePreview,
@@ -439,6 +483,7 @@ export function composeHandlers(deps: IpcDeps): Handlers {
       announce: deps.announceSourceChange,
     }),
     createChatIpc({
+      ...(deps.teamsActions?.permissions ? { teamsPermissions: deps.teamsActions.permissions } : {}),
       announce: announceChat,
       db,
       reader,
@@ -461,6 +506,13 @@ export function composeHandlers(deps: IpcDeps): Handlers {
       summary: (s) => deps.modules[s.source].contentSummary?.(s) ?? s,
       detail: messageDetail,
     }),
+    createTeamsIpc({
+      db,
+      mediaAuthority,
+      contentMedia: deps.media,
+      ...(deps.teamsActions ? { capability: deps.teamsActions } : {}),
+    }),
+    createTeamsSourceIpc(deps.teamsSource),
     createInboxIpc({
       db,
       reader,
@@ -491,6 +543,7 @@ export function composeHandlers(deps: IpcDeps): Handlers {
     contactNameReviewsIpc,
     contentIpc,
     knowledgeIpc,
+    fileIndex.handlers,
     createAskThreadsIpc({
       db,
       reader,

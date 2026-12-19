@@ -14,7 +14,7 @@ import type { RagHit, RagWarning } from '../../shared/web/ragSearch';
 import { RAG_K_DEFAULT } from '../../shared/web/ragSearch';
 import type { Db } from '../../db/index';
 import type { Bounds } from './dates';
-import { snippetSent, toolRecord } from './records';
+import { askCited, snippetSent, toolRecord } from './records';
 import { composeWithPeople, matchPeople, passesRecordFilters } from '../../db/search';
 import { fail, type SegmentOwners, type ToolDeps, type ToolOutcome } from './types';
 import { contactNameOwners, matchedNameOwners, nameSuggestionOwners } from '../../db/contacts/contactEvidenceOwners';
@@ -29,11 +29,13 @@ import { attachmentKindSummary, readAttachmentFacts } from '../../db/source/sour
 import { replyThreadKeysOf, threadKeysOf } from '../../db/threads';
 import { asksForCards, holdsSlackCards } from '../../db/cardRecords';
 import { parseQuery } from '../../db/rag/query';
+import { readFileEvidence } from '../../db/fileIndex/read';
+import { fileMatchForTool } from './files';
 
 const SEARCH_DESCRIPTION_BASE =
   "Search currently indexed Content by words and meaning; an address, number or reference can be typed as written. Words in double quotes are a phrase every returned record must contain, together and in that order, however it was found (the result's phrases lists them); leave quotes out for broad matching, and quote only an exact phrase the user gave. For a topic, project or subject, pass people: false so names in the words do not pull in a Contact's records. The query needs at least one word: * is not a wildcard and filter names typed into it are not syntax. Sources, from/to dates, contactId/role, group, relationship and mediaKind are arguments that constrain candidates before ranking; group and relationship are the user's own words about people (Brief's context lists the groups), for a question about \"my family\" or \"my manager\"; ranking has no recency, so pass a from date and an exclusive to date for recent records. Returns at most k ranked records with snippets, source-reported attachment kinds, match reasons and cite tokens; this is not a complete inventory. Google Drive records contain imported names and metadata, plus a file's text only after an explicit get_record read_files; this tool never queries Google's online file-content index, and a Drive hit is not evidence of an unread file's contents. Query-matched Contacts appear under people, and up to three can contribute records within the same scope. A contact card is listed as its Contact unless card sources are requested. Slack (source slack) holds messages of the user's imported work Slack conversations; a message in a reply chain carries replyThreadId, which list_records takes to read that whole Slack thread; its profile cards are cards too, folded into their Contacts and returned as records only when a card source is requested. Use list_records and its cursor for complete indexed listings, get_record for whole text and attachment facts, and calendar_range for overlapping events. An image kind is metadata, not visual interpretation. Indexing or unimported source history limits no-match claims; retained records of disconnected accounts remain readable. A record retained after its source proved it deleted (a WhatsApp message deleted by its sender or the user, a note missing from its Obsidian vault, mail deleted at the provider) is still returned once, as the last version Brief acquired, labelled sourceStatus Deleted at source with its version: historical evidence, never current source state or new activity. A record without sourceStatus is current. Records deleted from Brief, notes excluded in Obsidian and accounts being deleted are never returned. Obsidian notes are the user's own writing, dated by their note date; they have no participants.";
 
-export const SEARCH_DESCRIPTION = `${SEARCH_DESCRIPTION_BASE} Contact matches report known/unknown status, nameKnown, officialNameSource and incomplete recognition. A current observed name suggestion may identify a possible Contact, marked unapproved, but never verifies an alias or contributes that Contact's records through the person leg. Use a Brief or imported Contact Group scopeName from brief_context; a duplicate bare name returns qualified choices.`;
+export const SEARCH_DESCRIPTION = `${SEARCH_DESCRIPTION_BASE} Contact matches report known/unknown status, nameKnown, officialNameSource and incomplete recognition. A current observed name suggestion may identify a possible Contact, marked unapproved, but never verifies an alias or contributes that Contact's records through the person leg. Use a Brief or imported Contact Group scopeName from brief_context; a duplicate bare name returns qualified choices. Indexed file matches appear separately under files with exact revision, page, match type, bounded snippet and cite token. A visual match reflects the image embedding, not a complete description. Coverage can be partial or unknown.`;
 
 /** Whether a hit satisfies the source and date constraints (half-open range; undated records drop when bounded). */
 export function passesFilters(
@@ -144,6 +146,7 @@ export async function search(deps: ToolDeps, given: SearchArgs, signal?: AbortSi
     if (signal?.aborted) throw err;
     return fail(SEARCH_UNAVAILABLE);
   }
+  signal?.throwIfAborted();
   // A worker can write concurrently: currency checks and attachment summaries
   // must observe one database snapshot before the returned copies are frozen.
   return deps.db.transaction((): ToolOutcome => {
@@ -196,11 +199,44 @@ export async function search(deps: ToolDeps, given: SearchArgs, signal?: AbortSi
       deps.db,
       kept.map((hit) => hit.recordId),
     );
+    // Each hit as Ask receives it: a Teams record under its Teams citation, the one form (unify-teams-shared-surfaces).
+    const cited = kept.flatMap((hit) => {
+      const value = askCited(deps.db, snippetSent(hit, attachments.get(hit.recordId)), {
+        ...toolRecord(
+          { ...hit, threadKey: threads.get(hit.recordId), replyThreadKey: replyThreads.get(hit.recordId) },
+          labels.get(hit.accountId) ?? null,
+          deps.zone,
+        ),
+        snippet: hit.snippet,
+        attachments: attachments.get(hit.recordId),
+        matchedBy: MATCHED_BY[hit.matchedBy],
+        ...(hit.via?.length ? { people: hit.via } : {}),
+        ...(shared.has(hit.recordId) ? { sharedParties: shared.get(hit.recordId) } : {}),
+      });
+      return value ? [value] : [];
+    });
     // Record-derived values and the records each came from (retain-deleted-source-records): Ask's evidence capture.
     const owners: SegmentOwners[] = [];
+    const fileMatches = (result.files ?? []).slice(0, k).flatMap((match) => {
+      const evidence = readFileEvidence(deps.db, match.id, match.revision, match.page, filters);
+      if (!evidence) return [];
+      const projected = fileMatchForTool({
+        ...match,
+        title: evidence.title,
+        source: evidence.source,
+        recordId: evidence.recordId,
+        accountId: evidence.accountId,
+        pageCount: evidence.pageCount,
+      });
+      return [{ evidence, projected }];
+    });
     return {
       ok: true,
-      sent: kept.map((hit) => snippetSent(hit, attachments.get(hit.recordId))),
+      sent: cited.map((value) => value.sent),
+      files: fileMatches.map(({ evidence, projected }) => ({
+        evidence,
+        sentText: JSON.stringify(projected),
+      })),
       owners,
       data: {
         ...(composed.contacts.length
@@ -236,25 +272,15 @@ export async function search(deps: ToolDeps, given: SearchArgs, signal?: AbortSi
               })),
             }
           : {}),
-        records: kept.map((hit) => ({
-          ...toolRecord(
-            { ...hit, threadKey: threads.get(hit.recordId), replyThreadKey: replyThreads.get(hit.recordId) },
-            labels.get(hit.accountId) ?? null,
-            deps.zone,
-          ),
-          snippet: hit.snippet,
-          attachments: attachments.get(hit.recordId),
-          matchedBy: MATCHED_BY[hit.matchedBy],
-          ...(hit.via?.length ? { people: hit.via } : {}),
-          ...(shared.has(hit.recordId) ? { sharedParties: shared.get(hit.recordId) } : {}),
-        })),
+        records: cited.map((value) => value.data),
+        files: fileMatches.map(({ projected }) => projected),
         scope: filters,
         ...(phrases.length ? { phrases } : {}),
         ...peopleScopeNote(deps.db, scope ?? undefined),
         ...ignoredFields(ignored),
         ranked: true,
         coverage: 'currently-indexed',
-        ...(!kept.length && !result.indexing
+        ...(!cited.length && !result.indexing
           ? { emptyNote: 'No currently indexed match in this scope; this does not establish source-wide absence.' }
           : {}),
         ...(result.warning ? { note: WARNINGS[result.warning] } : {}),

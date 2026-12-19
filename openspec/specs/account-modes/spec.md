@@ -21,7 +21,7 @@ The selector SHALL be scoped to the named account and remain visible for all acc
 #### Scenario: Same-brand accounts stay independent
 
 - **WHEN** the user selects Both on one Apple account and Work on a second, then reopens Settings in Personal mode
-- **THEN** both controls appear directly beneath their own account names with their saved choices, and only the first of these accounts is eligible for Personal-mode records
+- **THEN** both controls appear at the right of their own desktop account headers with their saved choices, and only the first of these accounts is eligible for Personal-mode records
 
 #### Scenario: A grouped change fails
 

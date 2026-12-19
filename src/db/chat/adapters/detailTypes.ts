@@ -55,6 +55,13 @@ export interface ChatFactsRow {
   chatName: string;
   identifier: string;
   isGroup: number;
+  /** Teams: the stored payload (null when deleted) and the native conversation. */
+  payload?: string | null;
+  teamsConversation?: string;
+  teamsRevision?: number;
+  /** WhatsApp: the album and HD links (messaging-polish D2). */
+  albumKey?: string | null;
+  hdOfKey?: string | null;
 }
 export interface ChatQuoteRow {
   record_id: string;
@@ -101,6 +108,8 @@ export interface ChatDetailContext {
   base: ChatDetailBase;
 }
 export interface ChatDetailAdapter {
+  /** The body format column, or a constant for a source that stores none (Teams: plain text). Default `body_format`. */
+  bodyFormatSql?: string;
   attachmentsSql: string;
   partiesSql: string | null;
   reactionsSql: string | null;

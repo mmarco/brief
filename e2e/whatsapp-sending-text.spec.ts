@@ -108,7 +108,7 @@ test('explicit WhatsApp DM Send publishes one message, Reply quotes the exact me
     await expect(page.getByTestId('chat-history').locator('[data-chat-record]').first()).toBeVisible();
     expect(count(dir, "SELECT COUNT(*) n FROM whatsapp_send_operations WHERE state='sent'")).toBe(2);
     expect(count(dir, 'SELECT COUNT(*) n FROM whatsapp_send_wire_requests')).toBe(2);
-    expect(await page.getByTestId('chat-history').getByText(body, { exact: true }).count()).toBe(1);
+    await expect(page.getByTestId('chat-history').getByText(body, { exact: true })).toHaveCount(1);
   } finally {
     await app?.close();
     profile.cleanup();
@@ -144,7 +144,7 @@ test('a session that WhatsApp ended refuses Send without sending', async () => {
       )
       .toBe(1);
     const composer = page.getByRole('textbox', { name: 'Message', exact: true });
-    await expect(composer).toHaveValue(body);
+    await expect(composer).toHaveText(body);
     const drafts = new Database(join(dir, 'brief.db'), { readonly: true });
     const draftId = (
       drafts.prepare('SELECT id FROM chat_drafts WHERE account_id=? AND body=?').get(account, body) as { id: string }
@@ -161,7 +161,7 @@ test('a session that WhatsApp ended refuses Send without sending', async () => {
     expect(count(dir, 'SELECT COUNT(*) n FROM whatsapp_send_operations')).toBe(0);
     expect(count(dir, 'SELECT COUNT(*) n FROM whatsapp_send_wire_requests')).toBe(0);
     expect(await whatsappFixture(app).sends()).toEqual([]);
-    await expect(composer).toHaveValue(body);
+    await expect(composer).toHaveText(body);
   } finally {
     await app?.close();
     profile.cleanup();

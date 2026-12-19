@@ -6,11 +6,11 @@ Let users explicitly acquire and select an on-device embedding model, with truth
 ## Requirements
 
 ### Requirement: Default and optional model selection
-Settings SHALL offer one embedding model for search, Nomic Embed Text v1.5 (768 dimensions), with no alternative model. Opening Settings, upgrading, searching or a model failure MUST NOT start a model download. On a fresh profile the embedding engine SHALL be disabled until the user enables it. An upgraded profile that had Nomic enabled SHALL keep it enabled. An upgraded profile that had Qwen3-Embedding 8B selected or active SHALL become disabled with Nomic shown as the model, and Settings SHALL say that Qwen is no longer supported. Qwen SHALL NOT be deleted from Ollama. Search SHALL stay usable in lexical mode throughout.
+Brief SHALL enable the verified Nomic Embed Text v1.5 companion for automatic visual indexing. Preserve explicit disablement, the retired Qwen notice and working text search during acquisition.
 
 #### Scenario: First launch
 - **WHEN** a fresh profile opens Settings
-- **THEN** Nomic Embed Text v1.5 is shown, the engine is disabled until the user enables it, no model downloads, and Search works lexically
+- **THEN** Brief prepares Nomic automatically for eligible files and keeps keyword search available
 
 #### Scenario: Upgrade with Nomic active
 - **WHEN** a profile that had Nomic enabled and active opens after this change
@@ -26,7 +26,7 @@ Settings SHALL offer one embedding model for search, Nomic Embed Text v1.5 (768 
 
 #### Scenario: First launch and upgrade
 - **WHEN** a fresh profile or an upgraded profile without a saved model selection opens Settings
-- **THEN** Nomic Embed Text v1.5 is shown, disabled until explicit use or download, no model downloads, and legacy QMD preferences do not enable it
+- **THEN** Brief prepares Nomic automatically for eligible files and keeps keyword search available
 
 #### Scenario: Saved Qwen selection
 - **WHEN** an upgraded profile has Qwen3-Embedding 8B selected but not active
@@ -94,7 +94,7 @@ Embedding of personal, work and ambiguous records, source cards and queries SHAL
 - **THEN** it accepts connections only on a loopback address, and nothing outside Brief's app and data folders was installed to provide it
 
 ### Requirement: Brief provides the embedding runtime
-Search embeddings SHALL work on a Mac with no separately installed model runtime. When a compatible local runtime already answers at its standard loopback address, Brief SHALL use it as today. Otherwise Brief SHALL start its own bundled runtime on a separate loopback port when embedding work, a query embedding or an explicit download needs it, and SHALL stop it when Brief quits. Brief's runtime SHALL use the same pinned Nomic recipe and artifact identity, and SHALL keep its models in Brief's own data folder. Brief SHALL NOT stop, restart or reconfigure a runtime it did not start. When Brief's runtime cannot start, Settings SHALL say so with Retry, and Search SHALL stay lexical.
+Search embeddings SHALL work on macOS and Windows ARM64 with no separately installed model runtime. When a compatible local runtime already answers at its standard loopback address, Brief SHALL use it as today. Otherwise Brief SHALL start its own bundled runtime on a separate loopback port when embedding work, a query embedding or an explicit download needs it, and SHALL stop it when Brief quits. Brief's runtime SHALL use the same pinned Nomic recipe and artifact identity, and SHALL keep its models in Brief's own data folder. Brief SHALL NOT stop, restart or reconfigure a runtime it did not start. When Brief's runtime cannot start, Settings SHALL say so with Retry, and Search SHALL stay lexical.
 
 #### Scenario: New Mac without Ollama
 - **WHEN** the user chooses Download and use for Nomic on a Mac where no Ollama is installed
@@ -107,3 +107,36 @@ Search embeddings SHALL work on a Mac with no separately installed model runtime
 #### Scenario: Runtime fails to start
 - **WHEN** Brief's own runtime exits at startup
 - **THEN** Settings shows the embedding engine unavailable with Retry, no other model is tried, and Search returns lexical results
+
+#### Scenario: Windows ARM64 without Ollama
+- **WHEN** a development or installed build needs local embeddings on Windows ARM64 without a running user server
+- **THEN** Brief uses its verified private executable and profile model store without installing a system service or changing the Ask vendor
+
+### Requirement: Local visual embeddings
+Brief SHALL acquire and verify Nomic Embed Vision v1.5 automatically for eligible files. Respect cancellation and explicit disablement. Use compatible local text and visual encoders. A visual model change MUST invalidate only the affected visual vectors.
+
+#### Scenario: Visual model unavailable
+- **WHEN** the visual runtime or weights fail verification
+- **THEN** Brief explains how to retry and keeps keyword search and compatible text search available
+
+#### Scenario: Engine disabled
+- **WHEN** the user disables local embeddings during a batch
+- **THEN** Brief stops semantic work, rejects late vectors and preserves searchable text
+
+#### Scenario: Visual search
+- **WHEN** a user searches for a visible object with both encoders active
+- **THEN** Brief compares the local text query with compatible local visual vectors without transmitting it for visual inference
+
+### Requirement: Local models in the Search overview
+Search SHALL group Nomic Text and Vision under On this device. It SHALL show each current state and disclose routine setup actions on demand. The view SHALL keep keyword fallback, upgrade notices and recovery steps discoverable.
+
+#### Scenario: Models ready
+- **WHEN** the local models are ready
+- **THEN** Search shows their names, status and available embedding progress
+- **AND** routine download instructions remain collapsed
+
+#### Scenario: Model needs attention
+- **WHEN** a model is missing, unavailable, downloading, disabled or unverified
+- **THEN** the affected row shows its actual state and applicable action
+- **AND** download size and local execution are clear before acquisition
+- **AND** installed Vision without semantic search does not appear ready for visual retrieval

@@ -10,6 +10,7 @@ import { attentionHandlers } from './attention';
 import { reviewHandlers } from './review';
 import { lifecycleHandlers } from './lifecycle';
 import { sourceSettings } from './settings';
+import { teamsHandlers } from './teams';
 import type { SandboxRuntime } from './runtime';
 
 export function createSandbox(runtime: SandboxRuntime, platform: 'darwin' | 'win32') {
@@ -20,6 +21,7 @@ export function createSandbox(runtime: SandboxRuntime, platform: 'darwin' | 'win
     ...createMessagingHandlers(workspace, runtime),
     ...sourceSettings(workspace, runtime),
     ...priorityActions(runtime),
+    ...teamsHandlers(workspace, runtime),
   };
   Object.assign(
     handlers,

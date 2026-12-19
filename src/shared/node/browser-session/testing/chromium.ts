@@ -54,25 +54,41 @@ export async function startTestChromium(o: { profileDir: string; args?: readonly
     ],
     { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] },
   );
-  for (const end of child.stdio.slice(3, 5)) {
+  const lifetimePipe = child.stdio.slice(3, 5);
+  for (const end of lifetimePipe) {
     end?.on('error', () => undefined);
     (end as Socket | null | undefined)?.unref();
   }
   const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()));
   const stop = async (): Promise<void> => {
     if (child.exitCode !== null || child.signalCode !== null) return;
-    child.kill('SIGTERM');
+    // Close the pipe first so Chromium can close its child processes and release their profile files.
+    for (const end of lifetimePipe) end?.destroy();
     const timer = setTimeout(() => child.kill('SIGKILL'), 10_000);
-    await exited;
-    clearTimeout(timer);
+    try {
+      await exited;
+    } finally {
+      clearTimeout(timer);
+    }
   };
   const deadline = Date.now() + 30_000;
-  while (Date.now() < deadline) {
-    if (child.exitCode !== null) throw new Error(`the test Chromium exited with code ${child.exitCode}`);
-    const endpoint = existsSync(portFile) ? devToolsEndpointFromPortFile(readFileSync(portFile, 'utf8')) : null;
-    if (endpoint) return { endpoint, process: child, stop };
-    await new Promise((resolve) => setTimeout(resolve, 50));
+  try {
+    while (Date.now() < deadline) {
+      if (child.exitCode !== null || child.signalCode !== null)
+        throw new Error(`the test Chromium exited with ${child.exitCode ?? child.signalCode}`);
+      try {
+        const endpoint = devToolsEndpointFromPortFile(readFileSync(portFile, 'utf8'));
+        if (endpoint) return { endpoint, process: child, stop };
+      } catch (error) {
+        // The file can be absent or briefly locked while Chromium writes it on Windows.
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code !== 'ENOENT' && code !== 'EBUSY' && code !== 'EPERM') throw error;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    throw new Error('the test Chromium did not write its DevTools port in 30 s');
+  } catch (error) {
+    await stop();
+    throw error;
   }
-  await stop();
-  throw new Error('the test Chromium did not write its DevTools port in 30 s');
 }

@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { open, type Db } from '../../db/index';
 import { seedRecord } from '../../db/rag/testing';
-import { saveChatDraft } from '../../db/chat/chatDrafts';
+import { getChatDraft, saveChatDraft } from '../../db/chat/chatDrafts';
+import { installOrdinaryLiveGuard, installTestLiveGuard } from '../testing/liveTestGuard';
 import {
   claimImessagePart,
   getImessageBatch,
@@ -257,5 +258,95 @@ describe('iMessage confirmation soon after the send (confirm-sends-soon-after-se
     expect(await s.scheduled[0]!.check()).toBe(true);
     expect(s.work).not.toHaveBeenCalled();
     expect(getImessagePart(db, s.part.id)!.state).toBe('accepted');
+  });
+});
+
+describe('the live test send guard (add-personal-test-profiles task 7.3)', () => {
+  let db: Db;
+  let remove = (): void => {};
+  afterEach(() => {
+    remove();
+    if (db?.open) db.close();
+  });
+  /** A saved direct draft to (415) 555-0102 and its accept action; `accept(id)` sends it with request `id`. */
+  async function prepared() {
+    db = open(':memory:');
+    const accountId = seedRecord(db, 'imessage', 'held-message').account_id;
+    db.prepare("UPDATE source_connections SET enabled=1,phase='idle' WHERE account_id=?").run(accountId);
+    const { generation } = db
+      .prepare('SELECT generation FROM source_connections WHERE account_id=?')
+      .get(accountId) as { generation: number };
+    const context: ImessageExecutionContext = {
+      region: 'US',
+      accountId,
+      accountGeneration: generation,
+      storeIdentity: 'fixture:imsg-stub',
+      chatDbPath: '/owned/chat.db',
+      binaryPath: '/owned/stub',
+      draftFileRoot: '/owned/private',
+      fixture: true,
+    };
+    const work = vi.fn(async (input: ImessageSendWork) => {
+      if (input.action !== 'execute') throw new Error('test-work-not-configured');
+      claimImessagePart(db, input.partId, input.authorizationId, context, 5);
+      return settleImessagePart(db, input.partId, { kind: 'accepted', nativeGuid: null, nativeRowId: 41 }, 6);
+    });
+    const handlers = createImessageSendIpc({
+      db: () => db,
+      reader: () => inProcessReader(() => db),
+      context: vi.fn(async () => context),
+      region: () => 'US',
+      send: vi.fn(),
+      backfill: () => ({ imessageSend: work, inspectImessageDraftFile: vi.fn() }),
+      now: () => 4,
+    });
+    const started = await handlers.imessageStartDraft(null as never, {
+      accountId,
+      address: '(415) 555-0102',
+      service: 'sms',
+    });
+    const draft = saveChatDraft(
+      db,
+      { id: started.id, revision: started.revision, target: started, body: 'Reviewed text' },
+      4,
+    );
+    const accept = (requestId: string) =>
+      handlers.imessageSendAction(null as never, {
+        action: 'accept',
+        expectedService: 'sms',
+        draftId: draft.id,
+        revision: draft.revision,
+        requestId,
+      });
+    return { accept, work, draft };
+  }
+  const batches = (): number => db.prepare('SELECT count(*) FROM imessage_send_batches').pluck().get() as number;
+
+  it('refuses a recipient outside the allowlist before any batch is recorded, and keeps the draft', async () => {
+    remove = installTestLiveGuard([{ role: 'phone', sourceKind: 'imessage', value: '+1 202 555 0142' }]);
+    const s = await prepared();
+    await expect(s.accept('explicit-1')).rejects.toThrow('live-test-recipient-refused');
+    expect(s.work).not.toHaveBeenCalled();
+    expect(batches()).toBe(0);
+    expect(getChatDraft(db, s.draft.id)?.body).toBe('Reviewed text');
+  });
+
+  it('dispatches the same draft revision once the recipient is allowlisted after a refusal', async () => {
+    remove = installTestLiveGuard([{ role: 'phone', sourceKind: 'imessage', value: '+1 202 555 0142' }]);
+    const s = await prepared();
+    await expect(s.accept('explicit-1')).rejects.toThrow('live-test-recipient-refused');
+    remove();
+    remove = installTestLiveGuard([{ role: 'phone', sourceKind: 'imessage', value: '415.555.0102' }]);
+    expect((await s.accept('explicit-2'))!.parts[0]!.state).toBe('accepted');
+    expect(s.work).toHaveBeenCalledOnce();
+  });
+
+  it('dispatches as before under the guard of an ordinary profile', async () => {
+    const ordinary = installOrdinaryLiveGuard();
+    remove = ordinary.remove;
+    const s = await prepared();
+    expect((await s.accept('explicit-1'))!.parts[0]!.state).toBe('accepted');
+    expect(s.work).toHaveBeenCalledOnce();
+    expect(ordinary.lines).toEqual([]);
   });
 });

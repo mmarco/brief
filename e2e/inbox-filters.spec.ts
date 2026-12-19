@@ -510,7 +510,7 @@ test('Inbox filters: View selector, counts, Email/Messaging only across views an
     await localRow.click();
     await expect(
       page.getByTestId('inbox-local-draft').getByRole('textbox', { name: 'Message', exact: true }),
-    ).toHaveValue('Prepared inbox filters note');
+    ).toHaveText('Prepared inbox filters note');
     await gmailDraft().click();
     // A Gmail draft is edited in Brief (add-gmail-compose): Edit draft beside the reader's Open in Gmail, and no
     // read-only note (Apple Mail and Outlook drafts keep theirs; outlook-mail.spec.ts).

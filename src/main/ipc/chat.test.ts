@@ -1,3 +1,5 @@
+import { insertTeamsConversation, TEAMS_ACCOUNT_OF_KEY } from '../../db/testing/teams';
+import { TeamsStore } from '../../db/teams/store';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { open, type Db } from '../../db/index';
 import { seedRecord } from '../../db/rag/testing';
@@ -45,6 +47,8 @@ function harness(reader?: ReaderPort, over: Partial<ChatIpcDeps> = {}) {
   };
 }
 it('declares bounded, strictly structured Chat requests and rejects unsupported sources, paths, extra keys and oversized windows', () => {
+  expect(REQUESTS.setTeamsImportWindow.args.safeParse(['work', 1]).success).toBe(false);
+  expect(REQUESTS.setTeamsImportChoice.args.safeParse(['work', 'chat', true, 'extra']).success).toBe(false);
   expect(REQUESTS.chatConversations.args.safeParse([{ scope: { sources: ['msteams'], accountIds: [] } }]).success).toBe(
     false,
   );
@@ -66,6 +70,22 @@ it('declares bounded, strictly structured Chat requests and rejects unsupported 
   expect(REQUESTS.markChatRecords.args.safeParse([Array.from({ length: 51 }, (_, i) => String(i)), true]).success).toBe(
     false,
   );
+});
+
+it('saves Teams-only choices without starting a source action', async () => {
+  const key = '11111111-1111-1111-1111-111111111111:ada@contoso.test';
+  db.prepare(
+    "INSERT INTO microsoft_accounts(account_key,address,tenant_id,account_type,created_at,verified_at) VALUES(?,?,?,'work',0,0)",
+  ).run(key, 'ada@contoso.test', key.split(':')[0]);
+  db.prepare("INSERT INTO browser_accounts VALUES('microsoft',?,'connected',null,0,0)").run(key);
+  insertTeamsConversation(db, key, 'chat-1', 'direct', null, 'Ada');
+  const { ipc, send, announceSourceChange } = harness();
+  expect(await ipc.getTeamsImportSettings({} as never, key)).toEqual({ windowDays: 365, selected: [] });
+  await ipc.setTeamsImportWindow({} as never, key, 180);
+  await ipc.setTeamsImportChoice({} as never, key, 'chat-1', true);
+  expect(await ipc.getTeamsImportSettings({} as never, key)).toEqual({ windowDays: 180, selected: ['chat-1'] });
+  expect(send).not.toHaveBeenCalled();
+  expect(announceSourceChange).not.toHaveBeenCalled();
 });
 it('reads in a consistent readonly transaction, persists local choices, refuses stale saves and emits ordered local/read refresh events', async () => {
   const record = seedRecord(db, 'imessage', 'm');
@@ -338,4 +358,78 @@ it('passes each message detail of the Chat reads through the live-detail overlay
   const selected = await ipc.chatSelectedMessages({} as never, conversation, [record.id]);
   expect(selected[0]?.detail).toMatchObject({ id: record.id, canReact });
   expect(detail).toHaveBeenCalledTimes(2);
+});
+
+it('isolates identical Teams conversations by work tenant and drops a stale reader result', async () => {
+  const { ipc } = harness();
+  for (const tenant of ['first', 'second']) {
+    const account = tenant + ':a@example.org';
+    db.prepare("INSERT INTO microsoft_accounts VALUES(?,?,?,'work',null,0,0)").run(account, 'a@example.org', tenant);
+    db.prepare("INSERT INTO browser_accounts VALUES('microsoft',?,'connected',null,0,0)").run(account);
+    insertTeamsConversation(db, account, 'same', 'direct', null, tenant);
+  }
+  const query = { direct: true, account: 'first:a@example.org', conversation: 'same' };
+  const view = await ipc.readTeamsView({} as never, query);
+  expect(view.conversations.map((c) => c.name)).toEqual(['first']);
+  db.prepare(`UPDATE teams_conversations SET accessible=0 WHERE account_id=${TEAMS_ACCOUNT_OF_KEY}`).run(query.account);
+  expect((await ipc.readTeamsView({} as never, query)).conversations).toEqual([]);
+  const stale: ReaderPort = {
+    read: async () => {
+      db.prepare('UPDATE browser_accounts SET updated_at=1 WHERE account_key=?').run(query.account);
+      return view as never;
+    },
+  };
+  await expect(harness(stale).ipc.readTeamsView({} as never, query)).rejects.toThrow();
+});
+
+// Value: protects=unify-teams-shared-surfaces (an uncertain Teams change is never offered again); fails_when=the
+// Teams view passes a held grant to change a message that has a pending or uncertain change; seam=createChatIpc's
+// `teamsPermissions` dependency and the pending-change filter that teamsMessagePermissions also applies
+it('gives the Teams view no grant to change a message with a pending change', async () => {
+  const account = 'tenant:a@example.org';
+  db.prepare("INSERT INTO microsoft_accounts VALUES(?,?,?,'work',null,0,0)").run(account, 'a@example.org', 'tenant');
+  db.prepare("INSERT INTO browser_accounts VALUES('microsoft',?,'connected',null,0,0)").run(account);
+  insertTeamsConversation(db, account, 'chat', 'direct', null, 'Ada');
+  new TeamsStore(db, account).begin(
+    'edit-1',
+    'edit',
+    'digest',
+    1,
+    JSON.stringify({ conversation: 'chat', message: 'm' }),
+  );
+  const teamsPermissions = vi.fn(() => ({
+    send: true,
+    owned: [
+      { id: 'm', revision: 2, edit: true, delete: true },
+      { id: 'n', revision: 1, edit: true, delete: true },
+    ],
+    reactions: [{ id: 'm', revision: 2, choices: ['like'], current: null }],
+  }));
+  const { ipc } = harness(undefined, { teamsPermissions });
+  const view = await ipc.readTeamsView({} as never, { direct: true, account, conversation: 'chat' });
+  expect(view.permissions).toEqual({
+    send: true,
+    owned: [{ id: 'n', revision: 1, edit: true, delete: true }],
+    reactions: [],
+    pending: ['m'],
+  });
+});
+
+it('Dismiss writes only the dismissal row, through bounded requests', async () => {
+  expect(REQUESTS.dismissChatSend.args.safeParse([{ source: 'teams', operationId: 'op' }]).success).toBe(false);
+  expect(REQUESTS.dismissChatSend.args.safeParse([{ source: 'whatsapp', operationId: '' }]).success).toBe(false);
+  expect(REQUESTS.dismissChatSend.args.safeParse([{ source: 'slack', operationId: 'op', draftId: 'd' }]).success).toBe(
+    false,
+  );
+  expect(
+    REQUESTS.dismissedChatSends.args.safeParse([{ source: 'imessage', operationIds: Array(1001).fill('op') }]).success,
+  ).toBe(false);
+  const { ipc, send, announceSourceChange } = harness();
+  await ipc.dismissChatSend({} as never, { source: 'whatsapp', operationId: 'op' });
+  await ipc.dismissChatSend({} as never, { source: 'whatsapp', operationId: 'op' });
+  expect(db.prepare('SELECT source, operation_id, reason FROM chat_send_dismissals').all()).toEqual([
+    { source: 'whatsapp', operation_id: 'op', reason: 'user' },
+  ]);
+  expect(send).not.toHaveBeenCalled();
+  expect(announceSourceChange).not.toHaveBeenCalled();
 });

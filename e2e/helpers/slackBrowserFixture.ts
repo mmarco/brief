@@ -42,6 +42,7 @@ export interface SlackFixtureControl {
         ts: string;
         user: string;
         text: string;
+        blocks?: unknown[];
         thread_ts?: string;
         files?: Array<{ id: string; name: string; title: string; mimetype: string; size: number }>;
       },
@@ -113,14 +114,16 @@ export async function signInSlackFixture<T>(
   who: SlackFixtureWho,
   start: () => Promise<T>,
 ): Promise<T> {
-  const started = start();
   // Brief starts Chrome on the resolved profile path (on macOS the temporary folder is behind a link).
-  await signInInWindow(realpathSync(profileDir), () =>
-    app.evaluate((_electron, w) => {
-      (globalThis as unknown as InMain).__briefBrowserFixture.complete('slack', w);
-    }, who),
-  );
-  return started;
+  const [result] = await Promise.all([
+    start(),
+    signInInWindow(realpathSync(profileDir), () =>
+      app.evaluate((_electron, w) => {
+        (globalThis as unknown as InMain).__briefBrowserFixture.complete('slack', w);
+      }, who),
+    ),
+  ]);
+  return result;
 }
 
 /** Add Slack workspace as `who` through main's Connect; returns after Connect returns. */

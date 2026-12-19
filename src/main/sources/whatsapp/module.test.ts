@@ -136,14 +136,122 @@ function harness() {
 }
 
 describe('WhatsApp in main on the browser path (ported from the WhatsApp helper fixture tests, task 17.8)', () => {
+  it('continues bounded history through the account owner until no other chat is due', async () => {
+    const h = harness();
+    await h.source.module.connect({});
+    await h.idle();
+    const id = whatsappAccounts(h.db)[0]!.id;
+    let batches = 0;
+    h.backfill.mockImplementation(async (spec: BackfillSpec) => {
+      const base = { batchesProcessed: 1, contactsSeen: 0, contentSeen: 0, durationMs: 1 };
+      if (spec.kind === 'whatsapp' && spec.step === 'history' && ++batches === 1) return { ...base, moreDue: true };
+      return base;
+    });
+    await h.source.module.runScheduled!(id, getSourceConnection(h.db, id).generation, 'history');
+    expect(batches).toBe(2);
+  });
+
+  it('keeps a verified message read across later due batches, reconciliation and history', async () => {
+    const h = harness();
+    await h.source.module.connect({});
+    await h.idle();
+    const accountId = whatsappAccounts(h.db)[0]!.id;
+    const generation = getSourceConnection(h.db, accountId).generation;
+    const proof = {
+      accountId,
+      generation,
+      state: 'completed' as const,
+      recoveryOperation: 'whatsapp.sync',
+      recoveryFailedAt: 100,
+      verifiedAt: 200,
+    };
+    let dueBatch = 0;
+    h.backfill.mockImplementation(async (spec: BackfillSpec) => {
+      const base = { batchesProcessed: 1, contactsSeen: 0, contentSeen: 0, durationMs: 1 };
+      if (spec.kind !== 'whatsapp' || spec.step === 'files') return base;
+      if (spec.step === 'messages' && spec.sync) {
+        dueBatch++;
+        return dueBatch === 1 ? { ...base, moreDue: true, accountOutcomes: [proof] } : base;
+      }
+      return base;
+    });
+    expect(await h.source.module.runScheduled!(accountId, generation, 'proof')).toMatchObject({
+      state: 'completed',
+      accountOutcomes: [proof],
+    });
+    expect(dueBatch).toBe(2);
+    expect(h.steps()).toContain('history');
+  });
+
+  it('keeps a verified read and its failure timestamp when a later due batch yields', async () => {
+    const h = harness();
+    await h.source.module.connect({});
+    await h.idle();
+    const accountId = whatsappAccounts(h.db)[0]!.id;
+    const generation = getSourceConnection(h.db, accountId).generation;
+    const proof = {
+      accountId,
+      generation,
+      state: 'completed' as const,
+      recoveryOperation: 'whatsapp.sync',
+      recoveryFailedAt: 100,
+      verifiedAt: 200,
+    };
+    let dueBatch = 0;
+    h.backfill.mockImplementation(async (spec: BackfillSpec) => {
+      const base = { batchesProcessed: 1, contactsSeen: 0, contentSeen: 0, durationMs: 1 };
+      if (spec.kind !== 'whatsapp' || spec.step === 'files') return base;
+      dueBatch++;
+      return dueBatch === 1
+        ? { ...base, moreDue: true, accountOutcomes: [proof] }
+        : { ...base, batchesProcessed: 0, yielded: true };
+    });
+    expect(await h.source.module.runScheduled!(accountId, generation, 'proof')).toMatchObject({
+      state: 'yielded',
+      accountOutcomes: [{ ...proof, state: 'yielded' }],
+    });
+    expect(dueBatch).toBe(2);
+  });
+
+  it('stops due batches when the worker reports an account failure', async () => {
+    const h = harness();
+    await h.source.module.connect({});
+    await h.idle();
+    const accountId = whatsappAccounts(h.db)[0]!.id;
+    const generation = getSourceConnection(h.db, accountId).generation;
+    h.backfill.mockClear();
+    const failed = {
+      accountId,
+      generation,
+      state: 'failed' as const,
+      errorCode: 'source-needs-update',
+      recoveryOperation: 'whatsapp.sync',
+    };
+    h.backfill.mockResolvedValueOnce({
+      batchesProcessed: 1,
+      contactsSeen: 0,
+      contentSeen: 0,
+      durationMs: 1,
+      moreDue: true,
+      accountOutcomes: [failed],
+    } as RunBackfillResult);
+    expect(await h.source.module.runScheduled!(accountId, generation, 'failed')).toMatchObject({
+      state: 'failed',
+      errorCode: 'source-needs-update',
+      accountOutcomes: [failed],
+    });
+    expect(h.steps().filter((step) => step !== 'files')).toEqual(['messages']);
+  });
   it('media downloads while older history is still waiting on the phone', async () => {
     const h = harness();
     let release!: () => void;
     h.gate.history = new Promise<void>((resolve) => (release = resolve));
     await h.source.module.connect({});
-    await vi.waitFor(() => expect(h.download('ana-photo').state).toBe('downloaded'));
+    await vi.waitFor(() => {
+      expect(h.download('ana-photo').state).toBe('downloaded');
+      expect(h.steps()).toContain('history');
+    });
     expect(h.count('SELECT count(*) n FROM whatsapp_chat_coverage')).toBe(0);
-    expect(h.steps()).toContain('history');
     release();
     await h.idle();
     expect(h.count('SELECT count(*) n FROM whatsapp_chat_coverage')).toBeGreaterThan(0);

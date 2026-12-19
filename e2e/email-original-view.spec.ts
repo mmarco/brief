@@ -144,6 +144,14 @@ test('a designed email shows its original layout and images, and never requests 
     expect(await inboxFrame.locator('html').evaluate((h) => getComputedStyle(h).backgroundColor)).toBe(
       'rgb(255, 255, 255)',
     );
+    const body = inboxFrame.locator('body');
+    for (const height of [1800, 460]) {
+      await body.evaluate((el, px) => {
+        el.style.minHeight = px + 'px';
+      }, height);
+      await expect.poll(() => inboxFrame.locator('html').evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
+      await expect.poll(() => inboxFrame.locator('html').evaluate((el) => el.clientHeight)).toBeLessThan(height + 32);
+    }
     expect(requests).not.toContain('/logo-dark.png');
     await page.emulateMedia({ colorScheme: 'light' });
 

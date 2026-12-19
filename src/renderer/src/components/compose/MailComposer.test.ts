@@ -55,9 +55,9 @@ const api = {
   composeClose: vi.fn(async () => ({ kind: 'closed', localSavedRevision: 1, providerSavedRevision: 1 })),
   composeSend: vi.fn(async () => ({
     ...initial(),
-    status: { ...initial().status, state: 'undo' as const, sendsAt: Date.now() + 5000, attemptId: 'attempt' },
+    status: { ...initial().status, state: 'sending' as const },
+    sendAttemptId: 'attempt',
   })),
-  composeUndo: vi.fn(async () => initial()),
   composeCheckSent: vi.fn(async () => initial()),
   composeDiscard: vi.fn(async () => ({ kind: 'discarded' as const })),
   composeAbandon: vi.fn(async () => undefined),
@@ -182,12 +182,51 @@ it('lets an accepted send check exact evidence without authorizing another send'
   api.composeOpen.mockResolvedValueOnce(accepted);
   api.composeCheckSent.mockResolvedValueOnce(accepted);
   await render();
-  expect(button('Check again')).toBeDefined();
+  expect(button('Check again')?.closest('.mail-composer__footer')).toBeTruthy();
   await act(async () => button('Check again')!.click());
   expect(api.composeCheckSent).toHaveBeenCalledOnce();
   expect(api.composeCheckSent).toHaveBeenCalledWith('c1');
   expect(api.composeSend).not.toHaveBeenCalled();
   expect(button('Send')?.disabled).toBe(true);
+});
+
+it.each(['gmail', 'apple-mail', 'outlook-mail'] as const)(
+  'keeps %s editable after a definite save failure',
+  async (provider) => {
+    const original = { ...initial(), provider };
+    api.composeOpen.mockResolvedValueOnce(original);
+    await render();
+    api.composeFlush.mockResolvedValueOnce({
+      ...original,
+      status: { ...original.status, state: 'save-failed', code: 'failed' },
+    });
+    const handle = openComposers()[0]!;
+    await act(async () => {
+      expect(await handle.prepareLeave!()).toBe('unsaved');
+    });
+    await typeSubject('Another edit');
+    api.composeFlush.mockResolvedValueOnce({ ...original, fields: { ...original.fields, subject: 'Another edit' } });
+    await act(async () => {
+      expect(await handle.prepareLeave!()).toBe('ready');
+    });
+    expect(api.composeSave).toHaveBeenCalledWith('c1', 1, expect.objectContaining({ subject: 'Another edit' }));
+    expect(api.composeClose).not.toHaveBeenCalled();
+    expect(api.composeSend).not.toHaveBeenCalled();
+  },
+);
+
+it('prepares the latest mail revision without closing while another editor may veto', async () => {
+  await render();
+  await typeSubject('Changed before navigation');
+  const handle = openComposers()[0]!;
+  await act(async () => {
+    expect(await handle.prepareLeave!()).toBe('ready');
+  });
+  expect(api.composeSave).toHaveBeenCalled();
+  expect(api.composeClose).not.toHaveBeenCalled();
+  await typeSubject('Edited after cancellation');
+  expect(handle.composeId()).toBe('c1');
+  expect(api.composeSend).not.toHaveBeenCalled();
 });
 
 it('releases a finished composer before navigation and makes a repeated close harmless', async () => {
@@ -253,61 +292,65 @@ it('does not use a previous revision acknowledgement for a newer local edit', as
   expect(host.textContent).toContain('Saved locally · Not saved to Gmail');
 });
 
-it('sends exactly the held revision and offers Undo', async () => {
+it('sends exactly the held revision without Undo', async () => {
   await render();
   await act(async () => button('Send')?.click());
   expect(api.composeSend).toHaveBeenCalledWith('c1', 1);
-  expect(button('Undo')).toBeTruthy();
-  await act(async () => button('Undo')?.click());
-  expect(api.composeUndo).toHaveBeenCalledWith('c1');
+  expect(button('Undo')).toBeFalsy();
 });
-// Value: protects=Undo cancels the send also before main answered the Send request; fails_when=the Undo click is
-// dropped while the composer is busy with the Send request, and the send goes out after its countdown;
-// why_new=e2e/gmail-compose.spec.ts "Undo while quitting sends nothing" sent once (task 17.1); seam=composeSend held
-it('Undo cancels while the Send request has not answered yet', async () => {
-  await render();
-  let answer!: () => void;
-  const undoing = {
+it('shows the local save state and reports only an explicitly started send attempt', async () => {
+  const local = (): ComposeSession => ({
     ...initial(),
-    status: { ...initial().status, state: 'undo' as const, sendsAt: Date.now() + 5000, attemptId: 'attempt' },
-  };
-  api.composeSend.mockImplementationOnce(() => new Promise((resolve) => (answer = () => resolve(undoing))));
-  await act(async () => button('Send')?.click());
-  // Main started the countdown and said so before its answer to the Send request arrived.
-  await act(async () => {
-    for (const listener of statuses)
-      listener({ ...initial().status, state: 'undo', sendsAt: Date.now() + 5000, attemptId: 'attempt' });
+    savePolicy: 'local',
+    providerSavedRevision: null,
+    status: { ...initial().status, state: 'local', providerSavedRevision: null },
   });
-  await act(async () => button('Undo')?.click());
-  expect(api.composeUndo).toHaveBeenCalledWith('c1');
-  await act(async () => answer());
+  api.composeOpen.mockResolvedValueOnce(local());
+  api.composeFlush.mockResolvedValueOnce(local());
+  const onSendStarted = vi.fn();
+  await act(async () =>
+    root.render(
+      React.createElement(MailComposer, {
+        target: { kind: 'new', accountId: 'a1' },
+        placement: 'pane',
+        onClosed,
+        onSendStarted,
+        autoFocus: false,
+      }),
+    ),
+  );
+  expect(host.textContent).toContain('Saved in Brief');
+  expect(onSendStarted).not.toHaveBeenCalled();
+  await act(async () => button('Send')?.click());
+  expect(onSendStarted).toHaveBeenCalledWith('attempt', 'c1');
+  await act(async () => {
+    for (const listener of statuses) listener({ ...local().status, state: 'sent' });
+  });
+  expect(onClosed).not.toHaveBeenCalled();
 });
-it('quitting Undo shows the quit note and Undo still cancels', async () => {
+it('shows progress and the quit note without offering cancellation', async () => {
   await render();
   expect(openComposers()[0]?.sendPending?.()).toBe(false);
   await act(async () => button('Send')?.click());
   expect(host.textContent).not.toContain('Brief will quit after this message is sent.');
   expect(openComposers()[0]?.sendPending?.()).toBe(true);
+  expect(host.querySelector('.mail-composer__footer')?.textContent).toContain('Sending…');
+  expect(button('Undo')).toBeFalsy();
   await act(async () => {
     for (const listener of statuses)
       listener({
         ...initial().status,
-        state: 'undo',
-        sendsAt: Date.now() + 3000,
-        attemptId: 'attempt',
+        state: 'sending',
         quitting: true,
       });
   });
   expect(host.textContent).toContain('Brief will quit after this message is sent.');
-  expect(button('Undo')).toBeTruthy();
-  await act(async () => button('Undo')?.click());
-  expect(api.composeUndo).toHaveBeenCalledWith('c1');
-  expect(host.textContent).not.toContain('Brief will quit after this message is sent.');
-  expect(openComposers()[0]?.sendPending?.()).toBe(false);
+  expect(button('Undo')).toBeFalsy();
+  expect(openComposers()[0]?.sendPending?.()).toBe(true);
 });
 // Value: protects=WS-08 final I3: from the Send click until main answers (the renderer flush and main's provider flush
 // and verify), the composer reports a pending Send, so a quit that begins then keeps it open for the drain instead of
-// closing it; fails_when=sendPending counts only undo/sending/accepted (the old silent cancel window);
+// closing it; fails_when=sendPending counts only sending/accepted (the old silent cancel window);
 // why_new=WS-08 final I3; seam=ComposerHandle.sendPending
 it('the quit guard keeps a composer whose Send request is in flight', async () => {
   type SendAnswer = Awaited<ReturnType<typeof api.composeSend>>;
@@ -325,7 +368,7 @@ it('the quit guard keeps a composer whose Send request is in flight', async () =
   expect(openComposers()[0]?.sendPending?.()).toBe(true);
   const quitting: ComposeSession = {
     ...initial(),
-    status: { ...initial().status, state: 'undo', sendsAt: Date.now() + 5000, attemptId: 'attempt', quitting: true },
+    status: { ...initial().status, state: 'sending', quitting: true },
   };
   await act(async () => answer(quitting as SendAnswer));
   expect(openComposers()[0]?.sendPending?.()).toBe(true);
@@ -340,6 +383,35 @@ it('a Send refused at quit says Brief quit before sending', async () => {
       listener({ ...initial().status, state: 'not-sent', code: 'email-compose-quitting' });
   });
   expect(host.textContent).toContain('Not sent. Brief quit before sending.');
+  expect(button('Send again')).toBeTruthy();
+});
+// Value: protects=a Send that the provider read-back refused names its cause; fails_when=the code falls to "could not be
+// confirmed", which does not say if the message went out; why_new=real Gmail refusals of 2026-12-15; seam=reason()
+it('a Send refused at the provider read-back says the provider changed the saved message', async () => {
+  await render();
+  await act(async () => {
+    for (const listener of statuses)
+      listener({ ...initial().status, state: 'not-sent', code: 'email-compose-stage-conflict' });
+  });
+  expect(host.textContent).toContain('Not sent. The provider changed the saved message, so Brief did not send it.');
+  expect(host.textContent).not.toContain('could not be confirmed');
+  expect(button('Send again')).toBeTruthy();
+});
+// Value: protects=a Send that the live test send guard refused names the guard and its reason, and keeps the text;
+// fails_when=a refusal falls to "could not be confirmed" or clears the message; why_new=add-personal-test-profiles 7.4;
+// seam=reason()
+it.each([
+  ['live-test-recipient-refused', 'a recipient is not in the allowlist'],
+  ['live-test-send-limit', 'this run reached its send limit'],
+  ['live-test-allowlist-invalid', 'the allowlist is missing or invalid'],
+])('a Send refused by the live test guard (%s) names the reason and keeps the text', async (code, why) => {
+  await render();
+  await act(async () => {
+    for (const listener of statuses) listener({ ...initial().status, state: 'not-sent', code });
+  });
+  expect(host.textContent).toContain(`Not sent. The live test guard refused this send: ${why}.`);
+  expect(host.textContent).not.toContain('could not be confirmed');
+  expect(host.textContent).toContain('world');
   expect(button('Send again')).toBeTruthy();
 });
 it('keeps one open session when the same logical target is passed as a new object', async () => {
@@ -433,12 +505,12 @@ it('keeps the newest local text for remount when Send save fails after row unmou
   expect(host.querySelector<HTMLInputElement>('input[name="subject"]')?.value).toBe('Newest unsaved subject');
   expect(api.composeSend).not.toHaveBeenCalled();
 });
-it.each(['undo', 'sending', 'accepted', 'unknown'] as const)(
+it.each(['sending', 'accepted', 'unknown'] as const)(
   'disables Discard while the %s send attempt remains held',
   async (state) => {
     api.composeOpen.mockResolvedValueOnce({
       ...initial(),
-      status: { ...initial().status, state, attemptId: 'attempt', sendsAt: Date.now() + 5000 } as ComposeStatus,
+      status: { ...initial().status, state } as ComposeStatus,
     });
     await render();
     expect((button('Discard') as HTMLButtonElement).disabled).toBe(true);
@@ -531,6 +603,16 @@ it('saves newer unsaved fields locally before keeping a conflicted draft separat
   expect(api.composeSave.mock.invocationCallOrder[0]).toBeLessThan(
     api.composeResolveConflict.mock.invocationCallOrder[0]!,
   );
+});
+
+it('blocks Send and its shortcut on unsupported local source without a provider save', async () => {
+  const draft = initial();
+  draft.fields.markdown = '![Logo](https://example.invalid/logo)';
+  api.composeOpen.mockResolvedValueOnce(draft);
+  await render();
+  expect(button('Send')?.disabled).toBe(true);
+  await press(field('to')!, 'Enter', { metaKey: true });
+  expect(api.composeSend).not.toHaveBeenCalled();
 });
 
 it('lets the author correct unsupported Markdown and autosaves the corrected source', async () => {
@@ -669,6 +751,26 @@ it('Continue in Gmail opens the held draft and keeps the choice', async () => {
   expect(panel()).not.toBeNull();
 });
 
+it('a reopened local import keeps its provider link and unthreaded warning', async () => {
+  api.composeOpen.mockResolvedValueOnce({
+    ...lossyDraft(),
+    savePolicy: 'local',
+    status: { ...initial().status, state: 'local' },
+    unthreadedCopy: true,
+  });
+  api.inspectContent.mockResolvedValueOnce({
+    source: 'gmail',
+    deepLinkUri: 'https://mail.google.com/mail/u/me/#all/m1',
+  });
+  await renderDraft();
+  expect(panel()).toBeNull();
+  expect(host.textContent).toContain("It won't be threaded with the original conversation.");
+  await act(async () => button('Open in Gmail')!.click());
+  expect(api.inspectContent).toHaveBeenCalledWith('gmail:d1');
+  expect(api.openExternal).toHaveBeenCalledWith('https://mail.google.com/mail/u/me/#all/m1');
+  expect(api.composeSave).not.toHaveBeenCalled();
+});
+
 // Value: protects=the spec's "Separate copy without a held parent": the composer says the copy will not be threaded;
 // fails_when=the copy opens silently as a new message, or the notice shows for a threaded copy;
 // why_new=complete-uat-ws08-compose-sending 2.4 (D5); seam=none
@@ -697,38 +799,6 @@ it('authored unsupported Markdown still shows its editor error, not the lossy pa
   await render();
   expect(panel()).toBeNull();
   expect(button('Convert this draft')).toBeUndefined();
-});
-
-it('an edit during Undo cancels the pending send through the revision-bound save', async () => {
-  api.composeOpen.mockResolvedValueOnce({
-    ...initial(),
-    status: { ...initial().status, state: 'undo', sendsAt: Date.now() + 5000, attemptId: 'a1' },
-  });
-  await render();
-  expect(host.querySelector<HTMLInputElement>('input[name="subject"]')?.readOnly).toBe(false);
-  expect((button('Send') as HTMLButtonElement).disabled).toBe(true);
-  expect(named('Attach files')?.getAttribute('aria-disabled')).toBe('true');
-  await typeSubject('Changed during Undo');
-  // An edit near the five-second deadline must cancel Send before the autosave idle delay.
-  expect(api.composeSave).toHaveBeenCalledWith('c1', 1, expect.objectContaining({ subject: 'Changed during Undo' }));
-  expect(api.composeUndo).not.toHaveBeenCalled();
-  expect(api.composeSend).not.toHaveBeenCalled();
-});
-
-it('starting an input-method composition cancels Undo without saving partial text', async () => {
-  api.composeOpen.mockResolvedValueOnce({
-    ...initial(),
-    status: { ...initial().status, state: 'undo', sendsAt: Date.now() + 5000, attemptId: 'a1' },
-  });
-  await render();
-  const subject = host.querySelector<HTMLInputElement>('input[name="subject"]')!;
-  await act(async () => subject.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true })));
-  expect(api.composeUndo).toHaveBeenCalledWith('c1');
-  await typeSubject('Partial composition');
-  expect(api.composeSave).not.toHaveBeenCalled();
-  await act(async () => subject.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true })));
-  await act(async () => vi.advanceTimersByTime(2000));
-  expect(api.composeSave).toHaveBeenCalledWith('c1', 1, expect.objectContaining({ subject: 'Partial composition' }));
 });
 
 it('confirms loading the provider version when the current revision is local-only', async () => {
@@ -1059,6 +1129,7 @@ it('a box with typed text and no session reports unsaved and hands its text over
   await renderBoxForward({ onUnsavedText });
   await addRecipient('to', 'ben@example.com');
   const handle = openComposers()[0]!;
+  expect(handle.hasPendingWork?.()).toBe(true);
   let result = '';
   await act(async () => {
     result = await handle.close();
@@ -1424,17 +1495,16 @@ it('Subject is read-only until the preview answers', async () => {
   expect(api.composeOpen).not.toHaveBeenCalled();
 });
 
-it('reports actual save, Undo and unknown state to a mounted collapsed host', async () => {
+it('reports actual save, sending and unknown state to a mounted collapsed host', async () => {
   const presentation = vi.fn();
   await renderWith({ onPresentationChange: presentation });
   expect(presentation.mock.calls.at(-1)?.[0].statusText).toBe('Saved to Gmail');
   await typeIn(host.querySelector<HTMLInputElement>('input[name="subject"]')!, 'Changed subject');
   expect(presentation.mock.calls.at(-1)?.[0].statusText).toContain('Unsaved');
   await act(async () => {
-    for (const listener of statuses)
-      listener({ ...initial().status, state: 'undo', sendsAt: Date.now() + 5000, attemptId: 'attempt' });
+    for (const listener of statuses) listener({ ...initial().status, state: 'sending' });
   });
-  expect(presentation.mock.calls.at(-1)?.[0].statusText).toContain('Undo');
+  expect(presentation.mock.calls.at(-1)?.[0].statusText).toContain('Sending');
   await act(async () => {
     for (const listener of statuses) listener({ ...initial().status, state: 'unknown', operation: 'send' });
   });

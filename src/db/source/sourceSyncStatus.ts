@@ -6,7 +6,7 @@ import { stmt } from '../statements';
 import { hasRetainedVersionStore } from './sourceLifecycle';
 import { acquisitionRetiredSql } from './sourceRecordFiles';
 import { oldestInWindow } from './accountWindow';
-import { MESSAGE_ATTACHMENT_AUTO_LIMIT } from '../../shared/web/messageAttachmentSize';
+import { automaticDownloadLimitBytesFor, type AutomaticDownloadSource } from '../../shared/web/messageAttachmentSize';
 
 type BaseRow = Omit<
   SourceSyncSnapshot,
@@ -21,8 +21,8 @@ type BaseRow = Omit<
 
 /**
  * The failure that an account's row shows (make-source-imports-resilient D10, review M6): the failure that the last run
- * recorded, while no page was committed after it, whatever the scope of its code. A lost session or a changed web app
- * shows as the account's browser state, so neither gives a row failure. The 1 rule of every source row in main.
+ * recorded while no page was committed after it. Source reader incompatibility stays visible until the affected
+ * operation passes. A shared browser identity failure is shown by the account state.
  */
 export function accountRowFailure(db: Db, accountId: string, now: number = Date.now()): string | null {
   return rowFailure(sourceSyncBase(db, now, accountId)[0]?.errorCode, { browserState: true });
@@ -31,7 +31,8 @@ export function accountRowFailure(db: Db, accountId: string, now: number = Date.
 /**
  * Small account/schedule rows, safe for main to compose with worker-owned counts. A recorded failure is given only while
  * no page was committed after it (make-source-imports-resilient D10): `last_committed_at` is null, or not after
- * `failed_at`. A failure recorded before migration 107 has no time and stays given. `last_sequence` cannot serve,
+ * `failed_at`. A source reader warning stays given until its failed read passes. A failure recorded before migration
+ * 107 has no time and stays given. `last_sequence` cannot serve,
  * because each new operation resets it.
  */
 export function sourceSyncBase(
@@ -45,7 +46,8 @@ export function sourceSyncBase(
     s.last_attempt_at lastAttemptAt,s.last_success_at lastSuccessAt,
     s.next_eligible_at nextEligibleAt,s.error_code errorCode,
     s.blocked_reason blockedReason,COALESCE(s.failure_count,0) failureCount,
-    (s.failed_at IS NULL OR c.last_committed_at IS NULL OR c.last_committed_at<=s.failed_at) failureCurrent
+    (s.error_code='source-needs-update' OR s.failed_at IS NULL OR c.last_committed_at IS NULL OR
+      c.last_committed_at<=s.failed_at) failureCurrent
     FROM source_accounts a JOIN source_connections c ON c.account_id=a.id
     LEFT JOIN source_sync_schedule s ON s.account_id=a.id
     ${accountId === undefined ? '' : 'WHERE a.id=?'} ORDER BY a.source,a.label,a.id`,
@@ -78,6 +80,7 @@ export function sourceSyncBase(
  * below the automatic limit, or a file that `exempt` names (mail bodies and inline images, alias `a`).
  */
 const FILE_JOBS: ReadonlyArray<{
+  source: AutomaticDownloadSource;
   jobs: string;
   attachments: string;
   active: string;
@@ -85,6 +88,7 @@ const FILE_JOBS: ReadonlyArray<{
   exempt?: string;
 }> = [
   {
+    source: 'gmail',
     jobs: 'gmail_attachment_downloads',
     attachments: 'gmail_attachments',
     active: 'downloading',
@@ -92,17 +96,30 @@ const FILE_JOBS: ReadonlyArray<{
     exempt: mailBodyOrInlineSql,
   },
   {
+    source: 'apple-mail',
     jobs: 'apple_mail_attachment_downloads',
     attachments: 'apple_mail_attachments',
     active: 'downloading',
     sizeGated: true,
     exempt: mailBodyOrInlineSql,
   },
-  { jobs: 'imessage_attachment_copies', attachments: 'imessage_attachments', active: 'copying', sizeGated: true },
-  { jobs: 'whatsapp_attachment_downloads', attachments: 'whatsapp_attachments', active: 'downloading' },
-  { jobs: 'slack_attachment_downloads', attachments: 'slack_attachments', active: 'downloading' },
+  {
+    source: 'imessage',
+    jobs: 'imessage_attachment_copies',
+    attachments: 'imessage_attachments',
+    active: 'copying',
+    sizeGated: true,
+  },
+  {
+    source: 'whatsapp',
+    jobs: 'whatsapp_attachment_downloads',
+    attachments: 'whatsapp_attachments',
+    active: 'downloading',
+  },
+  { source: 'slack', jobs: 'slack_attachment_downloads', attachments: 'slack_attachments', active: 'downloading' },
   // Outlook Mail (make-source-imports-resilient 16.3): its row shows its waiting and failed files as the others do.
   {
+    source: 'outlook-mail',
     jobs: 'outlook_mail_attachment_downloads',
     attachments: 'outlook_mail_attachments',
     active: 'downloading',
@@ -128,7 +145,7 @@ export function listSourceSyncSnapshots(db: Db, now: number, accountId?: string)
            ? ` AND (j.requested_at IS NOT NULL OR EXISTS(
          SELECT 1 FROM ${t.attachments} a WHERE a.id=j.attachment_id AND
          (${t.exempt ? `${t.exempt} OR ` : ''}
-         (a.declared_size IS NOT NULL AND a.declared_size>=0 AND a.declared_size<${MESSAGE_ATTACHMENT_AUTO_LIMIT}))))`
+         (a.declared_size IS NOT NULL AND a.declared_size>=0 AND a.declared_size<${automaticDownloadLimitBytesFor(t.source)}))))`
            : ''
        }))${retiredFilter(db, t.attachments)})`,
   ).join('+');

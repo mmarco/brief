@@ -333,6 +333,44 @@ describe('Outlook compose provider on the browser path (add-browser-session-sour
     });
   });
 
+  it('checks the staged message in the final Outlook read while allowing a new ChangeKey', async () => {
+    const current = withRecipients();
+    const send = vi.fn<OutlookDraftWriter['send']>(async (_id, expected) => {
+      const same = { ...current, changeKey: 'new-key' };
+      expect(expected?.stillMatchesDraft?.(same, [])).toBe(true);
+      expect(expected?.stillMatchesDraft?.({ ...same, subject: 'Edited elsewhere' }, [])).toBe(false);
+      expect(expected?.stillMatchesDraft?.({ ...same, conversationId: 'moved' }, [])).toBe(false);
+      return { sentMessageId: 'S1' };
+    });
+    const read = vi.fn(async () => current);
+    const p = provider({ ...writer(send), create: async () => current, message: read });
+    const signal = new AbortController().signal;
+    const message = { ...rendered('Ready'), to: ['ana@example.test'] };
+    const saved = await p.saveDraft(
+      { ...operation, binding: null, expectedRevision: null, stageForAttempt: 'attempt', message },
+      signal,
+    );
+    if (saved.kind !== 'saved') throw Error('expected staged draft');
+    read.mockClear();
+    await expect(
+      p.dispatch(
+        {
+          ...operation,
+          attemptId: 'attempt',
+          authorizationId: 'auth',
+          locallyStaged: true,
+          binding,
+          expectedRevision: saved.snapshot.revision,
+          messageFingerprint: message.semanticFingerprint,
+          message,
+        },
+        signal,
+      ),
+    ).resolves.toMatchObject({ kind: 'sent-confirmed' });
+    expect(read).not.toHaveBeenCalled();
+    expect(send).toHaveBeenCalledOnce();
+  });
+
   it('reports a save or discard that changed nothing as unavailable, never unknown', async () => {
     const p = provider(writer(async () => 'accepted'));
     const saved = await p.saveDraft(

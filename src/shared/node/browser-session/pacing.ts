@@ -1,3 +1,4 @@
+import { currentTurns } from './requestTurns';
 /**
  * Pace and footprint (add-browser-session-sources D8). For each account, Brief makes 1 provider request at a time
  * with a fixed delay between requests, and waits longer after the provider asks it to slow down. Each throttle
@@ -48,6 +49,7 @@ export function createPacer(o: { delayMs: number; maxBackoffMs: number; clock: C
     throttled(retryAfterMs) {
       wait = Math.min(wait * 2, o.maxBackoffMs);
       override = retryAfterMs !== undefined && retryAfterMs > wait ? retryAfterMs : null;
+      currentTurns()?.end('request', override ?? wait);
     },
     succeeded() {
       wait = o.delayMs;
@@ -80,4 +82,48 @@ export function accountPacer(
     accounts.set(key, pacer);
   }
   return pacer;
+}
+
+// A single import may fan out into parallel reads. Each grant has one outstanding
+// permit. Wait outside the shared pacer so a sibling can finish during a retry.
+const pendingRequests = new WeakMap<object, Promise<void>>();
+export async function pacedRequest(pacer: Pacer, signal: AbortSignal): Promise<Disposable> {
+  const turns = currentTurns();
+  if (!turns) {
+    await pacer.beforeRequest(signal);
+    return { [Symbol.dispose]() {} };
+  }
+  const previous = pendingRequests.get(turns);
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  pendingRequests.set(turns, held);
+  await previous;
+  const finish = () => {
+    if (pendingRequests.get(turns) === held) pendingRequests.delete(turns);
+    release();
+  };
+  try {
+    signal.throwIfAborted();
+    await pacer.beforeRequest(signal);
+    await turns.begin('request');
+    signal.throwIfAborted();
+    return {
+      [Symbol.dispose]() {
+        try {
+          turns.end('request');
+        } finally {
+          finish();
+        }
+      },
+    };
+  } catch (error) {
+    try {
+      turns.end('request');
+    } finally {
+      finish();
+    }
+    throw error;
+  }
 }

@@ -1,0 +1,91 @@
+.chat-rich-editor {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 64px;
+  max-height: 160px;
+  overflow: auto;
+  border: 1px solid var(--brief-input);
+  border-radius: 8px;
+  padding: 12px;
+  background: var(--brief-surface);
+  color: var(--brief-ink);
+  font: var(--brief-type-body-line);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.chat-rich-editor:empty::before {
+  content: attr(data-placeholder);
+  color: var(--brief-muted);
+  pointer-events: none;
+}
+.chat-rich-editor:focus {
+  outline: 2px solid var(--brief-action);
+  outline-offset: -2px;
+}
+.chat-rich-editor__bold {
+  font-weight: 700;
+}
+.chat-rich-editor__italic {
+  font-style: italic;
+}
+.chat-rich-editor__strike {
+  text-decoration: line-through;
+}
+.chat-rich-editor__code,
+.chat-rich-editor__block {
+  font-family: var(--brief-font-mono, monospace);
+  background: var(--brief-hover);
+}
+.chat-rich-editor__quote {
+  border-left: 2px solid var(--brief-outline);
+  padding-left: 4px;
+}
+.chat-rich-editor__link {
+  color: var(--brief-action);
+  text-decoration: underline;
+}
+.chat-composer textarea.chat-rich-editor__source-hidden {
+  display: none;
+}
+.chat-rich-editor__toolbar {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.chat-rich-editor__toolbar .composer-format-row {
+  flex: 1;
+  margin: 0;
+}
+.chat-rich-editor__source-toggle {
+  flex: none;
+  margin: 2px 0 0;
+  padding: 2px 4px;
+  border: 0;
+  background: transparent;
+  color: var(--brief-ink-soft);
+  font: var(--brief-type-small);
+  cursor: pointer;
+}
+.chat-rich-editor__source-toggle:hover {
+  color: var(--brief-action);
+  text-decoration: underline;
+}
+.brief-theme .chat-page .chat-composer--timeline .chat-rich-editor,
+.brief-theme .chat-thread-pane .chat-composer .chat-rich-editor,
+.brief-theme .chat-conversation-main .chat-composer .chat-rich-editor {
+  min-height: 88px;
+  border-radius: 0;
+}
+.contact-reply .chat-composer .chat-rich-editor,
+.brief-theme .reader-reply .chat-composer .chat-rich-editor {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.contact-reply .chat-composer--contact-compact[data-presentation='compact'] .chat-rich-editor {
+  min-height: 32px;
+}

@@ -1,7 +1,15 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
-import { DEFAULT_LLM_SETTINGS } from '../../shared/web/types/settings';
+import { DEFAULT_MATCHING_MODELS, DEFAULT_SHORTLIST_MODEL } from '../../shared/web/types/settings';
 import { RankedSession, type RankedSessionDeps } from './rankedSession';
+
+/** OpenRouter's two stages with their defaults (simplify-ai-provider-settings D1). */
+const SHORTLIST = { provider: 'openrouter' as const, model: DEFAULT_SHORTLIST_MODEL };
+const OPENROUTER_DECISION = {
+  provider: 'openrouter' as const,
+  kind: 'decision' as const,
+  model: DEFAULT_MATCHING_MODELS.openrouter.id,
+};
 
 function setup(count = 82) {
   const targets = Array.from({ length: count }, (_, i) => ({
@@ -36,10 +44,7 @@ function setup(count = 82) {
     inputs: async (ids) => ids.map((id) => ({ kind: 'text', text: id })),
     fence: async () => corpus.fence,
     classifierAvailable: async () => true,
-    routes: () => ({
-      reranker: DEFAULT_LLM_SETTINGS.priorityReranker,
-      classifier: DEFAULT_LLM_SETTINGS.priorityClassifier,
-    }),
+    routes: () => ({ shortlist: SHORTLIST, classifier: OPENROUTER_DECISION }),
     gate: () => ({ tryStartMatch: () => ({ ok: true }), providerWait: () => {} }),
     options: () => {
       throw new Error('unexpected-network');
@@ -117,7 +122,7 @@ describe('ranked matching generation', () => {
     });
     deps.fixture = null;
     deps.routes = () => ({
-      reranker: DEFAULT_LLM_SETTINGS.priorityReranker,
+      shortlist: SHORTLIST,
       classifier: { provider: 'openrouter', kind: 'chat', model: 'test-chat' },
     });
     deps.options = (route) => ({
@@ -304,5 +309,149 @@ describe('ranked matching generation', () => {
     await expect(run(new RankedSession(deps))).rejects.toMatchObject({ reason: 'unavailable' });
     expect(decide).not.toHaveBeenCalled();
     expect(write).not.toHaveBeenCalled();
+  });
+});
+
+// simplify-ai-provider-settings D2 (task 2.2): a vendor without a Shortlist model matches in one stage, in the reader's
+// corpus order (unread first, then newest first), with the same 80-target cap in waves of 40 and 40.
+describe('one-stage matching without a shortlist', () => {
+  /** 120 eligible targets in the reader's order: 30 unread, then 90 read, newest first; one conversation each. */
+  function oneStage(answer: number) {
+    const { deps } = setup(120);
+    const corpus = {
+      fence: 'original',
+      targets: Array.from({ length: 120 }, (_, i) => ({
+        id: `t${String(i).padStart(3, '0')}`,
+        conversation: `conversation ${i}`,
+        unread: i < 30 ? 1 : 0,
+        at: 1000 - i,
+      })),
+      priorities: [
+        {
+          id: 'priority',
+          quadrant: 1 as const,
+          rank: 0,
+          text: 'Ship Brief',
+          textUpdatedAt: 1,
+          todayMarkedAt: null,
+          groupPosition: 0,
+        },
+      ],
+    };
+    const urls: string[] = [];
+    const inputs: string[] = [];
+    const requests = vi.fn(async (url: string, init?: RequestInit) => {
+      urls.push(url);
+      const body = JSON.parse(String(init?.body)) as { input: string; questions: { name: string }[] };
+      inputs.push(body.input);
+      return Response.json({
+        answers: body.questions.map((q) => ({ type: 'predicate', name: q.name, probability: answer })),
+        usage: { input_tokens: 3 },
+      });
+    });
+    const written: { recordId: string; probability: number }[] = [];
+    Object.assign(deps, {
+      corpus: async () => corpus,
+      fixture: null,
+      capacity: () => 1,
+      routes: () => ({ shortlist: null, classifier: { provider: 'openai', kind: 'decision', model: 'gpt-6-luna' } }),
+      options: ((route) => ({
+        provider: route.provider,
+        model: route.model,
+        apiKey: 'test-key',
+        fetchImpl: requests as unknown as typeof fetch,
+      })) satisfies RankedSessionDeps['options'],
+      readRanking: vi.fn(async () => undefined),
+      writeRanking: vi.fn(async () => {}),
+      write: vi.fn<RankedSessionDeps['write']>(async (answers) => {
+        for (const a of answers) written.push({ recordId: a.recordId, probability: a.probability });
+        return true;
+      }),
+    } satisfies Partial<RankedSessionDeps>);
+    return { deps, corpus, urls, inputs, written };
+  }
+
+  it('one stage without a shortlist', async () => {
+    const { deps, urls, inputs, written } = oneStage(0.9);
+    await new RankedSession(deps).run(new AbortController().signal, vi.fn(), vi.fn());
+    expect(urls.some((url) => url.endsWith('/rerank'))).toBe(false);
+    expect(deps.readRanking).not.toHaveBeenCalled();
+    expect(deps.writeRanking).not.toHaveBeenCalled();
+    const order = written.map((w) => Number(w.recordId.slice(1)));
+    // Wave 1: the 30 unread and the 10 newest read messages. Wave 2: the next 40 newest read messages.
+    expect([...order.slice(0, 40)].sort((a, b) => a - b)).toEqual(Array.from({ length: 40 }, (_, i) => i));
+    expect([...order.slice(40)].sort((a, b) => a - b)).toEqual(Array.from({ length: 40 }, (_, i) => 40 + i));
+    // The 40 oldest are not dispatched.
+    expect(inputs.some((input) => input.includes('t079'))).toBe(true);
+    for (let i = 80; i < 120; i++)
+      expect(inputs.some((input) => input.includes(`t${String(i).padStart(3, '0')}`))).toBe(false);
+  });
+
+  it('negative replaces positive inside the 80', async () => {
+    const { deps, written } = oneStage(0.1);
+    await new RankedSession(deps).run(new AbortController().signal, vi.fn(), vi.fn());
+    // A stored positive on the target at position 50 gets the complete negative.
+    expect(written).toContainEqual({ recordId: 't049', probability: 0.1 });
+    expect(written).toHaveLength(80);
+  });
+
+  it('leaves textless targets out of the 80 and never sends them (fix round 1)', async () => {
+    const { deps, inputs, written } = oneStage(0.9);
+    // Ten unread targets have no text: an unreadable source, or an image-only message.
+    const empty = new Set(Array.from({ length: 10 }, (_, i) => `t${String(i).padStart(3, '0')}`));
+    deps.inputs = async (ids) => ids.map((id) => (empty.has(id) ? { kind: 'empty' } : { kind: 'text', text: id }));
+    await new RankedSession(deps).run(new AbortController().signal, vi.fn(), vi.fn());
+    expect(inputs.some((input) => input.includes('"target":""'))).toBe(false);
+    expect(written.some((w) => empty.has(w.recordId))).toBe(false);
+    // 80 text targets still fill both waves: positions 10-49, then 50-89.
+    const order = written.map((w) => Number(w.recordId.slice(1)));
+    expect([...order.slice(0, 40)].sort((a, b) => a - b)).toEqual(Array.from({ length: 40 }, (_, i) => 10 + i));
+    expect([...order.slice(40)].sort((a, b) => a - b)).toEqual(Array.from({ length: 40 }, (_, i) => 50 + i));
+  });
+
+  it('reuses an unchanged one-stage generation on a source notification', async () => {
+    const { deps, urls } = oneStage(0.9);
+    const first = new RankedSession(deps);
+    await first.run(new AbortController().signal, vi.fn(), vi.fn());
+    const sent = urls.length;
+    const unchanged = new RankedSession(deps);
+    unchanged.reuseIfUnchanged(first);
+    await unchanged.run(new AbortController().signal, vi.fn(), vi.fn());
+    expect(urls).toHaveLength(sent);
+  });
+});
+
+// Task 2.3: the ranking status and the rerank document limit belong to the Shortlist model, so OpenRouter only.
+describe('ranking status and limit only with a shortlist', () => {
+  const CLAUDE = { provider: 'anthropic' as const, kind: 'chat' as const, model: 'claude-sonnet-5' };
+
+  it('no ranking status without a shortlist', async () => {
+    const { deps } = setup(82);
+    deps.routes = () => ({ shortlist: null, classifier: CLAUDE });
+    const statuses = vi.fn();
+    await new RankedSession(deps).run(new AbortController().signal, statuses, vi.fn());
+    const states = statuses.mock.calls.map(([status]) => (status as { state: string }).state);
+    expect(states).toContain('matching');
+    expect(states).not.toContain('ranking');
+    expect(statuses).toHaveBeenLastCalledWith({ state: 'matching', done: 80, total: 80 });
+  });
+
+  it('shows the ranking status with a shortlist', async () => {
+    const { deps } = setup(2);
+    const statuses = vi.fn();
+    await new RankedSession(deps).run(new AbortController().signal, statuses, vi.fn());
+    expect(statuses).toHaveBeenCalledWith({ state: 'ranking', done: 0, total: 1 });
+  });
+
+  it('rerank limit applies only to openrouter', async () => {
+    const { deps, decide, run } = setup(1001);
+    deps.routes = () => ({ shortlist: null, classifier: CLAUDE });
+    await expect(run(new RankedSession(deps))).resolves.toBeUndefined();
+    expect(decide).toHaveBeenCalledTimes(80);
+    deps.routes = () => ({ shortlist: SHORTLIST, classifier: OPENROUTER_DECISION });
+    await expect(run(new RankedSession(deps))).rejects.toMatchObject({
+      reason: 'unsupported-corpus',
+      provider: 'openrouter',
+    });
   });
 });

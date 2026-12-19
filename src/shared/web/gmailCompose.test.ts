@@ -1,16 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import {
-  COMPOSE_SAVE_DEBOUNCE_MS,
-  MAX_ATTACHMENT_BYTES,
-  SAVE_RETRY_DELAYS_MS,
-  UNDO_SEND_MS,
-  parseAddressList,
-} from './gmailCompose';
+import { COMPOSE_SAVE_DEBOUNCE_MS, MAX_ATTACHMENT_BYTES, SAVE_RETRY_DELAYS_MS, parseAddressList } from './gmailCompose';
 
 describe('compose constants', () => {
   it('holds the values the spec names', () => {
     expect(COMPOSE_SAVE_DEBOUNCE_MS).toBe(2_000);
-    expect(UNDO_SEND_MS).toBe(5_000);
     expect(SAVE_RETRY_DELAYS_MS).toEqual([2_000, 4_000, 8_000]);
     expect(MAX_ATTACHMENT_BYTES).toBe(25 * 1024 * 1024);
   });

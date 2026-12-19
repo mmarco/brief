@@ -16,18 +16,32 @@ export interface SignInProgressOptions {
    * result of a sign-in"). A phase that runs always shows, also for a surface that mounts in the middle.
    */
   sinceMount?: boolean | undefined;
+  /** Receives each visible snapshot before React can batch several phases into one render. */
+  onProgress?: ((progress: readonly BrowserSignInProgress[]) => void) | undefined;
 }
 
 /** The progress of every provider that has one. Setup follows several providers at once. */
-export function useBrowserSignInProgressList(o: SignInProgressOptions = {}): readonly BrowserSignInProgress[] {
+export function useBrowserSignInProgressList({
+  sinceMount,
+  onProgress,
+}: SignInProgressOptions = {}): readonly BrowserSignInProgress[] {
   const [list, setList] = useState<readonly BrowserSignInProgress[]>(NONE);
   // The providers whose sign-in this mount saw run. Each event and each read adds to it before it renders, so a sign-in
   // whose phases arrive in 1 batch still counts.
   const ran = useRef(new Set<BrowserProvider>());
-  const take = useCallback((next: readonly BrowserSignInProgress[]) => {
-    for (const each of next) if (each.phase !== 'done') ran.current.add(each.provider);
-    setList(next);
-  }, []);
+  const visible = useCallback(
+    (snapshot: readonly BrowserSignInProgress[]) =>
+      sinceMount ? snapshot.filter((each) => each.phase !== 'done' || ran.current.has(each.provider)) : snapshot,
+    [sinceMount],
+  );
+  const take = useCallback(
+    (next: readonly BrowserSignInProgress[]) => {
+      for (const each of next) if (each.phase !== 'done') ran.current.add(each.provider);
+      onProgress?.(visible(next));
+      setList(next);
+    },
+    [onProgress, visible],
+  );
   // Each read and each event takes a ticket. A read applies only when nothing newer arrived after it started.
   const ticket = useRef(0);
   const read = useCallback(() => {
@@ -55,7 +69,7 @@ export function useBrowserSignInProgressList(o: SignInProgressOptions = {}): rea
       }),
     [take],
   );
-  return o.sinceMount ? list.filter((each) => each.phase !== 'done' || ran.current.has(each.provider)) : list;
+  return visible(list);
 }
 
 /** The progress of 1 provider, or null when it has none. */

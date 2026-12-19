@@ -1,3 +1,5 @@
+import { PaneMediaPreview } from './PaneMediaPreview';
+import { mediaExample } from '../../../preview/data/mediaExample';
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { MessageMediaStrip } from './MessageMediaStrip';
 
@@ -19,4 +21,23 @@ export const LocalFiles: Story = {
     ],
     onPreview: () => {},
   },
+};
+
+export const ReaderPane: Story = {
+  args: {
+    accountId: mediaExample.accountId,
+    recordId: mediaExample.recordId,
+    files: mediaExample.attachments,
+    onPreview: () => {},
+  },
+  parameters: { briefHandlers: { contentMedia: () => mediaExample } },
+  decorators: [
+    (Story) => (
+      <section style={{ height: 480 }}>
+        <PaneMediaPreview readerKey="photo">
+          <Story />
+        </PaneMediaPreview>
+      </section>
+    ),
+  ],
 };

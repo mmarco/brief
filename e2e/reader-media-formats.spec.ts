@@ -1,3 +1,4 @@
+import { requestAppleMediaFixture } from './helpers/appleMediaFixture';
 import { createTestProfile } from './helpers/profileOwnership';
 import { seedRetainedAppleFixtures } from './helpers/retainedAppleFixtures';
 /** Actual shipped decoder/control paths using existing acquisition fixtures only. */
@@ -15,17 +16,8 @@ import {
 import { openSettings } from './helpers/settings';
 import { readerBody, settledInboxFixtures } from './helpers/inbox';
 import { connectGoogleFixture } from './helpers/googleBrowserFixture';
-import { connectAppleFixture, holdAppleCalendarBack } from './helpers/appleBrowserFixture';
+import { connectAppleFixture, waitForAppleCalendarPause } from './helpers/appleBrowserFixture';
 import { pairWhatsappFixture } from './helpers/whatsappSending';
-/** The first Apple Mail file the import listed, if any. */
-const appleMailAttachment = (profile: string): string | undefined => {
-  const db = new Database(join(profile, 'brief.db'), { readonly: true, fileMustExist: true });
-  try {
-    return (db.prepare('SELECT id FROM apple_mail_attachments LIMIT 1').get() as { id: string } | undefined)?.id;
-  } finally {
-    db.close();
-  }
-};
 const cacheFiles = (profile: string, digest?: string): number => {
   const walk = (path: string): number => {
     try {
@@ -50,6 +42,11 @@ const cacheFiles = (profile: string, digest?: string): number => {
   };
   return walk(join(profile, 'media-previews'));
 };
+/** Reveal is a button, or the item of a mail chip's File actions menu (MailAttachmentChips, as in reader-media.spec.ts). */
+const REVEAL = new RegExp(
+  `^(${process.platform === 'win32' ? 'Show in File Explorer' : 'Reveal in Finder'}|File actions)$`,
+);
+
 test('format previews use library controls, selected pages, local PDF windows and current leases', async ({}, info) => {
   test.setTimeout(300_000);
   const ownedProfile = createTestProfile();
@@ -93,11 +90,8 @@ test('format previews use library controls, selected pages, local PDF windows an
       else if (source === 'apple-mail' && process.platform !== 'win32') {
         const result = await connectAppleFixture(running, page, profile);
         expect(result.status, result.error).toBe('connected');
-        await holdAppleCalendarBack(page, profile);
-        // The fixture iCloud's file (fixture.txt) waits on demand: the iCloud page gives no size for it. The user
-        // starts its download, as the reader's Download does.
-        await expect.poll(() => appleMailAttachment(profile), { timeout: 60_000 }).toBeTruthy();
-        await page.evaluate((id) => window.brief.attachmentAction(id, 'fetch'), appleMailAttachment(profile)!);
+        await waitForAppleCalendarPause(page);
+        await requestAppleMediaFixture(page, profile);
       } else if (process.platform !== 'win32')
         expect((await page.evaluate((s) => window.brief.connectConnector(s), source)).status).toBe('connected');
       await expect
@@ -142,6 +136,8 @@ test('format previews use library controls, selected pages, local PDF windows an
     };
     for (const source of mediaSources) {
       await open(source, 'photo.heic', 'image/heic', true);
+      // The Inbox reader shows a thumbnail strip; Preview opens the file in the viewer (message-attachment-previews).
+      await page.getByRole('button', { name: 'Preview photo.heic', exact: true }).click();
       await expect
         .poll(
           () => page.locator('.yarl__slide_current img').evaluate((image: HTMLImageElement) => image.naturalWidth),
@@ -149,6 +145,7 @@ test('format previews use library controls, selected pages, local PDF windows an
         )
         .toBe(128);
       await expect(page.getByTestId('content-body').locator('img,video,audio')).toHaveCount(0);
+      await page.getByRole('button', { name: 'Close preview' }).click();
       await page.getByTestId('inbox-close-reader').click();
       await expect(page.getByTestId('content-media')).toHaveCount(0);
     }
@@ -192,11 +189,7 @@ test('format previews use library controls, selected pages, local PDF windows an
       page.getByText('static.svg: This file has no supported media header. Use Reveal below.'),
     ).toBeVisible();
     await expect(page.locator('.yarl__slide_current img')).toHaveCount(0);
-    await expect(
-      page
-        .getByRole('button', { name: process.platform === 'win32' ? 'Show in File Explorer' : 'Reveal in Finder' })
-        .first(),
-    ).toBeVisible();
+    await expect(page.getByRole('button', { name: REVEAL }).first()).toBeVisible();
     await page.evaluate(() => {
       location.hash = '/content?source=gmail';
     });
@@ -380,11 +373,7 @@ test('format previews use library controls, selected pages, local PDF windows an
       await expect(page.locator('.yarl__slide_current [role=status]')).not.toHaveText('Preparing local preview…', {
         timeout: 30_000,
       });
-      await expect(
-        page
-          .getByRole('button', { name: process.platform === 'win32' ? 'Show in File Explorer' : 'Reveal in Finder' })
-          .first(),
-      ).toBeVisible();
+      await expect(page.getByRole('button', { name: REVEAL }).first()).toBeVisible();
     }
     const record = await open('gmail', 'document.pdf', 'application/pdf');
     expect(app.windows()).toHaveLength(1);
@@ -576,6 +565,7 @@ test('format previews use library controls, selected pages, local PDF windows an
     // A retained copy remains usable, and deletion removes its cache after all
     // current leases have retired without recreating the account directory.
     await open('gmail', 'photo.heic', 'image/heic', true);
+    await page.getByRole('button', { name: 'Preview photo.heic', exact: true }).click();
     await expect
       .poll(() => page.locator('.yarl__slide_current img').evaluate((i: HTMLImageElement) => i.naturalWidth))
       .toBe(128);

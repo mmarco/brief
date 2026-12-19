@@ -13,7 +13,7 @@ import {
 import { createFileJobs, fileRetrySql } from '../source/sourceFileJobs';
 import { getSourceConnection } from '../source/sourceAccounts';
 import { requireSource } from '../../source/contract';
-import { MESSAGE_ATTACHMENT_AUTO_LIMIT } from '../../shared/web/messageAttachmentSize';
+import { automaticDownloadLimitBytesFor } from '../../shared/web/messageAttachmentSize';
 
 export interface WhatsappFileJob extends WhatsappAttachmentRow {
   account_id: string;
@@ -75,7 +75,7 @@ export function pendingWhatsappFile(db: Db, account: string, now: number = Date.
       AND (d.requested_at IS NOT NULL OR (a.declared_size>=0 AND a.declared_size<?))
     ${hasRetainedVersionStore(db) ? `AND NOT ${acquisitionRetiredSql('whatsapp_attachments', 'd.attachment_id')}` : ''}
     ORDER BY ${retry.nextTry}, d.requested_at IS NULL, d.requested_at DESC, m.timestamp DESC, d.attachment_id LIMIT 1`,
-  ).get(account, now, MESSAGE_ATTACHMENT_AUTO_LIMIT) as { id: string } | undefined;
+  ).get(account, now, automaticDownloadLimitBytesFor('whatsapp')) as { id: string } | undefined;
   return row ? whatsappFileJob(db, row.id) : undefined;
 }
 
@@ -145,16 +145,8 @@ export function deferOlderWhatsappFiles(db: Db, account: string, now: number): n
       JOIN whatsapp_attachments a ON a.id=d.attachment_id
       WHERE d.account_id=? AND d.state='pending' AND d.requested_at IS NULL
         AND (a.declared_size IS NULL OR a.declared_size<0 OR a.declared_size>=?) LIMIT 100)`,
-  ).run(now, account, MESSAGE_ATTACHMENT_AUTO_LIMIT).changes;
-  const queued = stmt(
-    db,
-    `UPDATE whatsapp_attachment_downloads SET state='pending',updated_at=?
-    WHERE attachment_id IN (SELECT d.attachment_id FROM whatsapp_attachment_downloads d
-      JOIN whatsapp_attachments a ON a.id=d.attachment_id JOIN whatsapp_messages m ON m.record_id=a.record_id
-      WHERE d.account_id=? AND d.state='on-demand' AND d.requested_at IS NULL AND d.error_code IS NULL
-        AND m.deleted_at IS NULL AND a.downloadable=1 AND a.declared_size>=0 AND a.declared_size<? LIMIT 100)`,
-  ).run(now, account, MESSAGE_ATTACHMENT_AUTO_LIMIT).changes;
-  return deferred + queued;
+  ).run(now, account, automaticDownloadLimitBytesFor('whatsapp')).changes;
+  return deferred;
 }
 /**
  * An explicit Download queues on-demand media and expired media, which can

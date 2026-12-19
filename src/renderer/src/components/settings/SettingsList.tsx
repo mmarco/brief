@@ -1,9 +1,11 @@
+import { ConnectionChecks } from '../ConnectionChecks';
+import { useFileSettings, providerName } from './FileAnalysis';
 import { Fragment, useState, type KeyboardEvent } from 'react';
 import { DrilldownLink as Link } from '../NavigationLink.js';
-import { useLocation } from 'react-router-dom';
 import {
   appStatus,
-  accountGroupSummary,
+  brandIndexSummary,
+  importStatus,
   BRIEF_SECTIONS,
   type AppEntry,
   type BrandView,
@@ -11,9 +13,7 @@ import {
 } from '../../lib/settingsBrands.js';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/tooltip.js';
 import { StatusMark } from '../StatusMark.js';
-import { Button } from '../ui/button.js';
 import { BrandTile } from './BrandTile.js';
-import { RepairSignIns, type RepairSignInsProps } from './RepairSignIns.js';
 import type { SourceSyncSnapshot } from '../../../../shared/web/sourceSyncStatus.js';
 
 type Availability = 'current' | 'loading' | 'unavailable';
@@ -22,12 +22,14 @@ function Health({
   name,
   summary,
   apps,
+  syncStatuses,
   availability,
   testId,
 }: {
   name: string;
   summary: BrandView['summary'];
   apps: readonly AppEntry[];
+  syncStatuses: readonly SourceSyncSnapshot[];
   availability: Availability;
   testId?: string;
 }): JSX.Element {
@@ -42,7 +44,7 @@ function Health({
           type="button"
           className="settings-health"
           data-availability={availability}
-          aria-label={`${name}: ${text}`}
+          aria-label={`Show ${name} status: ${text}`}
           onClick={(event) => {
             event.preventDefault();
             setOpen(true);
@@ -59,8 +61,19 @@ function Health({
         <div>{text}</div>
         {current &&
           apps.map((entry) => (
-            <div key={entry.source}>
-              {entry.app} · {appStatus(entry).text}
+            <div key={`${entry.source}:${entry.account?.id ?? entry.retained?.id ?? 'source'}`}>
+              {entry.app} ·{' '}
+              {
+                (
+                  importStatus(
+                    entry,
+                    syncStatuses.find(
+                      (row) =>
+                        row.source === entry.source && row.accountId === (entry.account?.id ?? entry.retained?.id),
+                    ) ?? null,
+                  ) ?? appStatus(entry)
+                ).text
+              }
             </div>
           ))}
       </TooltipContent>
@@ -72,18 +85,18 @@ export function SettingsList({
   current,
   brands,
   availability = 'current',
-  repair,
   syncStatuses = [],
+  syncStale = false,
+  syncLoaded,
 }: {
+  syncStale?: boolean;
+  syncLoaded?: boolean;
   current: SettingsSection | null;
   brands: readonly BrandView[];
   availability?: Availability;
-  /** Repair sign-ins for every account that needs sign-in (add-browser-session-sources D17). */
-  repair?: RepairSignInsProps;
   syncStatuses?: readonly SourceSyncSnapshot[];
 }): JSX.Element {
-  const selectedAccount = new URLSearchParams(useLocation().search).get('account');
-  const [collapsed, setCollapsed] = useState<Partial<Record<BrandView['id'], boolean>>>({});
+  const { status } = useFileSettings();
   const onKeyDown = (event: KeyboardEvent<HTMLElement>): void => {
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
     const links = [...event.currentTarget.querySelectorAll<HTMLAnchorElement>('a.settings-list__item')];
@@ -104,7 +117,14 @@ export function SettingsList({
             aria-current={current === section.id ? 'page' : undefined}
             data-testid={`settings-section-${section.id}`}
           >
-            {section.label}
+            <span>
+              {section.label}
+              {section.id === 'search-and-assistant' && status && (
+                <small aria-hidden="true" className="file-active-label">
+                  Active AI · {providerName(status.vendor)}
+                </small>
+              )}
+            </span>
           </Link>
         </Fragment>
       ))}
@@ -116,108 +136,48 @@ export function SettingsList({
         Priority rules
       </Link>
       <p className="settings-list__group">Accounts &amp; sources</p>
-      {repair ? <RepairSignIns {...repair} /> : null}
+      {syncLoaded === false ? (
+        <p className="settings-note" role="status">
+          Checking connections…
+        </p>
+      ) : (
+        syncLoaded && <ConnectionChecks rows={syncStatuses} stale={syncStale || availability === 'unavailable'} />
+      )}
       <TooltipProvider delayDuration={100}>
         {brands.map((brand) => {
-          const single = brand.blocks.length === 1 && brand.id !== 'apple' ? brand.blocks[0] : undefined;
-          const grouped = brand.blocks.length > 1;
-          const expanded = collapsed[brand.id] !== true;
-          const name = single ? `${brand.label} · ${single.title}` : brand.label;
-          const shortName =
-            single && brand.id === 'whatsapp' && /\d{4}$/.test(single.title)
-              ? `${brand.label} · …${single.title.slice(-4)}`
-              : name;
-          const mark = single?.summary ?? brand.summary;
-          const device = brand.deviceSummary ?? brand.summary;
-          const mac = brand.id === 'apple' && brand.mac.length > 0;
-          const showMark = !!single || (!brand.blocks.length && !mac);
+          const mark = syncStale
+            ? { kind: 'off' as const, text: 'Status unavailable' }
+            : brandIndexSummary(brand, syncStatuses);
+          const apps = [...brand.mac, ...brand.blocks.flatMap((block) => block.apps)].filter((app) => !app.synthetic);
           const href = `/settings/${brand.id}`;
-          const accountHref = (key: string) => `${href}?account=${encodeURIComponent(key)}`;
-          const actionable = (summary: BrandView['summary']) =>
-            availability === 'current' && ['err', 'need'].includes(summary.kind);
           return (
-            <Fragment key={brand.id}>
-              <div className="settings-list__row">
-                <Link
-                  to={single ? accountHref(single.key) : href}
-                  className="settings-list__item"
-                  aria-label={name}
-                  title={name}
-                  aria-current={
-                    current === brand.id &&
-                    (!selectedAccount || (grouped && !expanded) || single?.key === selectedAccount)
-                      ? 'page'
-                      : undefined
-                  }
-                  data-testid={`settings-section-${brand.id}`}
-                >
-                  <BrandTile id={brand.id} label={brand.label} />
-                  <span>{shortName}</span>
-                  {showMark && actionable(mark) && <small>{mark.text}</small>}
-                </Link>
-                {showMark && (
-                  <Health
-                    name={name}
-                    summary={mark}
-                    apps={single?.apps ?? brand.mac}
-                    availability={availability}
-                    testId={`settings-summary-${brand.id}`}
-                  />
-                )}
-              </div>
-              {grouped && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  className="settings-accounts-toggle"
-                  aria-expanded={expanded}
-                  aria-controls={`settings-list-accounts-${brand.id}`}
-                  onClick={() => setCollapsed((old) => ({ ...old, [brand.id]: !old[brand.id] }))}
-                  data-testid={`settings-list-accounts-${brand.id}-toggle`}
-                >
-                  <span aria-hidden="true">{expanded ? '▾' : '▸'}</span>
-                  {accountGroupSummary(brand, syncStatuses)}
-                </Button>
-              )}
-              {mac && (
-                <div className="settings-list__row settings-list__row--account">
-                  <Link to={href} className="settings-list__item settings-list__item--plain">
-                    Apps{actionable(device) && <small>{device.text}</small>}
-                  </Link>
-                  <Health
-                    name="Apple · Apps"
-                    summary={device}
-                    apps={brand.mac}
-                    availability={availability}
-                    testId="settings-summary-apple"
-                  />
-                </div>
-              )}
-              {!single && (
-                <div id={`settings-list-accounts-${brand.id}`} className="settings-accounts-list">
-                  {(!grouped || expanded) &&
-                    brand.blocks.map((block) => (
-                      <div key={block.key} className="settings-list__row settings-list__row--account">
-                        <Link
-                          to={accountHref(block.key)}
-                          className="settings-list__item settings-list__item--plain"
-                          aria-label={`${brand.label} · ${block.title} · ${block.apps.map((app) => app.app).join(', ')}`}
-                          aria-current={current === brand.id && selectedAccount === block.key ? 'page' : undefined}
-                        >
-                          {block.title}
-                          {actionable(block.summary) && <small>{block.summary.text}</small>}
-                        </Link>
-                        <Health
-                          name={`${brand.label} · ${block.title}`}
-                          summary={block.summary}
-                          apps={block.apps}
-                          availability={availability}
-                        />
-                      </div>
-                    ))}
-                </div>
-              )}
-            </Fragment>
+            <div key={brand.id} className="settings-list__row">
+              <Link
+                to={href}
+                className="settings-list__item"
+                aria-label={`${brand.label}: ${availability === 'current' ? mark.text : availability === 'loading' ? 'Checking status' : 'Status unavailable'}`}
+                aria-current={current === brand.id ? 'page' : undefined}
+                data-testid={`settings-section-${brand.id}`}
+              >
+                <BrandTile id={brand.id} label={brand.label} />
+                <span className="settings-list__name">{brand.label}</span>
+                <small className={`settings-list__summary settings-list__summary--${mark.kind}`}>
+                  {availability === 'current'
+                    ? mark.text
+                    : availability === 'loading'
+                      ? 'Checking status'
+                      : 'Status unavailable'}
+                </small>
+              </Link>
+              <Health
+                name={brand.label}
+                summary={mark}
+                apps={apps}
+                syncStatuses={syncStatuses}
+                availability={availability}
+                testId={`settings-summary-${brand.id}`}
+              />
+            </div>
           );
         })}
       </TooltipProvider>

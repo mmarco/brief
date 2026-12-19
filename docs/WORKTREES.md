@@ -8,7 +8,9 @@ Codex, Conductor or a plain `git worktree add`). Background is in
 
 Use a fresh native PowerShell terminal inheriting the installed tool PATH. Run `pwsh -NoProfile -File scripts/setup-worktree.ps1 -Mode Full` in the worktree, then `pwsh -NoProfile -File scripts/windows/worktree-action.ps1 -Action Doctor`. Full setup and Doctor passed in two independent worktrees with separate dependencies/resources and indexes; exact commits are in [the worktree evidence](validation/windows-worktrees.md). Reuse the managed tool/cache root, and install dependencies within each checkout. Profiles, credentials and provider stores stay outside setup.
 
-`npm run dev` selects the native launcher. Local package validation uses `npm run package:win:arm64:dir` and `npm run package:win:arm64`; both target ARM64 and disable publication/signing. The packaged/native smoke passes with System32-only PATH. Both public Windows helper prereleases are published and verified. Current explicit Full/warm setup, Doctor and lock-drift checks pass in the fresh managed worktree. Source/model participation, automatic managed setup and final Windows/Mac gates remain open. See [the current development handoff](validation/windows-native-candidate.md). See [packaging](validation/windows-packaging.md) and [parity](validation/windows-arm64.md). The remainder of this guide describes macOS's shared bundle.
+Install the pinned Visual Studio Build Tools and Windows SDK once per machine. New worktrees find the installation through `vswhere` during native builds and tests. Brief uses the resolved installation path when Visual Studio reports one. No worktree-specific compiler path or PATH entry is necessary.
+
+`npm run dev` selects the native launcher. Local package validation uses `npm run package:win:arm64:dir` and `npm run package:win:arm64`; both target ARM64 and disable publication/signing. The packaged/native smoke passes with System32-only PATH. Both approved private Windows helper prereleases are published and verified. Current explicit Full/warm setup, Doctor and lock-drift checks pass in the fresh managed worktree. Source/model participation, automatic managed setup and final Windows/Mac gates remain open. See [the current development handoff](validation/windows-native-candidate.md). See [packaging](validation/windows-packaging.md) and [parity](validation/windows-arm64.md). The remainder of this guide describes macOS's shared bundle.
 
 ## TL;DR
 
@@ -43,8 +45,8 @@ npm ci
   no longer does this itself)
 - rebuilds the native modules for Electron (`scripts/rebuild-native.cjs`,
   `electron-builder install-app-deps`)
-- installs the pinned helpers (`imsg`, `reader-media`, `ollama` and
-  `llama-prism`) into `resources/`. In
+- installs the pinned helpers (`imsg`, `reader-media` and `ollama`) into
+  `resources/`. In
   a linked worktree it clones the main checkout's copy when that has the same
   version and sha256 and whose code is signed by the helper's upstream team
   (instant, offline, no extra disk on APFS), and downloads only otherwise.

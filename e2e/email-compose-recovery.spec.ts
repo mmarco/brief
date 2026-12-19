@@ -16,7 +16,7 @@ import {
   composeRegion,
   closeEmailFixture,
   connectFixtureMail,
-  expectQuitAnnounced,
+  expectSendStarted,
   mailFixtureProviders,
   fillComposeBody,
   fixtureProfile,
@@ -27,6 +27,8 @@ import {
   reportComposeStatusFailure,
   addRecipient,
   recipientAddresses,
+  readerReplyBox,
+  toolbarReply,
 } from './helpers/emailComposeFixture';
 import { connectGoogleFixture, reconnectGoogleFixture } from './helpers/googleBrowserFixture';
 import { FIXTURE_MAILBOX_IDS } from './helpers/gmailFixtureMail';
@@ -49,7 +51,7 @@ test('a blank-subject private draft survives restart for every fixture mail acco
       await expect(composer).toBeVisible();
       await addRecipient(composer, 'To', 'ana@example.test');
       await fillComposeBody(launched.page, `Private recovery for ${provider}`);
-      await expect(composer.locator('.mail-composer__status [role="status"]')).toContainText('Saved locally', {
+      await expect(composer.locator('.mail-composer__status [role="status"]')).toHaveText('Saved in Brief', {
         timeout: 20_000,
       });
       await expect(composer.getByRole('button', { name: 'Send', exact: true })).toBeDisabled();
@@ -153,7 +155,7 @@ const composeStatus = (region: ReturnType<typeof composeRegion>) =>
 const outcomeUnknown = (region: ReturnType<typeof composeRegion>) =>
   region.getByRole('status', { name: 'Outcome unknown', exact: true });
 
-/** A new Gmail message saved to Gmail's fake, ready to send. */
+/** New messages stay private until Send. */
 async function writeGmailMessage(page: Page, account: ComposeAccount, subject: string, body: string) {
   await navigateMail(page, `/inbox/compose?source=gmail&account=${encodeURIComponent(account.accountId)}`);
   const composer = composeRegion(page);
@@ -162,7 +164,7 @@ async function writeGmailMessage(page: Page, account: ComposeAccount, subject: s
   await composer.getByLabel('Subject', { exact: true }).fill(subject);
   await fillComposeBody(page, body);
   try {
-    await expect(composeStatus(composer)).toHaveText('Saved to Gmail', { timeout: 20_000 });
+    await expect(composeStatus(composer)).toHaveText('Saved in Brief', { timeout: 20_000 });
   } catch (error) {
     await reportComposeStatusFailure(page, 'gmail');
     throw error;
@@ -170,13 +172,13 @@ async function writeGmailMessage(page: Page, account: ComposeAccount, subject: s
   return composer;
 }
 
-/** Send past Undo; no Sent message shows in time, so the composer stays on Outcome unknown. */
+/** Send; no Sent message shows in time, so the composer stays on Outcome unknown. */
 async function sendIntoUnknown(page: Page, composer: ReturnType<typeof composeRegion>): Promise<void> {
   await composer.getByRole('button', { name: 'Send', exact: true }).click();
-  await expect(composer.getByRole('button', { name: 'Undo', exact: true })).toBeVisible();
+  await expect(composer.getByRole('button', { name: 'Undo', exact: true })).toHaveCount(0);
   try {
-    // The Sent search confirms a send for 30 s (GMAIL_SEND_CONFIRM_MS) before the outcome is unknown.
-    await expect(outcomeUnknown(composer)).toBeVisible({ timeout: 60_000 });
+    // Provider draft creation precede the 30 s Sent search.
+    await expect(outcomeUnknown(composer)).toBeVisible({ timeout: CHECK_MS });
   } catch (error) {
     await reportComposeStatusFailure(page, 'gmail');
     throw error;
@@ -220,7 +222,8 @@ test('Gmail lost send stays Outcome unknown across relaunch and Check again neve
     const account = await connectGmail(launched, profile);
     await gmailControl(launched.app).setSendOutcome('lost');
     const gone = await writeGmailMessage(launched.page, account, T.goneSubject, T.gone);
-    expect(fixtureDraftsHolding(profile, T.gone)).toHaveLength(1);
+    expect(fixtureDraftsHolding(profile, T.gone)).toHaveLength(0);
+    expect(fixtureSends(profile)).toEqual({ calls: 0, sent: [] });
     await sendIntoUnknown(launched.page, gone);
     expect(fixtureDraftsHolding(profile, T.gone)).toHaveLength(1);
     // The one dispatch reached the fixture Gmail; it sent nothing.
@@ -261,9 +264,13 @@ test('Gmail lost send stays Outcome unknown across relaunch and Check again neve
     expect(fixtureSends(profile).sent).toHaveLength(1);
     try {
       await expect(async () => {
-        await outcomeUnknown(open).getByRole('button', { name: 'Check again', exact: true }).click({ timeout: 2_000 });
-        // Sent confirmed ends the composer.
-        await expect(open).toHaveCount(0, { timeout: 3_000 });
+        if (await outcomeUnknown(open).isVisible())
+          await outcomeUnknown(open)
+            .getByRole('button', { name: 'Check again', exact: true })
+            .click({ timeout: 2_000 });
+        // The composer can stay open showing Sent after Check again confirms the attempt.
+        await expect(outcomeUnknown(open)).toHaveCount(0, { timeout: 3_000 });
+        expect(attemptStates(profile)).toEqual(['unknown', 'sent-confirmed']);
       }).toPass({ timeout: CHECK_MS, intervals: [2_000] });
     } catch (error) {
       await reportComposeStatusFailure(launched.page, 'gmail');
@@ -289,8 +296,8 @@ test('Gmail lost send stays Outcome unknown across relaunch and Check again neve
     await expect(outcomeUnknown(checking)).toBeVisible();
     await outcomeUnknown(checking).getByRole('button', { name: 'Check again', exact: true }).click();
     try {
-      // Sent confirmed ends the composer.
-      await expect(checking).toHaveCount(0, { timeout: 20_000 });
+      await expect(outcomeUnknown(checking)).toHaveCount(0, { timeout: 20_000 });
+      expect(attemptStates(profile)).toEqual(['unknown', 'sent-confirmed', 'sent-confirmed']);
     } catch (error) {
       await reportComposeStatusFailure(launched.page, 'gmail');
       throw error;
@@ -303,23 +310,35 @@ test('Gmail lost send stays Outcome unknown across relaunch and Check again neve
   }
 });
 
-test('failed provider save keeps private text, warns on leave and recovers after relaunch without sending', async () => {
+test('failed provider save keeps private text, warns on leave and recovers after relaunch without sending', async () =>
+  checkFailedSave(false));
+test('failed Gmail reply warns before New message', async () => checkFailedSave(true));
+
+async function checkFailedSave(viaSidebar: boolean): Promise<void> {
   test.setTimeout(240_000);
   const profile = fixtureProfile('email-compose-save-fail');
-  const subject = 'Provider save refused';
+  const subject = 'Re: Weekly digest';
   const body = 'Kept privately while Gmail refused the save.';
   let launched: Awaited<ReturnType<typeof launchEmailFixture>> | null = null;
   try {
     launched = await launchEmailFixture(profile);
     const account = await connectGmail(launched, profile);
-    // Gmail refuses every later draft save.
+    // A reply still autosaves to Gmail. A new message would stay local until Send.
     await gmailControl(launched.app).failNextSave();
-    await navigateMail(launched.page, `/inbox/compose?source=gmail&account=${encodeURIComponent(account.accountId)}`);
-    const composer = composeRegion(launched.page);
+    const { page } = launched;
+    const thread = await page.evaluate(async () =>
+      (await window.brief.listInboxConversations({ source: 'gmail', limit: 50 })).rows.find(
+        (row) => row.representative.title === 'Weekly digest',
+      ),
+    );
+    if (!thread) throw new Error('Missing Gmail fixture thread');
+    await navigateMail(page, `/inbox?source=gmail&record=${encodeURIComponent(thread.targetId)}`);
+    await expect(page.getByTestId('inbox-email-history')).toBeVisible();
+    await toolbarReply(page, page.locator(`[data-inbox-email="${thread.representative.id}"]`));
+    const composer = readerReplyBox(page).getByRole('region', { name: 'Reply', exact: true });
     await expect(composer).toBeVisible();
-    await addRecipient(composer, 'To', 'ana@example.test');
-    await composer.getByLabel('Subject', { exact: true }).fill(subject);
-    await fillComposeBody(launched.page, body);
+    await expect(composer.getByLabel('Subject', { exact: true })).toHaveValue(subject);
+    await composer.getByRole('textbox', { name: 'editable markdown' }).fill(body);
     // The provider save was attempted and refused (the fixture Gmail saved nothing); the text is held on this Mac.
     await expect
       .poll(
@@ -337,13 +356,30 @@ test('failed provider save keeps private text, warns on leave and recovers after
       .toBe(true);
     await expect(composeStatus(composer)).toHaveText('Saved locally · Not saved to Gmail');
     expect(fixtureDraftsHolding(profile, body)).toHaveLength(0);
-    // Close warns: the last changes are not at the provider.
-    await composer.getByRole('button', { name: 'Close', exact: true }).click();
-    const leave = launched.page.getByRole('alertdialog');
-    await expect(leave).toContainText('Your last changes are not saved');
+    const leave = page.getByRole('alertdialog');
+    const link = page.getByRole('link', { name: 'New message' });
+    if (viaSidebar) {
+      const before = page.url();
+      await link.click();
+      await expect(leave).toContainText('Your last changes are not saved');
+      expect(page.url()).toBe(before);
+      await leave.getByRole('button', { name: 'Keep editing' }).click();
+      const editor = composer.getByRole('textbox', { name: 'editable markdown' });
+      await expect(editor).toContainText(body);
+      await expect(composer.getByLabel('Subject', { exact: true })).toHaveValue(subject);
+      // Gmail's missing save receipt leaves the outcome uncertain. Keep that existing lock.
+      await expect(editor).toHaveAttribute('aria-readonly', 'true');
+      await expect(composeStatus(composer)).toHaveText('Saved locally · Not saved to Gmail');
+      await link.click();
+    }
+    const quit = viaSidebar ? null : await requestQuit(launched.app, page);
+    await expect(leave).toContainText('Your last changes are not saved', { timeout: 60_000 });
     await leave.getByRole('button', { name: 'Leave anyway', exact: true }).click();
-    await expect(launched.page.locator('.mail-composer')).toHaveCount(0);
-    await closeEmailFixture(launched);
+    if (quit) await quit.closed;
+    else {
+      await expect(page.getByTestId('message-compose')).toBeVisible();
+      await closeEmailFixture(launched);
+    }
     launched = null;
 
     // After the relaunch the Google sign-in is gone, so nothing reaches Gmail.
@@ -360,14 +396,14 @@ test('failed provider save keeps private text, warns on leave and recovers after
     const resumed = composeRegion(launched.page, 'Edit draft');
     await expect(resumed.getByRole('textbox', { name: 'editable markdown' })).toContainText(body);
     await expect(resumed.getByLabel('Subject', { exact: true })).toHaveValue(subject);
-    await expect.poll(() => recipientAddresses(resumed, 'To')).toEqual(['ana@example.test']);
+    await expect.poll(() => recipientAddresses(resumed, 'To')).toEqual(['digest@example.net']);
     expect(fixtureDraftsHolding(profile, body)).toHaveLength(0);
     expect(fixtureSends(profile)).toEqual({ calls: 0, sent: [] });
   } finally {
     if (launched) await closeEmailFixture(launched);
     removeFixtureProfile(profile);
   }
-});
+}
 
 /** The states of the profile's private send attempts, oldest first. */
 const attemptStates = (profile: string): string[] => {
@@ -381,13 +417,12 @@ const attemptStates = (profile: string): string[] => {
   }
 };
 
-/**
- * A normal Quit (Command-Q's `app.quit()`) during Undo (REV-32, D4). It waits for main's drain to announce the quit on
- * the pending Send (an `undo` status with `quitting`), not for the quitting note: the note shows only while the
- * countdown runs, so under load it can already be gone, and the outcome is pinned by the counters after the quit.
- * The note's rendering is MailComposer.test.ts's. Returns a promise that settles once the process has gone.
- */
-async function quitDuringUndo(app: FixtureApp, page: Page): Promise<{ closed: Promise<void> }> {
+async function quitAfterSend(app: FixtureApp, page: Page): Promise<{ closed: Promise<void> }> {
+  await expectSendStarted(page);
+  return requestQuit(app, page);
+}
+
+async function requestQuit(app: FixtureApp, page: Page): Promise<{ closed: Promise<void> }> {
   // Windows observes the window closing first, then settles the native handle and releases its profile lease.
   const electronApp = app as Partial<ElectronApplication>;
   const closed = (
@@ -400,14 +435,13 @@ async function quitDuringUndo(app: FixtureApp, page: Page): Promise<{ closed: Pr
   await app.evaluate(({ app: electronApp }) => {
     setTimeout(() => electronApp.quit(), 0);
   });
-  await expectQuitAnnounced(page);
   // Wrapped: an async function's returned promise would be awaited with it.
   return { closed };
 }
 
 // REV-32 (D4) for Outlook: the dispatch at quit goes through the fixture Outlook web app once. Its send count lives in
 // main's memory, so main writes it into the owned profile as it quits (`will-quit`), and the spec reads it.
-test('Outlook normal Quit during Undo sends once', async () => {
+test('Outlook normal Quit after Send sends once', async () => {
   test.setTimeout(300_000);
   const profile = fixtureProfile('email-compose-outlook-quit');
   const ledger = join(profile, 'outlook-calls-at-quit.json');
@@ -424,9 +458,9 @@ test('Outlook normal Quit during Undo sends once', async () => {
     await expect(composer).toBeVisible();
     await addRecipient(composer, 'To', 'ana@example.test');
     await composer.getByLabel('Subject', { exact: true }).fill('Outlook sent while quitting');
-    await fillComposeBody(launched.page, 'Quit came during Undo; Outlook still got this once.');
+    await fillComposeBody(launched.page, 'Quit came after Send; Outlook still got this once.');
     try {
-      await expect(composer.locator('.mail-composer__status [role="status"]')).toHaveText('Saved to Outlook', {
+      await expect(composeStatus(composer)).toHaveText('Saved in Brief', {
         timeout: 30_000,
       });
     } catch (error) {
@@ -448,8 +482,8 @@ test('Outlook normal Quit during Undo sends once', async () => {
       { file: ledger, email: OUTLOOK_PERSONAL.email },
     );
     await composer.getByRole('button', { name: 'Send', exact: true }).click();
-    await expect(composer.getByRole('button', { name: 'Undo', exact: true })).toBeVisible();
-    const { closed } = await quitDuringUndo(launched.app, launched.page);
+    await expect(composer.getByRole('button', { name: 'Undo', exact: true })).toHaveCount(0);
+    const { closed } = await quitAfterSend(launched.app, launched.page);
     await closed;
     launched = null;
     const sends = JSON.parse(readFileSync(ledger, 'utf8')) as number;
@@ -478,13 +512,12 @@ test('send-hang at quit records Outcome unknown and relaunch offers only Check a
     const account = await connectGmail(launched, profile);
     await gmailControl(launched.app).setSendOutcome('lost');
     const composer = await writeGmailMessage(launched.page, account, subject, body);
-    await composer.getByRole('button', { name: 'Send', exact: true }).click();
-    await expect(composer.getByRole('button', { name: 'Undo', exact: true })).toBeVisible();
     const started = Date.now();
-    const { closed } = await quitDuringUndo(launched.app, launched.page);
+    await composer.getByRole('button', { name: 'Send', exact: true }).click();
+    const { closed } = await quitAfterSend(launched.app, launched.page);
     await closed;
     launched = null;
-    // The countdown (5 s) and the bound (30 s) both ran before Brief quit.
+    // A lost result must still wait for the dispatch deadline.
     expect(Date.now() - started).toBeGreaterThanOrEqual(30_000);
     expect(fixtureSends(profile)).toEqual({ calls: 1, sent: [] });
     expect(attemptStates(profile)).toEqual(['unknown']);

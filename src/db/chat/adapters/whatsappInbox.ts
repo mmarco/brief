@@ -2,7 +2,7 @@ import { chatStartProviderUnreadSql, withLocalReadChoice } from './readSql';
 import type { ChatSourceAdapter } from './types';
 
 const incoming = "m.direction='incoming'";
-const providerUnreadSql = chatStartProviderUnreadSql(incoming);
+const providerUnreadSql = chatStartProviderUnreadSql(incoming, false);
 
 /** Native WhatsApp Inbox and attention facts without reader dependencies. */
 export const whatsappInboxFacts = {

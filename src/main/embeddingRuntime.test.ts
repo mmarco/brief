@@ -96,6 +96,18 @@ describe('createEmbeddingRuntime (self-contained-mac-install D4)', () => {
     expect(h.spawn).toHaveBeenCalledTimes(1);
   });
 
+  it('isolates the Windows helper home and keeps system paths without provider credentials', async () => {
+    const h = harness();
+    const runtime = runtimeFor(h, {
+      baseEnv: { SystemRoot: 'C:/Windows', TEMP: 'C:/Temp', USERPROFILE: 'C:/User', OPENROUTER_API_KEY: 'secret' },
+    });
+    await runtime.ensure();
+    const env = h.spawn.mock.calls[0]![2].env;
+    expect(env).toMatchObject({ SystemRoot: 'C:/Windows', USERPROFILE: '/profile/models/ollama', TEMP: 'C:/Temp' });
+    expect(env).not.toHaveProperty('OPENROUTER_API_KEY');
+    await runtime.stop();
+  });
+
   it('spawns the bundled runtime when 11434 answers with an incompatible version', async () => {
     const h = harness();
     const runtime = runtimeFor(h, { external: '0.1.0' });

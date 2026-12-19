@@ -1,0 +1,284 @@
+/* Apple and Google account geometry in the compact source Settings pages. */
+.brief-theme [data-testid='settings-brand-apple'] [data-testid='settings-apple-mac'] .account-block {
+  gap: 2px;
+  padding-block: 0;
+  padding-bottom: 24px;
+}
+
+.brief-theme [data-testid='settings-brand-apple'] .settings-apple-permission-action {
+  padding-top: 8px;
+  padding-left: 12px;
+}
+.brief-theme [data-testid='settings-brand-apple'] .settings-apple-permission-action .linklike {
+  color: var(--brief-ink);
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.brief-theme [data-testid='settings-brand-apple'] [data-testid='settings-apple-permissions'] .settings-permission {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.brief-theme
+  [data-testid='settings-brand-apple']
+  [data-testid='settings-apple-permissions']
+  .settings-permission
+  > .settings-app__main {
+  width: 100%;
+}
+
+.brief-theme [data-testid='settings-brand-apple'] [data-testid='settings-apple-mac'] .settings-app {
+  padding-block: 1px;
+}
+
+.brief-theme
+  [data-testid='settings-brand-apple']
+  .settings-account.account-block:not(.account-block--single)
+  .settings-app {
+  padding-block: 2px;
+}
+
+.brief-theme [data-testid='settings-brand-apple'] .settings-account.account-block:not(.account-block--single) {
+  padding-bottom: 16px;
+}
+.brief-theme [data-testid='settings-brand-apple'] .account-block .settings-app--compact {
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  column-gap: 8px;
+}
+.brief-theme [data-testid='settings-brand-apple'] .account-block:not(.account-block--single) .settings-app--compact {
+  min-height: 37px;
+}
+.brief-theme
+  [data-testid='settings-brand-apple']
+  .account-block:not(.account-block--single)
+  .settings-app--compact:not(:has(> .settings-app__actions)) {
+  grid-template-columns: 16px minmax(0, 1fr);
+}
+.brief-theme [data-testid='settings-brand-apple'] .settings-app--compact .settings-app__logo,
+.brief-theme [data-testid='settings-brand-apple'] .settings-app--compact .settings-app__logo img {
+  width: 16px;
+  height: 16px;
+}
+.brief-theme [data-testid='settings-brand-apple'] .settings-app--compact .settings-app__summary {
+  gap: 8px;
+}
+.brief-theme [data-testid='settings-brand-apple'] .settings-app--compact .settings-app__main:has(.settings-more) {
+  align-items: center;
+}
+.brief-theme
+  [data-testid='settings-brand-apple']
+  .settings-app--compact
+  .brief-status-mark[data-status='on']
+  .brief-status-mark__square,
+.brief-theme
+  [data-testid='settings-brand-apple']
+  .settings-app--compact:has([data-testid$='-set-aside'])
+  .brief-status-mark[data-status='need']
+  .brief-status-mark__square {
+  display: none;
+}
+.brief-theme [data-testid='settings-brand-apple'] .settings-app--compact .brief-status-mark[data-status='on'],
+.brief-theme
+  [data-testid='settings-brand-apple']
+  .settings-app--compact:has([data-testid$='-set-aside'])
+  .brief-status-mark[data-status='need'] {
+  color: var(--brief-muted);
+}
+.brief-theme [data-testid='settings-brand-apple'] .settings-app--compact [data-testid$='-set-aside'] {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  text-decoration-color: var(--brief-input);
+}
+.brief-theme
+  [data-testid='settings-brand-apple']
+  .settings-account.account-block:not(.account-block--single)
+  .settings-app:has([data-testid$='-set-aside']) {
+  padding-block: 6px;
+}
+.brief-theme
+  [data-testid='settings-brand-apple']
+  .settings-account.account-block:not(.account-block--single):has([data-testid$='-set-aside']) {
+  padding-bottom: 8px;
+}
+
+.brief-theme [data-testid='settings-brand-apple'] [data-testid='settings-apple-mac'] {
+  margin-bottom: -12px;
+}
+
+.brief-theme [data-testid='settings-brand-apple'] .account-block--single[data-connection='kept'] {
+  align-content: start;
+  gap: 2px;
+  padding-block: 0;
+  min-height: 123px;
+}
+
+.brief-theme [data-testid='settings-brand-apple'] .account-block--single[data-connection='kept'] .settings-app {
+  padding-block: 1px;
+}
+.brief-theme [data-testid='settings-brand-apple'] .account-block--single .settings-app__name:empty,
+.brief-theme
+  [data-testid='settings-brand-apple']
+  .account-block--single
+  .settings-app__summary
+  .brief-status-mark__square {
+  display: none;
+}
+
+.brief-theme [data-testid='settings-brand-google'] .account-block {
+  row-gap: 0;
+}
+.brief-theme [data-testid='settings-brand-google'] .account-block[data-connection='sign-in-needed'] {
+  background: light-dark(#fff4f1, color-mix(in srgb, var(--error) 8%, var(--brief-surface)));
+  border-top-color: var(--error);
+}
+.brief-theme [data-testid='settings-brand-google'] .account-block[data-connection='sign-in-needed'] > header {
+  align-items: start;
+}
+.brief-theme
+  [data-testid='settings-brand-google']
+  .account-block[data-connection='sign-in-needed']
+  .settings-account__identity {
+  gap: 4px;
+  padding-top: 0;
+  min-height: 34px;
+}
+.brief-theme [data-testid='settings-brand-google'] .account-block__status .brief-ui-button--compact {
+  padding-inline: 7px;
+}
+.brief-theme
+  [data-testid='settings-brand-google']
+  .account-block[data-connection='sign-in-needed']
+  .settings-account__title {
+  padding-bottom: 0;
+}
+.brief-theme
+  [data-testid='settings-brand-google']
+  .account-block[data-connection='sign-in-needed']
+  .account-block__status {
+  gap: 6px;
+}
+.brief-theme [data-testid='settings-brand-google'] .settings-account__head {
+  border-bottom: 0;
+}
+.brief-theme
+  [data-testid='settings-brand-google']
+  .settings-app--compact
+  .settings-app__summary
+  .brief-status-mark:is([data-status='on'], [data-status='off'], [data-status='busy'])
+  .brief-status-mark__square {
+  display: none;
+}
+.brief-theme
+  [data-testid='settings-brand-google']
+  .account-block:has(.account-block__apps > .settings-account__detail)
+  > header {
+  padding-bottom: 4px;
+}
+.brief-theme [data-testid='settings-brand-google'] .account-block__apps > .settings-account__detail {
+  margin: 0;
+  padding-bottom: 16px;
+}
+.brief-theme
+  [data-testid='settings-brand-google']
+  .settings-app--compact
+  .brief-status-mark:is([data-status='on'], [data-status='off'], [data-status='busy'])
+  .brief-status-mark__label {
+  color: var(--brief-muted);
+}
+.brief-theme [data-testid='settings-brand-google'] .account-block:not(.account-block--single) .settings-app {
+  min-height: 37.33px;
+  padding-block: 2px;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  column-gap: 8px;
+}
+.brief-theme
+  [data-testid='settings-brand-google']
+  .account-block:not(.account-block--single)
+  .settings-app:has(.settings-compact-progress) {
+  min-height: 58px;
+}
+.brief-theme [data-testid='settings-brand-google'] .account-block[data-connection='connected'] {
+  padding-bottom: 3px;
+}
+.brief-theme
+  [data-testid='settings-brand-google']
+  .settings-app--compact:has(.settings-compact-progress):not(:has(.settings-app__actions)) {
+  grid-template-columns: 16px minmax(0, 1fr);
+  padding-bottom: 6px;
+}
+.brief-theme [data-testid='settings-brand-google'] .settings-app--compact .settings-app__summary {
+  column-gap: 8px;
+}
+.brief-theme
+  [data-testid='settings-brand-google']
+  .account-block[data-connection='sign-in-needed']
+  .account-block__menu-trigger:not(:hover) {
+  background-color: var(--brief-surface);
+}
+.brief-theme
+  [data-testid='settings-brand-google']
+  .account-block:not(.account-block--single)
+  .settings-app
+  > .brief-source-logo,
+.brief-theme
+  [data-testid='settings-brand-google']
+  .account-block:not(.account-block--single)
+  .settings-app
+  > .brief-source-logo
+  img {
+  inline-size: 16px;
+  block-size: 16px;
+}
+.brief-theme [data-testid='settings-brand-google'] .settings-app__actions {
+  align-items: center;
+}
+.brief-theme
+  [data-testid='settings-brand-google']
+  .settings-app--compact
+  .settings-app__main:has(.settings-compact-progress) {
+  align-items: center;
+}
+.brief-theme
+  [data-testid='settings-brand-google']
+  .settings-app--compact
+  .settings-app__meta:has(.settings-compact-progress) {
+  flex: 1 1 auto;
+  margin-inline-start: auto;
+  min-width: 0;
+}
+.brief-theme .settings-compact-progress summary {
+  display: grid;
+  justify-items: end;
+  gap: 2px;
+  text-align: end;
+  font: var(--brief-type-small);
+}
+.brief-theme .settings-compact-progress summary::-webkit-details-marker {
+  display: none;
+}
+.brief-theme .settings-compact-progress__phase {
+  color: var(--brief-ink);
+  font-weight: 700;
+  text-decoration: underline;
+  text-decoration-color: var(--brief-input);
+  text-underline-offset: 3px;
+}
+.brief-theme .settings-compact-progress summary:is(:hover, :focus-visible) .settings-compact-progress__phase {
+  color: var(--brief-brand-text);
+  text-decoration-color: currentColor;
+}
+.brief-theme .settings-compact-progress__facts {
+  color: var(--brief-muted);
+}
+.brief-theme .settings-compact-progress details[open] > .settings-import {
+  margin-block-start: 8px;
+}
+.brief-theme
+  [data-testid='settings-brand-google']
+  .account-block:not(.account-block--single)[data-connection='sign-in-needed'] {
+  padding-bottom: 4px;
+}

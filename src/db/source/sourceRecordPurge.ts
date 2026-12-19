@@ -90,6 +90,7 @@ export const PURGE_HELPER_CACHES: Record<SourceKind, { kind: 'none'; why: string
   'apple-contacts': { kind: 'none', why: 'reads iCloud Contacts in the browser session, no helper cache' },
   'apple-calendar': { kind: 'none', why: 'reads iCloud Calendar in the browser session, no helper cache' },
   obsidian: { kind: 'none', why: "reads the user's vault in place" },
+  teams: { kind: 'none', why: "reads Teams in the account's page; no helper cache" },
 };
 
 export type RecordPurgeState = 'pending' | 'running' | 'failed' | 'complete';

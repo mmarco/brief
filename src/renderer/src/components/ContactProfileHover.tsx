@@ -1,24 +1,54 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useContext, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { ContactDetail } from '../../../shared/web/types';
+import type { SourceKind } from '../../../shared/web/sourceDescriptors';
 import { brief } from '../lib/brief';
 import { Avatar } from './Avatar';
-import { DrilldownLink } from './NavigationLink';
+import { SourceLogo } from './ui/SourceLogo';
+import { ContactOrigin, DrilldownLink } from './NavigationLink';
 import { Popover, PopoverAnchor, PopoverContent } from './ui/popover';
 
 let dismissActive: (() => void) | null = null;
 
 export type ProfileContact = { id: string; displayName: string };
+
+const TABBABLE =
+  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/** The first control in tab order after `anchor` and outside it and `skip`, or null. */
+function nextTabbableAfter(anchor: Element, skip: Element): HTMLElement | null {
+  for (const candidate of anchor.ownerDocument.querySelectorAll<HTMLElement>(TABBABLE)) {
+    if (anchor.contains(candidate) || skip.contains(candidate) || candidate.tabIndex < 0) continue;
+    if (candidate.closest('[hidden], [inert], [aria-hidden="true"]')) continue;
+    if (anchor.compareDocumentPosition(candidate) & Node.DOCUMENT_POSITION_FOLLOWING) return candidate;
+  }
+  return null;
+}
 type ProfileProps = { contacts: readonly ProfileContact[]; identity?: string | undefined };
 type ProfileDetail = ContactDetail | null | undefined;
-type PersonProps = { contact: ProfileContact; identity?: string | undefined };
+type PersonProps = { sourceLine?: ReactNode; contact: ProfileContact; identity?: string | undefined };
+
+/**
+ * A recorded identity that no Contact holds. `identifier` is the identity as the source shows it; `searchValue`, when
+ * given, is the form People search matches (a normalized number), else the identifier is searched.
+ */
+export type UnresolvedIdentity = {
+  identifier: string;
+  searchValue?: string | undefined;
+  suggestedName?: string | null | undefined;
+  source: SourceKind;
+  conversationLabel?: string | null | undefined;
+};
+
 type HoverProps = ProfileProps & {
   children: ReactNode;
   className?: string | undefined;
   label?: string | undefined;
   interactiveChild?: boolean;
+  /** Shown as the no-Contact card when `contacts` is empty. Without it, an empty `contacts` renders the bare children. */
+  unresolved?: UnresolvedIdentity | undefined;
 };
 
-function ReadProfile({ contact, identity }: PersonProps): JSX.Element {
+function ReadProfile({ contact, identity, sourceLine }: PersonProps): JSX.Element {
   const [detail, setDetail] = useState<ContactDetail | null | undefined>();
   useEffect(() => {
     let active = true;
@@ -36,34 +66,80 @@ function ReadProfile({ contact, identity }: PersonProps): JSX.Element {
       active = false;
     };
   }, [contact.id]);
-  return <ProfileSummary contact={contact} identity={identity} detail={detail} />;
+  return <ProfileSummary contact={contact} identity={identity} sourceLine={sourceLine} detail={detail} />;
 }
 
-function ProfileSummary({ contact, identity, detail }: PersonProps & { detail: ProfileDetail }): JSX.Element {
+export function ProfileAction({ id, name }: { id: string; name: string }): JSX.Element {
+  return (
+    <DrilldownLink
+      className="contact-profile-card__view"
+      to={`/contact/${encodeURIComponent(id)}`}
+      aria-label={`View profile for ${name}`}
+    >
+      View profile <span aria-hidden="true">{'\u2192'}</span>
+    </DrilldownLink>
+  );
+}
+
+function ProfileSummary({
+  contact,
+  identity,
+  detail,
+  sourceLine,
+}: PersonProps & { detail: ProfileDetail }): JSX.Element {
   const name = detail?.displayName || contact.displayName;
   const address = identity || detail?.identifiers?.find((entry) => entry.kind !== 'card')?.value;
-  const contents = (
-    <>
+  return (
+    <div className="contact-profile-card__person">
       <Avatar size="md" name={name} uri={detail?.avatarUri ?? null} nameKnown={detail?.nameKnown} />
-      <span className="contact-profile-card__details">
+      <div className="contact-profile-card__details">
         <strong>{name}</strong>
         {detail && (detail.jobTitle || detail.organization) ? (
           <span>{[detail.jobTitle, detail.organization].filter(Boolean).join(' · ')}</span>
         ) : null}
         {address && address !== name ? <span>{address}</span> : null}
-        {!detail ? <span role="status">{detail === null ? 'Contact unavailable' : 'Loading profile…'}</span> : null}
-      </span>
-    </>
+        {sourceLine}
+        {detail ? (
+          <ProfileAction id={detail.id} name={name} />
+        ) : (
+          <span role="status">{detail === null ? 'Contact unavailable' : 'Loading profile…'}</span>
+        )}
+      </div>
+    </div>
   );
-  if (!detail) return <div className="contact-profile-card__person">{contents}</div>;
+}
+
+/** The card for an identity no Contact holds. Find in People only searches: it writes no Contact state. */
+export function NoContactProfile({ unresolved }: { unresolved: UnresolvedIdentity }): JSX.Element {
+  const { identifier, searchValue, suggestedName, source, conversationLabel } = unresolved;
+  const query = searchValue || identifier;
+  // A suggestion that only repeats the identity, in either form, adds nothing.
+  const suggestion =
+    suggestedName && suggestedName !== identifier && suggestedName !== searchValue ? suggestedName : null;
   return (
-    <DrilldownLink
-      className="contact-profile-card__person"
-      to={`/contact/${encodeURIComponent(detail.id)}`}
-      aria-label={name}
-    >
-      {contents}
-    </DrilldownLink>
+    <div className="contact-profile-card__person">
+      <Avatar size="md" name={identifier} uri={null} nameKnown={false} />
+      <div className="contact-profile-card__details">
+        <strong>{identifier}</strong>
+        {suggestion ? <span>{`~ ${suggestion}`}</span> : null}
+        <span className="contact-profile-card__origin">
+          <SourceLogo source={source} size={14} showLabel />
+          {conversationLabel ? (
+            <span>
+              {' · '}
+              {conversationLabel}
+            </span>
+          ) : null}
+        </span>
+        <DrilldownLink
+          className="contact-profile-card__view contact-profile-card__view--find"
+          to={`/contacts?query=${encodeURIComponent(query)}&status=all`}
+          aria-label={`Find ${identifier} in People`}
+        >
+          Find in People <span aria-hidden="true">{'\u2192'}</span>
+        </DrilldownLink>
+      </div>
+    </div>
   );
 }
 
@@ -72,31 +148,64 @@ export function ContactProfileLinks({
   contacts,
   identity,
   loadedProfile,
-}: ProfileProps & { loadedProfile?: { detail: ProfileDetail } | undefined }): JSX.Element | null {
+  sourceLine,
+}: ProfileProps & {
+  sourceLine?: ReactNode;
+  loadedProfile?: { detail: ProfileDetail } | undefined;
+}): JSX.Element | null {
+  const origin = useContext(ContactOrigin);
+  const source =
+    sourceLine ??
+    (origin && (
+      <span className="contact-profile-card__origin">
+        <SourceLogo source={origin.source} size={14} showLabel />
+        {origin.accountLabel && (
+          <span>
+            {'· '}
+            {origin.accountLabel}
+          </span>
+        )}
+      </span>
+    ));
   const first = contacts[0];
   if (!first) return null;
   if (contacts.length === 1) {
-    if (loadedProfile) return <ProfileSummary contact={first} identity={identity} detail={loadedProfile.detail} />;
-    return <ReadProfile key={first.id} contact={first} identity={identity} />;
+    if (loadedProfile)
+      return <ProfileSummary sourceLine={source} contact={first} identity={identity} detail={loadedProfile.detail} />;
+    return <ReadProfile sourceLine={source} key={first.id} contact={first} identity={identity} />;
   }
   return (
     <div className="contact-profile-card__details">
       <strong>{identity || 'Shared identity'}</strong>
+      {source}
       {contacts.map((contact) => (
-        <DrilldownLink key={contact.id} to={`/contact/${encodeURIComponent(contact.id)}`}>
-          {contact.displayName}
-        </DrilldownLink>
+        <div key={contact.id} className="contact-profile-card__holder">
+          <span>{contact.displayName}</span>
+          <ProfileAction id={contact.id} name={contact.displayName} />
+        </div>
       ))}
     </div>
   );
 }
 
 export function ContactProfileHover(props: HoverProps): JSX.Element {
-  if (!props.contacts.length) return <>{props.children}</>;
+  if (!props.contacts.length) {
+    if (!props.unresolved) return <>{props.children}</>;
+    return <ProfileTrigger key={`unresolved:${props.unresolved.identifier}`} {...props} />;
+  }
   return <ProfileTrigger key={JSON.stringify(props.contacts.map(({ id }) => id))} {...props} />;
 }
 
-function ProfileTrigger({ contacts, identity, children, className, label, interactiveChild }: HoverProps): JSX.Element {
+function ProfileTrigger({
+  contacts,
+  identity,
+  unresolved,
+  children,
+  className,
+  label,
+  interactiveChild,
+}: HoverProps): JSX.Element {
+  const noContact = contacts.length ? undefined : unresolved;
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLSpanElement>(null);
   const panel = useRef<HTMLDivElement>(null);
@@ -136,7 +245,7 @@ function ProfileTrigger({ contacts, identity, children, className, label, intera
         ref={anchor}
         className={className}
         aria-label={label}
-        data-contact-profile-trigger={contacts[0]?.id}
+        data-contact-profile-trigger={contacts[0]?.id ?? ''}
         role={interactiveChild ? undefined : 'button'}
         tabIndex={interactiveChild ? undefined : 0}
         aria-haspopup={interactiveChild ? undefined : 'dialog'}
@@ -196,13 +305,25 @@ function ProfileTrigger({ contacts, identity, children, className, label, intera
             if (!next) dismiss();
           }}
         >
-          <PopoverAnchor virtualRef={anchor} />
+          <PopoverAnchor
+            virtualRef={
+              className === 'contact-profile-inline' && anchor.current?.firstElementChild
+                ? { current: anchor.current.firstElementChild }
+                : anchor
+            }
+          />
           <PopoverContent
             ref={panel}
             className="contact-profile-card"
             align="start"
             sideOffset={4}
-            aria-label={contacts.length === 1 ? 'Contact profile' : 'Contact profiles'}
+            aria-label={
+              noContact
+                ? `Profile for ${noContact.identifier}`
+                : contacts.length === 1
+                  ? 'Contact profile'
+                  : 'Contact profiles'
+            }
             onOpenAutoFocus={(event) => event.preventDefault()}
             onCloseAutoFocus={(event) => event.preventDefault()}
             onInteractOutside={(event) => {
@@ -230,13 +351,28 @@ function ProfileTrigger({ contacts, identity, children, className, label, intera
               if (event.target instanceof Element && event.target.closest('a')) dismiss();
             }}
             onKeyDown={(event) => {
-              if (event.shiftKey && event.key === 'Tab' && event.target === panel.current?.querySelector('a')) {
+              if (event.key !== 'Tab' || !panel.current) return;
+              const links = panel.current.querySelectorAll<HTMLElement>(TABBABLE);
+              if (event.shiftKey && event.target === links[0]) {
                 event.preventDefault();
                 (returnFocus.current ?? anchor.current)?.focus();
+              } else if (!event.shiftKey && event.target === links[links.length - 1]) {
+                // The popover's focus scope loops, so forward Tab from the last link would stay in the card. Go on to
+                // the control after the name, as if the card were not there, and close the card.
+                event.preventDefault();
+                const next = anchor.current && nextTabbableAfter(anchor.current, panel.current);
+                restoring.current = true;
+                (next ?? returnFocus.current ?? anchor.current)?.focus();
+                restoring.current = false;
+                dismiss();
               }
             }}
           >
-            <ContactProfileLinks contacts={contacts} identity={identity} />
+            {noContact ? (
+              <NoContactProfile unresolved={noContact} />
+            ) : (
+              <ContactProfileLinks contacts={contacts} identity={identity} />
+            )}
           </PopoverContent>
         </Popover>
       ) : null}

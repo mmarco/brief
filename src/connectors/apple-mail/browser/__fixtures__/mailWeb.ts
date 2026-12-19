@@ -417,7 +417,7 @@ export function createMailWebFixture(o: { from?: string } = {}): MailWebFixture 
           from: String(body.from ?? ''),
           to: Array.isArray(body.to) ? (body.to as string[]) : [],
           receivedAt: Date.now(),
-          html: String(body.htmlBody ?? ''),
+          html: `<html><body>${String(body.htmlBody ?? '')}</body></html>`,
           text: String(body.textBody ?? ''),
           seen: true,
           messageId: `<draft-${Date.now()}-${mails.length}@fixture.example>`,

@@ -1,3 +1,4 @@
+import { syncDelayed } from '../lib/connectionSummary';
 import type { SourceSyncSnapshot, SyncDisplayStatus } from '../../../shared/web/sourceSyncStatus';
 import { relativeTime } from '../lib/relativeTime';
 import { SourceLogo } from './ui/SourceLogo';
@@ -43,6 +44,26 @@ export function syncReason(code: string | null, status: SyncDisplayStatus, sourc
   return failureReason(code) ?? fallback;
 }
 
+function checkStateText(row: SourceSyncSnapshot): string {
+  if (syncDelayed(row)) return 'Sync delayed · Brief retries automatically';
+  const phase = row.connection?.phase;
+  if (phase === 'checking') return 'Checking connection';
+  if (phase === 'waiting')
+    return row.connection?.waitReason === 'busy' ? 'Waiting for browser' : 'Retrying automatically';
+  if (phase === 'offline') return 'Offline';
+  if (phase === 'sign-in-needed') return 'Sign in again';
+  if (phase === 'needs-update') return 'Brief needs an update';
+  if (phase === 'verified' && row.connection?.access === 'pending' && row.status === 'idle' && !row.errorCode)
+    return 'Awaiting first sync';
+  const state = STATE[row.status];
+  if (row.enabled && row.errorCode === 'source-needs-update') {
+    const reason = failureReason(row.errorCode)!;
+    return state ? `${state}: ${reason}` : reason;
+  }
+  const reason = syncReason(row.errorCode, row.status, row.source);
+  return state && reason ? `${state}: ${reason}` : state;
+}
+
 function checkedText(row: SourceSyncSnapshot, now: number): string {
   if (row.lastSuccessAt === null) return row.status === 'idle' ? 'Waiting for first check' : 'Not checked yet';
   const ago = relativeTime(row.lastSuccessAt, now);
@@ -53,9 +74,9 @@ function checkedText(row: SourceSyncSnapshot, now: number): string {
 export function sourceFreshnessText(row: SourceSyncSnapshot, now: number = Date.now(), stale = false): string {
   const parts: string[] = [];
   if (stale) parts.push('Status unavailable');
-  else if (STATE[row.status]) {
-    const reason = syncReason(row.errorCode, row.status, row.source);
-    parts.push(reason ? `${STATE[row.status]}: ${reason}` : STATE[row.status]);
+  else {
+    const detail = checkStateText(row);
+    if (detail) parts.push(detail);
   }
   parts.push(checkedText(row, now));
   if (!stale && row.status === 'waiting-to-retry' && row.nextEligibleAt !== null)
@@ -75,9 +96,9 @@ export function freshnessParts(
 ): { checked: string; detail: string } {
   const parts: string[] = [];
   if (stale) parts.push('Status unavailable');
-  else if (STATE[row.status]) {
-    const reason = syncReason(row.errorCode, row.status, row.source);
-    parts.push(reason ? `${STATE[row.status]}: ${reason}` : STATE[row.status]);
+  else {
+    const detail = checkStateText(row);
+    if (detail) parts.push(detail);
   }
   if (!stale && row.status === 'waiting-to-retry' && row.nextEligibleAt !== null)
     parts.push(`Next try ${formatRecordDate(row.nextEligibleAt, false)}`);

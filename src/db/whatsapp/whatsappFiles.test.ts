@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { setAutomaticDownloadPolicy } from '../../shared/web/messageAttachmentSize';
 import { fixturePayload } from '../../index/testing/sourceFixture';
 import { whatsappRepository } from './whatsapp';
 import {
@@ -115,7 +116,7 @@ it('queues historical media below 25 MB and defers the boundary and unknown size
   }
 });
 
-it('reconciles old queue states without reviving a cancelled transfer', () => {
+it('defers over-limit work without reviving historical on-demand or cancelled transfers', () => {
   const t = setup();
   try {
     const small = t.message('old-small', 400 * DAY, 100);
@@ -124,15 +125,29 @@ it('reconciles old queue states without reviving a cancelled transfer', () => {
     t.db.prepare("UPDATE whatsapp_attachment_downloads SET state='on-demand' WHERE attachment_id=?").run(small);
     t.db.prepare("UPDATE whatsapp_attachment_downloads SET state='pending' WHERE attachment_id=?").run(large);
     changeWhatsappFile(t.db, cancelled, 'cancel');
-    expect(deferOlderWhatsappFiles(t.db, t.account, NOW)).toBe(2);
+    expect(deferOlderWhatsappFiles(t.db, t.account, NOW)).toBe(1);
     expect([state(t.db, small), state(t.db, large), state(t.db, cancelled)]).toEqual([
-      'pending',
+      'on-demand',
       'on-demand',
       'cancelled',
     ]);
     expect(requestWhatsappFile(t.db, large, NOW)).toBe(true);
     expect(pendingWhatsappFile(t.db, t.account, NOW)?.id).toBe(large);
   } finally {
+    t.db.close();
+  }
+});
+
+it('does not revive historical on-demand media after raising the limit', () => {
+  const t = setup();
+  try {
+    const id = t.message('older-manual', DAY, 40_000_000);
+    expect(state(t.db, id)).toBe('on-demand');
+    setAutomaticDownloadPolicy({ whatsapp: 100 });
+    expect(deferOlderWhatsappFiles(t.db, t.account, NOW)).toBe(0);
+    expect(state(t.db, id)).toBe('on-demand');
+  } finally {
+    setAutomaticDownloadPolicy({});
     t.db.close();
   }
 });

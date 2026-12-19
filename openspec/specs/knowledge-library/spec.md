@@ -151,19 +151,39 @@ Selecting an attachment or an added file SHALL open its file pane in Knowledge. 
 
 ### Requirement: The preview uses the shared reader header and a sticky footer
 
-The attachment pane SHALL keep its filename title and shared header actions. It SHALL show the sender, available conversation and up to three lines of stored message text above the preview. The Open source message link SHALL follow the excerpt, or the origin metadata when text is absent. It SHALL target that exact authorized message. The source icon SHALL expose the source and account on hover, keyboard focus and through an accessible name. Added files retain their existing header, origin line and actions. PDF Previous page, current and total pages, Next page and Fit width controls SHALL remain visible in a footer below the document's scroll region.
+Keep the filename, shared actions, sender and available conversation. The icon SHALL name the source and account on hover, focus and for screen readers. Show up to three lines of stored text when context is hidden. Every layout SHALL toggle message context without closing the file. Default to open for eligible attachments at split widths. Remember the user's choice across layouts and visits. Added files keep their header, origin and actions.
+
+#### Scenario: Read the original message beside the file
+
+- **WHEN** the user selects an attachment with context enabled
+- **THEN** show the file in the center and highlight the exact authorized message among available nearby messages on the right
+- **AND** offer Open in Inbox or Open in Chat without changing read state on preview
+- **AND** selecting a different file removes the previous context immediately
+
+#### Scenario: Toggle context from any layout
+
+- **WHEN** the user activates the keyboard-accessible toggle or closes the pane
+- **THEN** retain file selection, list position, document page, scroll anchor and zoom
+- **AND** at compact widths use a dismissible overlay with focus return
+- **AND** a standalone item uses the space for its reader without changing the saved preference
+
+#### Scenario: Source unavailable
+
+- **WHEN** the original message is inaccessible
+- **THEN** do not show stale text or substitute a similarly named file's message
+- **AND** retain any independently authorized preview and explain why context is unavailable
 
 #### Scenario: Use the controls in a narrow pane
 
 - **WHEN** the user opens the preview at desktop or compact width
-- **THEN** the filename can truncate and the Open source message label stays visible when available
-- **AND** Open PDF and Close are available, and the File actions menu holds applicable Reveal and Save a copy actions
+- **THEN** the filename can truncate and the message control remains reachable when applicable
+- **AND** Open PDF and Close are available, and File actions holds applicable Reveal and Save a copy actions
 
 #### Scenario: Read and navigate a long PDF
 
 - **WHEN** the user scrolls a multi-page PDF or changes pages or zoom
 - **THEN** the footer stays in view and the document scrolls above it
-- **AND** Previous page and Next page reflect the current page boundaries and are reachable by keyboard
+- **AND** Previous page, page count, Next page and Fit width remain accessible by keyboard
 
 ### Requirement: A source visit preserves the file preview position
 
@@ -196,17 +216,34 @@ Knowledge SHALL show the Apple Notes source without its internal identifier in b
 - **THEN** Knowledge shows the image
 
 ### Requirement: Message-first attachment rows
-In All and Attachments, Knowledge SHALL keep one row per attachment. Chat rows SHALL use the first readable caption or message text as the heading. Mail rows SHALL prefer the subject, then message text. Preserve the original filename as secondary metadata. Use a descriptive filename when text is absent. For a generic or missing filename, use the file type and known sender.
+
+All and Attachments SHALL keep each eligible file. Only Inbox groups multiple matches from one message in an expandable row with a file count. Keep filenames. Chat headings SHALL use the first readable caption or message text. Mail prefers the subject, then message text. Without text, show the sender and file count for groups. For one file, use a descriptive filename or its type and known sender.
 
 #### Scenario: Identically named attachments
+
 - **WHEN** two messages with different captions each include an image.png
 - **THEN** their rows show their own captions and select their own files
 - **AND** sender and channel remain visible when available
 
 #### Scenario: File without a caption
+
 - **WHEN** Jamie sends an uncaptioned photo named image.png
 - **THEN** its heading reads Photo from Jamie and the original filename remains available
 - **AND** its pane links to the authorized message without inventing an excerpt
+
+#### Scenario: Expand a message with several files
+
+- **WHEN** the user expands a message by pointer or keyboard in Inbox
+- **THEN** each matching file has its own filename, type, available size, star and selection
+- **AND** choosing a file opens its preview with the correct message when context is enabled
+- **AND** collapsing the row preserves the selected preview
+
+#### Scenario: Filter and page results
+
+- **WHEN** files from one message would fall on different pages in file order
+- **THEN** Inbox lists the message once at its first matching position and counts all matching files in the library total
+- **AND** filtering to one matching file gives a directly selectable row
+- **AND** returning from another layout reveals the selected file if still eligible
 
 ### Requirement: Icon identifies the attachment source
 Each attachment row SHALL show the source icon. Hover and keyboard focus SHALL reveal the source name and known account. Assistive technology SHALL receive the same label.
@@ -214,3 +251,83 @@ Each attachment row SHALL show the source icon. Hover and keyboard focus SHALL r
 #### Scenario: Distinguish accounts with the same provider
 - **WHEN** two rows belong to different accounts of the same source
 - **THEN** each icon identifies its own account on hover and focus
+
+### Requirement: Browse one library in four layouts
+
+Knowledge SHALL offer Inbox, Table, Gallery and Conversations independently of All, Notes, Attachments and Files. Default to Inbox and remember the last layout. Keep eligible selections, filters, search and sort when switching. Table SHALL support sorting by name, sender, conversation, source, size, date and availability. Gallery SHALL group by month in date order. Opening a file from any layout SHALL show the same file reader.
+
+#### Scenario: Find a second copy
+
+- **WHEN** two attachments have the same name in different messages and the user changes layout
+- **THEN** the selected item retains its exact account, message and attachment identity
+- **AND** returning restores the previous layout's place
+
+#### Scenario: Browse by conversation
+
+- **WHEN** users open Conversations
+- **THEN** each account's chat or email thread has a collapsible group with a source, label and filtered count
+- **AND** files without a message have a separate group called Without a message
+- **AND** paging or refreshing preserves expanded groups and shows every matching item exactly once
+
+#### Scenario: Browse Teams and local previews
+
+- **WHEN** an eligible Teams message contains a supported attachment
+- **THEN** it follows the same scope, origin and availability rules as other attachments
+- **AND** online links remain links and unavailable files retain an honest status
+
+#### Scenario: Browse without acquiring files
+
+- **WHEN** a gallery tile becomes visible
+- **THEN** it uses a permitted local thumbnail or prepared derivative, with a type icon and availability as fallback
+- **AND** scrolling cannot acquire a file, open a PDF, play media or contact a provider
+
+### Requirement: Keep Knowledge stable during updates
+
+Knowledge SHALL combine bursts of relevant notifications, preserve the last authorized results during same-scope reads and ignore stale responses. It SHALL wait for saved source filters before first displaying results.
+
+#### Scenario: Synchronize while reading
+
+- **WHEN** background changes arrive during first load or on page two of a filtered list
+- **THEN** the user sees at most one initial loading state and no intervening empty list
+- **AND** unchanged rows, list position, preview, zoom and message position stay in place
+- **AND** a failed refresh keeps authorized results with a retry action
+
+#### Scenario: Change access while loading
+
+- **WHEN** access changes or the user changes account mode
+- **THEN** clear affected rows, previews and grants immediately and discard old responses
+
+### Requirement: Distinguish files across messages in Knowledge Inbox
+
+Inbox SHALL show available local thumbnails or type icons without initiating a transfer. It SHALL keep separate messages distinct and indicate the number of other matching messages containing the same verified file content.
+
+#### Scenario: Similar chat messages
+
+- **WHEN** different videos share a sender, filename and caption
+- **THEN** each message has a separate row with its available thumbnail and file details
+- **AND** neither row indicates identical content based on those labels
+
+#### Scenario: Identical file in separate messages
+
+- **WHEN** two matching messages contain files with the same verified content digest
+- **THEN** each file indicates one other message and opens its own context
+- **AND** the indication disappears if the other message leaves scope or the match can no longer be verified
+
+### Requirement: Search details for the selected file
+Knowledge SHALL provide a visible keyboard-accessible Search details control for an image or PDF. Show the exact indexed fields, their origin, truncation, model and time. Identify the image or page used for visual embedding. Distinguish pending, excluded, partial, failed and unavailable stages.
+
+#### Scenario: Inspect a PDF
+- **WHEN** the user changes pages with details open
+- **THEN** the document identity and page coverage stay visible and page details follow only the selected page
+
+#### Scenario: Inspect an image
+- **WHEN** only local text is indexed
+- **THEN** the user sees that text and the missing analysis stages without a fabricated description
+
+#### Scenario: File search
+- **WHEN** a local OCR phrase matches a file in Find in Knowledge
+- **THEN** Brief respects all active filters and opens the matching page without a provider call
+
+#### Scenario: Return to results
+- **WHEN** the user opens a page from Search and goes Back
+- **THEN** Brief restores the prior query and position without acquiring another copy

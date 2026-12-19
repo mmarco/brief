@@ -2,8 +2,9 @@
  * Ask routing: which backend and model answer. Only the backend the user
  * selected ever answers (REV-24, complete-uat-ws06-ask-sessions).
  *
- *   resolveAskRoute(backend, modelId, env)
- *     ├─ 'llamacpp'                      → Tier 0 (Bonsai), the saved model or the local default
+ *   resolveAskRoute(backend, modelId, env, llmapiEffort, ollamaDefault)
+ *     ├─ 'ollama'                        → Tier 0, the saved model, else the newest installed model that can use tools
+ *     │    (main's cached catalog, src/llm/ollamaModels.ts), else OLLAMA_NO_MODEL: the provider then fails naming Settings
  *     ├─ a cloud backend without ITS key → not ready: main refuses the question before any row or request
  *     │    ('anthropic' needs ANTHROPIC_API_KEY, 'llmapi' needs LLMAPI_API_KEY: the key saved in Settings, else the
  *     │    environment's, as main's key store resolves them per request; src/main/askKeys.ts)
@@ -23,7 +24,6 @@ import {
   DEFAULT_ANTHROPIC_MODEL,
   DEFAULT_LLMAPI_EFFORT,
   DEFAULT_LLMAPI_MODEL,
-  DEFAULT_LOCAL_MODEL,
   DEFAULT_OPENAI_MODEL,
   DEFAULT_OPENROUTER_MODEL,
   type LlmDowngradeReason,
@@ -63,7 +63,10 @@ export interface RouterEnv {
   OPENROUTER_API_KEY?: string | undefined;
   /** The OpenAI API's key (unify-ai-provider). */
   OPENAI_API_KEY?: string | undefined;
-  /** Overrides the local default model. */
+  /**
+   * Overrides the newest installed Ollama model when none is saved. It must name an installed Ollama tag: a leftover
+   * Bonsai name from before simplify-ai-provider-settings D5 makes Ollama answer 404.
+   */
   BRIEF_LLM_MODEL_T0?: string | undefined;
   /** Overrides the Claude default model. */
   BRIEF_LLM_MODEL_T1?: string | undefined;
@@ -71,14 +74,15 @@ export interface RouterEnv {
   BRIEF_LLM_MODEL_LLMAPI?: string | undefined;
   /** Overrides the LLM API default effort (benchmark-fast-ask-models D3). */
   BRIEF_LLM_EFFORT_LLMAPI?: string | undefined;
-  /** llama-server's address; loopback only (src/llm/providers/llamacpp.ts). */
-  BRIEF_LLM_LLAMACPP_URL?: string | undefined;
   /** Dev override for the per-model max output (providers/types.ts). */
   BRIEF_LLM_MAX_OUTPUT?: string | undefined;
 }
 
-/** The shared local model; `BRIEF_LLM_MODEL_T0` still wins. */
-export const DEFAULT_T0_MODEL = DEFAULT_LOCAL_MODEL;
+/**
+ * The Ollama route's model when none is saved and no installed model can use tools. The Ollama provider refuses it
+ * before any request, with a message that names Settings (src/llm/providers/ollama.ts).
+ */
+export const OLLAMA_NO_MODEL = '';
 /** The Claude default (D54); `BRIEF_LLM_MODEL_T1` still wins. */
 export const DEFAULT_T1_MODEL = DEFAULT_ANTHROPIC_MODEL;
 
@@ -103,9 +107,11 @@ export function resolveAskRoute(
   modelId: string | null,
   env: RouterEnv,
   llmapiEffort: LlmapiEffort | null = null,
+  ollamaDefault: string | null = null,
 ): AskRouteResult {
-  if (backend === 'llamacpp') {
-    const modelOf = modelId ?? env.BRIEF_LLM_MODEL_T0 ?? DEFAULT_T0_MODEL;
+  if (backend === 'ollama') {
+    // Ollama needs no key (D4): the saved model, else the newest installed one the caller read from its cached catalog.
+    const modelOf = modelId ?? env.BRIEF_LLM_MODEL_T0 ?? ollamaDefault ?? OLLAMA_NO_MODEL;
     return { ready: true, route: { backend, tier: 0, modelId: modelOf, downgradeReason: null, reasoningEffort: null } };
   }
   if (!askBackendKeyPresent(backend, env)) return { ready: false, backend, missingKey: ASK_KEY_ENV_NAMES[backend] };

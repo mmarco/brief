@@ -54,6 +54,13 @@ describe('ImportEntry', () => {
     );
   });
 
+  it('keeps facts and details available when no phase is active', () => {
+    const view: ImportEntryView = { ...VIEW, steps: [{ label: 'Reading', state: 'done' }] };
+    act(() => root.render(React.createElement(ImportEntry, { view, phaseDetails: 'Search ready' })));
+    expect(container.textContent).toContain('Search ready');
+    expect(container.textContent).toContain('Latest batch 4 s ago');
+  });
+
   it('renders no ruler when reach is null', () => {
     render({ ...VIEW, reach: null });
     expect(container.querySelector('.settings-reach')).toBeNull();

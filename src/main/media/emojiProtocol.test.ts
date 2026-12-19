@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -131,11 +131,24 @@ describe('serving a saved emoji', () => {
     const path = join(root, account, 'chef-kiss.png');
     rmSync(path);
     await expectNotFound(await get(emojiImageUrl(id)));
-    const secret = join(dir, 'secret.png');
-    writeFileSync(secret, PNG);
-    symlinkSync(secret, path);
-    await expectNotFound(await get(emojiImageUrl(id)));
-    rmSync(path);
+    if (process.platform === 'win32') {
+      // A junction tests an escaped path without requiring the file-symlink privilege.
+      const accountDir = join(root, account);
+      const outside = join(dir, 'outside');
+      mkdirSync(outside);
+      writeFileSync(join(outside, 'chef-kiss.png'), PNG);
+      rmdirSync(accountDir);
+      symlinkSync(outside, accountDir, 'junction');
+      await expectNotFound(await get(emojiImageUrl(id)));
+      rmSync(accountDir);
+      mkdirSync(accountDir);
+    } else {
+      const secret = join(dir, 'secret.png');
+      writeFileSync(secret, PNG);
+      symlinkSync(secret, path);
+      await expectNotFound(await get(emojiImageUrl(id)));
+      rmSync(path);
+    }
     writeFileSync(path, PNG);
     expect((await get(emojiImageUrl(id))).status).toBe(200);
     deleteSlackEmoji(db, account);

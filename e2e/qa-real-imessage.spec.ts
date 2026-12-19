@@ -228,6 +228,10 @@ test.describe('iMessage source storage against the real Messages store', () => {
         location.hash = '#/settings/apple';
       });
       // Disconnect… is the Messages account block's own action (clarify-source-connection-settings D3).
+      await page
+        .getByTestId('settings-apple-mac')
+        .getByRole('button', { name: /^Account actions for / })
+        .click();
       await page.locator('[data-testid^="disconnect-account-"]').click();
       await expect(page.getByTestId('delete-imported-data')).not.toBeChecked();
       t = Date.now();

@@ -1,8 +1,9 @@
 /**
  * An owned Ask lab for e2e (complete-uat-ws06-ask-sessions D7/D9): a temporary profile, a temporary copy of the
  * checked-in Obsidian fixture vault (the fixture whose evidence a test can change), Brief launched directly with the
- * keys the test names (empty by default, so nothing can reach a cloud provider), and the scripted loopback model as
- * llama-server. Only questions and settled rows are read back; nothing leaves the Mac.
+ * keys the test names (empty by default, so nothing can reach a cloud provider), and the scripted loopback model as the
+ * user's Ollama (BRIEF_OLLAMA_ORIGIN; select it with `selectBackend('ollama')`). Only questions and settled rows are
+ * read back; nothing leaves the Mac.
  */
 import { expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test';
 import { cpSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -11,6 +12,7 @@ import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { openSettings } from './settings';
 import { ScriptedModel } from './scriptedModel';
+import type { AskBackendId } from '../../src/shared/web/askBackends';
 
 const SEED = join(process.cwd(), 'seeds', 'obsidian-fixture', 'vault');
 /** A word only the lab note holds, so a question can find it without naming its text. */
@@ -37,7 +39,7 @@ export interface AskLab {
   idOf: (path: string) => string | null;
   count: (sql: string, ...args: unknown[]) => number;
   rows: <T>(sql: string, ...args: unknown[]) => T[];
-  selectBackend: (backend: 'anthropic' | 'llmapi' | 'llamacpp') => Promise<void>;
+  selectBackend: (backend: AskBackendId) => Promise<void>;
   /** The settled status of an answer row. */
   settled: (assistantMessageId: string) => Promise<string>;
 }
@@ -68,7 +70,7 @@ export async function createAskLab(opts: { phrase?: string } = {}): Promise<AskL
           ANTHROPIC_API_KEY: '',
           LLMAPI_API_KEY: '',
           BRIEF_OBSIDIAN_FIXTURE: vault,
-          BRIEF_LLM_LLAMACPP_URL: model.url,
+          BRIEF_OLLAMA_ORIGIN: model.url,
           ...env,
         },
       });
@@ -117,7 +119,7 @@ export async function createAskLab(opts: { phrase?: string } = {}): Promise<AskL
         db.close();
       }
     },
-    selectBackend: async (backend: 'anthropic' | 'llmapi' | 'llamacpp'): Promise<void> => {
+    selectBackend: async (backend: AskBackendId): Promise<void> => {
       await lab.page.evaluate((b) => window.brief.setLlmSettings({ ask: { backend: b } }), backend);
     },
     settled: async (assistantMessageId: string): Promise<string> => {

@@ -13,6 +13,18 @@ const screen = (owner, route, observe, heading, nestedOwner) => ({
   ...(heading ? { heading } : {}),
   ...(nestedOwner ? { nestedOwner: page(nestedOwner) } : {}),
 });
+// Teams opens in the shared Chat and Inbox owners (unify-teams-shared-surfaces).
+const teamsChat = (conversation, query = '') =>
+  screen(
+    'chat/ChatConversationPage',
+    `/chat/conversation/north/${conversation}?source=teams${query}`,
+    '.chat-conversation-page[data-source="teams"]',
+  );
+const teamsInbox = (route) => screen('InboxPage', route, '[data-testid="inbox-page"]');
+const teamsOutbox = (route) => screen('InboxPage', route, '[data-testid="inbox-page"]', 'Drafts & Sent');
+const teamsSettings = screen('SettingsPage', '/settings/microsoft', '[data-testid^="account-teams-"]');
+const teamsSearch = screen('SearchPage', '/search?q=launch&in=messages', '[data-testid="search-status"]');
+const teamsSetup = screen('SetupPage', '/setup', '[data-testid^="account-teams-"]');
 
 // Each shipped screen has a route and a visible signal from its renderer owner.
 // The checker compares these routes with the story declarations and checks the signals in Chromium.
@@ -176,6 +188,7 @@ export const screens = {
   ),
   'screens-priorities--priorities': screen('PrioritiesPage', '/', '[data-testid="priorities-page"]', 'Priorities'),
   'screens-search--search': screen('SearchPage', '/search', '[data-testid="search-status"]'),
+  'screens-search--teams-messages': teamsSearch,
   'screens-settings--general': screen(
     'SettingsPage',
     '/settings/general',
@@ -217,6 +230,7 @@ export const screens = {
     'Inbox priority matching',
   ),
   'screens-setup--mac': screen('SetupPage', '/setup', '[data-testid="setup-page"]', 'Set up Brief'),
+  'screens-setup--microsoft-work-account': teamsSetup,
   'screens-setup--browser-sign-in-google': screen(
     'SetupPage',
     '/setup',
@@ -254,6 +268,53 @@ export const screens = {
     'Connect Apple Account',
   ),
   'screens-inbox--windows-first-launch': screen('InboxPage', '/setup', '[data-testid="inbox-page"]', 'Inbox'),
+  'screens-teams--view-01': teamsInbox('/inbox?teamsAccount=north&teamsChat=c'),
+  'screens-teams--view-02': teamsInbox('/inbox?teamsAccount=north&teamsChat=c&parent=p'),
+  'screens-teams--view-03': teamsChat('c'),
+  'screens-teams--view-04': teamsChat('c', '&parent=p'),
+  'screens-teams--view-05': screen('InboxPage', '/inbox/threads', '[data-testid="inbox-page"]'),
+  'screens-teams--view-06': screen(
+    'chat/ChatComposePage',
+    '/chat/new?compose=message',
+    'textarea[aria-label="Message"]',
+  ),
+  'screens-teams--view-07': teamsChat('c', '&parent=p'),
+  'screens-teams--view-08': teamsChat('c'),
+  'screens-teams--view-09': teamsChat('d'),
+  'screens-teams--view-10': teamsChat('d'),
+  'screens-teams--view-11': teamsSetup,
+  'screens-teams--view-12': teamsSettings,
+  'screens-teams--view-13': teamsSettings,
+  'screens-teams--view-14': teamsSettings,
+  'screens-teams--view-15': teamsSearch,
+  'screens-teams--view-16': screen(
+    'CitedSourcePage',
+    '/cited/preview-chat?thread=preview-source',
+    '[data-testid="cited-source-page"]',
+  ),
+  'screens-teams--view-17': screen('PrioritiesPage', '/', '[data-testid="priorities-page"]', 'Priorities'),
+  'screens-teams--view-18': screen(
+    'ContactPage',
+    '/contact/preview-contact-maya',
+    '[data-testid="people-detail-page"]',
+  ),
+  'screens-teams--view-19': screen('ContactListPage', '/contacts?view=attention', '[data-testid="attention-rules"]'),
+  'screens-teams--view-20': teamsChat('c', '&message=p'),
+  'screens-teams--view-21': teamsInbox('/inbox?teamsAccount=north&teamsChat=c'),
+  'screens-teams--view-22': teamsInbox('/inbox/starred?teamsAccount=north&teamsChat=c'),
+  'screens-teams--view-23': teamsOutbox('/inbox/drafts?draft=preview-teams-uncertain'),
+  'screens-teams--view-24': teamsChat('m', '&message=f'),
+  'screens-teams--view-25': teamsChat('m'),
+  'screens-teams--view-26': teamsChat('g'),
+  'screens-teams--view-27': teamsChat('r', '&parent=p'),
+  'screens-teams--view-28': teamsChat('c'),
+  'screens-teams--view-29': screen(
+    'SettingsPage',
+    '/settings/search-and-assistant?tab=ai-provider&section=matching',
+    '[data-testid="ai-priority-teams-history-switch"]',
+  ),
+  'screens-teams--view-30': teamsOutbox('/inbox/drafts?draft=preview-teams-not-sent'),
+  'screens-teams--view-31': teamsOutbox('/inbox/sent'),
   'screens-updating--updating': screen('UpdatingPage', null, '[data-testid="updating"]', 'Updating your data…'),
 };
 
@@ -340,7 +401,16 @@ function declaredRoute(path, exportName) {
       node.declarationList.declarations.some((declaration) => declaration.name.getText() === exportName),
   );
   const declaration = statement?.declarationList.declarations.find((node) => node.name.getText() === exportName);
-  const value = property(property(declaration?.initializer, 'parameters'), 'briefRoute');
+  const story = unwrap(declaration?.initializer);
+  // The Teams screen factory passes its second argument through as parameters.briefRoute.
+  const parameters = property(story, 'parameters');
+  const value =
+    path === `${renderer}/pages/Teams.stories.tsx` &&
+    story &&
+    ts.isCallExpression(story) &&
+    story.expression.getText() === 'example'
+      ? story.arguments[1]
+      : property(parameters, 'briefRoute');
   if (!value) return null;
   if (ts.isStringLiteral(value)) return value.text;
   if (

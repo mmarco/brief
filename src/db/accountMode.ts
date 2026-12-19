@@ -32,7 +32,8 @@ export function defaultAccountKind(
   accountKey: string,
   obsidianContext?: ContentContext | null,
 ): AccountKind {
-  if (source === 'slack') return 'work';
+  // Teams is held only for Microsoft work accounts (unify-teams-shared-surfaces D2).
+  if (source === 'slack' || source === 'teams') return 'work';
   if (PERSONAL_SOURCES.has(source)) return 'personal';
   if (source === 'obsidian') return !obsidianContext || obsidianContext === 'ambiguous' ? 'both' : obsidianContext;
   const domain = ADDRESS.exec(accountKey.trim().toLowerCase())?.[2];

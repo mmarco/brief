@@ -28,7 +28,7 @@ describe('priorityMatchingEnabled', () => {
     expect(priorityMatchingEnabled({ provider, keyStatus: 'missing', preference: false })).toBe('no-key');
   });
 
-  it.each<AskBackendId>(['anthropic', 'llamacpp'])('%s is unavailable whatever the key and the switch', (provider) => {
+  it.each<AskBackendId>(['anthropic', 'ollama'])('%s is unavailable whatever the key and the switch', (provider) => {
     for (const keyStatus of ['saved', 'environment', 'missing', 'unreadable', null] as const)
       for (const preference of [true, false])
         expect(priorityMatchingEnabled({ provider, keyStatus, preference })).toBe('unavailable');

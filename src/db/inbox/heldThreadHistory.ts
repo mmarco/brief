@@ -142,8 +142,11 @@ export function readHeldChatHistory(
         replies[message.id] = { held, reported: null, incomplete: d.incomplete };
       }
     }
+    // A Slack or Teams thread shows its original beside the replies (the thread pane's root).
     const original =
-      parentRecord && ref.source === 'slack' ? readSelectedChatMessages(db, ref, [parentRecord], now)[0] : undefined;
+      parentRecord && (ref.source === 'slack' || ref.source === 'teams')
+        ? readSelectedChatMessages(db, ref, [parentRecord], now)[0]
+        : undefined;
     return { history, discussion, anchorId, replies, ...(original ? { original } : {}) };
   })();
 }

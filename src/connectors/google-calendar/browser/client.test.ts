@@ -133,7 +133,7 @@ describe('Google Calendar browser client (D5, D7, D14)', () => {
     );
   });
 
-  it('throws BrowserNeedsUpdateError for a malformed list, a malformed event or a changed page', async () => {
+  it('distinguishes malformed lists and events from a page without the startup request', async () => {
     fixture.setMalformed('calendars');
     await expect(client().listCalendars()).rejects.toBeInstanceOf(BrowserNeedsUpdateError);
     fixture.setMalformed('events');
@@ -142,9 +142,9 @@ describe('Google Calendar browser client (D5, D7, D14)', () => {
     );
     fixture.setMalformed(null);
     fixture.setChangedPage(true);
-    await expect(client(ME, { observeTimeoutMs: 1_500 }).listCalendars()).rejects.toBeInstanceOf(
-      BrowserNeedsUpdateError,
-    );
+    await expect(client(ME, { observeTimeoutMs: 1_500 }).listCalendars()).rejects.toMatchObject({
+      code: 'source-check-failed',
+    });
   });
 
   it('reports a calendar that is not found as refused', async () => {

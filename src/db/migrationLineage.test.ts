@@ -69,7 +69,10 @@ test('a shipped priority profile keeps its cache data and gains browser and set-
   const applied: number[] = [];
   const db = open(path, { onMigrated: (versions) => applied.push(...versions) });
   try {
-    expect(applied).toEqual([107, 108, 109]);
+    expect(applied).toEqual([
+      107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129,
+      130, 131, 132,
+    ]);
     expect(stamped(db, 105)).toBe(105000);
     expect(stamped(db, 106)).toBe(106000);
     expect(db.prepare("SELECT scores_json FROM inbox_priority_ranking_cache WHERE priority_id='p'").get()).toEqual({
@@ -92,8 +95,35 @@ for (const oldLatest of [105, 106, 107] as const) {
     const applied: number[] = [];
     const db = open(path, { onMigrated: (versions) => applied.push(...versions) });
     try {
-      expect(applied).toEqual([105, 106, ...[107, 108, 109].filter((version) => version > oldLatest + 2)]);
-      expect(readProfileVersion(path)).toBe(109);
+      expect(applied).toEqual([
+        105,
+        106,
+        ...[107, 108, 109].filter((version) => version > oldLatest + 2),
+        110,
+        111,
+        112,
+        113,
+        114,
+        115,
+        116,
+        117,
+        118,
+        119,
+        120,
+        121,
+        122,
+        123,
+        124,
+        125,
+        126,
+        127,
+        128,
+        129,
+        130,
+        131,
+        132,
+      ]);
+      expect(readProfileVersion(path)).toBe(132);
       for (let oldVersion = 105; oldVersion <= oldLatest; oldVersion++) {
         expect(stamped(db, oldVersion + 2)).toBe(oldVersion * 1000);
       }
@@ -135,7 +165,7 @@ test('two openers recheck legacy stamps after the other opener upgrades', () => 
     const db = open(path);
     try {
       expect(interleave).toBe(false);
-      expect(readProfileVersion(path)).toBe(109);
+      expect(readProfileVersion(path)).toBe(132);
       expect(stamped(db, 109)).toBe(107000);
       expect(hasTable(db, 'inbox_priority_decision_cache')).toBe(true);
       expect(db.prepare("SELECT identity_label FROM browser_accounts WHERE account_key='saved'").get()).toEqual({
@@ -171,7 +201,7 @@ test('a read-only precheck keeps one WAL snapshot while another opener upgrades'
     const db = open(path);
     try {
       expect(observed).toEqual([105, 106, 107]);
-      expect(readProfileVersion(path)).toBe(109);
+      expect(readProfileVersion(path)).toBe(132);
       expect(hasTable(db, 'inbox_priority_decision_cache')).toBe(true);
     } finally {
       db.close();
@@ -197,7 +227,10 @@ test('a WAL profile reopens after remap but before the main migrations', () => {
   const applied: number[] = [];
   const reopened = open(path, { onMigrated: (versions) => applied.push(...versions) });
   try {
-    expect(applied).toEqual([105, 106]);
+    expect(applied).toEqual([
+      105, 106, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130,
+      131, 132,
+    ]);
     expect(stamped(reopened, 109)).toBe(107000);
     expect(hasTable(reopened, 'inbox_priority_decision_cache')).toBe(true);
     expect(reopened.prepare("SELECT identity_label FROM browser_accounts WHERE account_key='saved'").get()).toEqual({

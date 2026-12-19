@@ -388,6 +388,7 @@ describe('ImsgClient source-path options', () => {
     expect(ALLOWED_METHODS.read).toEqual([
       'chats.list',
       'messages.history',
+      'messages.after',
       'watch.subscribe',
       'watch.unsubscribe',
       'search',

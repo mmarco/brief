@@ -105,3 +105,144 @@ Disconnect of a WhatsApp account, whether it keeps or deletes imported data, SHA
 
 - **WHEN** a send/create acknowledgement exists in the helper store when Keep is accepted
 - **THEN** its private noncredential receipt is durably preserved before unlink/store deletion and disconnected status is readable without provider access
+
+### Requirement: Message content survives changes in visibility
+
+Brief SHALL read the complete message text or media caption from the current WhatsApp Web message associated with the loaded row. Brief SHALL preserve emojis, line breaks and formatting characters. A fallback SHALL use only complete content attributable to that message. Brief SHALL exclude quoted text, controls, placeholders and encoded media from the body.
+
+#### Scenario: Scrolling hides the text
+
+- **WHEN** a loaded message keeps its identity and text while WhatsApp removes its visible text
+- **THEN** Brief imports the same text before, during and after scrolling, including on the first read of an offscreen message
+
+#### Scenario: Reply with an emoji
+
+- **WHEN** the primary value is unavailable and a complete reply includes a quoted message and an emoji image
+- **THEN** Brief imports the reply with its emoji and keeps the quote separate
+
+#### Scenario: Media with and without a caption
+
+- **WHEN** a video has a caption and an image has no caption
+- **THEN** Brief preserves both attachments, stores only the video caption as text and reports the image body as source-empty
+
+### Requirement: Incomplete reads cannot replace reliable imports
+
+Brief SHALL retry an incomplete read within the source limits. If the read remains incomplete, Brief SHALL set the item aside without committing an empty replacement or a new decoding failure. Confirmed source changes SHALL take precedence over prior content.
+
+#### Scenario: Partial read during history loading
+
+- **WHEN** an older-history read lacks reliable text for a known message and a new message
+- **THEN** Brief retains the known message and its attachments, keeps both items eligible for retry and imports the other valid messages
+
+#### Scenario: A caption disappears
+
+- **WHEN** a read cannot establish whether a previously stored caption was removed
+- **THEN** Brief keeps the caption until WhatsApp confirms a change
+
+#### Scenario: Confirmed changes
+
+- **WHEN** WhatsApp confirms a shorter edit, a caption removal or a deletion
+- **THEN** Brief applies the change to the same record and a stale read cannot restore the superseded content
+
+### Requirement: Existing imports recover automatically
+
+Brief SHALL revisit eligible imports during bounded background checks, even when chat previews remain unchanged. Brief SHALL use current evidence for the same account, chat and message. Brief SHALL respect the import window, local read choices, connection generation, retention decisions and retry limits. Diagnostics SHALL contain only counts and reason codes.
+
+#### Scenario: Previously failed messages and missing captions
+
+- **WHEN** WhatsApp supplies current content for a failed message, an incomplete caption or text that lost emojis
+- **THEN** Brief repairs each existing record automatically and its Chat and search results reflect the corrected content
+- **AND** another identical check creates no duplicate record or redundant content version
+
+#### Scenario: An older message is unavailable
+
+- **WHEN** a target lies beyond the current page and the bounded history read cannot reach it
+- **THEN** Brief records an unresolved outcome, continues with other chats and leaves the original record intact
+- **AND** an earlier readable version alone cannot authorize restoration
+
+#### Scenario: An unread chat or interrupted check
+
+- **WHEN** a chat is unread or the worker yields before completing its repair
+- **THEN** Brief reads available messages without opening the chat or marking it read and resumes incomplete work without losing committed progress
+
+#### Scenario: Connection or lifecycle changes
+
+- **WHEN** the account disconnects, its generation changes or the record is deleted, purged or suppressed before commit
+- **THEN** Brief discards the stale repair and cannot restore the content or cause a provider write
+
+#### Scenario: Interactive captions and legacy history notices
+
+- **WHEN** WhatsApp supplies an interactive caption or confirms that a failed import matches an empty history notice
+- **THEN** Brief imports the caption or records the matching notice as empty at the source
+- **AND** Brief does not create new notice records or replace readable messages with empty notices
+
+### Requirement: WhatsApp acquisition diagnostics
+
+Brief SHALL log local startup and compatibility outcomes for WhatsApp sync without provider identifiers, credentials or content. It SHALL report aggregate unread observations separately from history completion.
+
+#### Scenario: A batch completes
+- **WHEN** a sync reads a verified WhatsApp page
+- **THEN** Brief records the runtime version, the batch result and the aggregate unread comparison or its unavailability
+
+#### Scenario: The runtime is incompatible
+- **WHEN** a compatibility check fails
+- **THEN** Brief records a bounded failure category and preserves the original failure without a new provider request
+
+### Requirement: Bounded older history continuation
+
+Brief SHALL continue eligible older chats after a completed history batch within the existing scheduled page budget. It SHALL respect backoff, cancellation and early yield.
+
+#### Scenario: More chats remain
+- **WHEN** a completed history dispatch leaves other eligible chats
+- **THEN** Brief requests the next bounded batch through the same account owner until the budget ends or no eligible chat remains
+
+#### Scenario: The worker starts with no held rows
+- **WHEN** a currently listed chat has live records and its older history remains eligible
+- **THEN** Brief uses its stored timestamp range to resume history without a new message in that chat
+
+#### Scenario: A repair has one page available
+- **WHEN** multiple repairs are due and only one chat page can commit
+- **THEN** Brief requests one repair and reports the remaining work
+
+### Requirement: Direct message history replay
+
+Brief SHALL skip new direct messages that match a live record under the other direct key type on account, message ID, timestamp and direction. It SHALL preserve existing records and exclude groups from this comparison.
+
+#### Scenario: A direct message returns with a LID
+- **WHEN** the same account already holds that message under a phone key with matching time and direction
+- **THEN** Brief skips the new copy and keeps the existing record
+
+### Requirement: Reversible local replay repair
+
+An explicit repair SHALL verify the expected count, retain source versions and files, preserve explicit read choices and queue projection changes in the same transaction. It SHALL NOT delete provider messages or retry an outbound operation.
+
+#### Scenario: The count changes
+- **WHEN** the number of eligible pairs differs from the expected count
+- **THEN** Brief changes no records
+
+#### Scenario: The archived key returns
+- **WHEN** a later import returns a locally archived key
+- **THEN** Brief keeps the archived copy out of active reads
+
+### Requirement: Listed recent gap without a timestamp
+
+Brief SHALL retry listed recent gaps after their backoff even when no live stored row supplies a timestamp.
+
+#### Scenario: A chat has no stored span
+- **WHEN** a listed chat has a due recent gap without a stored span
+- **THEN** the history worker includes that chat without inventing a timestamp or declaring completion
+
+### Requirement: Album membership is kept from WhatsApp
+When WhatsApp marks a message as a member of a media album, import SHALL store the album's identity on that message's source record, taken from WhatsApp's own album link in the same account and chat. Import SHALL NOT infer album membership from time, sender or media type. Reading the album link SHALL use the existing read-only acquisition operations and SHALL NOT open a chat, mark a message read, download media or add a helper operation. A message without an album link SHALL store none. A later import of the same message SHALL add or correct the album identity as a revision of that record.
+
+#### Scenario: Album members imported
+- **WHEN** import reads four photo messages that WhatsApp links to one album
+- **THEN** each of the four source records holds the same album identity
+
+#### Scenario: Message without an album link
+- **WHEN** import reads a single photo message with no album link
+- **THEN** its source record holds no album identity
+
+#### Scenario: Earlier import without the field
+- **WHEN** a message imported before this change is read again and WhatsApp links it to an album
+- **THEN** the record gains the album identity as a new revision and no other field changes

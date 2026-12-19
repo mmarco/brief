@@ -1,6 +1,7 @@
 /**
  * The iCloud Notes walk on a scripted client, with no browser: each `changes` call gives the next page of the test.
  */
+import { runWithSourceReadTrace } from '../../../shared/node/sourceReadTrace';
 import { describe, expect, it } from 'vitest';
 import { BrowserNeedsUpdateError } from '../../../shared/node/browser-session/errors';
 import type { SourceEnvelope } from '../../../source/contract';
@@ -55,7 +56,9 @@ describe('iCloud Notes walk', () => {
       () => ({ changes: [], syncToken: 'tok-2', moreComing: true }),
       () => ({ changes: [], syncToken: 'tok-2', moreComing: false }),
     ]);
-    const envelopes = await walk(moving);
+    const reads = new Set<string>();
+    const envelopes = await runWithSourceReadTrace(reads, () => walk(moving));
+    expect(reads.has('icloud.notes.changes')).toBe(true);
     expect(envelopes.at(-1)).toMatchObject({ type: 'batch', terminal: true });
   });
 

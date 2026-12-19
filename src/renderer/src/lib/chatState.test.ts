@@ -157,7 +157,7 @@ async function mountState(
 it('the first navigation read adopts the saved mode on a shared route, and later shared routes keep the session mode', async () => {
   const pending = deferred<import('../../../shared/web/chat').ChatNavigationState>();
   const save = await mountState('/', () => pending.promise);
-  expect(container!.querySelector('p')!.textContent).toBe('brief:false:slack,whatsapp,imessage:');
+  expect(container!.querySelector('p')!.textContent).toBe('brief:false:slack,teams,whatsapp,imessage:');
   await act(async () =>
     pending.resolve({ mode: 'chat', sources: ['whatsapp'], accountIds: ['saved'], hiddenAccountIds: [] }),
   );
@@ -350,7 +350,11 @@ it('a scope choice saves its own mode once', async () => {
   }));
   await act(async () => container!.querySelector('button')!.click());
   expect(save).toHaveBeenCalledTimes(1);
-  expect(save).toHaveBeenCalledWith({ mode: 'chat', sources: ['slack'], hiddenAccountIds: ['chosen'] });
+  expect(save).toHaveBeenCalledWith({
+    mode: 'chat',
+    sources: ['slack'],
+    hiddenAccountIds: ['chosen'],
+  });
 });
 
 it('an Inbox star change re-reads the rail Favorites once; other Inbox changes leave them', async () => {

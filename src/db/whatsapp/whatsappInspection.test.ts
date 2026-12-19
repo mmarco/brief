@@ -163,7 +163,7 @@ describe('WhatsApp in Content', () => {
         forwarded: true,
         editedAt: NOW + 5,
         deleted: null,
-        quoted: { messageId: 'q1', sender: 'Ana', preview: 'Dinner at 8?' },
+        quoted: { messageId: 'q1', sender: 'Ana', senderAddress: '+14155552671', preview: 'Dinner at 8?' },
         reactions: [{ emoji: '👍', sender: 'Me', self: true }],
         attachments: [expect.objectContaining({ mediaType: 'image', state: 'pending' })],
       });

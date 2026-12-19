@@ -1,3 +1,4 @@
+import { ContactOrigin } from '../NavigationLink';
 import { Button, InlineAction } from '../ui/button';
 /**
  * A Starred conversation's starred messages (inbox-filters "Starred lists conversations starred in a source or in
@@ -104,7 +105,7 @@ export function InboxStarredMessages({
                   {(() => {
                     const contacts = senderContacts(item);
                     return (
-                      <>
+                      <ContactOrigin.Provider value={item}>
                         <button
                           type="button"
                           className="inbox-starred-messages__item"
@@ -138,7 +139,7 @@ export function InboxStarredMessages({
                             Profile
                           </ContactProfileHover>
                         ) : null}
-                      </>
+                      </ContactOrigin.Provider>
                     );
                   })()}
                 </li>

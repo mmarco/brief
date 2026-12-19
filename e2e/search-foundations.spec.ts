@@ -3,24 +3,23 @@ import { test, expect, type Page, type Locator, type TestInfo } from '@playwrigh
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
-import { createTestProfile, launchBriefForTest } from './helpers/platformLaunch';
+import { createTestProfile } from './helpers/platformLaunch';
+import { launchStockElectron } from './helpers/stockElectronLaunch';
+import { connectGmailDefaultSix } from './helpers/fixtureMailSources';
 
 async function startPilot() {
   const owned = createTestProfile();
-  const app = await launchBriefForTest({
-    profileDir: owned.profileDir,
-    fixtureEnv: {
-      ...process.env,
-      BRIEF_GMAIL_FIXTURE: '1',
-      BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
-    },
+  const app = await launchStockElectron(owned.profileDir, {
+    BRIEF_GMAIL_FIXTURE: '1',
+    BRIEF_OLLAMA_ORIGIN: 'http://127.0.0.1:1',
   });
   try {
     const page = await app.firstWindow();
     await page.waitForFunction(() => !!window.brief);
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.evaluate(() => window.brief.setLlmSettings({ ask: { backend: 'llamacpp' } }));
-    await page.evaluate(() => window.brief.connectConnector('gmail'));
+    await page.evaluate(() => window.brief.setLlmSettings({ ask: { backend: 'ollama' } }));
+    // Gmail signs in through the browser-session fixture with the removed gog fixture's default six.
+    await connectGmailDefaultSix(app, page, owned.profileDir);
     await app.evaluate(({ ipcMain }) => {
       const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, (...args: unknown[]) => unknown> })
         ._invokeHandlers;

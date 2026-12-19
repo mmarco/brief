@@ -102,7 +102,7 @@ describe('connect block texts', () => {
   it('gives the state line of each phase in the provider’s own words', () => {
     for (const provider of BROWSER_PROVIDERS)
       expect(browserConnectStateLine(provider, 'opening')).toBe(
-        'Opening Chrome. Imports pause until the window closes.',
+        'Launching browser… Imports pause until the window closes.',
       );
     expect(BROWSER_PROVIDERS.map((provider) => browserConnectStateLine(provider, 'open'))).toEqual([
       'Sign in to Google in Chrome, then close the window.',

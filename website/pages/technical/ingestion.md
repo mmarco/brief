@@ -4,6 +4,14 @@ Brief imports records in finite passes while the app is open. A connector knows 
 
 <DiagramFigure name="ingestion" title="The commit boundary" :height="368" />
 
+## Check access at startup
+
+Main opens the window first. After browser cleanup and upgrade checks, Brief gives connection checks up to 10 seconds before automatic imports. Up to 6 independent identities can use the browser at once. Services on the same identity share a check. Checks that need the same session selection run in sequence. Local checks use no browser slots.
+
+Unresolved checks continue in the background. The scheduler preserves each source’s eligibility time, retry delay and checkpoint. See [connection checks](../source-help#check-connections) for the status controls.
+
+Browser imports have a separate startup window. After the provider allows a request, Brief gives the page up to 75 seconds to open and show its first readiness signal. Navigation can use up to 45 seconds of that time. Shorter limits still apply. Teams must show both its profile button and a matching membership response before Brief reads the cache.
+
 ## Follow one note from disk to Search
 
 1. **Connect the vault.** Main handles the folder picker and schedules the account’s import. Acquisition runs in the backfill worker. For Obsidian, the connector walks the vault, compares files with its stored inventory and reads new or changed notes.
@@ -18,9 +26,13 @@ The contract is in `src/source/contract.ts`. Follow a batch through `src/index/s
 | Event | How Brief handles it |
 | --- | --- |
 | A batch fails before commit | The transaction rolls back. A later pass can resume from the last committed checkpoint. |
+| A browser page starts without the expected request | Brief treats the page as temporarily unavailable. A response that fails validation still produces a data-reading error. |
+| The Teams profile check times out during cache import | Brief can repeat the identity check once per pass. It must verify the same account before saving the batch. |
 | A connector delivers a committed batch again | Ingestion recognizes the batch receipt and returns the saved result. |
 | An old batch arrives after Disconnect | Disconnect advances the account generation. Ingestion rejects work from the earlier generation. |
 | An Apple Contacts read stops halfway | Brief keeps the pages it committed. Only the iCloud change set's deletes remove a card, so a short read deletes nothing. |
+
+After recovery, Settings clears the current failure. To investigate an earlier interruption, look for `[source-import]` and `[teams-history]` in the local log. These entries retain the stage and failure category until log rotation. They omit account identifiers and message content.
 
 ## When a source record disappears
 

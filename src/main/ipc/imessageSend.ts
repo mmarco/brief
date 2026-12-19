@@ -3,7 +3,12 @@ import { getSourceAccount, getSourceConnection } from '../../db/source/sourceAcc
 import { getChatDraft } from '../../db/chat/chatDrafts';
 import { writeWithoutHolding } from '../../db/writeRetry';
 import { toE164 } from '../../shared/node/phone';
-import type { ImessageBatch, ImessageFrozenFile, ImessageSendPart } from '../../shared/web/imessageSend';
+import type {
+  ImessageBatch,
+  ImessageFrozenFile,
+  ImessageSendPart,
+  ImessageSendTarget,
+} from '../../shared/web/imessageSend';
 import type { DomainHandlers } from './registry';
 import type { ReaderPort } from '../workers/reader-protocol';
 import type { BackfillClient } from '../workers/backfill-client';
@@ -30,6 +35,9 @@ import {
 import { openInMessages } from '../sources/imessage/openInMessages';
 import { devFixtures } from '../devFixturePort';
 import { fencedRead } from './accountFence';
+import { liveTestSendRefusal } from '../liveTestGuard';
+import { imessageTargetAudience } from '../liveTestRecipients';
+import { requestConversationImport } from '../conversationImport';
 
 export interface ImessageSendIpcDeps {
   db: () => Db | null | undefined;
@@ -92,8 +100,22 @@ export function createImessageSendIpc(deps: ImessageSendIpcDeps) {
   const live = async (context: ImessageExecutionContext): Promise<void> => {
     if (!same(context, await deps.context(need(), context.accountId))) throw new Error('imessage-send-stale');
   };
+  /**
+   * The live test send guard (add-personal-test-profiles D12), before a send is recorded: before a batch is accepted,
+   * and before an existing batch gets a new authorization. Only a direct conversation passes; a group is refused. A
+   * refusal records nothing; the draft keeps its text.
+   */
+  const refuseOutsideAllowlist = (target: ImessageSendTarget): void => {
+    const refusal = liveTestSendRefusal({
+      sourceKind: 'imessage',
+      ...imessageTargetAudience(target),
+      self: [],
+    });
+    if (refusal) throw new Error(refusal);
+  };
   const execute = async (batch: ImessageBatch, context: ImessageExecutionContext): Promise<ImessageBatch> => {
     try {
+      let dispatched = false;
       for (const part of batch.parts) {
         const authorizationId = imessagePreparedAuthorization(need(), part.id);
         if (!authorizationId) continue;
@@ -103,6 +125,16 @@ export function createImessageSendIpc(deps: ImessageSendIpcDeps) {
           .imessageSend({ action: 'execute', partId: part.id, authorizationId }, context);
         changed(batch);
         if (result.state !== 'accepted' && result.state !== 'observed') break;
+        // The first dispatched part imports at once (messaging-polish D6): iMessage runs its ordinary check.
+        if (!dispatched) {
+          dispatched = true;
+          requestConversationImport({
+            accountId: context.accountId,
+            generation: context.accountGeneration,
+            source: 'imessage',
+            nativeConversationId: batch.target.kind === 'conversation' ? batch.target.guid : batch.target.address,
+          });
+        }
       }
       await writeWithoutHolding(need(), () => completeImessageDraftIfAccepted(need(), batch.id));
     } catch (error) {
@@ -183,6 +215,7 @@ export function createImessageSendIpc(deps: ImessageSendIpcDeps) {
         await live(context);
       }
       await live(context);
+      refuseOutsideAllowlist(imessageSendSnapshot(db, action.draftId, action.revision, context, files).target);
       const batch = await writeWithoutHolding(db, () => {
         const snapshot = imessageSendSnapshot(db, action.draftId, action.revision, context, files);
         if (snapshot.service !== action.expectedService) throw new Error('imessage-preparation-changed');
@@ -209,6 +242,7 @@ export function createImessageSendIpc(deps: ImessageSendIpcDeps) {
       changed(batch);
       return getImessageBatch(db, action.accountId, action.batchId);
     }
+    if (action.action !== 'cancel') refuseOutsideAllowlist(batch.target);
     const next = await writeWithoutHolding(db, () => {
       validateImessageStoreBinding(db, context);
       return authorizeImessageParts(

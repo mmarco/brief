@@ -1,3 +1,4 @@
+import { TeamsCitedThread } from './TeamsCitedThread';
 import { Button } from '../ui/button';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DrilldownLink as Link } from '../NavigationLink';
@@ -45,6 +46,7 @@ function AskThreadPaneSelection({ selection, onClose, sourceOnBranch = false }: 
   current.current = authority;
   const [state, setState] = useState<{
     key: string;
+    teams?: import('../../../../shared/web/askThreadReader').TeamsCitationTarget | null;
     target: HeldThreadTarget | null;
     content: AskContentTarget | null;
     loading: boolean;
@@ -63,6 +65,7 @@ function AskThreadPaneSelection({ selection, onClose, sourceOnBranch = false }: 
         if (current.current !== authority || epoch.current !== e || sequence.current !== ticket) return;
         setState({
           key,
+          teams: result.kind === 'teams' ? result.target : null,
           target: result.kind === 'thread' ? result.target : null,
           content: result.kind === 'content' ? result.target : null,
           loading: false,
@@ -114,6 +117,7 @@ function AskThreadPaneSelection({ selection, onClose, sourceOnBranch = false }: 
   });
   const target = state.key === key ? state.target : null;
   const content = state.key === key ? state.content : null;
+  const teams = state.key === key ? state.teams : null;
   const purged = state.key === key && state.reason === 'record-purged';
   const port = useMemo<ConversationReaderPort>(
     () => ({
@@ -145,6 +149,7 @@ function AskThreadPaneSelection({ selection, onClose, sourceOnBranch = false }: 
   };
   return (
     <ConversationReaderFrame
+      title={teams?.name}
       heading={
         content?.card
           ? {
@@ -183,7 +188,7 @@ function AskThreadPaneSelection({ selection, onClose, sourceOnBranch = false }: 
           longer in Brief. The answer’s own words are unchanged.
         </p>
       ) : null}
-      {state.key === key && !state.loading && !state.error && !target && !content && !purged && (
+      {state.key === key && !state.loading && !state.error && !target && !content && !teams && !purged && (
         <p role="status">
           This thread is no longer available on this branch or device.{' '}
           {state.reason === 'selection-unavailable'
@@ -196,6 +201,7 @@ function AskThreadPaneSelection({ selection, onClose, sourceOnBranch = false }: 
           <Button onClick={() => void read()}>Retry</Button>
         </p>
       )}
+      {teams && <TeamsCitedThread target={teams} />}
       {content?.card && content.sourceStatus ? <SourceStatusNote status={content.sourceStatus} /> : null}
       {content && <SourceReader target={content} inspect={port.inspect} onHeading={setReaderTitle} />}
       {target && (

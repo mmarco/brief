@@ -24,15 +24,19 @@ Brief SHALL send only after the user explicitly activates Send, its send shortcu
 
 ### Requirement: Formatting preserves Slack semantics and ordinary text
 
-Slack composition SHALL support bold, italics, strikethrough, inline code, code blocks, block quotes, line breaks and links through formatting controls and an explicit local preview. The preview SHALL represent the supported Slack formatting rather than interpreting it as generic Markdown. Literal control characters, pasted Slack control tokens and unselected name text SHALL NOT acquire mention or broadcast meaning. Formatting and preview SHALL load no remote resource, execute no HTML and make no provider request. The draft SHALL preserve composition metadata through saving, relaunch and concurrent revision checks. Sending SHALL refuse whitespace-only messages, unsupported attachment-bearing drafts and a final serialized message longer than 40,000 Unicode code points; it SHALL NOT truncate text or drop files. Existing local draft size limits SHALL continue to apply independently.
+Slack composition SHALL support bold, italics, strikethrough, inline code, code blocks, block quotes, line breaks and links through formatting controls. The local preview SHALL represent the supported Slack formatting in composers that offer Preview. In New message the composer SHALL show the editable message and use the direct Send action. Literal control characters, pasted Slack control tokens and unselected name text SHALL NOT acquire mention or broadcast meaning. Formatting and preview SHALL load no remote resource, execute no HTML and make no provider request. The draft SHALL preserve composition metadata through saving, relaunch and concurrent revision checks. Sending SHALL refuse whitespace-only messages, unsupported attachment-bearing drafts and a final serialized message longer than 40,000 Unicode code points; it SHALL NOT truncate text or drop files. Existing local draft size limits SHALL continue to apply independently.
 
 #### Scenario: Formatting, code and escaping
 - **WHEN** the user formats text, includes literal angle brackets and places mention-like text inside code
-- **THEN** the saved draft, preview and outgoing payload preserve the supported formatting and literal text without turning code or pasted tokens into notifications
+- **THEN** the saved draft, any displayed preview and the outgoing payload preserve the supported formatting and literal text without turning code or pasted tokens into notifications
 
 #### Scenario: Oversized or attachment-bearing draft
 - **WHEN** the serialized message exceeds 40,000 Unicode code points or the draft contains any staged attachment
 - **THEN** sending is refused with a specific explanation and the complete draft and files remain intact
+
+#### Scenario: Send a new Slack message without Preview
+- **WHEN** the user presses Send in New message for an eligible existing Slack conversation
+- **THEN** Brief saves the current revision and starts one Slack send from that action
 
 ### Requirement: Person mentions require explicit account-native selection
 

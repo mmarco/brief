@@ -332,9 +332,10 @@ test('Messages destination labels match held direct and group names', async ({},
     // The conversation header names the held label alone, with the source on its own line (efdd1bf2).
     await expect(page.getByRole('heading', { level: 1, name: label, exact: true })).toBeVisible();
     await expect(page.locator('.chat-conversation-header__source')).toContainText('iMessage');
-    await expect(page.getByText(`iMessage · To ${label}`, { exact: true })).toBeVisible();
+    // The composer names the destination above the message; the service shows beside Send (messaging-polish D8).
+    await expect(page.locator('.chat-imessage-destination').getByText(`To ${label}`, { exact: true })).toBeVisible();
     await page.getByRole('textbox', { name: 'Message', exact: true }).fill(`Unsent ${label}`);
-    await expect(page.getByRole('region', { name: 'Messages send preview' })).toContainText(`To ${label}`);
+    await expect(page.locator('.chat-composer__service')).toHaveText('iMessage');
     await expect
       .poll(() =>
         page.evaluate(async (ref) => (await window.brief.chatDraftForConversation(ref, null))?.body, conversation),
@@ -353,7 +354,7 @@ test('Messages destination labels match held direct and group names', async ({},
     await page.evaluate((href) => {
       location.hash = href;
     }, conversationHref(conversation));
-    await expect(page.getByText(`iMessage · To ${label}`, { exact: true })).toBeVisible();
+    await expect(page.locator('.chat-imessage-destination').getByText(`To ${label}`, { exact: true })).toBeVisible();
     await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toHaveValue(`Unsent ${label}`);
     const after = await page.evaluate((ref) => window.brief.chatDraftForConversation(ref, null), conversation);
     expect(after).toEqual(drafts[i]);
@@ -383,10 +384,11 @@ test('Messages status after Send uses the held group name', async ({}, info) => 
   await page.evaluate((href) => {
     location.hash = href;
   }, conversationHref(conversation));
-  await expect(page.getByText('iMessage · To Family', { exact: true })).toBeVisible();
-  await page.getByRole('textbox', { name: 'Message', exact: true }).fill(`Status label ${Date.now()}`);
-  await expect(page.getByRole('region', { name: 'Messages send preview' })).toContainText('To Family');
-  await expect(page.getByRole('heading', { name: 'iMessage · send preview', exact: true })).toBeVisible();
+  const destination = page.locator('.chat-imessage-destination').getByText('To Family', { exact: true });
+  await expect(destination).toBeVisible();
+  const body = `Status label ${Date.now()}`;
+  await page.getByRole('textbox', { name: 'Message', exact: true }).fill(body);
+  await expect(page.locator('.chat-composer__service')).toHaveText('iMessage');
   await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeEnabled({ timeout: 30000 });
   await page.getByRole('button', { name: 'Send', exact: true }).click();
   await expect
@@ -394,18 +396,20 @@ test('Messages status after Send uses the held group name', async ({}, info) => 
       timeout: 30000,
     })
     .toEqual([expect.stringMatching(/^(accepted|observed)$/)]);
-  const status = page.getByRole('region', { name: 'Messages delivery status' });
-  await expect(status).toContainText('iMessage · saved send');
-  await expect(status.getByText('To Family', { exact: true })).toBeVisible();
-  await expect(status).not.toContainText(conversation.nativeConversationId);
+  // The send shows in the Family conversation, under its held name, never by its GUID (messaging-polish D4).
+  const status = page.getByTestId('chat-history');
+  await expect(status).toContainText(body, { timeout: 30000 });
+  await expect(page.getByRole('heading', { level: 1, name: 'Family', exact: true })).toBeVisible();
+  await expect(destination).toBeVisible();
+  await expect(page.locator('main')).not.toContainText(conversation.nativeConversationId);
   await page.screenshot({ path: info.outputPath('messages-status-label.png'), animations: 'disabled' });
-  // The same send's later status on its draft page names the held group too, never its GUID.
+  // The same send's later draft page never names the group by its GUID.
   const draftId = query<{ draft_id: string }>('SELECT draft_id FROM imessage_send_batches')[0]!.draft_id;
   await page.evaluate((id) => {
     location.hash = `/chat/draft/${id}`;
   }, draftId);
-  const draftStatus = page.getByRole('region', { name: 'Messages delivery status' });
-  await expect(draftStatus.getByText('To Family', { exact: true })).toBeVisible({ timeout: 30000 });
-  await expect(draftStatus).not.toContainText(conversation.nativeConversationId);
+  // The accepted send completed its draft, so the page says the draft is gone.
+  await expect(page.getByRole('alert')).toHaveText('This local draft was removed.', { timeout: 30000 });
+  await expect(page.locator('main')).not.toContainText(conversation.nativeConversationId);
   await page.screenshot({ path: info.outputPath('messages-draft-status-label.png'), animations: 'disabled' });
 });

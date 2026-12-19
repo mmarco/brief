@@ -34,8 +34,9 @@ import {
   type SourcePayloads,
 } from '../../source/contract';
 import type { SourceRepository, StoredSource } from '../source/sourceRepository';
-import type { SourceRecord } from '../source/sourceRecords';
-import { autoDownloadMessageAttachment } from '../../shared/web/messageAttachmentSize';
+import { readSourceRecords, type SourceRecord } from '../source/sourceRecords';
+import { readSourceVersion } from '../source/sourceVersions';
+import { autoDownloadMessageAttachment, automaticDownloadLimitFor } from '../../shared/web/messageAttachmentSize';
 
 type Payload = SourcePayloads['slack'];
 type MessagePayload = Payload & SlackMessageFields;
@@ -122,7 +123,10 @@ export function initialSlackDownload(a: Pick<SlackAttachment, 'downloadable' | '
   error_code: string | null;
 } {
   if (!a.downloadable) return { state: 'unavailable', error_code: SLACK_FILE_NOT_DOWNLOADABLE };
-  return { state: autoDownloadMessageAttachment(a.size) ? 'pending' : 'on-demand', error_code: null };
+  return {
+    state: autoDownloadMessageAttachment(a.size, automaticDownloadLimitFor('slack')) ? 'pending' : 'on-demand',
+    error_code: null,
+  };
 }
 
 export function slackAttachments(db: Db, recordId: string): SlackAttachmentRow[] {
@@ -360,3 +364,72 @@ export const slackRepository: SourceRepository = {
     ).all(account, after, limit) as SourceRecord[];
   },
 };
+
+export function slackBodyState(db: Db, account: string, conversation: string, ts: string) {
+  return stmt(db, 'SELECT body,edited_at FROM slack_messages WHERE account_id=? AND conversation_id=? AND ts=?').get(
+    account,
+    conversation,
+    ts,
+  ) as { body: string; edited_at: number | null } | undefined;
+}
+
+// A timestamp read has no directory. Only the immediately preceding version of the
+// same message and edit can supply missing party facts. Never replay an earlier body.
+const lostParties = `SELECT prev.id AS versionId,prev.source_revision AS sourceRevision
+ FROM source_record_lifecycle l JOIN source_record_versions cur ON cur.id=l.current_version_id
+ JOIN source_record_versions prev ON prev.record_id=cur.record_id AND prev.seq=cur.seq-1
+ WHERE l.record_id=m.record_id AND l.state='current' AND cur.record_id=m.record_id
+ AND prev.account_id=m.account_id AND prev.source='slack'
+ AND json_extract(prev.value_json,'$.payload.body')=''
+ AND json_extract(prev.value_json,'$.payload.sender.name') IS NOT NULL
+ AND json_extract(prev.value_json,'$.payload.sender.userId')=m.sender_user_id
+ AND json_extract(prev.value_json,'$.payload.editedAt') IS m.edited_at`;
+
+export function slackRepairBase(db: Db, account: string, key: string) {
+  const record = readSourceRecords(db, account, [key]).get(key);
+  if (!record || record.state !== 'live') return;
+  const held = slackRepository.readStored(db, record)?.payload;
+  if (held?.source !== 'slack' || held.type !== 'message') return;
+  if (!held.sender || held.sender.name !== null) return held;
+  const ref = stmt(
+    db,
+    `SELECT v.id versionId,v.source_revision sourceRevision FROM slack_messages m
+ JOIN source_record_versions v ON v.record_id=m.record_id
+ WHERE m.record_id=? AND v.id IN (SELECT versionId FROM (${lostParties}))`,
+  ).get(record.id) as { versionId: string; sourceRevision: number } | undefined;
+  if (!ref) return held;
+  const previous = readSourceVersion(db, { ...ref, recordId: record.id })?.value.payload;
+  if (
+    previous?.source !== 'slack' ||
+    previous.type !== 'message' ||
+    previous.nativeKey !== key ||
+    previous.teamId !== held.teamId ||
+    previous.threadTs !== held.threadTs ||
+    previous.sender?.userId !== held.sender.userId
+  )
+    return held;
+  return { ...held, sender: previous.sender, participants: previous.participants, conversation: previous.conversation };
+}
+
+export function slackBodyCandidates(db: Db, account: string, lower: number, after: string) {
+  return stmt(
+    db,
+    `SELECT r.native_key AS key,m.conversation_id AS conversationId,m.ts,m.thread_ts AS thread,
+ (CASE WHEN m.subtype IS NULL AND NOT EXISTS(SELECT 1 FROM slack_attachments a WHERE a.record_id=m.record_id)
+ THEN '0:' ELSE '1:' END)||r.native_key AS resume_key,
+ CASE WHEN m.sender_name IS NULL AND m.sender_user_id IS NOT NULL THEN EXISTS(${lostParties}) ELSE 0 END AS restore_parties
+ FROM slack_messages m JOIN source_records r ON r.id=m.record_id JOIN slack_conversations c
+ ON c.account_id=m.account_id AND c.conversation_id=m.conversation_id
+ WHERE m.account_id=? AND (restore_parties=1 OR (m.body_status='source-empty' AND resume_key>?)) AND m.timestamp>=? AND r.state='live'
+ AND m.system=0 AND c.selected=1 AND c.unavailable_at IS NULL
+ AND NOT EXISTS(SELECT 1 FROM source_set_aside_items i WHERE i.account_id=m.account_id AND i.kind='message' AND i.item_key=r.native_key)
+ ORDER BY restore_parties DESC,resume_key LIMIT 5`,
+  ).all(account, after, lower) as Array<{
+    restore_parties: number;
+    resume_key: string;
+    key: string;
+    conversationId: string;
+    ts: string;
+    thread: string | null;
+  }>;
+}

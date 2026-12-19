@@ -28,11 +28,17 @@ export type GroupSuggestionRouteResult =
  * another backend's key or the local model never stands in.
  */
 export function resolveGroupSuggestionRoute(
-  ask: { backend: AskBackendId; modelId: string | null; llmapiEffort: LlmapiEffort | null },
+  ask: {
+    backend: AskBackendId;
+    modelId: string | null;
+    llmapiEffort: LlmapiEffort | null;
+    /** Ollama only: the newest installed model that can use tools, used when none is saved (D4). */
+    ollamaDefault?: string | null | undefined;
+  },
   env: RouterEnv,
 ): GroupSuggestionRouteResult {
   const fingerprint = groupSuggestionRouteFingerprint(ask.backend, ask.modelId);
-  const result = resolveAskRoute(ask.backend, ask.modelId, env, ask.llmapiEffort);
+  const result = resolveAskRoute(ask.backend, ask.modelId, env, ask.llmapiEffort, ask.ollamaDefault ?? null);
   return result.ready
     ? { ready: true, route: result.route, fingerprint }
     : { ready: false, reason: 'missing-key', backend: result.backend, fingerprint };

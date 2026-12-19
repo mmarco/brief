@@ -3,7 +3,8 @@
  * Contact, why, and what the user's decisions do to that.
  */
 import { expect, it } from 'vitest';
-import { open, type Db } from '../index';
+import { open, applyMigrations, MIGRATIONS, type Db } from '../index';
+import { openAt } from '../testing/openAt';
 import { ensureSourceAccount } from '../source/sourceAccounts';
 import { putSourceRecord, type SourceRecord } from '../source/sourceRecords';
 import { RETRIEVAL_REPOSITORIES } from '../source/sourceRetrieval';
@@ -13,6 +14,7 @@ import { enqueueProjection, projectionStatus } from '../source/sourceProjection'
 import { CONTACT_TARGET, stepContactProjection, contactProjectionStatus } from './contactProjection';
 import { runContactClustering, resolveContactId, CLUSTER_MAX_NODES, cardFirstName } from './contactClustering';
 import type { SourcePayload } from '../../source/contract';
+import { contactNameMatches, dismissContactNameMatch } from './contactNameMatches';
 
 function insert(db: Db, payload: SourcePayload, revision = 1): SourceRecord {
   const account = ensureSourceAccount(db, payload.source, payload.source);
@@ -271,7 +273,7 @@ it("reads a card's first name for the shared-phone rule", () => {
   expect(cardFirstName(null)).toBeNull();
 });
 
-it('merges independent cards with the same usable name, and leaves observed names alone', async () => {
+it('keeps new independent cards with the same usable name separate for review', async () => {
   const db = open(':memory:');
   try {
     await stepContactProjection(db, 'US');
@@ -280,11 +282,11 @@ it('merges independent cards with the same usable name, and leaves observed name
     insert(db, mail('m3', [{ role: 'sender', value: 'ana@one.test', name: 'Ana' }]));
     insert(db, mail('m4', [{ role: 'sender', value: 'ana@two.test', name: 'Ana' }]));
     await drain(db);
-    expect(contactOf(db, 'email', 'bob@work.test')).toBe(contactOf(db, 'email', 'bob@home.test'));
-    expect(
-      rule(db, 'card', work.id).attached_rule === 'same-name' ||
-        rule(db, 'card', home.id).attached_rule === 'same-name',
-    ).toBe(true);
+    expect(contactOf(db, 'email', 'bob@work.test')).not.toBe(contactOf(db, 'email', 'bob@home.test'));
+    expect(contactNameMatches(db)).toHaveLength(1);
+    expect(contactNameMatches(db)[0]?.candidates.map((candidate) => candidate.contactId)).toEqual(
+      expect.arrayContaining([contactOf(db, 'card', work.id), contactOf(db, 'card', home.id)]),
+    );
     expect(contactOf(db, 'email', 'ana@one.test')).not.toBe(contactOf(db, 'email', 'ana@two.test'));
   } finally {
     db.close();
@@ -332,8 +334,8 @@ it('produces the same Contacts whichever order the sources arrive in', async () 
   expect(shapes[0]).toContain('email:bob@example.test');
 });
 
-it('keeps the older Contact id and redirects the one that merged away', async () => {
-  const db = open(':memory:');
+it('preserves historical name edges after migration and reimport', async () => {
+  const db = openAt(':memory:', 110);
   try {
     await stepContactProjection(db, 'US');
     insert(db, mail('m', [{ role: 'sender', value: 'bob@home.test', name: 'Bob Smith' }]));
@@ -341,11 +343,25 @@ it('keeps the older Contact id and redirects the one that merged away', async ()
     const early = contactOf(db, 'email', 'bob@home.test');
     db.prepare('UPDATE contacts SET created_at=1 WHERE id=?').run(early);
     insert(db, mail('m2', [{ role: 'sender', value: 'bob@work.test', name: 'Bob Smith' }]));
-    insert(db, card('home', 'apple-contacts', 'Bob Smith', [{ kind: 'email', value: 'bob@home.test' }]));
-    insert(db, card('work', 'google-contacts', 'Bob Smith', [{ kind: 'email', value: 'bob@work.test' }]));
+    const home = insert(db, card('home', 'apple-contacts', 'Bob Smith', [{ kind: 'email', value: 'bob@home.test' }]));
+    const work = insert(db, card('work', 'google-contacts', 'Bob Smith', [{ kind: 'email', value: 'bob@work.test' }]));
     await drain(db);
     const late = contactOf(db, 'email', 'bob@work.test');
-    expect(late).toBe(early);
+    expect(late).not.toBe(early);
+    // A v110 profile can hold an old name attachment. Migration 111 snapshots
+    // that edge before the new clustering rule runs.
+    db.prepare(
+      "UPDATE contact_identities SET attached_rule='same-name',attached_to_kind='card',attached_to_value=? WHERE identity_kind='card' AND identity_value=?",
+    ).run(home.id, work.id);
+    expect(applyMigrations(db, MIGRATIONS)).toEqual([
+      111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130, 131, 132,
+    ]);
+    db.prepare('UPDATE contact_cluster_state SET dirty=1 WHERE id=1').run();
+    runContactClustering(db, Date.now());
+    expect(contactOf(db, 'email', 'bob@work.test')).toBe(early);
+    insert(db, card('work', 'google-contacts', 'Bob Smith', [{ kind: 'email', value: 'bob@work.test' }]), 2);
+    await drain(db);
+    expect(contactOf(db, 'email', 'bob@work.test')).toBe(early);
     const redirect = db.prepare('SELECT old_contact_id,contact_id FROM contact_id_redirects').get() as {
       old_contact_id: string;
       contact_id: string;
@@ -353,6 +369,24 @@ it('keeps the older Contact id and redirects the one that merged away', async ()
     expect(redirect.contact_id).toBe(early);
     expect(resolveContactId(db, redirect.old_contact_id)).toBe(early);
     expect(db.prepare('SELECT count(*) n FROM contacts WHERE id=?').get(redirect.old_contact_id)).toEqual({ n: 0 });
+  } finally {
+    db.close();
+  }
+});
+
+it('dismisses one current group and shows it again when a candidate changes', async () => {
+  const db = open(':memory:');
+  try {
+    insert(db, card('a', 'apple-contacts', 'Maria Silva', [{ kind: 'email', value: 'a@test.example' }]));
+    insert(db, card('b', 'google-contacts', 'Silva Maria', [{ kind: 'email', value: 'b@test.example' }]));
+    await drain(db);
+    const group = contactNameMatches(db)[0];
+    expect(group?.candidates).toHaveLength(2);
+    db.transaction(() => dismissContactNameMatch(db, group!))();
+    expect(contactNameMatches(db)).toEqual([]);
+    insert(db, card('c', 'apple-contacts', 'Maria Silva', [{ kind: 'email', value: 'c@test.example' }]));
+    await drain(db);
+    expect(contactNameMatches(db)[0]?.candidates).toHaveLength(3);
   } finally {
     db.close();
   }

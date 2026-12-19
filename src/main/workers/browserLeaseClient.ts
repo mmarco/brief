@@ -1,6 +1,7 @@
+import { withRequestTurns, type RequestTurns, type TurnKind } from '../../shared/node/browser-session/requestTurns';
+import type { BrowserFeature } from '../../shared/web/browserFeatures';
 /**
- * The page lease on the side of the process that uses a page (add-browser-session-sources D1). Main keeps 1 page
- * lease for each account. Code that reads or writes an account's page calls `withWorkerAccountPage`: it asks for
+ * The page lease on the side of the process that uses a page (add-browser-session-sources D1). Main gives each feature its own page and serializes work on that page. Code that reads or writes an account's page calls `withWorkerAccountPage`: it asks for
  * the account's lease through a lease port, attaches to the Chrome that the grant names, runs with the account's
  * page and releases the lease after the run settles, also after a throw or an abort.
  *
@@ -17,6 +18,7 @@ import type { BrowserSessionSpec, MainLeaseMessage, WorkerLeaseMessage } from '.
 
 /** A granted lease: the account's page target in the Chrome at `endpoint`. */
 export interface BrowserLeaseGrant {
+  turns?: RequestTurns;
   requestId: string;
   targetId: string;
   endpoint: string;
@@ -31,8 +33,9 @@ export interface BrowserLeasePort {
   acquire(
     account: BrowserAccountKey,
     signal: AbortSignal,
-    onYield?: YieldCallback,
-    purpose?: 'check',
+    onYield: YieldCallback | undefined,
+    purpose: 'check' | undefined,
+    feature: BrowserFeature,
   ): Promise<BrowserLeaseGrant>;
   release(requestId: string): void;
 }
@@ -60,11 +63,55 @@ export function createMessageLeasePort(post: (msg: WorkerLeaseMessage) => void):
   port: BrowserLeasePort;
   receive(msg: MainLeaseMessage): void;
 } {
+  const turns = new Map<string, { requestId: string; done(ok: boolean): void }>();
+  function remoteTurns(requestId: string, signal: AbortSignal): RequestTurns {
+    const active = new Map<TurnKind, string>();
+    return {
+      begin(kind) {
+        signal.throwIfAborted();
+        if (active.has(kind)) return Promise.reject(new Error('request-already-active'));
+        const turnId = randomUUID();
+        active.set(kind, turnId);
+        return new Promise<void>((resolve, reject) => {
+          const cancel = () => {
+            turns.delete(turnId);
+            reject(abortError(signal));
+          };
+          signal.addEventListener('abort', cancel, { once: true });
+          turns.set(turnId, {
+            requestId,
+            done(ok) {
+              signal.removeEventListener('abort', cancel);
+              if (ok) resolve();
+              else {
+                if (active.get(kind) === turnId) active.delete(kind);
+                reject(new BrowserLeaseDeniedError('not-usable'));
+              }
+            },
+          });
+          post({ type: 'browser-turn', requestId, turnId, kind, action: 'begin' });
+        });
+      },
+      end(kind, retryMs) {
+        const turnId = active.get(kind);
+        if (!turnId) return;
+        active.delete(kind);
+        post({
+          type: 'browser-turn',
+          requestId,
+          turnId,
+          kind,
+          action: 'end',
+          ...(retryMs === undefined ? {} : { retryMs }),
+        });
+      },
+    };
+  }
   const waiting = new Map<string, { resolve(grant: BrowserLeaseGrant): void; reject(error: Error): void }>();
   /** The yield callback of each granted request and the reasons it got, until the request is released. */
   const yields = new Map<string, { onYield: YieldCallback; asked: boolean; signIn: boolean }>();
   const port: BrowserLeasePort = {
-    acquire(account, signal, onYield, purpose) {
+    acquire(account, signal, onYield, purpose, feature) {
       if (signal.aborted) return Promise.reject(abortError(signal));
       const requestId = randomUUID();
       return new Promise<BrowserLeaseGrant>((resolve, reject) => {
@@ -77,7 +124,7 @@ export function createMessageLeasePort(post: (msg: WorkerLeaseMessage) => void):
           resolve: (grant) => {
             signal.removeEventListener('abort', onAbort);
             if (onYield) yields.set(requestId, { onYield, asked: false, signIn: false });
-            resolve(grant);
+            resolve({ ...grant, turns: remoteTurns(requestId, signal) });
           },
           reject: (error) => {
             signal.removeEventListener('abort', onAbort);
@@ -85,10 +132,15 @@ export function createMessageLeasePort(post: (msg: WorkerLeaseMessage) => void):
           },
         });
         signal.addEventListener('abort', onAbort, { once: true });
-        post({ type: 'browser-lease-request', requestId, account, ...(purpose ? { purpose } : {}) });
+        post({ type: 'browser-lease-request', requestId, account, feature, ...(purpose ? { purpose } : {}) });
       });
     },
     release(requestId) {
+      for (const [id, turn] of turns)
+        if (turn.requestId === requestId) {
+          turns.delete(id);
+          turn.done(false);
+        }
       yields.delete(requestId);
       post({ type: 'browser-lease-release', requestId });
     },
@@ -96,6 +148,14 @@ export function createMessageLeasePort(post: (msg: WorkerLeaseMessage) => void):
   return {
     port,
     receive(msg) {
+      if (msg.type === 'browser-turn-ready') {
+        const turn = turns.get(msg.turnId);
+        if (turn?.requestId === msg.requestId) {
+          turns.delete(msg.turnId);
+          turn.done(msg.ok);
+        }
+        return;
+      }
       if (msg.type === 'browser-lease-yield') {
         const held = yields.get(msg.requestId);
         if (!held) return;
@@ -134,10 +194,11 @@ export function createLocalLeasePort(
 ): BrowserLeasePort {
   const held = new Map<string, PageLease>();
   return {
-    async acquire(account, signal, onYield, purpose) {
+    async acquire(account, signal, onYield, purpose, feature) {
       const session = await source();
       const check = purpose === 'check' && (o.checking?.(account) ?? false);
       const lease = await session.leases.acquire(account, signal, {
+        feature,
         ...(onYield ? { onYield } : {}),
         ...(check ? { purpose: 'check' as const } : {}),
       });
@@ -148,7 +209,7 @@ export function createLocalLeasePort(
       }
       const requestId = randomUUID();
       held.set(requestId, lease);
-      return { requestId, targetId: lease.targetId, endpoint };
+      return { requestId, targetId: lease.targetId, endpoint, ...(lease.turns ? { turns: lease.turns } : {}) };
     },
     release(requestId) {
       held.get(requestId)?.release();
@@ -189,17 +250,18 @@ function attachmentFor(attach: AttachFn, endpoint: string): Promise<AttachedBrow
  * while `run` still does.
  */
 export async function withWorkerAccountPage<T>(
-  spec: BrowserSessionSpec,
+  spec: BrowserSessionSpec & { feature: BrowserFeature },
   run: (page: Page) => Promise<T>,
   signal: AbortSignal,
   o: { port?: BrowserLeasePort; attach?: AttachFn; onYield?: YieldCallback } = {},
 ): Promise<T> {
   const port = o.port ?? registeredPort;
   if (!port) throw new Error('no browser lease port is registered in this process');
-  const grant = await port.acquire(spec.account, signal, o.onYield, spec.purpose);
+  const grant = await port.acquire(spec.account, signal, o.onYield, spec.purpose, spec.feature);
   try {
     const browser = await attachmentFor(o.attach ?? attachBrowser, grant.endpoint);
-    return await run(await browser.pageByTarget(grant.targetId));
+    const page = await browser.pageByTarget(grant.targetId);
+    return await withRequestTurns(grant.turns, () => run(page));
   } finally {
     port.release(grant.requestId);
   }

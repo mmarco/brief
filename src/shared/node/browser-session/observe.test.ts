@@ -5,6 +5,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { attachBrowser, type AttachedBrowser, type Page } from './attach';
 import {
   callInPage,
+  ensureObserver,
   fetchBytesInPage,
   InPageCallTimeoutError,
   observeRequest,
@@ -437,4 +438,19 @@ describe.skipIf(process.platform === 'win32')('the time limit and the abort of a
     expect(last()?.path).toBe('/bytes/hang');
     await page.close();
   }, 30_000);
+});
+
+describe('the retention of the page store', () => {
+  it('adds the retention script to a page once, however often the long-lived page is armed again', async () => {
+    const page = { addInitScript: vi.fn(async () => undefined), evaluate: vi.fn(async () => undefined) };
+    const retain = { method: 'GET', pathPattern: '^/api/properties$' };
+    for (let pass = 0; pass < 3; pass++) await ensureObserver(page as unknown as Page, { retain });
+    // 1 retention script and 1 observer script for the life of the page; each call still arms the current document.
+    expect(page.addInitScript).toHaveBeenCalledTimes(2);
+    expect(page.evaluate).toHaveBeenCalledTimes(6);
+    // Another page gets its own scripts.
+    const other = { addInitScript: vi.fn(async () => undefined), evaluate: vi.fn(async () => undefined) };
+    await ensureObserver(other as unknown as Page, { retain });
+    expect(other.addInitScript).toHaveBeenCalledTimes(2);
+  });
 });

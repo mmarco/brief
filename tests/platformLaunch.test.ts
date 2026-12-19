@@ -1,7 +1,7 @@
 import { adoptTestProfile } from '../e2e/helpers/profileOwnership';
 import { createRequire } from 'node:module';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
@@ -57,7 +57,7 @@ describe('owned platform E2E launch', () => {
       profileDir: profile.profileDir,
       root,
       platform: 'win32',
-      fixtureEnv: { BRIEF_SLACK_FIXTURE: '1' },
+      fixtureEnv: { BRIEF_SLACK_FIXTURE: '1', PLAYWRIGHT_BROWSERS_PATH: undefined },
     });
     expect(win.file).toBe(join(root, 'node_modules/electron/dist/electron.exe'));
     expect(win.args).toContain('--user-data-dir=' + profile.profileDir);
@@ -65,6 +65,9 @@ describe('owned platform E2E launch', () => {
     expect(win.shell).toBe(false);
     expect(win.env.BRIEF_DEV_PROJECT_DIR).toBe(root);
     expect(win.env.BRIEF_SLACK_FIXTURE).toBe('1');
+    expect(win.env.PLAYWRIGHT_BROWSERS_PATH).toBe(
+      join(process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local'), 'ms-playwright'),
+    );
     const mac = planTestLaunch({ profileDir: profile.profileDir, root, platform: 'darwin', fixtureEnv: {} });
     expect(mac.file).toBe(process.execPath);
     expect(mac.args[0]).toBe(join(root, 'scripts/dev-launch.cjs'));
@@ -102,8 +105,22 @@ it('prepares native build inputs and retains the Mac bundle step after build', (
     join(process.cwd(), 'scripts/check-install.cjs'),
   );
   const mac = planE2ePreparation({ platform: 'darwin', root: process.cwd() });
-  expect(mac.at(-2).args.at(-1)).toBe('build');
+  expect(mac.at(-3).args.at(-1)).toBe('build');
   expect(mac.at(-1).args[0]).toBe(join(process.cwd(), 'scripts/build-dev-app.sh'));
+});
+
+// The gate runs e2e/component-gallery.spec.ts against out/component-gallery, so preparation builds it after the app;
+// a package preparation does not.
+it('builds the component gallery after the app build, and not for a package', () => {
+  const { planE2ePreparation } = createRequire(import.meta.url)('../scripts/e2e-prepare.cjs');
+  const gallery = join(process.cwd(), 'scripts/build-component-gallery.mjs');
+  for (const platform of ['darwin', 'win32'] as const) {
+    const args = planE2ePreparation({ platform, root: process.cwd() }).map((plan: { args: string[] }) => plan.args);
+    const build = args.findIndex((plan: string[]) => plan.at(-1) === 'build');
+    expect(args[build + 1]).toEqual([gallery]);
+    const packaged = planE2ePreparation({ platform, root: process.cwd(), devSwitches: false });
+    expect(packaged.map((plan: { args: string[] }) => plan.args[0])).not.toContain(gallery);
+  }
 });
 
 it("builds the Electron specs' bundle with development switches, and only that step asks for them", () => {

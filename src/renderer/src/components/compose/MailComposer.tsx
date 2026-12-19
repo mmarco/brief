@@ -78,8 +78,9 @@ import {
   type ComposerControl,
   type ComposerSource,
 } from './ComposerControls';
+import { liveTestRefusalText } from '../../../../shared/web/liveTestRefusal';
 import { ComposeLeavePrompt } from './ComposeLeavePrompt';
-import { EmailBodyEditor } from './EmailBodyEditor';
+import { EmailBodyEditor, needsSourceMode } from './EmailBodyEditor';
 import { RecipientField } from './RecipientField';
 import './MailComposer.css';
 
@@ -104,10 +105,8 @@ const sameFields = (a: ComposeFields, b: ComposeFields): boolean =>
   a.to === b.to && a.cc === b.cc && a.bcc === b.bcc && a.subject === b.subject && a.markdown === b.markdown;
 const blocked = (status: ComposeStatus | null): boolean =>
   status !== null &&
-  ['conflict', 'draft-gone', 'unknown', 'unsupported', 'undo', 'sending', 'accepted', 'sent', 'closed'].includes(
-    status.state,
-  );
-/** Unsupported source can be corrected, and editing during Undo cancels that send via composeSave. */
+  ['conflict', 'draft-gone', 'unknown', 'unsupported', 'sending', 'accepted', 'sent', 'closed'].includes(status.state);
+/** Unsupported source can still be corrected. */
 const editingBlocked = (status: ComposeStatus | null): boolean =>
   status !== null &&
   ['conflict', 'draft-gone', 'unknown', 'sending', 'accepted', 'sent', 'closed'].includes(status.state);
@@ -136,12 +135,19 @@ const reason = (error: unknown): string => {
       return 'This formatting cannot be safely saved by the provider.';
     case 'email-compose-not-provider-saved':
       return 'This revision is saved locally, but not confirmed at the provider.';
+    case 'email-compose-stage-conflict':
+    case 'email-compose-stage-gone':
+      return 'The provider changed the saved message, so Brief did not send it. Your text stays in Brief.';
     case 'email-compose-send-held':
       return 'This message has a send in progress. Check its outcome first.';
     case 'email-compose-quitting':
       return 'Brief quit before sending.';
     case 'email-compose-local-save-failed':
       return 'Brief could not save the latest changes on this Mac.';
+    case 'live-test-recipient-refused':
+    case 'live-test-send-limit':
+    case 'live-test-allowlist-invalid':
+      return liveTestRefusalText(code);
     default:
       return 'This operation could not be confirmed. Your text stays in Brief.';
   }
@@ -199,6 +205,7 @@ export function MailComposer({
 
   onPresentationChange,
   onDraftStarted,
+  onSendStarted,
   renderSender,
 }: {
   target: ComposeTarget;
@@ -243,6 +250,7 @@ export function MailComposer({
 
   onPresentationChange?: ((value: ComposerPresentation) => void) | undefined;
   onDraftStarted?: (() => void) | undefined;
+  onSendStarted?: ((attemptId: string, composeId: string) => void) | undefined;
 }): JSX.Element | null {
   const [session, setSession] = useState<ComposeSession | null>(null);
   // A box shows its seed's Subject (a Forward's fields are open before the session) and the text the box kept for this
@@ -275,6 +283,8 @@ export function MailComposer({
   const [subjectShown, setSubjectShown] = useState(() => typedIn.current?.changed.subject !== undefined);
   /** Each recipient input's text that is not a chip yet: Send takes it (it commits first). */
   const [pending, setPending] = useState<Record<AddressField, string>>({ to: '', cc: '', bcc: '' });
+  const pendingRef = useRef(pending);
+  pendingRef.current = pending;
   const commits = useRef<Record<AddressField, MutableRefObject<(() => void) | null>>>({
     to: { current: null },
     cc: { current: null },
@@ -314,6 +324,7 @@ export function MailComposer({
   const afterClose = useRef<(() => void) | undefined>(undefined);
   const onYieldedRef = useRef(onYielded);
   const onSessionRef = useRef(onSession);
+  const onSendStartedRef = useRef(onSendStarted);
   const onOpenFailedRef = useRef(onOpenFailed);
   const onUnsavedTextRef = useRef(onUnsavedText);
   const mounted = useRef(true);
@@ -352,6 +363,7 @@ export function MailComposer({
   onClosedRef.current = onClosed;
   onYieldedRef.current = onYielded;
   onSessionRef.current = onSession;
+  onSendStartedRef.current = onSendStarted;
   onOpenFailedRef.current = onOpenFailed;
   onUnsavedTextRef.current = onUnsavedText;
 
@@ -409,6 +421,7 @@ export function MailComposer({
       if (!mounted.current) return;
       setSession(next);
       setStatus(next.status);
+      setUnthreaded(next.unthreadedCopy === true);
       if (replaceFields) {
         setFields(next.fields);
         setEditorVersion((version) => version + 1);
@@ -475,6 +488,19 @@ export function MailComposer({
   const commitPending = useCallback((): void => {
     for (const name of ADDRESS_FIELDS) commits.current[name].current?.();
   }, []);
+  const prepareLeave = useCallback(async (): Promise<'ready' | 'unsaved'> => {
+    if (finished.current) return 'ready';
+    commitPending();
+    if (!sessionRef.current && opening.current) await opening.current;
+    if (!sessionRef.current) return typedText() ? 'unsaved' : 'ready';
+    const state = statusRef.current;
+    if (state?.state === 'unknown') return state.operation === 'send' ? 'ready' : 'unsaved';
+    if (state && ['sending', 'accepted', 'sent'].includes(state.state)) return 'ready';
+    const saved = await flush();
+    return !saved || ['conflict', 'unknown', 'save-failed', 'draft-gone', 'unsupported'].includes(saved.status.state)
+      ? 'unsaved'
+      : 'ready';
+  }, [commitPending, flush]);
   const close = useCallback(async (): Promise<'closed' | 'unsaved'> => {
     if (finished.current) return 'closed';
     commitPending();
@@ -493,7 +519,7 @@ export function MailComposer({
       forgetSession(current.composeId);
       return 'closed';
     }
-    if (['undo', 'sending', 'accepted', 'sent'].includes(statusRef.current?.state ?? '')) return 'closed';
+    if (['sending', 'accepted', 'sent'].includes(statusRef.current?.state ?? '')) return 'closed';
     const saved = await flush();
     if (!saved || saved.status.state === 'conflict' || saved.status.state === 'unknown') return 'unsaved';
     try {
@@ -511,11 +537,15 @@ export function MailComposer({
     () => ({
       focus,
       composeId: () => (finished.current ? null : (sessionRef.current?.composeId ?? null)),
+      hasPendingWork: () =>
+        !finished.current && (!!typedText() || ADDRESS_FIELDS.some((name) => !!pendingRef.current[name].trim())),
       close,
+      prepareLeave,
+      editToken: () => JSON.stringify(fieldsRef.current),
       // A Send request in flight counts from the click: a quit then keeps this composer open while main drains it.
       sendPending: () =>
-        !finished.current &&
-        (sendPending.current || ['undo', 'sending', 'accepted'].includes(statusRef.current?.state ?? '')),
+        !finished.current && (sendPending.current || ['sending', 'accepted'].includes(statusRef.current?.state ?? '')),
+      sent: () => !finished.current && statusRef.current?.state === 'sent',
       abandon: () => {
         const current = sessionRef.current;
         if (current)
@@ -525,7 +555,7 @@ export function MailComposer({
         sessionRef.current = null;
       },
     }),
-    [close, focus],
+    [close, focus, prepareLeave],
   );
   const key = composerKey(target) ?? (newKey.current ??= newComposerKey());
   const targetIdentity = JSON.stringify(target);
@@ -708,7 +738,12 @@ export function MailComposer({
         keepText(current.composeId, fieldsRef.current);
         return;
       }
-      if (['undo', 'sending', 'accepted', 'sent', 'unknown'].includes(statusRef.current?.state ?? '')) {
+      if (statusRef.current?.state === 'unknown' && statusRef.current.operation === 'send') {
+        void brief()
+          .composeAbandon(current.composeId)
+          .catch(() => {});
+      }
+      if (['sending', 'accepted', 'sent', 'unknown'].includes(statusRef.current?.state ?? '')) {
         forgetSession(current.composeId);
         return;
       }
@@ -781,7 +816,7 @@ export function MailComposer({
         if (statusRef.current && next.revision < statusRef.current.revision) return;
         statusRef.current = next;
         setStatus(next);
-        if (next.state === 'sent' || next.state === 'closed') finish();
+        if (next.state === 'closed' || (next.state === 'sent' && !onSendStartedRef.current)) finish();
       }),
     [finish],
   );
@@ -833,8 +868,6 @@ export function MailComposer({
     setNotice('');
     if (deferred && !sessionRef.current && name !== 'markdown') changedBefore.current.add(name);
     if (deferred && !sessionRef.current && !loadFailure) void startOpen();
-    // The send timer is already running. The first completed keystroke must cancel it before the idle autosave delay.
-    if (statusRef.current?.state === 'undo' && !composingRef.current) void saveLatest();
   };
   const runSession = async (
     action: (current: ComposeSession) => Promise<ComposeSession>,
@@ -852,30 +885,25 @@ export function MailComposer({
       if (mounted.current) setBusy(false);
     }
   };
-  /**
-   * Undo is never held back by other work of this composer: main can show the countdown before it answers the Send
-   * request, and a dropped click would let the send go out. Main decides whether the send can still be cancelled.
-   */
-  const undo = async (): Promise<void> => {
-    const current = sessionRef.current;
-    if (!current) return;
-    try {
-      accept(await brief().composeUndo(current.composeId));
-      setNotice('');
-    } catch (error) {
-      if (mounted.current) setNotice(reason(error));
-    }
-  };
   const send = async (): Promise<void> => {
     commitPending();
-    if (!sessionRef.current || busy || composing || !isSendable(fieldsRef.current) || blocked(statusRef.current))
+    if (
+      !sessionRef.current ||
+      busy ||
+      composing ||
+      !isSendable(fieldsRef.current) ||
+      needsSourceMode(fieldsRef.current.markdown) ||
+      blocked(statusRef.current)
+    )
       return;
     setBusy(true);
     sendPending.current = true;
     try {
       const current = await flush();
       if (!current || !sendPending.current || blocked(statusRef.current)) return;
-      accept(await brief().composeSend(current.composeId, current.revision));
+      const sent = await brief().composeSend(current.composeId, current.revision);
+      accept(sent);
+      onSendStartedRef.current?.(sent.sendAttemptId, sent.composeId);
     } catch (error) {
       if (mounted.current) setNotice(reason(error));
     } finally {
@@ -987,8 +1015,7 @@ export function MailComposer({
   };
   const discard = async (): Promise<void> => {
     const current = sessionRef.current;
-    if (!current || busy || (status && ['undo', 'sending', 'accepted', 'unknown', 'sent'].includes(status.state)))
-      return;
+    if (!current || busy || (status && ['sending', 'accepted', 'unknown', 'sent'].includes(status.state))) return;
     setBusy(true);
     try {
       const result = await brief().composeDiscard(current.composeId);
@@ -1034,7 +1061,9 @@ export function MailComposer({
   for (const name of ADDRESS_FIELDS)
     if (pending[name].trim())
       withPending[name] = [fields[name], pending[name]].filter((text) => text.trim()).join(', ');
-  const canSend = ready && !frozen && !composing && isSendable(withPending);
+  // Private autosaves do not run the provider's formatting check.
+  const unsupported = useMemo(() => needsSourceMode(fields.markdown), [fields.markdown]);
+  const canSend = ready && !frozen && !composing && !unsupported && isSendable(withPending);
   const canChangeFrom = ready && session.kind === 'new' && accounts.length > 1 && !frozen;
   const provider = session ? PROVIDERS[session.provider] : 'provider';
   // The reason files cannot change now, or null; the icons stay focusable and show it.
@@ -1063,16 +1092,19 @@ export function MailComposer({
     ? currentStatus.providerSavedRevision
     : (session?.providerSavedRevision ?? null);
   const localSavedRevision = currentStatus ? currentStatus.localSavedRevision : (session?.localSavedRevision ?? null);
-  const providerVersionAtRisk = dirty || (session !== null && providerSavedRevision !== session.revision);
+  const providerVersionAtRisk =
+    dirty || (session !== null && session.savePolicy !== 'local' && providerSavedRevision !== session.revision);
   const saveLine = (() => {
     if (!session) return '';
     if (dirty) return 'Unsaved changes on this Mac';
     if (currentStatus?.state === 'saving') return 'Saving to provider…';
     if (currentStatus?.state === 'save-failed') {
+      if (session.savePolicy === 'local') return 'Not saved in Brief';
       return localSavedRevision === null || localSavedRevision < session.revision
         ? `Not saved locally or to ${provider}`
         : `Saved locally · Not saved to ${provider}`;
     }
+    if (session.savePolicy === 'local') return 'Saved in Brief';
     if (currentStatus?.state === 'local' || providerSavedRevision === null || providerSavedRevision < session.revision)
       return `Saved locally · Not saved to ${provider}`;
     return `Saved to ${provider}`;
@@ -1095,16 +1127,14 @@ export function MailComposer({
               ? `Not sent. ${reason(new Error(status.code))}`
               : null);
 
-  const presentationStatus =
-    status?.state === 'undo'
-      ? 'Send pending. Open reply for Undo.'
-      : status?.state === 'sending'
-        ? 'Sending…'
-        : status?.state === 'accepted'
-          ? 'Accepted by provider; checking sent evidence.'
-          : busy
-            ? 'Saving reply…'
-            : saveLine || null;
+  const sending = status?.state === 'sending' || (sendPending.current && busy);
+  const presentationStatus = sending
+    ? 'Sending…'
+    : status?.state === 'accepted'
+      ? 'Accepted by provider; checking sent evidence.'
+      : busy
+        ? 'Saving reply…'
+        : saveLine || null;
 
   useEffect(() => {
     onPresentationChange?.({ hasDraft, statusText: presentationStatus, blockingError: presentationError });
@@ -1230,17 +1260,6 @@ export function MailComposer({
       onCompositionStart={() => {
         composingRef.current = true;
         setComposing(true);
-        const current = sessionRef.current;
-        // Cancel the timer without saving an unfinished IME composition.
-        if (current && statusRef.current?.state === 'undo')
-          void brief()
-            .composeUndo(current.composeId)
-            .then((next) => {
-              if (sessionRef.current?.composeId === next.composeId) accept(next);
-            })
-            .catch((error: unknown) => {
-              if (mounted.current) setNotice(reason(error));
-            });
       }}
       onCompositionEnd={() => {
         composingRef.current = false;
@@ -1332,7 +1351,11 @@ export function MailComposer({
         <div className="mail-composer__notice mail-composer__import" role="group" aria-label="Draft formatting">
           <p>Brief can't keep everything in this draft: {lossList(importLosses)}.</p>
           <div className="mail-composer__choices">
-            <Button size="compact" disabled={busy} onClick={() => resolveImport('convert')}>
+            <Button
+              size="compact"
+              disabled={busy || (status?.state === 'unsupported' && status.reasons.includes('reply-threading'))}
+              onClick={() => resolveImport('convert')}
+            >
               Convert this draft
             </Button>
             <Button variant="secondary" size="compact" disabled={busy} onClick={() => resolveImport('separate')}>
@@ -1342,6 +1365,13 @@ export function MailComposer({
               Continue in {provider}
             </Button>
           </div>
+        </div>
+      ) : null}
+      {session?.savePolicy === 'local' && session.draftRecordId && !importLosses ? (
+        <div className="mail-composer__notice">
+          <Button variant="secondary" size="compact" disabled={busy} onClick={() => void continueInProvider()}>
+            Open in {provider}
+          </Button>
         </div>
       ) : null}
       {unthreaded ? (
@@ -1376,33 +1406,6 @@ export function MailComposer({
             Keep as separate draft
           </Button>
         </div>
-      ) : null}
-      {status?.state === 'undo' ? (
-        <div className="mail-composer__notice" role="status">
-          Sending in five seconds.
-          {status.quitting ? ' Brief will quit after this message is sent.' : null}
-          <Button variant="secondary" size="compact" onClick={() => void undo()}>
-            Undo
-          </Button>
-        </div>
-      ) : null}
-      {status?.state === 'sending' ? (
-        <p className="mail-composer__notice" role="status">
-          Sending…
-        </p>
-      ) : null}
-      {status?.state === 'accepted' ? (
-        <p className="mail-composer__notice" role="status">
-          Accepted by provider; checking sent evidence.
-          <Button
-            variant="secondary"
-            size="compact"
-            disabled={busy}
-            onClick={() => void runSession((current) => brief().composeCheckSent(current.composeId))}
-          >
-            Check again
-          </Button>
-        </p>
       ) : null}
       {status?.state === 'not-sent' ? (
         <p className="mail-composer__notice" role="alert">
@@ -1491,8 +1494,29 @@ export function MailComposer({
           </ComposerTip>
         )}
         {inboxInline && leading}
-        <div className="mail-composer__status">
-          <span role="status">{untouched && status?.state === 'local' ? '' : saveLine}</span>
+        <div className="mail-composer__status" data-sending={status?.state === 'accepted' || sending || undefined}>
+          <span role="status">
+            {status?.state === 'accepted'
+              ? 'Accepted by provider · Checking sent evidence'
+              : status?.state === 'sent'
+                ? 'Sent'
+                : sending
+                  ? 'Sending…'
+                  : untouched && status?.state === 'local'
+                    ? ''
+                    : saveLine}
+          </span>
+          {status?.state === 'accepted' && (
+            <Button
+              variant="ghost"
+              size="compact"
+              disabled={busy}
+              onClick={() => void runSession((current) => brief().composeCheckSent(current.composeId))}
+            >
+              Check again
+            </Button>
+          )}
+          {status?.state === 'sending' && status.quitting && <span>Brief will quit after this message is sent.</span>}
           {status?.state === 'save-failed' && !busy ? (
             <Button variant="secondary" size="compact" onClick={() => void saveLatest()}>
               Retry
@@ -1503,9 +1527,7 @@ export function MailComposer({
           <Button
             variant="ghost"
             size="compact"
-            disabled={
-              !ready || busy || !!(status && ['undo', 'sending', 'accepted', 'unknown', 'sent'].includes(status.state))
-            }
+            disabled={!ready || busy || !!(status && ['sending', 'accepted', 'unknown', 'sent'].includes(status.state))}
             onClick={() => void discard()}
           >
             Discard
@@ -1517,8 +1539,16 @@ export function MailComposer({
             Close
           </Button>
         )}
-        <Button className="mail-composer__send" size="compact" disabled={!canSend} onClick={() => void send()}>
-          {status?.state === 'not-sent' ? 'Send again' : 'Send'}
+        <Button
+          key="send"
+          className="mail-composer__send"
+          size="compact"
+          aria-label={sending ? 'Send' : undefined}
+          aria-busy={sending || undefined}
+          disabled={!canSend || sending}
+          onClick={() => void send()}
+        >
+          <span>{status?.state === 'not-sent' ? 'Send again' : 'Send'}</span>
         </Button>
       </div>
       <ComposeLeavePrompt

@@ -15,6 +15,7 @@ import {
   type ContactDecisionWork,
 } from '../../db/contacts/contactDecisions.js';
 import { setContactKind } from '../../db/contacts/contactEntityKind.js';
+import { recordContactNameMatchDecision } from '../../db/contacts/contactNameMatchDecision.js';
 import { getContactForSourceCard } from '../../db/contacts/contactRelations.js';
 import { writeWithoutHolding } from '../../db/writeRetry.js';
 import type { ReaderPort } from '../workers/reader-protocol.js';
@@ -111,6 +112,13 @@ export function createContactsIpc(deps: ContactsIpcDeps) {
       decide((db) => recordContactSplit(db, contactId, identity, now())),
     // Merge with…'s confirmation carries the preview's digest; a stale one is refused in the write (D3, D5).
     mergeContacts: (_e, left, right, digest) => decide((db) => recordContactMerge(db, left, right, digest, now())),
+    decideContactNameMatch: async (_e, choice) => {
+      const db = need();
+      if (!(await writeWithoutHolding(db, () => recordContactNameMatchDecision(db, choice, now()))))
+        return { ok: false, reason: 'changed' } as const;
+      if (choice.action === 'merge') return { ok: true, ...pending({}) } as const;
+      return changed({ ok: true } as const);
+    },
     setContactKind: (_e, contactId, kind) =>
       decide((db) => {
         setContactKind(db, contactId, kind, now());

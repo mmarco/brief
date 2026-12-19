@@ -31,7 +31,7 @@ export interface SourceReference {
 }
 
 /** A saved copy's source: always a live source record's identity (tool-driven Ask). */
-export type SavedSourceReference = SourceReference;
+export type SavedSourceReference = SourceReference | (Omit<SourceReference, 'source'> & { source: 'teams' });
 
 export interface RetrievalIdentifier {
   role: 'sender' | 'to' | 'cc' | 'bcc' | 'organizer' | 'creator' | 'attendee' | 'card';
@@ -155,6 +155,22 @@ export type RetrievalMetadata =
       deactivated: boolean;
       external: boolean;
       self: boolean;
+    }
+  /**
+   * A Microsoft Teams message (unify-teams-shared-surfaces): its conversation as a chat and the channel thread it
+   * belongs to. Its one party is the sender: the user's own address as `self`, or another member's verified email.
+   * A member without a verified email is no party. Every record is `work`.
+   */
+  | {
+      source: 'teams';
+      chatKey: string;
+      chatName: string;
+      chatKind: 'direct' | 'group' | 'meeting' | 'channel';
+      replyThreadKey: string | null;
+      threadRole: 'none' | 'reply';
+      direction: 'incoming' | 'outgoing';
+      mentionsSelf: boolean;
+      participants: RetrievalIdentifier[];
     };
 export interface RetrievalRead {
   recordId: string;

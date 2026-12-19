@@ -23,9 +23,9 @@ mac:
   # Pinned by tests/macEntitlements.test.ts.
   entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.plist
-  # Apple Silicon only: the pinned Ollama and Prism llama-server builds and
-  # Bonsai's ternary GGUF are arm64-only. scripts/mac/package.cjs signs it
-  # with CSC_NAME (self-contained-mac-install D1) and verifies the result.
+  # Apple Silicon only: the pinned Ollama build is arm64-only.
+  # scripts/mac/package.cjs signs it with CSC_NAME
+  # (self-contained-mac-install D1) and verifies the result.
   target:
     - target: dmg
       arch: [arm64]
@@ -41,16 +41,10 @@ mac:
       filter:
         - "**/*"
         - "!.installed.json"
-    # The search model's runtime and the managed local Ask model's server
-    # (self-contained-mac-install D4, D5). Neither needs a TCC grant, and
-    # neither is embedded in the dev bundle.
+    # The search model's runtime (self-contained-mac-install D4). It needs no
+    # TCC grant and is not embedded in the dev bundle.
     - from: resources/ollama
       to: ollama
-      filter:
-        - "**/*"
-        - "!.installed.json"
-    - from: resources/llama-prism
-      to: llama-prism
       filter:
         - "**/*"
         - "!.installed.json"
@@ -90,6 +84,9 @@ asarUnpack:
   - "**/brief-windows-process-host/build/provenance.json"
   - "**/@img/sharp-*/**/*"
   - "**/@resvg/resvg-js-*/**/*"
+  - "**/onnxruntime-node/bin/**/*"
+  - "**/@napi-rs/canvas-*/**/*"
+  - "**/tesseract.js-core/**/*"
 
 directories:
   output: release
@@ -107,6 +104,9 @@ win:
   signAndEditExecutable: false
   signExecutable: false
   extraResources:
+    - from: resources/ollama
+      to: ollama
+      filter: ["ollama.exe"]
     - from: resources/reader-media
       to: reader-media
       filter: ["ffmpeg/arm64/*.exe", "pdfjs/**/*", "notices/**/*", "build-manifest.json"]

@@ -12,9 +12,6 @@ export interface PeopleLocation {
   focus: PeopleFocus | null;
 }
 
-/** A scope that belongs to All contacts: an address that carries one and no `view` opens that tab. */
-const SCOPE_PARAMS = ['group', 'query', 'filter', 'order', 'list', 'suggestion'];
-
 function focusOf(value: string | null): PeopleFocus | null {
   if (!value) return null;
   const cut = value.indexOf(':');
@@ -24,20 +21,11 @@ function focusOf(value: string | null): PeopleFocus | null {
 }
 
 /**
- * `reviewCount` is the cached count of decisions that wait, or null while it is not known. An address with no view
- * and no scope opens Review only when the count is known and more than 0, so the tab never changes after the first
- * paint.
+ * An address with no view opens All contacts. The waiting count does not change the default tab.
  */
-export function resolvePeopleLocation(params: URLSearchParams, reviewCount: number | null): PeopleLocation {
+export function resolvePeopleLocation(params: URLSearchParams): PeopleLocation {
   const view = params.get('view');
-  const tab: PeopleTab =
-    view === 'review' || view === 'attention' || view === 'all'
-      ? view
-      : SCOPE_PARAMS.some((key) => params.has(key))
-        ? 'all'
-        : reviewCount !== null && reviewCount > 0
-          ? 'review'
-          : 'all';
+  const tab: PeopleTab = view === 'review' || view === 'attention' || view === 'all' ? view : 'all';
   return {
     tab,
     rules: params.get('rules') === 'messages' ? 'messages' : 'people',

@@ -15,7 +15,7 @@ For example, searching for `renewal` can find that word in a note. With embeddin
 
 ## Readiness and fallback
 
-A fresh profile starts with lexical search. The user can acquire and enable Nomic from Settings. Opening Brief does not download the model. Embedding uses a loopback Ollama runtime. It has a different job from the backend selected to generate Ask answers. Live Nomic generation on Windows ARM64 remains a separate platform validation item.
+A fresh profile can use keyword search immediately. Brief prepares Nomic Text and Vision automatically when it finds eligible files. On macOS and Windows ARM64, Brief uses a compatible local Ollama server or starts its own private server for text embeddings. Vision runs locally through ONNX. The AI provider selected for Ask stays independent of this runtime.
 
 If the model or vector extension is unavailable, hybrid search falls back to lexical results and reports a warning. Disabling embeddings keeps the stored vectors. Changing the model artifact invalidates them. Rebuilding the derived index preserves source records and import checkpoints.
 

@@ -19,6 +19,10 @@ interface Waiting<T> {
 
 /** Arbitrates finite worker calls; scheduling cadence remains a separate concern. */
 export class SourceSyncCoordinator {
+  // Keep one disconnect key, but do not serialize the file queue behind its metadata walk.
+  private slot(key: string, lane: LaneQueue): string {
+    return lane.startsWith('mail-files:') ? lane : key;
+  }
   private readonly busy = new Map<string, { promise: Promise<unknown>; phase: RunIntent['phase'] }>();
   private readonly lanes = new Set<LaneQueue>();
   private readonly waiting: Waiting<unknown>[] = [];
@@ -41,12 +45,16 @@ export class SourceSyncCoordinator {
 
   run<T>(key: string, lane: LaneQueue, intent: RunIntent, operation: () => Promise<T>): Promise<T> {
     // An automatic tick during a current operation is satisfied by that run.
-    const active = this.busy.get(key);
+    const slot = this.slot(key, lane);
+    const active = this.busy.get(slot);
     if (intent.priority === 'automatic' && active && active.phase === intent.phase) return active.promise as Promise<T>;
     const queuedAuto =
       intent.priority === 'automatic'
         ? this.waiting.find(
-            (entry) => entry.key === key && entry.priority === 'automatic' && entry.phase === intent.phase,
+            (entry) =>
+              this.slot(entry.key, entry.lane) === slot &&
+              entry.priority === 'automatic' &&
+              entry.phase === intent.phase,
           )
         : undefined;
     if (queuedAuto)
@@ -88,7 +96,7 @@ export class SourceSyncCoordinator {
       let choice = -1;
       for (let i = 0; i < this.waiting.length; i++) {
         const item = this.waiting[i]!;
-        if (item.lane !== lane || this.busy.has(item.key)) continue;
+        if (item.lane !== lane || this.busy.has(this.slot(item.key, item.lane))) continue;
         if (choice < 0 || rank(item.priority) < rank(this.waiting[choice]!.priority)) choice = i;
       }
       if (choice < 0) continue;
@@ -105,9 +113,10 @@ export class SourceSyncCoordinator {
       } catch (error) {
         result = Promise.reject(error);
       }
-      this.busy.set(item.key, { promise: result, phase: item.phase });
+      const slot = this.slot(item.key, item.lane);
+      this.busy.set(slot, { promise: result, phase: item.phase });
       void result.then(item.resolve, item.reject).finally(() => {
-        if (this.busy.get(item.key)?.promise === result) this.busy.delete(item.key);
+        if (this.busy.get(slot)?.promise === result) this.busy.delete(slot);
         this.lanes.delete(lane);
         this.drain();
       });
@@ -129,6 +138,13 @@ export function storeExecutionKey(kind: 'apple-mail' | 'apple-notes'): string {
 }
 
 export function backfillExecutionKey(spec: BackfillSpec): { key: string; lane: LaneQueue } {
+  if (
+    ((spec.kind === 'outlook-mail' || spec.kind === 'gmail') && spec.step === 'files') ||
+    (spec.kind === 'apple-mail' && spec.sourceModel.step === 'files')
+  ) {
+    const key = sourceExecutionKey(spec);
+    return { key, lane: `mail-files:${key}` };
+  }
   // The runs that are not a source kind's own carry their own lane: WhatsApp's
   // and Slack's downloads (their own key and lane, so they never wait behind a
   // check or an older-history request). Slack's lanes are one queue per

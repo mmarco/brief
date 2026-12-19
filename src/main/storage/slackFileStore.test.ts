@@ -25,6 +25,7 @@ import { pendingSlackFile, slackFileEngine } from '../../db/slack/slackFiles';
 import { drainFiles, fileBatch } from '../sources/drainFiles';
 import type { SourceContext } from '../sources/context';
 import { RunSlots } from '../sources/runSlots';
+import { setAutomaticDownloadPolicy } from '../../shared/web/messageAttachmentSize';
 
 const PACE: SlackPace = { history: 50, files: 20, search: 20, meta: 20 };
 const MINUTE = 60_000;
@@ -98,6 +99,19 @@ const job = (): { state: string; error_code: string | null } =>
       "SELECT d.state,d.error_code FROM slack_attachment_downloads d JOIN slack_attachments a ON a.id=d.attachment_id WHERE a.attachment_key='F1'",
     )
     .get() as { state: string; error_code: string | null };
+
+it('finishes a claimed file when Manual only is saved during its transfer', async () => {
+  try {
+    await download(async (_id, out) => {
+      await writeFile(out, Buffer.from('downloaded'));
+      setAutomaticDownloadPolicy({ slack: 'manual' });
+      return { size: 10, sha256: '0'.repeat(64) };
+    });
+    expect(job().state).toBe('downloaded');
+  } finally {
+    setAutomaticDownloadPolicy({});
+  }
+});
 /** The helper is killed when the transfer aborts: it rejects with the abort's reason. */
 const aborted = (signal: AbortSignal | undefined): Promise<never> =>
   new Promise((_, reject) => {

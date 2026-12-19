@@ -249,6 +249,25 @@ it('mail and Slack do not regroup on idle timers, but refresh on focus and commi
     vi.useRealTimers();
   }
 });
+it('drops prepared counts and refreshes a held Gmail page after sleeping past midnight', async () => {
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(new Date(2026, 10, 1, 23, 59, 58));
+    const oldKey = inboxWarmCountKey({ source: 'gmail' });
+    await mount('gmail');
+    read.mockClear();
+    read.mockResolvedValue(page('next-day'));
+    vi.setSystemTime(new Date(2026, 10, 2, 8, 0, 0));
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    expect(inboxWarmCountKey({ source: 'gmail' })).not.toBe(oldKey);
+    expect(read.mock.calls.some(([q]) => q.limit === 25 && !q.cursor)).toBe(true);
+    expect(state.pages.meta?.generation).toBe('next-day');
+  } finally {
+    vi.useRealTimers();
+  }
+});
 it('chat unread windows continue refreshing as messages age', async () => {
   vi.useFakeTimers();
   try {

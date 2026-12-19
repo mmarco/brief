@@ -187,7 +187,7 @@ test('Slack: sign in, picker, import, Inbox, Content, Search, Contacts, Free up 
       welcome,
     ).p;
     await openSettings(page, 'slack');
-    await expect(page.getByTestId(`slack-reclaim-${KEY}`)).toContainText('150 MB in 1 file older than 3 months', {
+    await expect(page.getByTestId(`slack-reclaim-${KEY}`)).toContainText('1 downloaded file · 150 MB recoverable', {
       timeout: 30_000,
     });
     await page.getByTestId(`free-space-slack-${KEY}`).click();
@@ -203,7 +203,12 @@ test('Slack: sign in, picker, import, Inbox, Content, Search, Contacts, Free up 
 
     // ── The next check brings a new message, once ──
     const late = `${Math.floor(Date.now() / 1000)}.000300`;
-    await slackFixture(app!).add('T0001', 'D1001', { ts: late, user: 'U0002', text: 'Can you send the deck?' });
+    await slackFixture(app!).add('T0001', 'D1001', {
+      ts: late,
+      user: 'U0002',
+      text: '',
+      blocks: [{ type: 'section', text: { type: 'mrkdwn', text: 'Can you send the deck?' } }],
+    });
     await expect
       .poll(() => n("SELECT count(*) n FROM slack_messages WHERE body LIKE '%send the deck%'"), { timeout: CHECK_MS })
       .toBe(1);
@@ -214,11 +219,12 @@ test('Slack: sign in, picker, import, Inbox, Content, Search, Contacts, Free up 
       ),
     ).toBe(0);
 
-    // ── Slack ends the session: Sign in again needed, records kept ──
+    // ── Slack ends the session: Sign-in needed, records kept ──
+    // The browser session owns the sign-out, as for the other browser sources (connect sources through Chrome).
     await slackFixture(app!).signOut('T0001');
-    await expect.poll(() => stateOf(page, KEY), { timeout: CHECK_MS }).toBe('reconnect-needed');
+    await expect.poll(() => stateOf(page, KEY), { timeout: CHECK_MS }).toBe('sign-in-needed');
     await openSettings(page, 'slack');
-    await expect(row(page)).toContainText('Sign in again needed');
+    await expect(row(page)).toContainText('Sign-in needed');
     await expect(page.getByTestId(`sign-in-slack-${KEY}`)).toBeVisible();
     expect(messagesOf(account)).toBe(FIRST_IMPORT + 1);
 
@@ -226,7 +232,7 @@ test('Slack: sign in, picker, import, Inbox, Content, Search, Contacts, Free up 
     await signInSlackFixture(app!, dir, { team: 'T0001', user: 'U0005', name: 'Acme' }, () =>
       page.evaluate((accountKey) => window.brief.connectConnector('slack', { accountKey }), KEY),
     );
-    expect(await stateOf(page, KEY)).toBe('reconnect-needed');
+    expect(await stateOf(page, KEY)).toBe('sign-in-needed');
     expect(n("SELECT count(*) n FROM source_accounts WHERE source='slack'")).toBe(1);
 
     // ── Sign in again: the same workspace resumes, no duplicates ──
@@ -270,6 +276,7 @@ test('Slack: sign in, picker, import, Inbox, Content, Search, Contacts, Free up 
       n("SELECT count(*) n FROM slack_emoji WHERE account_id=? AND state='held' AND url IS NOT NULL", account);
     await expect.poll(heldEmoji, { timeout: CHECK_MS }).toBeGreaterThan(0);
     await openSettings(page, 'slack');
+    await page.getByTestId(`account-slack-${KEY}-menu`).click();
     await page.getByTestId(`disconnect-slack-${KEY}`).click();
     await page.getByTestId('disconnect-dialog-slack').getByTestId('confirm-disconnect').click();
     // The row reads Disconnected as soon as the account stops, before the Disconnect has released its browser session.
@@ -288,6 +295,7 @@ test('Slack: sign in, picker, import, Inbox, Content, Search, Contacts, Free up 
     await expect(page.getByTestId(`account-slack-${KEY}-status`)).toContainText('Disconnected', { timeout: 30_000 });
 
     // ── Delete the kept messages ──
+    await page.getByTestId(`account-slack-${KEY}-menu`).click();
     await page.getByTestId(`delete-slack-${KEY}`).click();
     await page.getByTestId('disconnect-dialog-slack').getByTestId('confirm-disconnect').click();
     await expect.poll(() => messagesOf(account), { timeout: 60_000 }).toBe(0);

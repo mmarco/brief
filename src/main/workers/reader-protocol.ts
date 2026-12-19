@@ -1,3 +1,4 @@
+import { setAutomaticDownloadPolicy } from '../../shared/web/messageAttachmentSize.js';
 /**
  * The reader utilityProcess's protocol (move-list-reads-off-main): the
  * window's Content and Contacts reads, answered off the main process, whose
@@ -62,7 +63,13 @@ type Tail<F> = F extends (db: Db, ...args: infer A) => unknown ? A : never;
 export type ReadArgs<K extends ReadName> = Tail<(typeof READS)[K]>;
 export type ReadResult<K extends ReadName> = ReturnType<(typeof READS)[K]>;
 
-export type ReaderRequest = { id: number; type: 'read'; name: ReadName; args: unknown[] };
+export type ReaderRequest = {
+  id: number;
+  type: 'read';
+  name: ReadName;
+  args: unknown[];
+  automaticDownloads?: import('../../shared/web/messageAttachmentSize.js').AutomaticDownloadOverrides;
+};
 export type ReaderReply = { id: number; type: 'result'; value: unknown } | { id: number; type: 'error'; code: string };
 
 /** What main's handlers ask: one read, answered by the reader process (or in-process in tests). */
@@ -107,6 +114,7 @@ const defaultGuard: ReadGuard = { now: () => performance.now(), log: (line) => c
 
 /** Answer one request against `db`. Shared by the worker and the in-process port. */
 export function answerRead(db: Db, msg: ReaderRequest, guard: ReadGuard = defaultGuard): ReaderReply {
+  if (msg.automaticDownloads) setAutomaticDownloadPolicy(msg.automaticDownloads);
   // Own keys only: a name like `constructor` must not reach the prototype.
   if (!Object.hasOwn(READS, msg.name)) return { id: msg.id, type: 'error', code: 'unknown-read' };
   const name: ReadName = msg.name;

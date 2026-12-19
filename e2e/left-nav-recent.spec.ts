@@ -16,6 +16,31 @@ import {
   recentRailPromotion,
 } from './helpers/slackFixtureDefaultCorpus';
 import { annaLopezChat, connectWhatsappFixtureWith } from './helpers/whatsappFixtureChats';
+
+test('Recent opens the sent message and its reply in the conversation viewport', async () => {
+  test.setTimeout(120_000);
+  const profile = createTestProfile();
+  let app: ElectronApplication | undefined;
+  try {
+    await seedRetainedAppleFixtures(profile.profileDir, { imessage: true, imessageScenario: 'later-arrival' });
+    app = await electron.launch({ args: ['.', `--user-data-dir=${profile.profileDir}`] });
+    const page = await app.firstWindow();
+    await page.waitForFunction(() => !!window.brief);
+    await page.setViewportSize({ width: 1280, height: 740 });
+    await page.getByRole('button', { name: 'Expand navigation', exact: true }).click();
+    const recent = page.getByTestId('chat-recent-list');
+    await recent.locator('a[data-navigation-key*="+14155551234"]').click();
+
+    const history = page.getByTestId('chat-history');
+    await expect(history.getByText('on my way', { exact: true })).toBeInViewport();
+    await expect(history.getByText('one more thing', { exact: true })).toBeInViewport();
+    await expect(history.getByText('second message', { exact: true })).toBeAttached();
+  } finally {
+    await app?.close();
+    profile.cleanup();
+  }
+});
+
 test('The mixed recent 15 keep native labels, cached catalog pages and a saved scope across relaunch', async ({}, info) => {
   test.setTimeout(480_000);
   const ownedProfile = createTestProfile();

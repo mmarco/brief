@@ -1,3 +1,4 @@
+import { SourceLogo } from '../components/ui/SourceLogo';
 import { Button } from '../components/ui/button';
 import { brief } from '../lib/brief.js';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -37,6 +38,8 @@ import { failureReason, failureWhat, sourceFailureText } from '../../../shared/w
 import { contentSourceTabs } from '../lib/contentSourceTabs';
 import { StatusMark, type StatusMarkKind } from '../components/StatusMark';
 import { assertNever } from '../../../shared/web/assertNever';
+import { AccountImportIssues, ImportIssueView } from '../components/content-detail/ImportIssueView';
+import { recordImportIssuesFromFacts } from '../components/content-detail/importIssues';
 import { accumulatePurges, purgeReaches, useSourceEvidencePurged } from '../lib/sourceEvidencePurge.js';
 import type { SourceEvidencePurge } from '../../../shared/web/sourceLifecycle.js';
 const phaseLabels: Record<string, string> = {
@@ -74,6 +77,7 @@ export function ContentBrowserPage(): JSX.Element {
 }
 
 const scopedPositions = createPositionStore(16);
+const EMPTY_ISSUES: AccountContentResult['issues'] = { rows: [], total: 0, nextCursor: null };
 
 function ScopedContentBrowserPage(): JSX.Element {
   const [params, setParams] = useNavigationSearchParams();
@@ -93,6 +97,55 @@ function ScopedContentBrowserPage(): JSX.Element {
   current.current = scopeKey;
   const [held, setHeld] = useState<{ key: string; result: AccountContentResult } | null>(null);
   const result = held?.key === scopeKey ? held.result : null;
+  const [contentView, setContentView] = useState<'records' | 'issues'>(
+    params.get('view') === 'issues' ? 'issues' : 'records',
+  );
+  const [issuePages, setIssuePages] = useState<{
+    key: string;
+    index: number;
+    pages: AccountContentResult['issues'][];
+  } | null>(null);
+  const [selectedIssue, setSelectedIssue] = useState<string | null>(null);
+  const [issueError, setIssueError] = useState('');
+  const [issueLoading, setIssueLoading] = useState(false);
+  const issuePage =
+    issuePages?.key === scopeKey ? issuePages.pages[issuePages.index] : (result?.issues ?? EMPTY_ISSUES);
+  const issueRow = issuePage?.rows.find((row) => row.recordId === selectedIssue) ?? issuePage?.rows[0];
+  useEffect(() => {
+    setContentView(params.get('view') === 'issues' ? 'issues' : 'records');
+    setSelectedIssue(null);
+    setIssueError('');
+    setIssuePages(null);
+    setIssueLoading(false);
+  }, [scopeKey]);
+  const nextIssuePage = async (): Promise<void> => {
+    if (issueLoading || !result || !issuePage?.nextCursor) return;
+    if (!isBrandId(brand) || !accountKey || source === null) return;
+    if (issuePages?.key === scopeKey && issuePages.pages[issuePages.index + 1]) {
+      setIssuePages({ ...issuePages, index: issuePages.index + 1 });
+      setSelectedIssue(null);
+      return;
+    }
+    setIssueLoading(true);
+    setIssueError('');
+    try {
+      const next = await brief().readAccountContent({
+        brand,
+        key: accountKey,
+        source,
+        limit: LIST_PAGE_SIZE,
+        issueCursor: issuePage.nextCursor,
+      });
+      if (current.current !== scopeKey) return;
+      const previous = issuePages?.key === scopeKey ? issuePages.pages : [result.issues];
+      setIssuePages({ key: scopeKey, index: previous.length, pages: [...previous, next.issues] });
+      setSelectedIssue(null);
+    } catch {
+      if (current.current === scopeKey) setIssueError('Could not load the next issue page.');
+    } finally {
+      if (current.current === scopeKey) setIssueLoading(false);
+    }
+  };
   const read = useCallback(
     async (cursor: string | null, lane: 'foreground' | 'background' = 'foreground') => {
       if (!isBrandId(brand) || !accountKey || source === null) return { items: [], nextCursor: null };
@@ -125,6 +178,8 @@ function ScopedContentBrowserPage(): JSX.Element {
         )
           return;
         if (change.removal) setHeld(null);
+        setIssuePages(null);
+        setSelectedIssue(null);
         pages.refresh();
       },
       [held, scopeKey, pages.refresh],
@@ -203,6 +258,7 @@ function ScopedContentBrowserPage(): JSX.Element {
       obsidian: 'Notes',
       gmail: 'Gmail',
       slack: 'Messages',
+      teams: 'Teams',
     })[item];
   const coverageRows = result?.summaries.filter((summary) => source === 'all' || source === summary.source) ?? [];
   const lastCheck = Math.max(0, ...coverageRows.map((summary) => summary.lastSuccess ?? 0));
@@ -275,55 +331,153 @@ function ScopedContentBrowserPage(): JSX.Element {
               {lastCheck ? `Checked ${formatListDate(lastCheck, false, Date.now())}` : 'Never checked'}
             </div>
           ) : null}
+          {coverageRows.map((row) => (
+            <AccountImportIssues key={`${row.source}:${row.accountId ?? ''}`} summary={row} />
+          ))}
+          <div role="tablist" aria-label="Account content views" className="content-scope__view-tabs">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={contentView === 'records'}
+              onClick={() => setContentView('records')}
+            >
+              Records
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={contentView === 'issues'}
+              onClick={() => setContentView('issues')}
+            >
+              Import issues · {(result.issues?.total ?? 0).toLocaleString()}
+            </button>
+          </div>
           {result.cards.length && !result.sources.length ? (
             <p>Imported cards are available in this account. Select the applicable cards tab above.</p>
           ) : null}
           <div id="content-panel" className="content-browser__panel">
-            {!pages.loading && pages.loaded && pages.rows.length === 0 ? (
-              <p className="muted">No imported records for this account.</p>
-            ) : null}
-            <ol
-              ref={listRef}
-              tabIndex={-1}
-              aria-label={`${brandLabel} account items`}
-              className="content-scope__list"
-              data-testid="content-list"
-            >
-              {pages.rows.map((row) => (
-                <li key={row.id} data-row-id={row.id} onClickCapture={() => remember(row.id)}>
-                  <Link
-                    to={contentHref(row.id) + location.search}
-                    state={{ fromContent: true, returnTo: location.pathname + location.search }}
-                    className="content-scope__row"
-                  >
-                    <span>
-                      <strong>{row.title || row.label || '(No title)'}</strong>
-                      <small>{shortSource(row.source)}</small>
-                    </span>
-                    <time>
-                      {row.timestamp === null
-                        ? 'Date not recorded'
-                        : new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' }).format(row.timestamp)}
-                    </time>
-                  </Link>
-                </li>
-              ))}
-            </ol>
-            {pages.hasNext || pages.hasPrevious ? (
-              <PageControls
-                index={pages.index}
-                pageSize={LIST_PAGE_SIZE}
-                rowCount={pages.rows.length}
-                total={result.total}
-                hasPrevious={pages.hasPrevious}
-                hasNext={pages.hasNext}
-                loading={pages.loading}
-                onPrevious={pages.previous}
-                onNext={pages.next}
-                label="Account items"
-                noun="items"
-              />
-            ) : null}
+            {contentView === 'issues' ? (
+              <div className="content-scope__issues" role="tabpanel" aria-label="Import issues">
+                <div className="content-scope__issue-list">
+                  {issuePage?.rows.length ? (
+                    issuePage.rows.map((row) => (
+                      <button
+                        type="button"
+                        key={row.recordId}
+                        className="content-scope__issue-row"
+                        aria-pressed={issueRow?.recordId === row.recordId}
+                        onClick={() => setSelectedIssue(row.recordId)}
+                      >
+                        <SourceLogo source={row.source} />
+                        <strong>{row.title || row.preview || CONTENT_SOURCE_LABELS[row.source]}</strong>
+                        <small>
+                          {CONTENT_SOURCE_LABELS[row.source]}{' '}
+                          <span>
+                            {row.bodyStatus === 'encrypted'
+                              ? 'Encrypted body'
+                              : row.bodyStatus === 'partial' || row.bodyStatus === 'failed'
+                                ? 'Body incomplete'
+                                : 'Saved without attachment'}
+                          </span>
+                        </small>
+                        <time>{row.timestamp === null ? 'Date unknown' : formatRecordDate(row.timestamp, false)}</time>
+                      </button>
+                    ))
+                  ) : (
+                    <p>No identifiable import issues in this account.</p>
+                  )}
+                  {issuePages?.key === scopeKey && issuePages.index > 0 ? (
+                    <Button onClick={() => setIssuePages({ ...issuePages, index: issuePages.index - 1 })}>
+                      Previous issues
+                    </Button>
+                  ) : null}
+                  {issuePage?.nextCursor ? (
+                    <Button disabled={issueLoading} onClick={() => void nextIssuePage()}>
+                      Next issues
+                    </Button>
+                  ) : null}
+                  {issueError ? <p role="alert">{issueError}</p> : null}
+                </div>
+                {issueRow ? (
+                  <aside className="content-scope__issue-detail">
+                    <h2>
+                      {issueRow.bodyStatus === 'encrypted'
+                        ? 'Encrypted body'
+                        : issueRow.bodyStatus === 'partial' || issueRow.bodyStatus === 'failed'
+                          ? 'Body incomplete'
+                          : 'Attachment unavailable'}
+                    </h2>
+                    <p className="content-scope__issue-meta">
+                      <SourceLogo source={issueRow.source} /> {issueRow.title || CONTENT_SOURCE_LABELS[issueRow.source]}
+                    </p>
+                    <ImportIssueView
+                      expanded
+                      key={issueRow.recordId}
+                      source={issueRow.source}
+                      issues={recordImportIssuesFromFacts(
+                        issueRow.source,
+                        issueRow.bodyStatus,
+                        issueRow.mediaUnavailableCount,
+                        false,
+                        issueRow.lastAttempt,
+                        issueRow.mediaFailureCode,
+                      )}
+                    />
+                    <Link to={contentHref(issueRow.recordId) + location.search}>Open saved record</Link>
+                  </aside>
+                ) : null}
+              </div>
+            ) : (
+              <>
+                {!pages.loading && pages.loaded && pages.rows.length === 0 ? (
+                  <p className="muted">No imported records for this account.</p>
+                ) : null}
+                <ol
+                  ref={listRef}
+                  tabIndex={-1}
+                  aria-label={`${brandLabel} account items`}
+                  className="content-scope__list"
+                  data-testid="content-list"
+                >
+                  {pages.rows.map((row) => (
+                    <li key={row.id} data-row-id={row.id} onClickCapture={() => remember(row.id)}>
+                      <Link
+                        to={contentHref(row.id) + location.search}
+                        state={{ fromContent: true, returnTo: location.pathname + location.search }}
+                        className="content-scope__row"
+                      >
+                        <span>
+                          <strong>{row.title || row.label || '(No title)'}</strong>
+                          <small>{shortSource(row.source)}</small>
+                        </span>
+                        <time>
+                          {row.timestamp === null
+                            ? 'Date not recorded'
+                            : new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' }).format(
+                                row.timestamp,
+                              )}
+                        </time>
+                      </Link>
+                    </li>
+                  ))}
+                </ol>
+                {pages.hasNext || pages.hasPrevious ? (
+                  <PageControls
+                    index={pages.index}
+                    pageSize={LIST_PAGE_SIZE}
+                    rowCount={pages.rows.length}
+                    total={result.total}
+                    hasPrevious={pages.hasPrevious}
+                    hasNext={pages.hasNext}
+                    loading={pages.loading}
+                    onPrevious={pages.previous}
+                    onNext={pages.next}
+                    label="Account items"
+                    noun="items"
+                  />
+                ) : null}
+              </>
+            )}
           </div>
         </>
       ) : (
@@ -473,6 +627,7 @@ function UnscopedContentBrowserPage(): JSX.Element {
             </div>
             <details className="content-browser__details" open={coverageNeedsUser(summary)}>
               <summary>Details</summary>
+              <AccountImportIssues key={`${summary.source}:${summary.accountId ?? ''}`} summary={summary} />
               {(() => {
                 switch (source) {
                   case 'gmail':
@@ -572,6 +727,9 @@ function UnscopedContentBrowserPage(): JSX.Element {
                     );
                   case 'google-drive':
                     return <GoogleDriveCoverage summary={summary} />;
+                  // Teams import coverage stays on its Settings row until Teams joins the shared import status.
+                  case 'teams':
+                    return null;
                   case 'apple-calendar':
                     return (
                       <AppleCalendarCoverage
@@ -771,7 +929,7 @@ function WhatsappCoverage({ summary }: { summary: InspectionSummary }): JSX.Elem
       {h && h.chats > 0 ? (
         <p data-testid="whatsapp-history">
           Older history: {h.reached + h.exhausted} of {h.chats} chats complete
-          {h.pending + h.unanswered ? ` · ${h.pending + h.unanswered} waiting for your phone to answer` : ''}.
+          {h.chats > h.reached + h.exhausted ? ` · Brief will retry incomplete chats automatically` : ''}.
         </p>
       ) : null}
       {summary.phase === 'importing' ? (

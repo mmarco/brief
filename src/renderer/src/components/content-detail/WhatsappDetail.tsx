@@ -11,6 +11,7 @@ import { rendererRevealLabel } from '../../lib/platform';
  * On-demand media and expired media transfer only after a user action.
  */
 import { ContentMedia } from './ContentMedia';
+import { omitWhatsappEmptyBody } from './whatsappBody';
 import { ReaderAttachmentRow } from './ReaderAttachmentRow';
 import { attachmentFilenameAction, useAttachmentActions } from './AttachmentActions';
 import {
@@ -23,15 +24,21 @@ import { bodyDialect } from '../../../../shared/web/sourceBody/index.js';
 import { ContentBody } from '../content/ContentBody.js';
 import { DetailHeader, ImportDetails, PartyName, type OnAttachment, type PartyRow } from './DetailParts';
 import { ReceiverParties } from './ReceiverParties';
+import { unresolvedChatParty, unresolvedQuotedSender } from './unresolvedParty';
 import { MessageReactions } from './MessageReactions';
 import { useMessageReactionsChanged } from '../../lib/useMessageReaction';
 import { formatRecordDate } from '../../lib/listDate.js';
 
-const party = (p: WhatsappDetailParty): PartyRow => [
+const party = (detail: WhatsappDetail, p: WhatsappDetailParty): PartyRow => [
   p.role === 'sender' ? 'From' : 'To',
   p.self
     ? { text: 'Me', hint: p.address || null }
-    : { text: p.name ? `${p.name} · ${p.address}` : p.address, contact: p.contact, shared: p.shared },
+    : {
+        text: p.name ? `${p.name} · ${p.address}` : p.address,
+        contact: p.contact,
+        shared: p.shared,
+        unresolved: unresolvedChatParty(detail, p),
+      },
 ];
 
 const UNAVAILABLE: Record<string, string> = {
@@ -182,7 +189,7 @@ export function WhatsappDetailView({
         title={contactName(detail.chat.contact) || detail.chat.name || detail.title || '(No chat name)'}
         timestamp={detail.timestamp}
       />
-      <ReceiverParties rows={detail.participants.map(party)} />
+      <ReceiverParties rows={detail.participants.map((p) => party(detail, p))} />
       <p className="content-inspector__chat" data-testid="whatsapp-chat">
         <PartyName text={chatName} contact={detail.chat.contact} /> · {kind}
       </p>
@@ -209,7 +216,11 @@ export function WhatsappDetailView({
               <p className="muted">
                 Replying to{' '}
                 {detail.quoted.sender ? (
-                  <PartyName text={detail.quoted.sender} contact={detail.quoted.senderContact} />
+                  <PartyName
+                    text={detail.quoted.sender}
+                    contact={detail.quoted.senderContact}
+                    unresolved={unresolvedQuotedSender(detail)}
+                  />
                 ) : (
                   'a message'
                 )}
@@ -217,12 +228,15 @@ export function WhatsappDetailView({
               <p>{detail.quoted.preview ?? 'The quoted message is not in Brief.'}</p>
             </blockquote>
           ) : null}
-          <ContentBody
-            bodyMd={detail.bodyMd}
-            status={detail.bodyStatus}
-            dialect={bodyDialect(detail.source, detail.bodyFormat)}
-          />
+          {!omitWhatsappEmptyBody(detail.bodyMd, detail.bodyStatus, detail.attachments) && (
+            <ContentBody
+              bodyMd={detail.bodyMd}
+              status={detail.bodyStatus}
+              dialect={bodyDialect(detail.source, detail.bodyFormat)}
+            />
+          )}
           <ContentMedia
+            whatsapp
             recordId={detail.id}
             accountId={detail.accountId}
             fileState={JSON.stringify(detail.attachments)}

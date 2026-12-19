@@ -4,6 +4,8 @@ import {
   KNOWLEDGE_FILE_ACTIONS,
   KNOWLEDGE_FILE_TYPES,
   KNOWLEDGE_SORTS,
+  KNOWLEDGE_LAYOUTS,
+  KNOWLEDGE_SORT_DIRECTIONS,
   KNOWLEDGE_VIEWS,
 } from '../knowledge';
 import { INSPECTION_SOURCES } from '../sourceInspection';
@@ -56,6 +58,10 @@ export const KNOWLEDGE_SCHEMA = {
     .object({
       view: z.enum(KNOWLEDGE_VIEWS),
       sort: z.enum(KNOWLEDGE_SORTS),
+      sortDirection: z.enum(KNOWLEDGE_SORT_DIRECTIONS).optional(),
+      layout: z.enum(KNOWLEDGE_LAYOUTS).optional(),
+      groupKey: z.string().max(16384).optional(),
+      selectedKey: z.discriminatedUnion('kind', [attachment, note, drive, added]).optional(),
       source: z.enum([...INSPECTION_SOURCES, 'added']).optional(),
       accountId: id.optional(),
       starred: z.boolean().optional(),

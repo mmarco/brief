@@ -47,7 +47,7 @@ const CONNECTOR_COPY: Record<string, Partial<ConnectorCopy>> = {
   // add-whatsapp-source: each number links as a WhatsApp linked device.
   whatsapp: {
     deniedPill: 'Link again needed',
-    hint: 'Each number links as a WhatsApp linked device: you scan WhatsApp Web’s own code in the Brief-owned Chrome window. Brief imports direct and group chats in the chosen window and loads older history while your phone is online. Import never sends; messages require your explicit action in Chat.',
+    hint: 'Each number links as a WhatsApp linked device: you scan WhatsApp Web’s own code in the Brief-owned Chrome window. Brief imports direct and group chats in the chosen window and checks unread chats without opening them. Brief retries incomplete history automatically. Sending requires your explicit action in Chat.',
   },
   // add-slack-source: each workspace signs in as the user, with their own web session.
   slack: {

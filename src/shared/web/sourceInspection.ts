@@ -481,6 +481,8 @@ export interface WhatsappDetail extends DetailBase {
   quoted: {
     messageId: string;
     sender: string | null;
+    /** The quoted sender's recorded number or handle; null for the user, or when Brief holds no sender. */
+    senderAddress: string | null;
     senderContact: PartyContact | null;
     preview: string | null;
   } | null;
@@ -494,6 +496,13 @@ export interface WhatsappDetail extends DetailBase {
   canReact?: ReactionAvailability;
   /** Every failed reaction request of this message, for the failure line. Absent when there is none. */
   reactionRequests?: ReactionRequestNote[];
+  /**
+   * WhatsApp's album link (messaging-polish D2): the album message's bare id, null for a message outside an album. The
+   * chat reader sets it on `ChatMessage` detail; Content and Ask detail leave it absent.
+   */
+  albumKey?: string | null;
+  /** WhatsApp's HD link: the first copy's bare id on an HD copy, else null. Set by the chat reader only. */
+  hdOfKey?: string | null;
 }
 
 /** One Obsidian property as the note wrote it: name as written, type kept (dates as text). */
@@ -623,6 +632,39 @@ export interface SlackDetail extends DetailBase {
   reactionRequests?: ReactionRequestNote[];
 }
 
+/**
+ * A Microsoft Teams message, read from the Teams tables (unify-teams-shared-surfaces). Teams holds member ids, not
+ * verified addresses, so the detail names no parties.
+ */
+export interface TeamsDetail extends DetailBase {
+  source: 'teams';
+  direction: 'incoming' | 'outgoing';
+  conversation: { name: string; kind: 'direct' | 'group' | 'meeting' | 'channel' };
+  /** The channel post a reply belongs to, or null. */
+  parent: string | null;
+  mentionsSelf: boolean;
+  deepLinkUri: null;
+  /** The verified author only. Its address is the Teams member id: Teams names no address for a member. */
+  participants: TeamsDetailParty[];
+  /** One item per acquired reaction. Teams supplies no reaction time, so each carries the message time. */
+  reactions: TeamsReactionItem[];
+  /** The files the message names. They open through the Teams action owner, never as a stored copy. */
+  files: Array<{ id: string; name: string }>;
+  /** Teams supplies no edit time. */
+  editedAt: null;
+  /** The provider revision of the message, which the Teams action fences compare. */
+  teamsRevision: number;
+}
+export interface TeamsDetailParty {
+  role: 'sender';
+  self: boolean;
+  name: string | null;
+  address: string;
+  contact: PartyContact | null;
+  shared?: SharedIdentity | undefined;
+}
+export type TeamsReactionItem = Omit<WhatsappReactionItem, 'request'>;
+
 export type InspectionDetail =
   | GmailDetail
   | AppleMailDetail
@@ -634,7 +676,8 @@ export type InspectionDetail =
   | AppleNotesDetail
   | WhatsappDetail
   | ObsidianDetail
-  | SlackDetail;
+  | SlackDetail
+  | TeamsDetail;
 export type InboxDetailResult =
   | { state: 'available'; detail: InspectionDetail }
   | { state: 'outside'; contentAvailable: true }
@@ -652,6 +695,7 @@ export interface AccountContentRequest {
   key: string;
   source?: InspectionSource | 'all';
   cursor?: string;
+  issueCursor?: string;
   limit: number;
 }
 
@@ -669,6 +713,21 @@ export interface AccountContentResult {
   })[];
   total: number;
   page: InspectionPage;
+  issues: {
+    rows: Array<{
+      recordId: string;
+      source: InspectionSource;
+      bodyStatus: ContentBodyStatus;
+      mediaUnavailableCount: number;
+      mediaFailureCode?: string | null;
+      lastAttempt: number | null;
+      title: string | null;
+      preview: string | null;
+      timestamp: number | null;
+    }>;
+    total: number;
+    nextCursor: string | null;
+  };
 }
 /** `unread` lists only unread Inbox items (inbox-unread-filter, recordReadState.ts's rule), before cursor limits. */
 export interface InboxSourceListRequest {

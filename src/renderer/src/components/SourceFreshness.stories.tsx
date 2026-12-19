@@ -30,3 +30,23 @@ export const Stale: Story = {
   args: { stale: true, rows: [{ ...row, status: 'waiting-to-retry', lastAttemptAt: now - 3_600_000, filePending: 2 }] },
 };
 export const NeedsPermission: Story = { args: { rows: [{ ...row, status: 'permission-required' }] } };
+export const SyncDelayed: Story = {
+  args: {
+    rows: [
+      {
+        ...row,
+        status: 'waiting-to-retry',
+        errorCode: 'source-check-failed',
+        nextEligibleAt: now + 45000,
+        connection: {
+          groupId: 'a',
+          generation: '1',
+          phase: 'verified',
+          verifiedAt: now,
+          retryAt: null,
+          access: 'available',
+        },
+      },
+    ],
+  },
+};

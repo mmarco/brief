@@ -30,10 +30,12 @@ const AFTER_059 = [
   { name: 'gmail_messages_unread', tbl_name: 'gmail_messages' },
   { name: 'record_read_state_unread', tbl_name: 'record_read_state' },
 ];
-/** The current schema's unread indexes: 059's, plus Outlook Mail's (072). */
-const CURRENT = [...AFTER_059, { name: 'outlook_mail_messages_unread', tbl_name: 'outlook_mail_messages' }].sort(
-  (a, b) => a.name.localeCompare(b.name),
-);
+/** The current schema's unread indexes: 059's, plus Outlook Mail's (072) and Teams' (128). */
+const CURRENT = [
+  ...AFTER_059,
+  { name: 'outlook_mail_messages_unread', tbl_name: 'outlook_mail_messages' },
+  { name: 'teams_messages_unread', tbl_name: 'teams_messages' },
+].sort((a, b) => a.name.localeCompare(b.name));
 const indexes = (db: Db) =>
   db
     .prepare(

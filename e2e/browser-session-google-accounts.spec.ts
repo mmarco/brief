@@ -10,7 +10,7 @@
  */
 import { test, expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test';
 import { createTestProfile } from './helpers/profileOwnership';
-import { signInInWindow } from './helpers/browserSessionWindow';
+import { expectFeaturePages, signInInWindow } from './helpers/browserSessionWindow';
 import { isGmailReadCall } from '../src/connectors/gmail/browser/client';
 import { isGoogleCalendarReadCall } from '../src/connectors/google-calendar/browser/client';
 import { isGoogleContactsReadCall } from '../src/connectors/google-contacts/browser/client';
@@ -108,6 +108,7 @@ test('2 Google accounts connect and import side by side in the one profile', asy
         .poll(async () => (await rows(page, source)).map((row) => row.state), { timeout: 60_000, message: source })
         .toEqual(['connected', 'connected']);
 
+    await expectFeaturePages(profile.profileDir, 14);
     // Each Gmail list shows only its own messages.
     const gmail = Object.fromEntries((await rows(page, 'gmail')).map((row) => [row.key, row.id]));
     const second = await titles(page, 'gmail', gmail[SECOND]!);

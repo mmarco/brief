@@ -1,14 +1,18 @@
+import { RecordImportIssues } from '../content-detail/ImportIssueView';
+import { ContactOrigin } from '../NavigationLink';
 import { brief } from '../../lib/brief.js';
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { DrilldownLink as Link } from '../NavigationLink.js';
 import { useNavigationNavigate } from '../../lib/navigationHistoryContext.js';
 import { conversationHref, type ChatMessage } from '../../../../shared/web/chat';
 import { PartyName, type AttachmentAction } from '../content-detail/DetailParts';
+import { unresolvedChatParty, unresolvedQuotedSender } from '../content-detail/unresolvedParty';
 import { ContentBody } from '../content/ContentBody';
 import { ContentMedia, TimelineMedia } from '../content-detail/ContentMedia';
 import { SlackFiles } from '../content-detail/SlackDetail';
 import { MessageReactions } from '../content-detail/MessageReactions';
 import { WhatsappAttachments } from '../content-detail/WhatsappDetail';
+import { omitWhatsappEmptyBody } from '../content-detail/whatsappBody';
 import { MessageAttachments } from '../content-detail/MessageDetail';
 import { contactName } from '../../../../shared/web/sourceInspection';
 import { bodyDialect } from '../../../../shared/web/sourceBody/index.js';
@@ -20,8 +24,10 @@ import { ChatDiscussionDisclosure } from './ChatDiscussionDisclosure';
 import { SlackThreadSummary } from './SlackThreadSummary';
 import { AttachmentActionProvider } from '../content-detail/AttachmentActions';
 import type { MessageRunPosition } from './messageRuns';
+import { AlbumGrid, albumCaption } from './AlbumGrid';
 import '../../styles/source-readers.css';
 import { useOptionalChatState } from '../../lib/chatState';
+import { useTeamsMessageParts } from './TeamsMessageEntry';
 import { useMessageReactionsChanged } from '../../lib/useMessageReaction';
 import { useSlackFileViews } from '../../lib/useSlackFileViews';
 export function ChatMessageView({
@@ -46,6 +52,8 @@ export function ChatMessageView({
   timelineBody,
   displaySender,
   deferMedia = false,
+  sendState,
+  album,
 }: {
   onReadChoice?: (id: string) => void | ((saved: boolean) => void);
   message: ChatMessage;
@@ -73,6 +81,14 @@ export function ChatMessageView({
   timelineBody?: ReactNode;
   displaySender?: string | undefined;
   deferMedia?: boolean | undefined;
+  /** The delivery state of the user's send that this imported message is (messaging-polish D4), shown under it. */
+  sendState?: ReactNode;
+  /**
+   * The loaded members of the WhatsApp album that this row draws (messaging-polish D3), this message first, and their
+   * loaded HD copies by member id. The row shows one sender line, one album grid and the caption once. Each member keeps
+   * its own actions on its tile; the row has no actions of its own.
+   */
+  album?: { members: readonly ChatMessage[]; hdCopies?: ReadonlyMap<string, ChatMessage> | undefined } | undefined;
 }): JSX.Element {
   const chatState = useOptionalChatState(),
     refresh = onReactionsChanged ?? chatState?.refresh ?? (() => undefined),
@@ -86,12 +102,22 @@ export function ChatMessageView({
     emoji = d?.source === 'slack' ? d.emoji : undefined;
   // A live Slack or WhatsApp record carries its availability from main; a frozen copy or iMessage has none
   // (add-emoji-reactions-and-picker D6).
-  const canReact = reactionAvailability ?? (d && d.source !== 'imessage' ? d.canReact : undefined);
+  const reactionOf = (detail: ChatMessage['detail']) =>
+    reactionAvailability ??
+    (detail && detail.source !== 'imessage' && detail.source !== 'teams' ? detail.canReact : undefined);
+  const canReact = reactionOf(d);
+  // An album row needs 2 or more loaded WhatsApp members; a deleted lead shows as itself.
+  const albumRow =
+    album && album.members.length > 1 && d?.source === 'whatsapp' && !message.deleted ? album : undefined;
+  const captionMember = albumRow ? albumCaption(albumRow.members) : undefined;
   useMessageReactionsChanged(
     message.conversation.source === 'imessage' ? null : message.id,
     onReactionsChanged ?? refresh,
   );
   useSlackFileViews(d?.source === 'slack' ? d.attachments : null, current && displayed);
+  const inlineLayout = actionLayout === 'inbox' || actionLayout === 'contact' || (inThread && inboxContext);
+  // The Teams action owner's part of the shared toolbar; null for every other source.
+  const teams = useTeamsMessageParts(message, inlineLayout);
   const avatarContact =
     sender?.contact ??
     (message.direction === 'incoming' && message.who?.kind === 'person' ? message.who.contact : null);
@@ -177,8 +203,25 @@ export function ChatMessageView({
       setError('The quoted message is unavailable.');
     }
   };
-  const actions = (
+  /** One album member's own actions, on its tile and in the album viewer. */
+  const memberActions = (member: ChatMessage): ReactNode => (
     <ChatMessageActions
+      timestamp={member.timestamp}
+      localDelete={{}}
+      recordId={member.id}
+      expected={member.conversation}
+      unavailable={member.deleted}
+      onReadChoice={onReadChoice}
+      density="compact"
+      canReact={reactionOf(member.detail)}
+      onOpenRecord={onOpenRecord}
+      copyText={member.deleted || member.abbreviated ? null : member.bodyMd}
+    />
+  );
+  const actions = albumRow ? null : (
+    <ChatMessageActions
+      timestamp={message.timestamp}
+      localDelete={{}}
       recordId={message.id}
       expected={message.conversation}
       unavailable={message.deleted}
@@ -197,6 +240,8 @@ export function ChatMessageView({
       // The text Brief holds, as it is. A deleted message offers none, and neither does a long message whose body
       // this read cut short: a partial copy would pass as the whole text (its full record has Copy message).
       copyText={message.deleted || message.abbreviated ? null : message.bodyMd}
+      sourceReact={teams?.react}
+      sourceMenuItems={teams?.menuItems}
     />
   );
   return (
@@ -212,171 +257,230 @@ export function ChatMessageView({
           </time>
         </div>
       )}
-      <article
-        className={`chat-message chat-action-message chat-message--${message.conversation.source} chat-message--${message.direction} chat-message--${compactReply ? 'single' : runPosition}${current ? ' chat-message--current' : ''}${message.unread ? ' chat-message--unread' : ''}${compactReply ? ' chat-message--compact-reply' : inlineActions ? ' chat-message--inline-actions' : contactActions ? ' chat-message--contact-actions' : ''}${actionsTop !== null ? ' chat-message--actions-inside' : ''}`}
-        style={actionsTop !== null ? ({ '--chat-message-actions-top': `${actionsTop}px` } as CSSProperties) : undefined}
-        onMouseEnter={engageActions}
-        onFocus={engageActions}
-        onMouseLeave={leaveActions}
-        onBlur={leaveActions}
-        tabIndex={-1}
-        data-chat-record={message.id}
-        aria-label={`${senderName} · ${formatRecordDate(message.timestamp, false)}`}
-      >
-        <span
-          className={continuation ? 'chat-message__avatar-continuation' : 'chat-message__avatar'}
-          aria-hidden="true"
+      <ContactOrigin.Provider value={d ?? message.conversation}>
+        <article
+          className={`chat-message chat-action-message chat-message--${message.conversation.source} chat-message--${message.direction} chat-message--${compactReply ? 'single' : runPosition}${current ? ' chat-message--current' : ''}${message.unread ? ' chat-message--unread' : ''}${compactReply ? ' chat-message--compact-reply' : inlineActions ? ' chat-message--inline-actions' : contactActions ? ' chat-message--contact-actions' : ''}${actionsTop !== null ? ' chat-message--actions-inside' : ''}`}
+          style={
+            actionsTop !== null ? ({ '--chat-message-actions-top': `${actionsTop}px` } as CSSProperties) : undefined
+          }
+          onMouseEnter={engageActions}
+          onFocus={engageActions}
+          onMouseLeave={leaveActions}
+          onBlur={leaveActions}
+          tabIndex={-1}
+          data-chat-record={message.id}
+          aria-label={`${senderName} · ${formatRecordDate(message.timestamp, false)}`}
         >
-          <Avatar name={avatarName} nameKnown={!!avatarName} uri={avatarUri} round={!compactReply} />
-        </span>
-        <div className="chat-message__content" data-contact-body-first={bodyFirst || undefined}>
-          {!compactReply && actionLayout === 'overlay' && actions}
-          <header className={bodyFirst ? 'brief-visually-hidden' : undefined}>
-            <strong className={continuation ? 'brief-visually-hidden' : undefined}>
-              {message.direction === 'outgoing' ? (
-                <span title={d?.participants.find((p) => p.self)?.address}>{senderName}</span>
-              ) : (
-                <PartyName
-                  text={senderName}
-                  contact={sender?.contact ?? message.who?.contact}
-                  shared={
-                    sender?.shared ?? (message.who?.kind === 'group' ? message.who.senderShared : message.who?.shared)
-                  }
-                />
+          <span
+            className={continuation ? 'chat-message__avatar-continuation' : 'chat-message__avatar'}
+            aria-hidden="true"
+          >
+            <Avatar name={avatarName} nameKnown={!!avatarName} uri={avatarUri} round={!compactReply} />
+          </span>
+          <div className="chat-message__content" data-contact-body-first={bodyFirst || undefined}>
+            {!compactReply && actionLayout === 'overlay' && actions}
+            <header className={bodyFirst ? 'brief-visually-hidden' : undefined}>
+              <strong className={continuation ? 'brief-visually-hidden' : undefined}>
+                {message.direction === 'outgoing' ? (
+                  <span title={d?.participants.find((p) => p.self)?.address}>{senderName}</span>
+                ) : (
+                  <PartyName
+                    text={senderName}
+                    contact={
+                      sender?.contact ??
+                      (message.who?.kind === 'group' ? message.who.senderContact : message.who?.contact)
+                    }
+                    shared={
+                      sender?.shared ?? (message.who?.kind === 'group' ? message.who.senderShared : message.who?.shared)
+                    }
+                    unresolved={d ? unresolvedChatParty(d, sender) : undefined}
+                  />
+                )}
+              </strong>
+              {inlineTime && (
+                <time
+                  className={continuation ? 'brief-visually-hidden' : undefined}
+                  dateTime={new Date(message.timestamp).toISOString()}
+                  title={formatRecordDate(message.timestamp, false)}
+                >
+                  {new Date(message.timestamp).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}
+                </time>
               )}
-            </strong>
-            {inlineTime && (
+              {inlineTime && editedAt !== null && <span title={formatRecordDate(editedAt, false)}>Edited</span>}
+              {d?.source === 'imessage' && d.chat?.service && (
+                <span className="brief-visually-hidden">{d.chat.service}</span>
+              )}
+              {d?.source === 'slack' && d.system && <span>Slack notice</span>}
+            </header>
+            {!compactReply &&
+              d &&
+              d.source !== 'slack' &&
+              (editedAt !== null || (d.source === 'whatsapp' && d.forwarded)) && (
+                <div className="chat-message__flags">
+                  {editedAt !== null && <span title={formatRecordDate(editedAt, false)}>Edited</span>}
+                  {d.source === 'whatsapp' && d.forwarded && <span>Forwarded</span>}
+                </div>
+              )}
+            {!compactReply && (contactActions || (inlineActions && outgoingBubble)) && actions}
+            <div className="chat-message__bubble">
+              {message.deleted ? (
+                <>
+                  <p className="chat-message__deleted">
+                    {SOURCE_STATUS_LABELS['deleted-at-source']}
+                    {d?.source === 'whatsapp' && d.deleted ? ` · ${formatRecordDate(d.deleted.at, false)}` : ''}.{' '}
+                    {message.bodyMd !== null
+                      ? 'Below is what Brief imported before the deletion.'
+                      : 'Brief had not kept its text or files when it was deleted.'}
+                  </p>
+                  {/* What Brief retained (text only here; its files open from the record in Content). */}
+                  {message.bodyMd !== null ? (
+                    <ContentBody bodyMd={message.bodyMd} status="ok" dialect={dialect} emoji={emoji} />
+                  ) : null}
+                </>
+              ) : (
+                <>
+                  {d?.source === 'whatsapp' && d.quoted && (
+                    <blockquote className="chat-message__quote">
+                      <p>
+                        <span className="chat-message__quote-prefix">Replying to </span>
+                        {d.quoted.sender ? (
+                          <PartyName
+                            text={d.quoted.sender}
+                            contact={d.quoted.senderContact}
+                            unresolved={unresolvedQuotedSender(d)}
+                          />
+                        ) : (
+                          'a message'
+                        )}
+                      </p>
+                      <button className="linklike" onClick={() => void quote()}>
+                        {d.quoted.preview ?? 'Quoted message not held in Brief'}
+                      </button>
+                    </blockquote>
+                  )}
+                  {albumRow ? (
+                    <AlbumGrid
+                      members={albumRow.members}
+                      hdCopies={albumRow.hdCopies}
+                      caption={
+                        captionMember ? (
+                          <ContentBody
+                            bodyMd={captionMember.bodyMd}
+                            status="ok"
+                            dialect={bodyDialect('whatsapp', captionMember.detail?.bodyFormat)}
+                          />
+                        ) : null
+                      }
+                      renderActions={memberActions}
+                      reactable={(member) => reactionOf(member.detail) !== undefined}
+                      onReactionsChanged={onReactionsChanged ?? refresh}
+                      onAttachment={action}
+                    />
+                  ) : timelineBody === undefined &&
+                    !(
+                      d?.source === 'whatsapp' && omitWhatsappEmptyBody(message.bodyMd, d.bodyStatus, d.attachments)
+                    ) ? (
+                    <ContentBody
+                      bodyMd={message.bodyMd}
+                      status={d?.bodyStatus ?? 'ok'}
+                      dialect={dialect}
+                      emoji={emoji}
+                    />
+                  ) : (
+                    timelineBody
+                  )}
+                  {!albumRow && timelineBody === undefined && message.abbreviated && (
+                    <p className="chat-message__abbreviated">
+                      Long message abbreviated.{' '}
+                      <Link to={`/content/${encodeURIComponent(message.id)}`}>Open full record</Link>
+                    </p>
+                  )}
+                  {!albumRow &&
+                    d &&
+                    d.source !== 'teams' &&
+                    d.attachments.length > 0 &&
+                    displayed &&
+                    (!deferMedia && !inThread && !feed && (!inboxContext || current) ? (
+                      <ContentMedia
+                        onAttachment={action}
+                        compact
+                        whatsapp={d.source === 'whatsapp'}
+                        recordId={message.id}
+                        accountId={message.conversation.accountId}
+                        fileState={JSON.stringify(d.attachments)}
+                      />
+                    ) : (
+                      <TimelineMedia
+                        onAttachment={action}
+                        key={message.id}
+                        whatsapp={d.source === 'whatsapp'}
+                        files={d.attachments}
+                        recordId={message.id}
+                        accountId={message.conversation.accountId}
+                        fileState={JSON.stringify(d.attachments)}
+                      />
+                    ))}
+                  {albumRow
+                    ? albumRow.members.map((member) =>
+                        member.detail ? (
+                          <RecordImportIssues key={`import:${member.id}`} detail={member.detail} />
+                        ) : null,
+                      )
+                    : d && <RecordImportIssues key={`import:${message.id}`} detail={d} />}
+                  {d && !albumRow ? <MessageReactions detail={d} reactable={canReact !== undefined} /> : null}
+                  {albumRow || (!displayed && !inboxContext) ? null : d?.source === 'slack' ? (
+                    <SlackFiles
+                      attachments={d.attachments}
+                      enabled={d.enabled}
+                      onAttachment={action}
+                      onOpenExternal={(uri) => void brief().openExternal(uri)}
+                    />
+                  ) : d?.source === 'whatsapp' ? (
+                    <WhatsappAttachments
+                      attachments={d.attachments}
+                      enabled={d.enabled && d.deleted === null}
+                      onAttachment={action}
+                    />
+                  ) : d?.source === 'imessage' ? (
+                    <MessageAttachments attachments={d.attachments} enabled={d.enabled} onAttachment={action} />
+                  ) : (
+                    teams?.files
+                  )}
+                </>
+              )}
+            </div>
+            {actionsAfterBody && actions}
+            {teams?.overlay}
+            {!inlineTime && (runPosition === 'single' || runPosition === 'last') && (
               <time
-                className={continuation ? 'brief-visually-hidden' : undefined}
+                className="chat-message__time"
                 dateTime={new Date(message.timestamp).toISOString()}
                 title={formatRecordDate(message.timestamp, false)}
               >
                 {new Date(message.timestamp).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}
               </time>
             )}
-            {inlineTime && editedAt !== null && <span title={formatRecordDate(editedAt, false)}>Edited</span>}
-            {d?.source === 'imessage' && d.chat?.service && (
-              <span className="brief-visually-hidden">{d.chat.service}</span>
-            )}
-            {d?.source === 'slack' && d.system && <span>Slack notice</span>}
-          </header>
-          {!compactReply &&
-            d &&
-            d.source !== 'slack' &&
-            (editedAt !== null || (d.source === 'whatsapp' && d.forwarded)) && (
-              <div className="chat-message__flags">
-                {editedAt !== null && <span title={formatRecordDate(editedAt, false)}>Edited</span>}
-                {d.source === 'whatsapp' && d.forwarded && <span>Forwarded</span>}
-              </div>
-            )}
-          {!compactReply && (contactActions || (inlineActions && outgoingBubble)) && actions}
-          <div className="chat-message__bubble">
-            {message.deleted ? (
-              <>
-                <p className="chat-message__deleted">
-                  {SOURCE_STATUS_LABELS['deleted-at-source']}
-                  {d?.source === 'whatsapp' && d.deleted ? ` · ${formatRecordDate(d.deleted.at, false)}` : ''}.{' '}
-                  {message.bodyMd !== null
-                    ? 'Below is what Brief imported before the deletion.'
-                    : 'Brief had not kept its text or files when it was deleted.'}
-                </p>
-                {/* What Brief retained (text only here; its files open from the record in Content). */}
-                {message.bodyMd !== null ? (
-                  <ContentBody bodyMd={message.bodyMd} status="ok" dialect={dialect} emoji={emoji} />
-                ) : null}
-              </>
-            ) : (
-              <>
-                {d?.source === 'whatsapp' && d.quoted && (
-                  <blockquote className="chat-message__quote">
-                    <p>
-                      <span className="chat-message__quote-prefix">Replying to </span>
-                      {d.quoted.sender ? (
-                        <PartyName text={d.quoted.sender} contact={d.quoted.senderContact} />
-                      ) : (
-                        'a message'
-                      )}
-                    </p>
-                    <button className="linklike" onClick={() => void quote()}>
-                      {d.quoted.preview ?? 'Quoted message not held in Brief'}
-                    </button>
-                  </blockquote>
-                )}
-                {timelineBody === undefined ? (
-                  <ContentBody bodyMd={message.bodyMd} status={d?.bodyStatus ?? 'ok'} dialect={dialect} emoji={emoji} />
-                ) : (
-                  timelineBody
-                )}
-                {timelineBody === undefined && message.abbreviated && (
-                  <p className="chat-message__abbreviated">
-                    Long message abbreviated.{' '}
-                    <Link to={`/content/${encodeURIComponent(message.id)}`}>Open full record</Link>
-                  </p>
-                )}
-                {d &&
-                  d.attachments.length > 0 &&
-                  displayed &&
-                  (!deferMedia && !inThread && !feed && (!inboxContext || current) ? (
-                    <ContentMedia
-                      compact
-                      recordId={message.id}
-                      accountId={message.conversation.accountId}
-                      fileState={JSON.stringify(d.attachments)}
-                    />
-                  ) : (
-                    <TimelineMedia
-                      key={message.id}
-                      files={d.attachments}
-                      recordId={message.id}
-                      accountId={message.conversation.accountId}
-                      fileState={JSON.stringify(d.attachments)}
-                    />
-                  ))}
-                {d ? <MessageReactions detail={d} reactable={canReact !== undefined} /> : null}
-                {!displayed && !inboxContext ? null : d?.source === 'slack' ? (
-                  <SlackFiles
-                    attachments={d.attachments}
-                    enabled={d.enabled}
-                    onAttachment={action}
-                    onOpenExternal={(uri) => void brief().openExternal(uri)}
-                  />
-                ) : d?.source === 'whatsapp' ? (
-                  <WhatsappAttachments
-                    attachments={d.attachments}
-                    enabled={d.enabled && d.deleted === null}
-                    onAttachment={action}
-                  />
-                ) : d?.source === 'imessage' ? (
-                  <MessageAttachments attachments={d.attachments} enabled={d.enabled} onAttachment={action} />
-                ) : null}
-              </>
-            )}
+            {sendState}
+            {!inThread &&
+              !inboxContext &&
+              !feed &&
+              (onOpenThread && message.conversation.source === 'slack' && threadSummary?.held ? (
+                <SlackThreadSummary
+                  summary={threadSummary}
+                  count={threadSummary.held}
+                  onOpen={(trigger) => onOpenThread(message.id, trigger)}
+                />
+              ) : (
+                <ChatDiscussionDisclosure
+                  message={message}
+                  discussion={discussion}
+                  renderDiscussion={renderDiscussion}
+                />
+              ))}
+            {error && <p role="alert">{error}</p>}
           </div>
-          {actionsAfterBody && actions}
-          {!inlineTime && (runPosition === 'single' || runPosition === 'last') && (
-            <time
-              className="chat-message__time"
-              dateTime={new Date(message.timestamp).toISOString()}
-              title={formatRecordDate(message.timestamp, false)}
-            >
-              {new Date(message.timestamp).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}
-            </time>
-          )}
-          {!inThread &&
-            !inboxContext &&
-            !feed &&
-            (onOpenThread && message.conversation.source === 'slack' && threadSummary?.held ? (
-              <SlackThreadSummary
-                summary={threadSummary}
-                count={threadSummary.held}
-                onOpen={(trigger) => onOpenThread(message.id, trigger)}
-              />
-            ) : (
-              <ChatDiscussionDisclosure message={message} discussion={discussion} renderDiscussion={renderDiscussion} />
-            ))}
-          {error && <p role="alert">{error}</p>}
-        </div>
-      </article>
+        </article>
+      </ContactOrigin.Provider>
     </AttachmentActionProvider>
   );
 }

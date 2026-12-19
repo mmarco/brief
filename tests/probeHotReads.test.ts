@@ -21,6 +21,7 @@ import {
 import { openAt } from '../src/db/testing/openAt';
 import { seedAllSources, seedRecord } from '../src/db/rag/testing';
 import { setChatFollow } from '../src/db/chat/chatLocalState';
+import { sourceEligibleSql } from '../src/db/source/sourceRetrieval';
 import { setDefaultLevels } from '../src/db/contacts/contactGroups';
 import { listInboxConversations } from '../src/db/inbox/inboxConversations';
 import { priorityGroupsInUse } from '../src/db/inbox/priorities';
@@ -33,8 +34,9 @@ import {
   setStandInMatching,
   standInDoneMarks,
   standInPriorityTables,
+  standInTeamsTables,
   CHAT_UNREAD_STARTS_SCHEMA,
-  EMAIL_COMPOSE_SCHEMA,
+  LOCAL_EMAIL_DRAFTS_SCHEMA,
   FAVORITE_OPT_OUTS_SCHEMA,
   INBOX_FILTERS_SCHEMA,
   maskSql,
@@ -43,6 +45,7 @@ import {
   OUTLOOK_MAIL_SCHEMA,
   RETAINED_RECORDS_SCHEMA,
   SLACK_THREADS_SCHEMA,
+  TEAMS_SOURCE_SCHEMA,
   profileFit,
   schemaNeeded,
   skipLine,
@@ -71,17 +74,30 @@ describe('profileFit', () => {
   });
 
   // Reads that carry the chat unread rule need 081 first (the newest gate wins); the rest keep their own gates.
-  it('skips the Sent filter read at 070 and private draft reads until 078', () => {
-    expect(schemaNeeded('R15: sent page 1, All sources')).toBe(INBOX_FILTERS_SCHEMA);
-    expect(EMAIL_COMPOSE_SCHEMA).toBe(78);
-    expect(schemaNeeded('R14: drafts page 1, Email only')).toBe(EMAIL_COMPOSE_SCHEMA);
-    expect(schemaNeeded('contact: conversation newest 50')).toBeNull();
-    expect(skipLine('R15: sent page 1, All sources', 69)).toEqual({
-      read: 'R15: sent page 1, All sources',
-      skipped: 'needs schema >= 070',
-      profileSchema: 69,
+  // Value: protects=an older profile skips All sources' Sent instead of erroring; fails_when=R15 runs on a profile
+  // without 128's Teams Sent index over 127's Teams tables; why_new=add-microsoft-teams added Teams messages to Sent,
+  // and unify-teams-shared-surfaces re-keyed them and lists them as ordinary Sent rows; seam=schemaNeeded
+  // Review D7: the private draft reads (R14's draft page, R12's Drafts count) read 126's origin_record_id and
+  // save_policy, so they skip below 126 instead of erroring.
+  it('skips the Sent filter read until 128 and private draft reads until 126', () => {
+    expect(TEAMS_SOURCE_SCHEMA).toBe(128);
+    expect(schemaNeeded('R15: sent page 1, All sources')).toBe(TEAMS_SOURCE_SCHEMA);
+    expect(LOCAL_EMAIL_DRAFTS_SCHEMA).toBe(126);
+    for (const name of ['R12: inbox filter counts', 'R14: drafts page 1, Email only'])
+      expect(schemaNeeded(name), name).toBe(LOCAL_EMAIL_DRAFTS_SCHEMA);
+    expect(skipLine('R14: drafts page 1, Email only', 125)).toEqual({
+      read: 'R14: drafts page 1, Email only',
+      skipped: 'needs schema >= 126',
+      profileSchema: 125,
     });
-    expect(skipLine('R15: sent page 1, All sources', 70)).toBeNull();
+    expect(skipLine('R14: drafts page 1, Email only', 126)).toBeNull();
+    expect(schemaNeeded('contact: conversation newest 50')).toBeNull();
+    expect(skipLine('R15: sent page 1, All sources', 127)).toEqual({
+      read: 'R15: sent page 1, All sources',
+      skipped: 'needs schema >= 128',
+      profileSchema: 127,
+    });
+    expect(skipLine('R15: sent page 1, All sources', 128)).toBeNull();
   });
 
   // Value: protects=the probe still reads a profile older than 082 (the real one until the app migrates it); fails_when=
@@ -145,7 +161,7 @@ describe('profileFit', () => {
       'R3: standard conversations page 2, Attachments, set held',
       'R3: prioritized attention conversations page 1, senders kept',
       'R3: prioritized muted conversations page 1, senders kept',
-      'R12: inbox filter counts',
+      // R12 also reads 126's private draft columns: its newer gate wins (see the 126 test above).
       'R13: starred page 1, All sources',
       'prioritized: attention counts, every sender',
       'prioritized: unread attention counts, after a commit elsewhere',
@@ -343,6 +359,11 @@ describe('priority stand-ins (an older profile, read-only)', () => {
     )
       .map((r) => r.name)
       .filter((name) => (PRIORITY_STAND_IN_TABLES as readonly string[]).includes(name));
+  const teamsTempTables = (db: Database.Database): string[] =>
+    db
+      .prepare(`SELECT name FROM temp.sqlite_master WHERE type='table' AND name LIKE 'teams_%' ORDER BY name`)
+      .pluck()
+      .all() as string[];
   /** A 096 profile with `n` featured incoming Gmail messages in the match window, one a day. */
   const olderProfile = (path: string, n: number): void => {
     const db = openAt(path, 96);
@@ -382,6 +403,7 @@ describe('priority stand-ins (an older profile, read-only)', () => {
           inbox_priority_state: 'temp-empty',
           inbox_conversation_answered: 'temp-empty',
         });
+        expect(standInTeamsTables(reader)).toBe('temp-empty');
         expect(tablesIn(reader, 'main')).toEqual([]);
         expect(tablesIn(reader, 'temp')).toEqual([...PRIORITY_STAND_IN_TABLES].sort());
         // 13 candidates, newest first: every 6th (0, 6, 12) gets one synthetic match.
@@ -464,6 +486,8 @@ describe('priority stand-ins (an older profile, read-only)', () => {
       try {
         assertReadOnly(reader);
         expect(Object.values(standInPriorityTables(reader))).toEqual(PRIORITY_STAND_IN_TABLES.map(() => 'profile'));
+        expect(standInTeamsTables(reader)).toBe('profile');
+        expect(teamsTempTables(reader)).toEqual([]);
         expect(seedPriorityStandIns(reader, NOW)).toEqual({
           priorities: 'profile',
           syntheticPriorities: 0,
@@ -475,6 +499,48 @@ describe('priority stand-ins (an older profile, read-only)', () => {
       } finally {
         reader.close();
       }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  // Value: protects=every read bound by source eligibility (the one rule names 127's Teams tables) prepares on a
+  // profile from before 127, with or without the earlier Teams tables, and the profile file stays unchanged;
+  // fails_when=the probe reads 112 to 126's Teams tables, which are keyed by account_key, or none exist;
+  // why_new=unify-teams-shared-surfaces; seam=standInTeamsTables
+  it("gives a profile before 127 empty TEMP Teams tables of 127's shape, over the earlier Teams tables too", () => {
+    const dir = mkdtempSync(join(tmpdir(), 'brief-probe-'));
+    try {
+      const path = join(dir, 'brief.db');
+      openAt(path, 126).close();
+      const before = readFileSync(path);
+      const reader = openReadOnly(path, { allowOlder: true });
+      try {
+        assertReadOnly(reader);
+        expect(standInTeamsTables(reader)).toBe('temp-empty');
+        expect(teamsTempTables(reader)).toEqual(['teams_conversations', 'teams_messages']);
+        const columns = reader.prepare("SELECT name FROM pragma_table_info('teams_messages','temp')").pluck().all();
+        expect(columns).toEqual(expect.arrayContaining(['record_id', 'account_id', 'conversation', 'direction']));
+        expect(
+          reader
+            .prepare("SELECT count(*) FROM pragma_table_info('teams_messages','main') WHERE name='record_id'")
+            .pluck()
+            .get(),
+        ).toBe(0);
+        // The one eligibility rule now prepares: the unqualified names resolve to the TEMP tables.
+        expect(
+          reader
+            .prepare(
+              `SELECT count(*) FROM source_records r JOIN source_connections c ON c.account_id=r.account_id
+               WHERE ${sourceEligibleSql('r', 'c', 'active')}`,
+            )
+            .pluck()
+            .get(),
+        ).toBe(0);
+      } finally {
+        reader.close();
+      }
+      expect(readFileSync(path).equals(before)).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -576,8 +642,13 @@ describe('the probe runs only as the entry module', () => {
           skipped.some((read) => read.startsWith(prefix)),
           prefix,
         ).toBe(true);
-      const privateDraftSkips = lines.filter((line) => line.skipped === 'needs schema >= 078').map((line) => line.read);
-      expect(privateDraftSkips).toEqual(['R14: drafts page 1, Email only']);
+      const privateDraftSkips = lines.filter((line) => line.skipped === 'needs schema >= 126').map((line) => line.read);
+      expect(privateDraftSkips).toEqual(['R12: inbox filter counts', 'R14: drafts page 1, Email only']);
+      // All sources' Sent also lists Teams messages, so it skips below 128 instead of erroring.
+      expect(lines.find((line) => line.read === 'R15: sent page 1, All sources')).toMatchObject({
+        skipped: 'needs schema >= 128',
+        profileSchema: 71,
+      });
       // The reads that apply the chat unread start skip below 081 instead of erroring, Slack Threads membership below
       // 082, and the reads of exact-message stars (grouped rows, Starred, the filter counts, Prioritized) below 083.
       const chatUnreadSkips = lines.filter((line) => line.skipped === 'needs schema >= 081').map((line) => line.read);
@@ -592,7 +663,6 @@ describe('the probe runs only as the entry module', () => {
         'R3: standard conversations page 1, Attachments',
         'R3: standard conversations page 2, Attachments',
         'R3: standard conversations page 2, Attachments, set held',
-        'R12: inbox filter counts',
         'prioritized: attention counts, every sender',
         'prioritized-sender-lists',
       ])
@@ -636,12 +706,18 @@ describe('the probe runs only as the entry module', () => {
         .map((line) => JSON.parse(line) as Record<string, unknown>);
       expect(lines.filter((line) => 'error' in line)).toEqual([]);
       const byRead = (read: string) => lines.find((line) => line.read === read);
+      expect(lines.find((line) => line.step === 'header')).toMatchObject({ teamsTables: 'temp-empty' });
       expect(byRead('R3: chat threads page 1, imessage')).toMatchObject({
         skipped: 'needs schema >= 081',
         profileSchema: 80,
       });
       for (const read of ['R3: chat threads page 1, slack', 'R3: chat threads page 1, slack+imessage'])
         expect(byRead(read), read).toMatchObject({ skipped: 'needs schema >= 082', profileSchema: 80 });
+      // The private draft page reads 126's columns (review D7).
+      expect(byRead('R14: drafts page 1, Email only')).toMatchObject({
+        skipped: 'needs schema >= 126',
+        profileSchema: 80,
+      });
       expect(lines.at(-1)).toMatchObject({ step: 'footer', sizeUnchanged: true, mtimeUnchanged: true });
     } finally {
       rmSync(dir, { recursive: true, force: true });

@@ -62,7 +62,7 @@ This applies in every source, whichever account imported the record. When an own
 Identities SHALL be gathered into one Contact by these rules and no others:
 - identities carried by the same card;
 - identities that are the same normalized email or phone, except a shared identity;
-- identities whose qualifying contact/profile-record names are equal after case, accent and punctuation folding;
+- existing card-name links preserved at upgrade, including after rebuild or reimport;
 - the user's own merge or attach decision.
 
 A shared identity SHALL NOT be merge evidence, whether the user shared it or a phone on two cards made it shared. Name evidence SHALL NOT apply to:
@@ -86,7 +86,7 @@ A message-, email- or invitation-only suggested name SHALL NOT supply cross-iden
 
 #### Scenario: Same name, two addresses
 - **WHEN** two qualifying contact/profile records carry the same non-generic two-token name and no split or shared-identity restriction forbids consolidation
-- **THEN** their identities consolidate under the existing card-name rule
+- **THEN** new cards remain separate until the user confirms a merge. A name alone SHALL NOT join new identities
 
 #### Scenario: Same sender name, different addresses
 - **WHEN** two message-only addresses claim the same name as a known Contact
@@ -202,7 +202,7 @@ The user SHALL be able to remove any identity from a Contact, which SHALL place 
 - **THEN** the split is refused in words, nothing changes, and the page shows the current identities
 
 ### Requirement: A Contact is classified as a person or a service
-Each Contact SHALL carry a kind of person or service, guessed from its identities and traffic and correctable by the user. A user-set kind SHALL be durable and SHALL outrank the guess. The reason for a guess SHALL be reportable. Contact lists SHALL offer all, people only and services only, and SHALL default to people only. A Contact of either kind SHALL keep its records, counts, history and detail page; classification SHALL only affect listing, merge-by-name eligibility and the reported kind.
+Each Contact SHALL carry a kind of person or service, guessed from its identities and traffic and correctable by the user. A user-set kind SHALL be durable and SHALL outrank the guess. The reason for a guess SHALL be reportable. Contact lists SHALL offer all, people only and services only, and SHALL default to people only. A Contact of either kind SHALL keep its records, counts, history and detail page; classification SHALL only affect listing, eligibility for name suggestions and the reported kind.
 
 #### Scenario: Automated sender
 - **WHEN** a no-reply address imports thousands of one-way messages
@@ -210,7 +210,7 @@ Each Contact SHALL carry a kind of person or service, guessed from its identitie
 
 #### Scenario: Correcting a misclassification
 - **WHEN** the user marks a service Contact as a person
-- **THEN** it appears in the people list, its kind stays after relaunch and a rebuild, and name evidence applies to it again
+- **THEN** it appears in the people list, its kind stays after relaunch and a rebuild, and it can receive name suggestions again
 
 #### Scenario: Filtering the list
 - **WHEN** the user switches the Contacts list to all or to services only

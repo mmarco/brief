@@ -63,6 +63,25 @@ afterEach(() => {
   act(() => root?.unmount());
   container?.remove();
 });
+
+it('shows safe import details for a failed body and copies only allowed facts', async () => {
+  const failed = detail('failed');
+  failed.bodyStatus = 'failed';
+  failed.bodyMd = null;
+  failed.preview = 'Private preview';
+  failed.fields = [{ label: 'raw error', value: 'Secret error' }];
+  const writeText = vi.fn(async (_value: string) => undefined);
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+  const inspectContent = vi.fn(async () => failed);
+  setBriefForTests({ inspectContent });
+  mount();
+  await act(async () => undefined);
+  expect(container.querySelector('[data-testid="import-issues"]')?.textContent).toContain('Body');
+  await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="import-issues"] button')?.click());
+  expect(writeText).toHaveBeenCalledOnce();
+  expect(writeText.mock.calls[0]?.[0]).not.toMatch(/Private|Secret/);
+  expect(inspectContent).toHaveBeenCalledTimes(1);
+});
 /** Reveal of a mail file: its chip's menu, then the item (unify-inbox-reader-headers D4). */
 async function revealFromMenu(): Promise<void> {
   const menus = container.querySelectorAll<HTMLButtonElement>('[aria-label="File actions"]');
@@ -629,7 +648,7 @@ it('offers Delete from Brief beside the disabled mail Delete placeholder and lab
   mount();
   await act(async () => {});
   const remove = Array.from(container.querySelectorAll('button')).find((b) => b.textContent === 'Delete from Brief')!;
-  expect(remove.disabled).toBe(false);
+  expect(remove).toBeUndefined();
   expect(container.querySelector('[data-testid="source-status-note"]')?.textContent).toContain('Deleted at source');
   // The provider placeholder stays a disabled item in the message's More menu.
   const more = container.querySelector('[aria-label="Show more"]') as HTMLButtonElement;
@@ -637,6 +656,9 @@ it('offers Delete from Brief beside the disabled mail Delete placeholder and lab
     more.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
     more.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
   });
+  const items = document.querySelectorAll('[role="menuitem"]');
+  expect(items[items.length - 1]?.textContent).toContain('Delete from Brief');
+  expect(document.querySelectorAll('[data-testid="source-record-delete"]')).toHaveLength(1);
   const providerDelete = Array.from(document.querySelectorAll('[role="menuitem"]')).find(
     (item) => item.textContent === 'Delete',
   );

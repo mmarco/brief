@@ -3,6 +3,7 @@ import type { ChatSourceAdapter } from './types';
 import { imessageInboxFacts } from './imessageInbox';
 import { whatsappInboxFacts } from './whatsappInbox';
 import { slackInboxFacts } from './slackInbox';
+import { teamsInboxFacts } from './teamsInbox';
 
 /** The adapter's SQL facts can load before the heavier Chat reader modules. */
 export const CHAT_ADAPTERS: Record<
@@ -21,4 +22,5 @@ export const CHAT_ADAPTERS: Record<
   imessage: imessageInboxFacts,
   whatsapp: whatsappInboxFacts,
   slack: slackInboxFacts,
+  teams: teamsInboxFacts,
 };

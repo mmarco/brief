@@ -1,9 +1,16 @@
 # Apple Mail — detail AGENTS.md points to
+Brief checks Seen on Inbox listings for the same account, mailbox and UID. A flag change can update
+read status without a body or attachment download. The [Inbox window](../inbox.md#unread-state) applies.
+
 
 See also: [Apple Mail design](../designs/apple-mail-source-storage.md) (it records the earlier local path) and
 [browser-session sources](../designs/browser-session-sources.md).
 
 ### Apple Mail
+
+- When Brief verifies an iCloud draft before sending, it ignores one exact outer `<html><body>` and
+  `</body></html>` pair in the HTML comparison. It preserves the original message and checks the full draft
+  revision again before sending. Only the matching Message-ID in Sent Messages confirms the send.
 
 - `IcloudMailSourceConnector` (`src/connectors/apple-mail/browser/connector.ts`) and
   `src/main/appleMailSourceDriver.ts`, migration 014. Brief reads iCloud Mail in the Brief-owned Chrome only.
@@ -45,7 +52,7 @@ See also: [Apple Mail design](../designs/apple-mail-source-storage.md) (it recor
 - **Files.** Attachment bytes come from the raw message, which Brief reads only for a message that is already read. So
   the attachments of an unread message stay "not downloaded" until a walk finds the message read. An attachment's size
   comes from the message's part list, as for Gmail and Outlook. For a base64 part it is 3/4 of the listed size, which is
-  the file's size or a little more. So a read message's parts below 25 MB download automatically, and a file may be
+  the file's size or a little more. So a read message's parts below the size limit in **Settings → Automatic downloads** (25 MB by default) download automatically, and a file may be
   smaller than its size, never larger. Choose Download for larger parts or parts with an unknown size.
 - **Fixture.** `BRIEF_APPLE_MAIL_FIXTURE=1` selects the fixture iCloud Mail pages
   (`src/connectors/apple-mail/browser/__fixtures__/mailWeb.ts`) in the test Chromium (D10).
@@ -58,7 +65,7 @@ See also: [Apple Mail design](../designs/apple-mail-source-storage.md) (it recor
     messages, and the Apple Account stays connected.
   - A folder whose list iCloud refuses is set aside (`apple-mail-folder-refused`), and the walk reads the other
     folders. A folder list that answers 5xx after the retries sets the folder aside as
-    `apple-mail-folder-unavailable`. A list or a thread frame of another form still stops the account.
+    `apple-mail-folder-unavailable`. A list or a thread frame of another form pauses this source.
   - Retry units: a message by its UID; a folder by its list, that is the first page of the window. The next walk reads
     the rest of the folder. A folder that the account no longer has leaves the list unread.
   - Files: a part that the raw message does not hold fails that file's job only (`apple-mail-part-missing`). The pass

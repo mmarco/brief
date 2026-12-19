@@ -1,5 +1,6 @@
 import { enabledSlackAccounts, slackAccount, type SlackSourceAccount } from '../../../db/slack/slackAccounts.js';
 import { slackSelectionConfirmed } from '../../../db/slack/slackConversations.js';
+import { getSourceConnection } from '../../../db/source/sourceAccounts.js';
 import { SlackError } from '../../../connectors/slack/errors.js';
 import { SLACK_CONVERSATIONS_PER_CHECK, type SlackSourceSpec } from '../../slackSourceDriver.js';
 import { SCHEDULED_COMMITTED_PAGES } from '../../sourceWorkBudget.js';
@@ -36,8 +37,9 @@ export function createSlackChecks(
     })();
     return runs.track(key, run);
   }
-  /** The first check after the picker, then downloads; never blocks the caller. */
+  /** The first check after the picker starts held downloads beside the check. */
   function startImport(a: SlackSourceAccount): void {
+    startFiles(a);
     void runCheck(a, SLACK_CONVERSATIONS_PER_CHECK)
       .then(() => {
         startFiles(account(a.id));
@@ -58,7 +60,7 @@ export function createSlackChecks(
     }
     if (enabledSlackAccounts(d).length) settle();
   };
-  const runScheduled: NonNullable<SourceModule['runScheduled']> = (accountId, generation, executionKey) => {
+  const runScheduled: NonNullable<SourceModule['runScheduled']> = (accountId, generation, executionKey, scope) => {
     return runScheduledCheck(ctx, executionKey, async (signal) => {
       const d = db();
       const row = slackAccount(d, accountId);
@@ -74,24 +76,46 @@ export function createSlackChecks(
       const pausedBefore = paused();
       if (pausedBefore) return { state: 'deferred', notBefore: pausedBefore };
       const a: SlackSourceAccount = { ...account(accountId), generation };
-      const s: SlackSourceSpec | null = await spec(a, 'check', {});
+      // After a send (messaging-polish D6): the recent history of the asked conversations only.
+      const s: SlackSourceSpec | null = await spec(
+        a,
+        'check',
+        scope?.conversations.length ? { conversations: scope.conversations } : {},
+      );
       if (!s) return { state: 'blocked', reason: 'reconnect-required', errorCode: 'slack-session-missing' };
+      const connection = getSourceConnection(d, accountId);
+      if (connection.enabled && connection.generation === generation) startFiles(a);
       try {
         const result = await ctx.backfill(s, signal, 'automatic', SCHEDULED_COMMITTED_PAGES);
         startFiles(a);
         startEmoji(a);
-        const outcome = result.accountOutcomes?.[0];
+        const outcome = result.accountOutcomes?.find(
+          (entry) => entry.accountId === accountId && entry.generation === generation,
+        );
         if (outcome?.state === 'failed' && outcome.errorCode === 'slack-rate-paused') {
           ctx.statusChanged?.();
           const until = paused();
           return until ? { state: 'deferred', notBefore: until } : { state: 'completed' };
         }
-        if (outcome?.state === 'failed') throw new SlackError('slack-offline');
-        return { state: result.yielded ? 'yielded' : 'completed' };
+        if (outcome?.state === 'failed')
+          throw Object.assign(new SlackError('slack-offline'), { accountOutcomes: result.accountOutcomes });
+        return {
+          state: result.yielded ? 'yielded' : 'completed',
+          ...(result.accountOutcomes ? { accountOutcomes: result.accountOutcomes } : {}),
+        };
       } catch (e) {
         if (safeSyncError(e).code === 'slack-invalid-auth') {
+          const reported =
+            e !== null && typeof e === 'object' && 'accountOutcomes' in e
+              ? (e as { accountOutcomes?: unknown }).accountOutcomes
+              : undefined;
           ctx.statusChanged?.();
-          return { state: 'blocked', reason: 'reconnect-required', errorCode: 'slack-invalid-auth' };
+          return {
+            state: 'blocked',
+            reason: 'reconnect-required',
+            errorCode: 'slack-invalid-auth',
+            ...(Array.isArray(reported) ? { accountOutcomes: reported } : {}),
+          };
         }
         if (!signal.aborted) console.warn('[slack] check failed:', describeSyncError(e));
         throw e;

@@ -2,6 +2,10 @@
 
 See also: Gmail validation.
 
+Each Inbox read check reserves up to 10 of its 25 places for the newest messages. The remaining places
+advance through earlier mail by timestamp and record ID. Both checks stay inside the last 30 local dates
+and the import window. A missing message cannot establish a read.
+
 The existing read-only source lane also reads the muted threads with a search
 for `is:muted` in the account's Gmail page (`readMutedThreadPage`), thread ids
 only, without message bodies. Complete current-generation snapshots replace native-thread mutes;
@@ -39,7 +43,7 @@ Capability and live evidence.
   The stored HTML body is the source of the original email view in full
   readers (native-email-rendering); `normalized_body` stays the sanitized
   text for Search, Ask and MCP, without hidden elements (normalization 2).
-- Brief automatically downloads message attachments with a known size below 25 MB. Choose Download for larger files or files with an unknown size. Standalone Drive files stay online.
+- Brief automatically downloads message attachments with a known size below the size limit in **Settings → Automatic downloads** (25 MB by default). Choose Download for larger files or files with an unknown size. Standalone Drive files stay online.
 - **Reads use the account's signed-in Gmail page** (add-browser-session-sources
   D5, D5a; `src/connectors/gmail/browser/client.ts`). The client loads the Gmail
   web app for the account (`authuser`), observes the app's own sync call, and
@@ -58,13 +62,13 @@ Capability and live evidence.
   path is not a time, so the connector walks the window again.
 - **Account state.** A signed-out page or an authentication refusal is
   `BrowserSignInNeededError`, and the account goes to `sign-in-needed`. An
-  answer of another form is `BrowserNeedsUpdateError`, and the account goes to
-  `needs-update` ([browser-session sources](../designs/browser-session-sources.md#account-states)).
+  incompatible mailbox read can pause Gmail. A shared identity failure can put
+  the Google account in `needs-update` ([browser-session sources](../designs/browser-session-sources.md#account-states)).
 - **Gmail compose** uses the shared neutral service ([email compose](../validation/email-compose.md)) and a separate main-owned browser writer (`src/connectors/gmail/browser/writer.ts`, built per account in `src/main/sources/google/browserGmail.ts`). Every change goes through Gmail's own compose form, and the web app saves the draft itself. Brief then reads the saved draft back and requires exactly the chosen recipients, subject and files. Discard uses the form's own Discard control. Brief's own requests are reads only, checked against `GMAIL_WRITE_CALLS`. Reply, forward and each write of a reply draft need Gmail's thread view, which marks the thread's unread mail as read. The owner accepted that on 2026-12-08: the write is the user's own action in that thread. An import never marks mail read. A send reads the recipients back from the form, compares them with the draft and uses the form's Send control once (`runWriteStep`); the Sent folder confirms it. A failed check before dispatch is `GmailWriteNotStartedError`. No confirmation in time is `GmailSendOutcomeUnknownError`, and nothing is sent again. Gmail draft create, reply and forward are one-shot on uncertain results; no automatic duplicate create/send follows a lost response. A draft that the earlier Gmail API path saved is found again by its bound message (`currentDraftId`).
 - Brief first saves Markdown, revisions, files and attempt state privately under the account. Eligible revisions render supported HTML and plain text and save a provider draft after 2 s idle, one provider save per logical draft in flight. A blank subject can remain local. Provider drafts are opened and updated by exact binding/revision, not subject. An externally changed or missing draft pauses mutation and offers explicit load/separate-copy choices; unknown work receives read-only outcome checks. A fresh check immediately precedes a mutation but cannot eliminate a provider-side race.
-- Send waits five seconds for Undo, consumes one durable authorization and sends at most once. Gmail's draft disappearance alone does not prove delivery; only exact acquired SENT evidence enters ordinary Sent. The send status can also be confirmed by the direct read below, which stores nothing. The D10 Gmail acquisition hold remains account-scoped while compose work is active, so its read client yields before its next request (`gmailReadGate`) and resumes from its checkpoint. Attached files use verified private copies and are rechecked before provider use. The UI labels local and provider save truth separately.
+- Send starts immediately, consumes one durable authorization and sends at most once. Gmail's draft disappearance alone does not prove delivery; only exact acquired SENT evidence enters ordinary Sent. The send status can also be confirmed by the direct read below, which stores nothing. The D10 Gmail acquisition hold remains account-scoped while compose work is active, so its read client yields before its next request (`gmailReadGate`) and resumes from its checkpoint. Attached files use verified private copies and are rechecked before provider use. The UI labels local and provider save truth separately.
 - **Confirmation schedule** (confirm-sends-soon-after-send D1, D2): after Gmail accepts a send, main checks the outcome at about 1, 3, 8, 20 and 60 seconds (`SEND_CONFIRMATION_DELAYS_MS`). Each check first requests acquisition of that account with the manual priority, then runs the outcome check. The outcome check first looks for the acquired exact Sent message. If there is none, it reads the message that the send returned, once, through the compose writer (`readSentMessage`, confirm-gmail-send-by-direct-read, which supersedes D11 for the status only). It confirms only when Gmail returns the same message ID, the `SENT` label and no `DRAFT` label. It does not compare the `Message-ID` header: a sent message can carry another header than its draft. Any other result, including a failed read, is "no proof yet": the attempt stays accepted, never Not sent, and a failed read logs `[gmail-compose] sent read failed:` with the error class only. The read does not go through the acquisition read gate, so a composer that holds the account's acquisition does not delay it, and it starts no acquisition. It stores no source record: the Sent record still comes from acquisition at the next sync. Check again and launch recovery run the same outcome check. The checks stop at confirmation, when the account is disabled or disconnected, and at quit; the composer keeps "Accepted by provider" with Check again until the proof arrives.
-- **Quit during Undo** (complete-uat-ws08-compose-sending D4, REV-32): a normal Quit (Command-Q or the app menu) closes every composer except one in Undo, Sending or Accepted, which stays open with Undo and "Brief will quit after this message is sent." Its countdown runs out and the send dispatches once, through the ordinary path, in its own quit step (`src/main/quitSequence.ts`, bounded by `QUIT_COMPOSE_BOUND_MS`, 45 s); Undo still cancels during that wait. A send still dispatching after `QUIT_SEND_SETTLE_MS` (30 s) is aborted; once its authorization was consumed it is recorded Outcome unknown, never retried; relaunch offers only Check again. A second Command-Q during the drain is ignored. Crash and force-quit never reach the quit step and never send; an account Disconnect still cancels a pending send. The same rule covers Outlook Mail.
+- **Quit while sending**. Brief keeps a pending composer open and waits for one dispatch. The quit step allows 40 seconds. After 30 seconds without a dispatch result, Brief records Outcome unknown. It never retries automatically. Check again only reads the outcome. Restart never resumes a pending send. Outlook uses the same rules.
 - **Lost send** (D11, BUG-016): an Outcome unknown (or still dispatching) attempt is confirmed only by exactly one live acquired Sent message in the same account and generation that carries the saved draft's RFC Message-ID (`binding.rfcMessageId`), stamped within 24 h either side of the dispatch; subject, thread or body never confirm it, and two matches confirm nothing. An unknown attempt has no message ID, so it gets no direct read. Main requests a Gmail check after an unknown send as it does after an accepted one; Check again stays a read. A frozen unknown session no longer holds Gmail reads, and closing its composer releases its main session. That Gmail keeps the Message-ID through a send is from Gmail's documentation and the fixture, pending a real-account W row.
 - **Lossy provider draft** (D5, REV-08): a Gmail draft whose HTML Brief cannot round-trip opens with "Brief can't keep everything in this draft:" and the losses in words (`lib/composeLossLabels.ts`; an unknown code reads "formatting Brief can't edit"). Nothing is written to Gmail while it waits, autosave included, and Send stays unavailable; the waiting choice survives restart. **Convert this draft** (`composeResolveImport`, `convert`) rereads the draft and replaces only that draft once if it is unchanged, or shows the conflict if it changed. **Edit a separate copy** keeps the draft's kind and its reply parent only when the draft's In-Reply-To matches exactly one held message in its own thread; otherwise it says "This copy is a new message. It won't be threaded with the original conversation." **Continue in Gmail** opens the held draft and writes nothing.
 - Gmail compose needs no grant of its own: the signed-in session of the account reads and writes. A write runs only while the account's browser state is `connected` (else `reconnect-needed`, and no page is used), in the account's page under its page lease, so it waits while a visible sign-in runs and never runs beside the import. Ask and the Brief MCP server have no compose or write tool.
@@ -147,6 +151,14 @@ Capability and live evidence.
   `bootstrap()`: it freezes launch.
 
 
+## Read status of retained mail
+
+After the arrival check, Brief fetches fresh labels for up to 25 retained Inbox messages, newest first. A separate cursor rotates
+through the account. A failed batch keeps its place. Only an exact message match can change a stored label.
+A missing result cannot mark a message read or delete it. A raw request failure distinguishes the fetch,
+body and page stages without logging a message identifier or response body. On a message page, one repeated
+raw fetch failure can go to the existing retry queue when another message succeeds. A failed page keeps its cursor.
+
 ## Safe failures and automatic retry recovery
 
 Terminal acquisition errors retain a closed diagnostic: HTTP status (or 0 when unknown), helper exit code, allowlisted operation and reason, attempt count and provider retry delay. The backfill worker and main validate and reconstruct these fields; provider bodies, message/account identifiers, tokens and local paths are excluded. Logs use `describeSyncError`; Settings keeps friendly fixed messages. HTTP 429/throttling and retryable HTTP 5xx are distinct, so an outage does not claim that Google is limiting requests.
@@ -167,8 +179,8 @@ In fixture mode, `__briefBrowserFixture.gmail.setFailure(503)` makes every later
 
 Make-source-imports-resilient group 4 (`source-connector.ts`, `browser/client.ts`, `src/main/gmailSourceDriver.ts`):
 
-- Gmail sets aside 1 `message` at a time. It has no container kind.
+- A malformed thread detail is retried with its known thread or message ID. If the second read fails, Gmail sets that thread or message aside and continues with the rest of the page.
 - A message is set aside as `gmail-message-unreadable` when its raw download answers HTML, another status or a host that is not Google's, when its raw text is not a message or its MIME tree is too deep, when its receive time is missing, or when its list entry has another form. The other messages of the page are stored, and the page commits.
 - A 5xx that outlasts the session retries sets the message aside as `gmail-message-unavailable`. 5 in a row end the run as `gmail-unavailable`.
-- Many bad entries in 1 run still stop the account as a changed page.
-- Retry unit: the message id. Each run first reads up to 20 due messages again by id, before new work. A message that passes is stored and leaves the list. A message that Gmail no longer gives leaves the list, and the absence rule keeps the held record.
+- Many bad entries in 1 run pause this source as a changed page.
+- Gmail retries due set-aside entries by their stored IDs before new work. A message that passes is stored and leaves the list. A message that Gmail no longer gives leaves the list, and the absence rule keeps the held record.

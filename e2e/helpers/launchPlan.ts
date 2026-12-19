@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { assertOwnedTestProfile, testHome } from './profileOwnership';
 export function planTestLaunch({
@@ -32,6 +33,11 @@ export function planTestLaunch({
   const file = join(root, 'node_modules/electron/dist/electron.exe');
   if (!existsSync(file)) throw Error('Missing Electron E2E preparation: run npm run pretest:e2e');
   const home = testHome(profileDir);
+  // The fixture app needs the installed test browser after it switches to its isolated home.
+  env.PLAYWRIGHT_BROWSERS_PATH ||= join(
+    process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local'),
+    'ms-playwright',
+  );
   Object.assign(env, {
     HOME: home,
     USERPROFILE: home,

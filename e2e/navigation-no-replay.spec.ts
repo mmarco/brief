@@ -1,6 +1,6 @@
 /**
  * complete-uat-ws10-navigation-recovery PR2 characterization (tasks 2.1–2.3, 2.5): Back and Forward replay no
- * effect. A Send waiting for Undo is neither repeated nor cancelled by traversal, an uncertain or partial chat send
+ * effect. A Send is neither repeated nor cancelled by traversal, an uncertain or partial chat send
  * dispatches nothing when its conversation is left and reopened, and a Contact merge Undo is not repeated. Every
  * provider is a dev fixture (the browser-session fixture pages, or the Messages stub) in an owned temporary profile;
  * dispatches are counted at the fixture.
@@ -71,9 +71,7 @@ const attemptStates = (profile: string): string[] => {
   }
 };
 
-const PROVIDER_WORD: Record<'gmail' | 'outlook-mail', string> = { gmail: 'Gmail', 'outlook-mail': 'Outlook' };
-
-/** A new message saved at the provider's fixture, then closed: it waits in Drafts. */
+/** A new message saved in Brief, then closed: it waits in Drafts without a provider write. */
 async function saveDraft(page: Page, provider: 'gmail' | 'outlook-mail', account: ComposeAccount, text: string) {
   await navigateMail(page, `/inbox/compose?source=${provider}&account=${encodeURIComponent(account.accountId)}`);
   const composer = composeRegion(page);
@@ -82,10 +80,9 @@ async function saveDraft(page: Page, provider: 'gmail' | 'outlook-mail', account
   await composer.getByLabel('Subject', { exact: true }).fill(text);
   await fillComposeBody(page, `${text} body`);
   try {
-    await expect(composer.locator('.mail-composer__status [role="status"]')).toHaveText(
-      `Saved to ${PROVIDER_WORD[provider]}`,
-      { timeout: 30_000 },
-    );
+    await expect(composer.locator('.mail-composer__status [role="status"]')).toHaveText('Saved in Brief', {
+      timeout: 30_000,
+    });
   } catch (error) {
     await reportComposeStatusFailure(page, provider);
     throw error;
@@ -106,7 +103,7 @@ async function openDraftFromDrafts(page: Page, provider: MailProvider, account: 
   return composer;
 }
 
-test('Gmail and Outlook Send waiting for Undo: Back/Forward neither repeats nor cancels it', async () => {
+test('Gmail and Outlook Send: Back/Forward neither repeats nor cancels it', async () => {
   test.setTimeout(420_000);
   const profile = fixtureProfile('navigation-no-replay-mail');
   let launched: Awaited<ReturnType<typeof launchEmailFixture>> | null = null;
@@ -128,21 +125,24 @@ test('Gmail and Outlook Send waiting for Undo: Back/Forward neither repeats nor 
     for (const provider of ['gmail', 'outlook-mail'] as const) {
       const account = accounts[provider]!;
       const sent = `Traversal keeps the ${provider} send`;
-      const undone = `Traversal keeps the ${provider} Undo`;
+      const unsent = `Traversal keeps the ${provider} draft`;
       await saveDraft(page, provider, account, sent);
-      await saveDraft(page, provider, account, undone);
+      await saveDraft(page, provider, account, unsent);
       const before = await sendCalls(provider);
 
-      // 1. Send, then Back and Forward while Undo is offered: the Send is dispatched once when Undo ends.
-      let composer = await openDraftFromDrafts(page, provider, account, sent);
+      // Navigate as soon as main has recorded the attempt.
+      const composer = await openDraftFromDrafts(page, provider, account, sent);
       await composer.getByRole('button', { name: 'Send', exact: true }).click();
-      await expect(composer.getByRole('button', { name: 'Undo', exact: true })).toBeVisible();
+      await expect(composer.getByRole('button', { name: 'Undo', exact: true })).toHaveCount(0);
+      await expect.poll(() => attemptStates(profile).length).toBe(provider === 'gmail' ? 1 : 2);
       await back.click();
       await expect(page.locator('.mail-composer')).toHaveCount(0);
       await expect(forward).toBeEnabled();
       await forward.click();
       await expect(page.locator('.mail-composer')).toHaveCount(1);
-      await expect.poll(() => sendCalls(provider), { timeout: 30_000 }).toBe(before + 1);
+      await expect
+        .poll(() => sendCalls(provider), { timeout: 90_000, message: `One ${provider} dispatch after navigation` })
+        .toBe(before + 1);
       // More traversal after the dispatch: nothing is sent again.
       for (let i = 0; i < 2; i++) {
         await back.click();
@@ -157,27 +157,20 @@ test('Gmail and Outlook Send waiting for Undo: Back/Forward neither repeats nor 
         .poll(() => attemptStates(profile).filter((state) => state === 'dispatching'), { timeout: 90_000 })
         .toEqual([]);
 
-      // 2. Send, Back and Forward, then Undo inside its window: Undo still works and nothing is sent.
-      composer = await openDraftFromDrafts(page, provider, account, undone);
-      await composer.getByRole('button', { name: 'Send', exact: true }).click();
-      // Since 2026-12-08 the Send starts its Undo at once and only the dispatch waits for the account's page. The long
-      // wait stays until a run shows that opening the draft does not wait for that page (TODOS.md).
-      await expect(composer.getByRole('button', { name: 'Undo', exact: true })).toBeVisible({ timeout: 90_000 });
+      // A second draft stays unsent on traversal without an explicit Send.
+      const unsentComposer = await openDraftFromDrafts(page, provider, account, unsent);
       await back.click();
       await expect(page.locator('.mail-composer')).toHaveCount(0);
       await forward.click();
-      composer = composeRegion(page, 'Edit draft');
-      await composer.getByRole('button', { name: 'Undo', exact: true }).click();
-      await expect(composer.getByRole('button', { name: 'Undo', exact: true })).toHaveCount(0);
-      await page.waitForTimeout(7_000);
+      await expect(unsentComposer.getByLabel('Subject', { exact: true })).toHaveValue(unsent);
+      await expect(unsentComposer.getByRole('button', { name: 'Send', exact: true })).toBeEnabled();
       expect(await sendCalls(provider)).toBe(before + 1);
       await back.click();
       await forward.click();
       await page.waitForTimeout(2_000);
       expect(await sendCalls(provider)).toBe(before + 1);
     }
-    // One attempt per Send click that was not undone; none for the undone ones.
-    expect(attemptStates(profile).filter((state) => state !== 'cancelled')).toHaveLength(2);
+    expect(attemptStates(profile)).toHaveLength(2);
     // The Gmail send stays unconfirmed in Sent for 30 s (GMAIL_SEND_CONFIRM_MS); a quit before that waits for it.
     await expect
       .poll(() => attemptStates(profile).filter((state) => state === 'dispatching'), { timeout: 90_000 })
@@ -240,7 +233,7 @@ test('uncertain Slack/WhatsApp and partial Messages sends dispatch nothing on na
       args: ['.', `--user-data-dir=${profile}`],
       env: {
         ...process.env,
-        BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
+        BRIEF_OLLAMA_ORIGIN: 'http://127.0.0.1:1',
         // Slack: the fixture Slack web client (its post outcome is set below).
         BRIEF_SLACK_FIXTURE: '1',
         // WhatsApp: the fixture WhatsApp Web (its write outcome is set below).
@@ -290,16 +283,21 @@ test('uncertain Slack/WhatsApp and partial Messages sends dispatch nothing on na
         "SELECT id,state,draft_id FROM slack_send_attempts WHERE body='WS-10 uncertain Slack send'",
       );
     await expect.poll(() => slackAttempts()[0]?.state, { timeout: 30_000 }).toBe('uncertain');
+    // The send shows in the conversation with its state under it (messaging-polish D4).
+    const slackSend = page.locator('[data-chat-send]').filter({ hasText: 'WS-10 uncertain Slack send' });
     const slackReady = async () => {
-      await expect(page.getByLabel('Slack delivery history').getByRole('status')).toHaveText('Delivery uncertain');
+      await expect(slackSend).toContainText('Not confirmed by Slack');
     };
     await slackReady();
     await leaveAndReturn(page, slackHref, slackReady);
-    await leaveAndReturn(page, `/chat/draft/${encodeURIComponent(slackAttempts()[0]!.draft_id)}`, slackReady);
+    // The draft of a known conversation opens its composer; its send state stays in the conversation.
+    await leaveAndReturn(page, `/chat/draft/${encodeURIComponent(slackAttempts()[0]!.draft_id)}`, async () => {
+      await expect(message).toBeVisible();
+    });
+    await go(page, slackHref);
+    await slackReady();
     // The duplicate-risk action is still offered, and nothing was posted again.
-    await expect(
-      page.getByLabel('Slack delivery history').getByRole('button', { name: 'Check delivery', exact: true }),
-    ).toBeVisible();
+    await expect(slackSend.getByRole('button', { name: 'Check delivery', exact: true })).toBeVisible();
     await page.waitForTimeout(3_000);
     expect(await slackPosts()).toBe(1);
     expect(slackAttempts().map((a) => a.state)).toEqual(['uncertain']);
@@ -366,8 +364,11 @@ test('uncertain Slack/WhatsApp and partial Messages sends dispatch nothing on na
       [notes, photo],
     );
     await page.getByRole('button', { name: 'Attach files', exact: true }).click();
-    const preview = page.getByRole('region', { name: 'Messages send preview' });
-    await expect(preview).toContainText('photo.jpg · separate message', { timeout: 30_000 });
+    // A ready chip shows the file's short size (messaging-polish D8).
+    for (const name of ['notes.txt', 'photo.jpg'])
+      await expect(page.locator('.chat-draft-file').filter({ hasText: name })).toContainText(/\d (?:B|KB|MB|GB)/, {
+        timeout: 30_000,
+      });
     await message.fill('WS-10 partial Messages send');
     await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeEnabled({ timeout: 30_000 });
     await page.getByRole('button', { name: 'Send', exact: true }).click();
@@ -381,10 +382,12 @@ test('uncertain Slack/WhatsApp and partial Messages sends dispatch nothing on na
     expect(imessageSends(nativeHistory)).toBe(2);
     const draft = rows<{ draft_id: string }>(profile, 'SELECT draft_id FROM imessage_send_batches LIMIT 1')[0]!
       .draft_id;
-    const status = page.getByRole('region', { name: 'Messages delivery status' });
+    // The address has no known conversation yet: its draft keeps the state of each sent part (D5). The photo never
+    // left Brief, so it waits behind Send remaining.
+    const status = page.getByRole('region', { name: 'Sent message state' });
     await leaveAndReturn(page, `/chat/draft/${draft}`, async () => {
-      await expect(status).toContainText('photo.jpg · Waiting');
-      await expect(status).toContainText('notes.txt · Delivery uncertain');
+      await expect(status).toContainText('notes.txt · Not confirmed by Messages');
+      await expect(status).not.toContainText('photo.jpg');
     });
     // Send remaining is offered, and only an explicit click would dispatch the photo.
     await expect(status.getByRole('button', { name: 'Send remaining', exact: true })).toBeVisible();
@@ -431,7 +434,7 @@ test('Contact merge Undo is not repeated by Back/Forward', async () => {
       env: {
         ...process.env,
         BRIEF_GMAIL_FIXTURE: '1',
-        BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
+        BRIEF_OLLAMA_ORIGIN: 'http://127.0.0.1:1',
       },
     });
     const page = await app.firstWindow();
@@ -485,7 +488,7 @@ test('Contact merge Undo is not repeated by Back/Forward', async () => {
     await expect.poll(() => snapshot().decisions.length, { timeout: 30_000 }).toBe(0);
     const after = snapshot();
 
-    // Back and Forward, by the buttons and the shortcuts: nothing is undone or merged again.
+    // Back and Forward, by the buttons and the shortcuts: nothing is unsent or merged again.
     for (let i = 0; i < 2; i++) {
       await back.click();
       await expect(page.getByTestId('people-detail-page')).toHaveCount(0);
@@ -539,7 +542,7 @@ test('resize during a long held conversation keeps actions on the exact record',
         ...process.env,
         BRIEF_IMESSAGE_FIXTURE: '1',
         BRIEF_IMSG_BINARY: resolve('seeds/imsg-fixture/imsg-stub.sh'),
-        BRIEF_LLM_LLAMACPP_URL: 'http://127.0.0.1:1',
+        BRIEF_OLLAMA_ORIGIN: 'http://127.0.0.1:1',
       },
     });
     const page = await app.firstWindow();
@@ -651,7 +654,7 @@ const gmailDraftWrites = (profile: string): number =>
     0,
   );
 
-test('reopening a Gmail Edit draft without edits makes no provider save', async () => {
+test('reopening a Brief Gmail draft without edits makes no provider save', async () => {
   test.setTimeout(300_000);
   const profile = fixtureProfile('navigation-no-replay-draft');
   const subject = 'Reopened without edits';
@@ -673,7 +676,7 @@ test('reopening a Gmail Edit draft without edits makes no provider save', async 
     const account = (await page.evaluate(() => window.brief.composeAccounts())).find((a) => a.provider === 'gmail')!;
     await saveDraft(page, 'gmail', account, subject);
     const saved = gmailDraftWrites(profile);
-    expect(saved).toBeGreaterThan(0);
+    expect(saved).toBe(0);
 
     // Reopen from Drafts, leave by Back, return by Forward, and leave by address and come back: no save.
     let composer = await openDraftFromDrafts(page, 'gmail', account, subject);

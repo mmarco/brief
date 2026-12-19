@@ -60,12 +60,42 @@ test('Knowledge combines source notes and files, keeps source detail read only, 
         { timeout: 60_000 },
       )
       .toBe(9);
+    await go(page, '#/settings');
+    await page.getByText('Automatic downloads', { exact: true }).first().click();
+    const reset = page.getByRole('button', { name: 'Reset to defaults' });
+    const slack = page.getByLabel('Slack automatic downloads');
+    await slack.selectOption('manual');
+    await expect(reset).toBeEnabled();
+    await expect(slack).toHaveValue('manual');
+    await expect(page.getByLabel('Gmail automatic downloads')).toHaveValue('25');
+    await reset.click();
+    await expect(slack).toHaveValue('25');
+    await expect(reset).toBeEnabled();
     await go(page, '#/knowledge');
     await expect(page.getByTestId('knowledge-page')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Add files' })).toBeVisible();
     await expect(page.locator('.knowledge-row__open').filter({ hasText: 'Launch Plan' })).toBeVisible();
     await expect(page.locator('.knowledge-row__open').filter({ hasText: 'offsite-agenda.pdf' })).toBeVisible();
 
+    for (const name of ['Table', 'Gallery', 'Conversations', 'Inbox']) {
+      const layout = page.getByRole('button', { name: name + ' view', exact: true });
+      await layout.click();
+      await expect(layout).toHaveAttribute('aria-pressed', 'true');
+      if (name === 'Table') {
+        await page.locator('.knowledge-row__open').filter({ hasText: 'offsite-agenda.pdf' }).click();
+        await expect(page.getByRole('complementary', { name: 'Source message' })).toBeVisible();
+        await page.getByRole('button', { name: 'Hide message' }).click();
+      }
+      if (name === 'Gallery') {
+        await page.getByRole('button', { name: 'Show message' }).click();
+        await expect(page.getByRole('complementary', { name: 'Source message' })).toBeVisible();
+        await expect(page.locator('.knowledge-row--selected')).toContainText('offsite-agenda.pdf');
+      }
+      if (name === 'Conversations') {
+        await expect(page.locator('.knowledge-group-title').first()).toBeVisible();
+        await expect(page.locator('.knowledge-group .knowledge-row__open').first()).toBeVisible();
+      } else await expect(page.locator('.knowledge-row__open').filter({ hasText: 'offsite-agenda.pdf' })).toBeVisible();
+    }
     await page.getByTestId('knowledge-view').click();
     await page.getByRole('menuitemradio', { name: 'Notes' }).click();
     await expect(page.locator('.knowledge-row__open').filter({ hasText: 'Launch Plan' })).toBeVisible();

@@ -71,6 +71,7 @@ export type BrowserRepairEvent = 'onBrowserRepairProgress' | 'onBrowserRepairCan
 export interface BrowserRepairOwnerDeps {
   db(): Db | undefined;
   now(): number;
+  profileExists?(): boolean;
   /** The browser session. Rejects with `ChromeUnavailableError` while Chrome is unavailable. */
   session(): Promise<RepairSession>;
   /** Sends a repair event to every window: the progress, or a change of the candidates. */
@@ -81,13 +82,13 @@ export interface BrowserRepairOwnerDeps {
    * The sign-in progress owner (clarify-source-connection-settings D1). Each provider of the repair session gets the
    * session's phase, and at `done` 1 result for each of its accounts.
    */
-  signInProgress?: Pick<SignInProgress, 'report' | 'owner'>;
+  signInProgress?: Pick<SignInProgress, 'report' | 'owner'> & Partial<Pick<SignInProgress, 'begin'>>;
 }
 
 export interface BrowserRepairOwner {
   candidates(): { count: number; candidates: readonly BrowserRepairCandidate[] };
   /** Repair sign-ins: the only call that opens the browser for the candidates. */
-  start(): Promise<BrowserRepairResult>;
+  start(requestId?: string): Promise<BrowserRepairResult>;
   /** A run of `account` failed with `category`. Opens nothing. */
   runFailed(account: BrowserAccountKey, category: SyncErrorCategory): void;
 }
@@ -99,12 +100,16 @@ function reportRepairPhase(
   candidates: readonly BrowserRepairCandidate[],
   phase: BrowserSignInPhase,
   results: BrowserRepairOutcomes | undefined,
+  attemptId: number | undefined,
+  requestId: string | undefined,
 ): void {
   const providers = [...new Set(candidates.map((candidate) => candidate.account.provider))];
   for (const provider of providers)
     progress.report(
       {
         provider,
+        ...(attemptId === undefined ? {} : { attemptId, repairAccountCount: candidates.length }),
+        ...(requestId ? { requestId } : {}),
         source: SIGN_IN_SOURCE[provider],
         mode: 'repair',
         accountKey: null,
@@ -138,30 +143,44 @@ export function createBrowserRepair(deps: BrowserRepairOwnerDeps): BrowserRepair
       const candidates = db ? repairCandidates(db) : [];
       return { count: candidates.length, candidates };
     },
-    async start() {
+    async start(requestId) {
       const db = deps.db();
       const candidates = db ? repairCandidates(db) : [];
       const accounts = candidates.map((candidate) => candidate.account);
       if (!db || accounts.length === 0) return { kind: 'closed', progress: [] };
       const progress = deps.signInProgress;
+      const attempt = progress?.begin?.();
       // The session reports as 1 owner: a busy session does not hide a sign-in that runs.
       const owner = progress?.owner();
       const onPhase =
         progress && owner
-          ? (phase: BrowserSignInPhase, results?: BrowserRepairOutcomes) =>
-              reportRepairPhase(progress, owner, candidates, phase, results)
+          ? (phase: BrowserSignInPhase, results?: BrowserRepairOutcomes) => {
+              if (phase === 'checking' || phase === 'done') attempt?.finish();
+              reportRepairPhase(progress, owner, candidates, phase, results, attempt?.id, requestId);
+            }
           : undefined;
-      const result = await runBrowserRepair(
-        { accounts },
-        { db, now: deps.now, session: deps.session, ...(onPhase ? { onPhase } : {}) },
-        (progress) => deps.send('onBrowserRepairProgress', progress),
-      );
-      if (result.kind === 'closed') {
-        deps.send('onBrowserRepairCandidatesChanged');
-        // The window is closed and the leases are free again: the repaired accounts' imports resume.
-        for (const entry of result.progress) if (entry.state === 'repaired') deps.repaired?.(entry.account);
+      try {
+        const result = await runBrowserRepair(
+          { accounts },
+          {
+            db,
+            now: deps.now,
+            session: deps.session,
+            ...(attempt ? { signal: attempt.signal } : {}),
+            ...(deps.profileExists ? { profileExists: deps.profileExists } : {}),
+            ...(onPhase ? { onPhase } : {}),
+          },
+          (progress) => deps.send('onBrowserRepairProgress', progress),
+        );
+        if (result.kind === 'closed') {
+          deps.send('onBrowserRepairCandidatesChanged');
+          // The window is closed and the leases are free again: the repaired accounts' imports resume.
+          for (const entry of result.progress) if (entry.state === 'repaired') deps.repaired?.(entry.account);
+        }
+        return result;
+      } finally {
+        attempt?.finish();
       }
-      return result;
     },
     runFailed(account, category) {
       const db = deps.db();

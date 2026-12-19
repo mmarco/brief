@@ -64,6 +64,27 @@ const walk = (read: (cursor?: string) => InboxOutboxPage) => {
   return ids;
 };
 
+it('shows one local email copy for its exact provider draft', () => {
+  const original = gmail('provider-origin', ['DRAFT'], 100);
+  const other = gmail('other-provider-draft', ['DRAFT'], 200);
+  const active = activateAccount(db, 'gmail', 'gmail', null, 'gmail-unavailable');
+  const copy = createEmailDraft(db, {
+    accountId: original.account_id,
+    generation: active.connection.generation,
+    provider: 'gmail',
+    kind: 'draft',
+    savePolicy: 'local',
+    originRecordId: original.id,
+    fields: { to: 'a@example.test', cc: '', bcc: '', subject: 'Copy', markdown: 'Edited in Brief' },
+    now: 300,
+  });
+  const page = () => listInboxDrafts(db, { choice: all });
+  expect(page().rows.map((row) => row.id)).toEqual([`email-draft:${copy.id}`, `record:${other.id}`]);
+  expect(page().total).toBe(2);
+  db.prepare("UPDATE source_records SET state='deleted' WHERE id=?").run(original.id);
+  expect(page().rows.map((row) => row.id)).toEqual([`email-draft:${copy.id}`, `record:${other.id}`]);
+});
+
 it('merges Sent newest first across Gmail SENT, the Apple Mail Sent mailbox and chat outgoing', () => {
   gmail('g', ['SENT'], 500);
   gmail('in', ['INBOX'], 900);
@@ -251,6 +272,34 @@ it('pages private mail drafts beside imported drafts and merges only an exact ve
     ).drafts,
   ).toBe(2);
   expect(listInboxDrafts(db, { choice: { kind: 'group', group: 'messaging' } }).rows).toEqual([]);
+});
+
+// Value: protects=Drafts lists what the user wrote; fails_when=a new mail draft that the user never filled is listed and
+// counted as "To No recipient"; why_new=70 such rows in the real Drafts list (2026-12-15); seam=listInboxDrafts
+it('leaves an untouched new mail draft out of the list and the count', () => {
+  const held = gmail('held', ['DRAFT'], 700);
+  activateAccount(db, 'gmail', 'gmail', null, 'unavailable');
+  const { generation } = db
+    .prepare('SELECT generation FROM source_connections WHERE account_id=?')
+    .get(held.account_id) as {
+    generation: number;
+  };
+  const base = {
+    provider: 'gmail' as const,
+    accountId: held.account_id,
+    generation,
+    kind: 'new' as const,
+    savePolicy: 'local' as const,
+  };
+  const blank = { to: '', cc: '', bcc: '', subject: '', markdown: '' };
+  const untouched = createEmailDraft(db, { ...base, fields: blank, now: 900 });
+  const addressed = createEmailDraft(db, { ...base, fields: { ...blank, to: 'ana@example.test' }, now: 901 });
+  const before = listInboxDrafts(db, { choice: all, limit: 5 }).total;
+  const ids = walk((cursor) => listInboxDrafts(db, { choice: all, limit: 5, ...(cursor ? { cursor } : {}) }));
+  expect(ids).toContain(`email-draft:${addressed.id}`);
+  expect(ids).not.toContain(`email-draft:${untouched.id}`);
+  db.prepare("UPDATE email_compose_drafts SET state='discarded' WHERE id=?").run(untouched.id);
+  expect(listInboxDrafts(db, { choice: all, limit: 5 }).total).toBe(before);
 });
 
 it('keeps a retained Slack draft readable after disconnect', () => {

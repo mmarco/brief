@@ -1,3 +1,6 @@
+import { useReadDay } from '../../lib/useReadDay';
+import { hasReadStatus } from '../../../../shared/web/inboxDateRange';
+import { useRecordDelete } from '../SourceRecordDelete';
 import { IconButton, Button } from '../ui/button';
 import { useEffect, useRef, useState } from 'react';
 import { brief } from '../../lib/brief';
@@ -16,6 +19,8 @@ export const isMailActionSource = (source: string): source is MailActionSource =
 export const APPLE_MAIL_COMPOSE_UNAVAILABLE =
   'Apple Mail composition is unavailable until formatting and attachment validation passes.';
 interface Props {
+  timestamp?: number | null;
+  localDelete?: { title?: string | null | undefined } | undefined;
   recordId: string;
   source: MailActionSource;
   unavailable?: boolean | undefined;
@@ -31,24 +36,37 @@ interface Props {
 export function MailMessageActions(props: Props): JSX.Element {
   return <MailActions key={props.recordId} {...props} />;
 }
-function MailActions({
+function ReplyAction({ source, onReply }: Pick<Props, 'source' | 'onReply'>) {
+  return onReply ? (
+    <IconButton variant="ghost" type="button" label="Reply" title="Reply" onClick={(e) => onReply(e.currentTarget)}>
+      <Icon name="reply" size={16} />
+    </IconButton>
+  ) : (
+    <IconButton
+      variant="ghost"
+      type="button"
+      className="reader-placeholder"
+      label="Reply"
+      aria-disabled="true"
+      title={source === 'apple-mail' ? APPLE_MAIL_COMPOSE_UNAVAILABLE : 'Reply is not offered here'}
+    >
+      <Icon name="reply" size={16} />
+    </IconButton>
+  );
+}
+
+function useMarkUnread({
   recordId,
-  source,
-  unavailable = false,
+  unavailable,
   onReadChoice,
-  onReply,
-  shortcut = false,
-}: Props): JSX.Element {
-  const [open, setOpen] = useState(false),
-    [pending, setPending] = useState(false),
-    [failed, setFailed] = useState(false),
-    // Outlook's incremental star consent; Gmail uses shared Google account permissions.
-    [allowing, setAllowing] = useState<{ retry: () => void } | null>(null);
+}: Pick<Props, 'recordId' | 'unavailable' | 'onReadChoice'>) {
+  const [pending, setPending] = useState(false);
+  const [failed, setFailed] = useState(false);
   const active = useRef(false),
     epoch = useRef(0);
   useEffect(() => {
     ++epoch.current;
-    setOpen(false);
+    setFailed(false);
     return () => {
       ++epoch.current;
     };
@@ -67,13 +85,34 @@ function MailActions({
       if (typeof settle === 'function') settle(false);
       if (ticket === epoch.current) setFailed(true);
     } finally {
-      if (ticket === epoch.current) {
-        active.current = false;
-        setPending(false);
-      }
+      // MailActions is keyed by record. An availability change invalidates feedback,
+      // but the outstanding save still owns the lock until it settles.
+      active.current = false;
+      setPending(false);
     }
   };
-  // The approved management placeholders are Gmail's and Apple Mail's only; Outlook has none, so no More menu.
+
+  return { pending, failed, unread };
+}
+
+function MailActions({
+  timestamp,
+  localDelete,
+  recordId,
+  source,
+  unavailable = false,
+  onReadChoice,
+  onReply,
+  shortcut = false,
+}: Props): JSX.Element {
+  const day = useReadDay();
+  const deletion = useRecordDelete({ recordId, title: localDelete?.title });
+  const canDelete = !!localDelete && !unavailable;
+  const [open, setOpen] = useState(false),
+    // Outlook's incremental star consent; Gmail uses shared Google account permissions.
+    [allowing, setAllowing] = useState<{ retry: () => void } | null>(null);
+  useEffect(() => setOpen(false), [unavailable]);
+  const { pending, failed, unread } = useMarkUnread({ recordId, unavailable, onReadChoice });
   const items =
     source === 'gmail'
       ? ['Archive', 'Report spam', 'Delete', 'Snooze', 'Move to', 'Labels']
@@ -91,61 +130,60 @@ function MailActions({
         onClick={(e) => e.stopPropagation()}
       >
         <MessageStar
+          iconSize={16}
           recordId={recordId}
           source={source}
           unavailable={unavailable}
           shortcut={shortcut}
           onAllow={source === 'outlook-mail' ? (_id, _source, retry) => setAllowing({ retry }) : undefined}
         />
-        {onReply ? (
+        <ReplyAction source={source} onReply={onReply} />
+        {hasReadStatus(timestamp, day) && (
           <IconButton
             variant="ghost"
             type="button"
-            label="Reply"
-            title="Reply"
-            onClick={(e) => onReply(e.currentTarget)}
+            className="chat-message-actions__unread"
+            label="Mark unread"
+            title="Mark unread"
+            disabled={pending || unavailable}
+            onClick={() => void unread()}
           >
-            <Icon name="reply" size={20} />
-          </IconButton>
-        ) : (
-          <IconButton
-            variant="ghost"
-            type="button"
-            className="reader-placeholder"
-            label="Reply"
-            aria-disabled="true"
-            title={source === 'apple-mail' ? APPLE_MAIL_COMPOSE_UNAVAILABLE : 'Reply is not offered here'}
-          >
-            <Icon name="reply" size={20} />
+            <Icon name="mark_email_unread" size={16} />
           </IconButton>
         )}
-        <IconButton
-          variant="ghost"
-          type="button"
-          className="chat-message-actions__unread"
-          label="Mark unread"
-          title="Mark unread"
-          disabled={pending || unavailable}
-          onClick={() => void unread()}
-        >
-          <Icon name="mark_email_unread" size={20} />
-        </IconButton>
-        {items.length > 0 && (
-          <DropdownMenu open={open} onOpenChange={setOpen}>
-            <DropdownMenuTrigger asChild>
-              <IconButton variant="ghost" type="button" label="Show more" title="Show more" disabled={pending}>
-                <Icon name="more_horiz" size={20} />
-              </IconButton>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" collisionPadding={12} onClick={(e) => e.stopPropagation()}>
-              <p className="reader-placeholder-help">Future mail actions · Placeholders</p>
-              {items.map((item) => (
-                <DropdownMenuItem key={item} disabled title="Not available in Brief yet">
-                  {item}
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
+        {(items.length > 0 || canDelete) && (
+          <>
+            <DropdownMenu open={open} onOpenChange={setOpen}>
+              <DropdownMenuTrigger asChild>
+                <IconButton
+                  variant="ghost"
+                  type="button"
+                  ref={deletion.triggerRef}
+                  data-testid="record-more"
+                  label="Show more"
+                  title="Show more"
+                  disabled={pending}
+                >
+                  <Icon name="more_horiz" size={16} />
+                </IconButton>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                onCloseAutoFocus={deletion.onMenuClose}
+                align="end"
+                collisionPadding={12}
+                onClick={(e) => e.stopPropagation()}
+              >
+                {items.length > 0 && <p className="reader-placeholder-help">Future mail actions · Placeholders</p>}
+                {items.map((item) => (
+                  <DropdownMenuItem key={item} disabled title="Not available in Brief yet">
+                    {item}
+                  </DropdownMenuItem>
+                ))}
+                {canDelete && deletion.item}
+              </DropdownMenuContent>
+            </DropdownMenu>
+            {canDelete && deletion.dialog}
+          </>
         )}
       </div>
       {allowing && (

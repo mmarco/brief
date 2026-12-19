@@ -24,7 +24,7 @@ import type { InPageResponse } from '../../../shared/node/browser-session/observ
 import type { Pacer } from '../../../shared/node/browser-session/pacing';
 import type { ProviderOriginSet } from '../../../shared/node/browser-session/providerOrigins';
 import { parseItems, parseShape } from '../../../shared/node/browser-session/shape';
-import { requireSource } from '../../../source/contract';
+import { requireSource, SourceContractError } from '../../../source/contract';
 import { SourceItemError } from '../../../source/itemErrors';
 import { OUTLOOK_FOLDER_ROLES, type OutlookFolderRole } from '../../../source/payloads/outlook-mail';
 import {
@@ -42,6 +42,7 @@ import {
   type OwaConversationRead,
 } from '../source-client';
 import { createOwaAppSession, OWA_REQUEST_HEADER, OWA_SERVICE_PATH } from './app';
+import { outlookItemPreview } from './itemPreview';
 import {
   owaConversationAnswerShape,
   owaConversationEntryShape,
@@ -157,7 +158,15 @@ const owaItemFolderItem = z.union([
   z.object({
     ResponseClass: z.literal('Success'),
     ResponseCode: z.literal('NoError'),
-    Items: z.array(z.object({ ParentFolderId: z.object({ Id: z.string().min(1).max(1024) }) })).length(1),
+    Items: z
+      .array(
+        z.object({
+          ItemId: z.object({ Id: z.string().min(1).max(1024) }).optional(),
+          IsRead: z.unknown().optional(),
+          ParentFolderId: z.object({ Id: z.string().min(1).max(1024) }),
+        }),
+      )
+      .length(1),
   }),
   z.object({ ResponseClass: z.enum(['Error', 'Warning']), ResponseCode: z.string().max(128) }),
 ]);
@@ -203,6 +212,7 @@ export function owaToGraphMessage(m: OwaMessage, origin: string): OwaConversatio
     parentFolderId: toRestId(m.ParentFolderId.Id),
     subject: m.Subject ?? null,
     bodyPreview: m.Preview ?? '',
+    bodyEvidence: !m.Body ? 'missing' : m.Body.IsTruncated ? 'truncated' : 'full',
     body: { contentType: m.Body?.BodyType === 'Text' ? 'text' : 'html', content: m.Body?.Value ?? '' },
     receivedDateTime: m.DateTimeReceived ?? null,
     sentDateTime: m.DateTimeSent ?? null,
@@ -254,13 +264,24 @@ export function createOutlookBrowserClient(page: Page, o: OutlookBrowserClientOp
     assertCall: assertOutlookReadCall,
   });
   const origin = o.origins.app.mail ?? '';
+  let attachmentDiagnostics = 0;
+  const attachmentDiagnostic = (fact: string): void => {
+    if (attachmentDiagnostics++ < 80) console.warn(`[outlook-mail-attachment] ${fact}`);
+  };
 
   /** The JSON answer of one read action. A refusal of the session or of the request is never data. */
   async function call(action: string, body: Record<string, unknown>): Promise<unknown> {
     const response: InPageResponse = await app.service(action, request(action, body));
+    if (action === 'GetAttachment' && response.status !== 200)
+      attachmentDiagnostic(
+        `stage=response status=${response.status} category=${response.status === 403 || response.status === 440 ? 'identity' : response.status === 400 || response.status === 404 ? 'rejected' : 'other'}`,
+      );
     // Outlook's own answer to an expired session (440) or a refused one.
     if (response.status === 440 || response.status === 403) throw new BrowserSignInNeededError();
-    if (response.status === 400 || response.status === 404) throw new BrowserNeedsUpdateError(`outlook.${action}`);
+    if (response.status === 400 || response.status === 404) {
+      if (action === 'GetAttachment') throw new SourceContractError('outlook-mail-attachment-http-rejected');
+      throw new BrowserNeedsUpdateError(`outlook.${action}`);
+    }
     if (response.status !== 200) throw new OutlookGraphError('outlook-mail-invalid-response', response.status, null);
     return response.json;
   }
@@ -586,6 +607,34 @@ export function createOutlookBrowserClient(page: Page, o: OutlookBrowserClientOp
       }
       return [...new Set(found)];
     },
+    async messageReadFlags(ids) {
+      const flags = new Map<string, { parentFolderId: string; isRead: boolean }>();
+      if (!ids.length) return flags;
+      requireSource(ids.length <= OWA_FOLDER_BATCH, 'invalid-outlook-mail-id');
+      const answer = parseShape(
+        owaItemFoldersShape,
+        await call('GetItem', {
+          ItemShape: {
+            ...FOLDER_ONLY,
+            AdditionalProperties: [
+              ...FOLDER_ONLY.AdditionalProperties,
+              { __type: 'PropertyUri:#Exchange', FieldURI: 'IsRead' },
+            ],
+          },
+          ItemIds: ids.map(itemId),
+        }),
+        'outlook.GetItem',
+      );
+      const requested = new Set(ids);
+      for (const reply of answer.Body.ResponseMessages.Items) {
+        if (reply.ResponseClass !== 'Success' || !('Items' in reply)) continue;
+        const item = reply.Items[0]!;
+        if (!item.ItemId || typeof item.IsRead !== 'boolean') continue;
+        const id = toRestId(item.ItemId.Id);
+        if (requested.has(id)) flags.set(id, { parentFolderId: toRestId(item.ParentFolderId.Id), isRead: item.IsRead });
+      }
+      return flags;
+    },
     async messageFolders(ids) {
       if (ids.length === 0) return new Map();
       requireSource(ids.length <= OWA_FOLDER_BATCH, 'invalid-outlook-mail-id');
@@ -610,30 +659,54 @@ export function createOutlookBrowserClient(page: Page, o: OutlookBrowserClientOp
       if (found === null) throw new OutlookGraphError('outlook-mail-invalid-response', 404, null);
       return found.attachments;
     },
-    async downloadAttachment(messageId, attachmentId, kind, path, signal) {
+    async downloadAttachment(messageId, attachmentId, kind, path, signal, maxBytes) {
       requireSource(
         messageId.length > 0 && attachmentId.length > 0 && attachmentId.length <= 1024 && isAbsolute(path),
         'invalid-outlook-mail-attachment',
       );
       signal.throwIfAborted();
-      const answer = parseShape(
-        owaGetAttachmentShape,
-        await call('GetAttachment', {
-          AttachmentIds: [{ __type: 'AttachmentId:#Exchange', Id: toEwsId(attachmentId) }],
-          // A file attachment comes with its `Content` without a shape; with `IncludeMimeContent` the real app answers
-          // 400 (2026-12-06). An item attachment needs its MIME content (not yet seen on a real account).
-          ...(kind === 'item'
-            ? { AttachmentShape: { __type: 'AttachmentResponseShape:#Exchange', IncludeMimeContent: true } }
-            : {}),
-        }),
-        'outlook.GetAttachment',
-      );
+      // Explicit MIME shapes on this route return HTTP 400. Read the item's default representation once.
+      const raw = await call('GetAttachment', {
+        AttachmentIds: [{ __type: 'AttachmentId:#Exchange', Id: toEwsId(attachmentId) }],
+      });
+      const parsed = owaGetAttachmentShape.safeParse(raw);
+      if (!parsed.success) {
+        attachmentDiagnostic('stage=shape category=changed-shape');
+        throw new SourceContractError('outlook-mail-attachment-shape-changed');
+      }
+      const answer = parsed.data;
       const item = answer.Body.ResponseMessages.Items[0];
-      if (!item || item.ResponseClass !== 'Success' || !('Attachments' in item))
-        throw new OutlookGraphError('outlook-mail-invalid-response', 404, null);
+      if (!item || item.ResponseClass !== 'Success' || !('Attachments' in item)) {
+        attachmentDiagnostic(
+          `stage=shape category=item-refused provider=${item?.ResponseCode === 'ErrorItemNotFound' ? 'not-found' : 'other'}`,
+        );
+        throw new SourceContractError('outlook-mail-attachment-item-refused');
+      }
       const attachment = item.Attachments[0]!;
-      const encoded = kind === 'item' ? attachment.Item?.MimeContent.Value : attachment.Content;
-      if (typeof encoded !== 'string') throw new BrowserNeedsUpdateError('outlook.GetAttachment');
+      if (attachment.AttachmentId.Id !== toEwsId(attachmentId))
+        throw new SourceContractError('outlook-mail-attachment-shape-changed');
+      const encoded = kind === 'item' ? attachment.Item?.MimeContent?.Value : attachment.Content;
+      if (kind === 'item' && attachment.__type === 'ItemAttachment:#Exchange' && attachment.Item && encoded == null) {
+        const preview = outlookItemPreview(attachment.Item);
+        if (preview) {
+          requireSource(maxBytes === undefined || preview.length < maxBytes, 'attachment-auto-size-limit');
+          signal.throwIfAborted();
+          await writeFile(path, preview, { mode: 0o600, flag: 'wx', signal });
+          attachmentDiagnostic('stage=decode category=item-preview');
+          return { preview: true as const, bytes: preview.length };
+        }
+      }
+      if (
+        typeof encoded !== 'string' ||
+        (kind === 'item' && !encoded) ||
+        encoded.length % 4 !== 0 ||
+        !/^[A-Za-z0-9+/]*={0,2}$/.test(encoded)
+      ) {
+        attachmentDiagnostic(
+          `stage=decode category=missing-bytes class=${kind === 'item' ? 'item' : 'file'} content=${typeof attachment.Content === 'string'} item=${attachment.Item !== null && attachment.Item !== undefined} mime=${attachment.Item?.MimeContent !== undefined}`,
+        );
+        throw new SourceContractError('outlook-mail-attachment-missing-bytes');
+      }
       const bytes = Buffer.from(encoded, 'base64');
       signal.throwIfAborted();
       await writeFile(path, bytes, { mode: 0o600, flag: 'wx', signal });

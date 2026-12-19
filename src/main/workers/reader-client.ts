@@ -73,6 +73,7 @@ export class ReaderClient implements ReaderPort {
     private readonly deadlineMs = READER_DEADLINE_MS,
     fork?: ForkFn,
     label = 'reader',
+    private readonly automaticDownloads?: () => import('../../shared/web/messageAttachmentSize.js').AutomaticDownloadOverrides,
   ) {
     this.client = new UtilityClient<ReaderReply>({
       workerPath,
@@ -157,7 +158,14 @@ export class ReaderClient implements ReaderPort {
     let result: Promise<unknown>;
     try {
       ({ result } = this.client.request<unknown>(
-        (id) => ({ id, type: 'read', name: entry.name, args: entry.args }) satisfies ReaderRequest,
+        (id) =>
+          ({
+            id,
+            type: 'read',
+            name: entry.name,
+            args: entry.args,
+            ...(this.automaticDownloads ? { automaticDownloads: this.automaticDownloads() } : {}),
+          }) satisfies ReaderRequest,
       ));
     } catch (error) {
       // The worker could not be started: the reads waiting behind this one fail too, as after an exit.

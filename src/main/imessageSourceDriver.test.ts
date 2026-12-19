@@ -11,7 +11,7 @@ import {
 } from '../db/imessage/imessageAccounts';
 import { sourceCheckpoint } from '../db/source/sourceSync';
 import { setSourceEnabled } from '../db/source/sourceAccounts';
-import { ImsgClient, ImsgProcessError, ImsgTimeoutError } from '../connectors/imessage/imsg-client';
+import { ImsgClient, ImsgRpcError, ImsgProcessError, ImsgTimeoutError } from '../connectors/imessage/imsg-client';
 import { createImessageFixture, type ImsgFixtureOptions } from '../connectors/imessage/test-fixtures';
 import {
   IMESSAGE_SOURCE_STREAM,
@@ -31,6 +31,7 @@ interface Setup {
   db: Db;
   account: ImessageSourceAccount;
   fixture: ReturnType<typeof createImessageFixture>;
+  unsupportedReadRefresh?: boolean;
   requests: Array<{ method: string; params: Record<string, unknown> }>;
   run(o?: Partial<ImessageDriverOptions>): ReturnType<typeof runImessageSource>;
 }
@@ -53,6 +54,8 @@ function setup(options: ImsgFixtureOptions = {}, clientOptions: { requestTimeout
   const recording = {
     request: (method: string, params?: unknown) => {
       requests.push({ method, params: params as Record<string, unknown> });
+      if (s.unsupportedReadRefresh && method === 'messages.after')
+        throw new ImsgRpcError(-32601, 'Method not found', method);
       return client.request(method, params);
     },
   };
@@ -85,6 +88,40 @@ const count = (db: Db, sql: string, ...args: unknown[]): number => (db.prepare(s
 const messages = (db: Db): number => count(db, 'SELECT count(*) n FROM imessage_messages');
 
 describe('iMessage walk', () => {
+  it('keeps a recent range in the read budget when resuming older ranges', async () => {
+    const s = setup();
+    await s.run();
+    const check = async () => {
+      s.requests.length = 0;
+      await s.run();
+      return s.requests.filter((r) => r.method === 'messages.after').map((r) => r.params.since_rowid);
+    };
+    const first = await check();
+    const second = await check();
+    expect(first.length).toBeGreaterThan(0);
+    expect(second[0]).toBe(first[0]);
+    expect(second.length).toBeLessThanOrEqual(4);
+  });
+  it('refreshes a quiet incoming GUID without a new body revision or a local choice', async () => {
+    const s = setup();
+    const message = s.fixture.server.corpus.history.get(2)!.find((m) => !m.is_from_me)!;
+    Object.assign(message, { is_read: false });
+    await s.run();
+    const state = () =>
+      s.db
+        .prepare(
+          'SELECT o.read,r.revision FROM source_records r JOIN chat_read_observations o ON r.id=o.record_id WHERE r.native_key=?',
+        )
+        .get(message.guid);
+    expect(state()).toEqual({ read: 0, revision: 1 });
+    Object.assign(message, { is_read: true });
+    // The first four ranges cover newer chats. The next check resumes below them.
+    await s.run({ now: () => NOW + 60000 });
+    expect(s.requests.filter((r) => r.method === 'messages.after')).toHaveLength(4);
+    await s.run({ now: () => NOW + 120000 });
+    expect(state()).toEqual({ read: 1, revision: 1 });
+    expect(count(s.db, 'SELECT count(*) n FROM record_read_state')).toBe(0);
+  });
   it('pages every chat exhaustively, enumerates past 20 chats and records completion', async () => {
     const s = setup();
     const result = await s.run({ pageSize: 5 });
@@ -135,7 +172,10 @@ describe('iMessage walk', () => {
 
   it('fails visibly on a page that cannot advance and keeps committed progress', async () => {
     const s = setup({ scenario: 'stall' });
-    await expect(s.run({ pageSize: 5 })).rejects.toThrow('imessage-page-stalled');
+    await expect(s.run({ pageSize: 5 })).rejects.toMatchObject({
+      code: 'source-needs-update',
+      recoveryOperation: 'imessage.historyPaging',
+    });
     expect(messages(s.db)).toBeGreaterThan(0);
     expect(sourceCheckpoint(s.db, s.account.id, IMESSAGE_SOURCE_STREAM)).toMatchObject({ phase: 'walk' });
     expect(imessageCutover(s.db, s.account.id)?.walk_completed_at).toBeNull();
@@ -211,6 +251,35 @@ describe('iMessage walk', () => {
     await expect(setup({ scenario: 'slow', delayMs: 200 }, { requestTimeoutMs: 30 }).run()).rejects.toBeInstanceOf(
       ImsgTimeoutError,
     );
+  });
+
+  it('keeps content sync and existing observations when a shared dev bundle lacks messages.after', async () => {
+    const s = setup();
+    Object.assign(s.fixture.server.corpus.history.get(2)![0]!, { is_read: true });
+    await s.run();
+    s.unsupportedReadRefresh = true;
+    expect((await s.run()).walkComplete).toBe(true);
+    expect(count(s.db, 'SELECT count(*) n FROM chat_read_observations WHERE read=1')).toBe(1);
+  });
+
+  it('discards a quiet read refresh if the store disconnects before commit', async () => {
+    const s = setup();
+    await s.run();
+    for (const messages of s.fixture.server.corpus.history.values())
+      for (const row of messages) Object.assign(row, { is_read: true });
+    let fenced = false;
+    await expect(
+      s.run({
+        beforeAccept: async (e) => {
+          if (e.type === 'batch' && e.terminal && e.chatReads?.length) {
+            setSourceEnabled(s.db, s.account.id, false);
+            fenced = true;
+          }
+        },
+      }),
+    ).rejects.toThrow();
+    expect(fenced).toBe(true);
+    expect(count(s.db, 'SELECT count(*) n FROM chat_read_observations')).toBe(0);
   });
 
   it('refuses a request whose generation was fenced by a disconnect', async () => {

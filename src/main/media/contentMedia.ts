@@ -41,6 +41,10 @@ export interface MediaOwner {
   window: number;
   frame: string;
 }
+export interface VerifiedPreview {
+  mimeType: string;
+  open(signal: AbortSignal): Promise<OpenMedia | null>;
+}
 export interface OpenMedia {
   file: FileHandle;
   identity: SourceFileIdentity;
@@ -152,6 +156,7 @@ async function openMediaFile(
 
 export function createContentMedia(deps: ContentMediaDeps) {
   const grants = new Map<string, MediaGrant>();
+  const teamsPdfs = new Map<string, { owner: MediaOwner; abort: AbortController }>();
   const knowledgeImages = new Map<string, KnowledgeImageGrant>();
   const pending = new Map<string, { owner: MediaOwner; abort: AbortController; recordId: string }>();
   /**
@@ -247,6 +252,38 @@ export function createContentMedia(deps: ContentMediaDeps) {
     return { grant, resource: grant.resources.get(key.file)! };
   }
   return {
+    async previewTeams(owner: MediaOwner, filename: string, current: () => boolean, source: VerifiedPreview) {
+      const mime = source.mimeType;
+      if (!current() || !['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'application/pdf'].includes(mime))
+        throw Error('teams-file-unavailable');
+      const open = async (signal: AbortSignal) => {
+        if (signal.aborted || !current()) return null;
+        const held = await source.open(signal);
+        if (!held) return null;
+        if (signal.aborted || !current() || held.mimeType !== mime) {
+          await held.file.close();
+          return null;
+        }
+        return held;
+      };
+      const id = randomBytes(32).toString('hex');
+      if (mime !== 'application/pdf') return this.grantKnowledgeImage('teams:' + id, owner, current, open);
+      if (!deps.pdf) throw Error('teams-file-unavailable');
+      const abort = new AbortController();
+      const onClose = () => {
+        abort.abort();
+        teamsPdfs.delete(id);
+      };
+      teamsPdfs.set(id, { owner, abort });
+      try {
+        await deps.pdf.open({ id, filename, signal: abort.signal, open: () => open(abort.signal), onClose });
+        if (!current()) throw Error('teams-file-unavailable');
+        return null;
+      } catch (error) {
+        onClose();
+        throw error;
+      }
+    },
     grantKnowledgeImage(
       fileId: string,
       owner: MediaOwner,
@@ -556,6 +593,11 @@ export function createContentMedia(deps: ContentMediaDeps) {
         if (sameOwner(owner, held.owner) && held.selections.has(id)) cancelSelection(held, id);
     },
     releaseWindow(window: number): void {
+      for (const [id, grant] of teamsPdfs)
+        if (grant.owner.window === window) {
+          grant.abort.abort();
+          teamsPdfs.delete(id);
+        }
       for (const [id, grant] of knowledgeImages)
         if (grant.owner.window === window) {
           grant.abort.abort();
@@ -777,6 +819,8 @@ export function createContentMedia(deps: ContentMediaDeps) {
       await deps.pipeline?.stop();
     },
     dispose(): void {
+      for (const grant of teamsPdfs.values()) grant.abort.abort();
+      teamsPdfs.clear();
       for (const grant of knowledgeImages.values()) grant.abort.abort();
       knowledgeImages.clear();
       for (const preparation of pending.values()) preparation.abort.abort();

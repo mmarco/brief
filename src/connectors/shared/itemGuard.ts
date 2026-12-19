@@ -4,6 +4,7 @@
  * Every other error ends the run as it does today. The run's `ItemFaultTally` decides when many failed items mean a
  * changed page or an outage, so that 1 odd item never stops a source and a real change still does.
  */
+import { observeSourceRead } from '../../shared/node/sourceReadTrace';
 import { createHash } from 'node:crypto';
 import { BrowserNeedsUpdateError } from '../../shared/node/browser-session/errors';
 import type { Pacer } from '../../shared/node/browser-session/pacing';
@@ -25,7 +26,7 @@ const OUTAGE_RUN = 5;
  */
 export class ItemFaultTally {
   private readonly reads = new Map<SetAsideKind, number>();
-  private readonly formFailures = new Map<SetAsideKind, number>();
+  private readonly formFailures = new Map<SetAsideKind, Set<string>>();
   private transportRun = 0;
   private lastTransportCode: string | null = null;
 
@@ -33,9 +34,13 @@ export class ItemFaultTally {
     this.reads.set(kind, (this.reads.get(kind) ?? 0) + count);
   }
 
-  failed(kind: SetAsideKind, code: string): void {
+  failed(kind: SetAsideKind, code: string, key: string): void {
     const fault = itemFault(code);
-    if (fault === 'form') this.formFailures.set(kind, (this.formFailures.get(kind) ?? 0) + 1);
+    if (fault === 'form') {
+      const failed = this.formFailures.get(kind) ?? new Set<string>();
+      failed.add(key);
+      this.formFailures.set(kind, failed);
+    }
     if (fault === 'transport') {
       this.transportRun += 1;
       this.lastTransportCode = code;
@@ -53,10 +58,13 @@ export class ItemFaultTally {
    * that kind, failed with a form fault. Throws the `source` error of the code after 5 transport failures in a row.
    */
   check(): void {
-    for (const [kind, failures] of this.formFailures) {
+    for (const [kind, keys] of this.formFailures) {
       const reads = this.reads.get(kind) ?? 0;
-      if (failures > FORM_FAILURES_MIN && failures > reads * FORM_FAILURES_SHARE)
+      if (keys.size > FORM_FAILURES_MIN && keys.size > reads * FORM_FAILURES_SHARE)
         throw new BrowserNeedsUpdateError(`items.${kind}`);
+    }
+    for (const [kind, count] of this.reads) {
+      if (count > 0) observeSourceRead(`items.${kind}`);
     }
     if (this.transportRun >= OUTAGE_RUN && this.lastTransportCode !== null) {
       const outage = outageCode(this.lastTransportCode);
@@ -111,7 +119,7 @@ export async function readEach<I, R>(
         ...(error.containerKey !== undefined ? { containerKey: error.containerKey } : {}),
         code: error.code,
       };
-      o.tally.failed(error.itemKind, error.code);
+      o.tally.failed(error.itemKind, error.code, asides[index]!.key);
       o.tally.check();
     }
   };

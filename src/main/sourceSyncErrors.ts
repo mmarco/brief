@@ -21,6 +21,7 @@ export interface SafeSyncError {
   /** Where the error came from in Brief's code, for the log only (see errorOrigin). */
   origin: ErrorOrigin;
   gmailDiagnostic?: GmailFailureDiagnostic;
+  recoveryOperation?: string;
 }
 
 /**
@@ -222,6 +223,16 @@ export function safeSyncError(error: unknown): SafeSyncError {
       ? object.retryAfterMs
       : null;
   const gmailDiagnostic = safeGmailDiagnostic(object.gmailDiagnostic);
+  const recoveryOperation =
+    code === 'source-needs-update' &&
+    typeof object.recoveryOperation === 'string' &&
+    /^[A-Za-z][\w.-]{0,63}$/.test(object.recoveryOperation)
+      ? object.recoveryOperation
+      : code === 'source-needs-update' &&
+          typeof object.where === 'string' &&
+          /^[A-Za-z][\w.-]{0,63}$/.test(object.where)
+        ? object.where
+        : undefined;
   return {
     category,
     scope,
@@ -231,5 +242,6 @@ export function safeSyncError(error: unknown): SafeSyncError {
     retryAfterMs,
     origin: errorOrigin(error),
     ...(gmailDiagnostic ? { gmailDiagnostic } : {}),
+    ...(recoveryOperation ? { recoveryOperation } : {}),
   };
 }

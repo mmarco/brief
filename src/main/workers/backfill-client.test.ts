@@ -185,6 +185,7 @@ describe('BackfillClient', () => {
     expect(current().sent[0]).toEqual({
       id: expect.any(Number),
       type: 'backfill',
+      automaticDownloads: {},
       spec: NOTES,
       paths: PATHS,
       // Main owns the per-connector config files; the worker cannot read
@@ -298,6 +299,24 @@ describe('BackfillClient', () => {
       result: { ...RESULT, accountOutcomes: [{ accountId: 'partial', generation: 3, state: 'yielded' }] },
     });
     await expect(next).resolves.toMatchObject({ accountOutcomes: [{ state: 'yielded' }] });
+  });
+
+  it('carries a source recovery operation through a worker failure', async () => {
+    const { client, current } = makeClient();
+    const pending = client.run(NOTES);
+    current().reply({
+      id: current().idAt(0),
+      type: 'error',
+      name: 'BrowserNeedsUpdateError',
+      message: 'source-needs-update',
+      code: 'source-needs-update',
+      category: 'source-needs-update',
+      recoveryOperation: 'icloud.notes.changes',
+    });
+    await expect(pending).rejects.toMatchObject({
+      code: 'source-needs-update',
+      recoveryOperation: 'icloud.notes.changes',
+    });
   });
 
   it('maps an iMessage permission failure to its safe category without carrying the path', async () => {

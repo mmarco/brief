@@ -9,7 +9,7 @@ import { useChatHistory } from '../../lib/useChatHistory';
 import { useChatState } from '../../lib/chatState';
 import { setBriefForTests } from '../../lib/brief.js';
 
-const viewport = vi.hoisted(() => ({ renderRows: true }));
+const viewport = vi.hoisted(() => ({ renderRows: true, initialPosition: vi.fn(), scrollToIndex: vi.fn() }));
 vi.mock('../../lib/useChatHistory', () => ({ useChatHistory: vi.fn() }));
 vi.mock('../../lib/chatState', () => ({ useChatState: vi.fn() }));
 const discussionRenderers = vi.hoisted(() => vi.fn());
@@ -48,16 +48,20 @@ vi.mock('react-virtuoso', () => ({
     {
       data,
       firstItemIndex,
+      initialTopMostItemIndex,
       rangeChanged,
       itemContent,
     }: {
       data: ChatMessage[];
       firstItemIndex: number;
+      initialTopMostItemIndex: unknown;
       rangeChanged: (range: { startIndex: number; endIndex: number }) => void;
       itemContent: (index: number, message: ChatMessage) => React.ReactNode;
     },
-    _ref,
+    ref,
   ) {
+    viewport.initialPosition(initialTopMostItemIndex);
+    React.useImperativeHandle(ref, () => ({ scrollToIndex: viewport.scrollToIndex }), []);
     React.useEffect(() => {
       rangeChanged({ startIndex: firstItemIndex, endIndex: firstItemIndex });
     }, [firstItemIndex, rangeChanged]);
@@ -96,6 +100,8 @@ const read = vi.fn(),
 let host: HTMLDivElement, root: Root, history: ChatHistory;
 beforeEach(() => {
   discussionRenderers.mockClear();
+  viewport.initialPosition.mockClear();
+  viewport.scrollToIndex.mockClear();
   vi.useFakeTimers();
   viewport.renderRows = true;
   host = document.createElement('div');
@@ -145,6 +151,44 @@ afterEach(() => {
   host.remove();
   vi.useRealTimers();
 });
+it('opens a conversation at the end of the window with the sent message above its reply', async () => {
+  history = {
+    ...history,
+    messages: [
+      { ...message('Sent message'), direction: 'outgoing', unread: false },
+      { ...message('Received reply'), order: '101', timestamp: 101 },
+    ],
+  };
+  const mocked = vi.mocked(useChatHistory),
+    loadHistory = mocked.getMockImplementation()!;
+  mocked.mockImplementation((request) => ({ ...loadHistory(request), focusId: 'Received reply' }));
+  await act(async () => root.render(React.createElement(ChatHistoryList, { request: { conversation } })));
+  expect(viewport.initialPosition).toHaveBeenLastCalledWith({ index: 1, align: 'end', offset: 0 });
+  expect(viewport.scrollToIndex).toHaveBeenCalledWith({ index: 1, align: 'end', offset: 0 });
+  expect([...host.querySelectorAll('[data-chat-record]')].map((row) => row.getAttribute('data-chat-record'))).toEqual([
+    'Sent message',
+    'Received reply',
+  ]);
+});
+
+it('centers an exact message on a fresh open and restores the recorded offset on return', async () => {
+  const mocked = vi.mocked(useChatHistory),
+    loadHistory = mocked.getMockImplementation()!;
+  const request = { conversation, aroundId: 'visible' };
+  await act(async () => root.render(React.createElement(ChatHistoryList, { request, key: 'fresh' })));
+  expect(viewport.initialPosition).toHaveBeenLastCalledWith({ index: 0, align: 'center', offset: 0 });
+  expect(viewport.scrollToIndex).toHaveBeenCalledWith({ index: 0, align: 'center', offset: 0 });
+
+  mocked.mockImplementation((target) => ({
+    ...loadHistory(target),
+    focusId: 'offscreen',
+    viewportOffset: 28,
+  }));
+  await act(async () => root.render(React.createElement(ChatHistoryList, { request, key: 'return' })));
+  expect(viewport.initialPosition).toHaveBeenLastCalledWith({ index: 1, align: 'start', offset: -28 });
+  expect(viewport.scrollToIndex).toHaveBeenCalledWith({ index: 1, align: 'start', offset: -28 });
+});
+
 it('places a day separator at each start and a held reply divider after the Slack original', async () => {
   history = { ...history, messages: [message('one'), message('two'), { ...message('three'), timestamp: 86_400_100 }] };
   await act(async () => root.render(React.createElement(ChatHistoryList, { request: { conversation } })));
@@ -508,4 +552,111 @@ it('shows unavailable reply evidence and retries the bounded read', async () => 
   await act(async () => host.querySelector<HTMLButtonElement>('[role="alert"] button')!.click());
   expect(counts).toHaveBeenCalledTimes(2);
   expect(host.querySelector('[data-chat-record="visible"]')?.getAttribute('data-held-replies')).toBe('2');
+});
+
+// messaging-polish D4: a send that the user just made shows last in the history and comes into view.
+it('a new pending send at the end of the history comes into view; a centered message stays put', async () => {
+  const send = (partId: string, dispatchedAt: number) => ({
+    partId,
+    source: 'imessage' as const,
+    dispatchedAt,
+    nativeMessageId: null,
+    state: 'sending' as const,
+    service: 'iMessage',
+    batchId: 'batch',
+    revision: 1,
+    accountId: 'account',
+    draftId: 'draft',
+    kind: 'text' as const,
+    text: `Sent ${partId}`,
+    filename: null,
+    errorCode: null,
+    superseded: false,
+    remaining: 'none' as const,
+    batchUnsent: false,
+    syncPending: false,
+    blocksDraft: false,
+  });
+  const render = (sends: ReturnType<typeof send>[], aroundId?: string) =>
+    act(async () =>
+      root.render(
+        React.createElement(ChatHistoryList, {
+          request: { conversation, ...(aroundId ? { aroundId } : {}) },
+          sends,
+        }),
+      ),
+    );
+  await render([]);
+  viewport.scrollToIndex.mockClear();
+  await render([send('one', 500)]);
+  expect(host.querySelector('[data-chat-send="one"]')?.textContent).toContain('Sent one');
+  expect(viewport.scrollToIndex).toHaveBeenCalledWith({ index: 'LAST', align: 'end' });
+  viewport.scrollToIndex.mockClear();
+  await render([send('one', 500)]);
+  expect(viewport.scrollToIndex).not.toHaveBeenCalled();
+
+  act(() => root.unmount());
+  root = createRoot(host);
+  await render([], 'visible');
+  viewport.scrollToIndex.mockClear();
+  await render([send('two', 500)], 'visible');
+  expect(viewport.scrollToIndex).not.toHaveBeenCalledWith({ index: 'LAST', align: 'end' });
+});
+
+// Final review I2: a Slack thread reply shows its delivery state and recovery under the reply in the thread pane.
+it('a thread history shows the sends it is given, with their state, and a context-only history shows none', async () => {
+  const slack = { ...conversation, source: 'slack' as const };
+  history = {
+    ...history,
+    messages: [
+      { ...message('root'), conversation: slack },
+      { ...message('reply'), conversation: slack, parentId: 'root' },
+    ],
+    total: 2,
+  };
+  const reply = {
+    partId: 'reply-send',
+    source: 'slack' as const,
+    dispatchedAt: 900_000_000,
+    nativeMessageId: null,
+    state: 'uncertain' as const,
+    service: null,
+    batchId: 'reply-send',
+    revision: 1,
+    accountId: 'account',
+    draftId: 'draft',
+    kind: 'text' as const,
+    text: 'Thread reply',
+    filename: null,
+    errorCode: null,
+    superseded: false,
+    remaining: 'none' as const,
+    batchUnsent: false,
+    syncPending: false,
+    blocksDraft: true,
+  };
+  const renderSendState = (send: { partId: string }) => React.createElement('span', null, `state ${send.partId}`);
+  await act(async () =>
+    root.render(
+      React.createElement(ChatHistoryList, {
+        request: { conversation: slack, parentId: 'root' },
+        inThread: true,
+        sends: [reply],
+        renderSendState,
+      }),
+    ),
+  );
+  expect(host.querySelector('[data-chat-send="reply-send"]')?.textContent).toContain('state reply-send');
+  await act(async () =>
+    root.render(
+      React.createElement(ChatHistoryList, {
+        request: { conversation: slack, parentId: 'root' },
+        inThread: true,
+        contextOnly: true,
+        sends: [reply],
+        renderSendState,
+      }),
+    ),
+  );
+  expect(host.querySelector('[data-chat-send]')).toBeNull();
 });

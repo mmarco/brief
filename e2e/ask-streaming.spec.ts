@@ -3,7 +3,7 @@
  * answer arrives, typing during the stream sends nothing, Stop keeps the partial text and ends the request, a reload
  * mid-stream keeps the text so far, and provider failures follow the tool loop's contract (one retry before output, one
  * Retry-After wait for a 429, a refused repeat of a failed tool call) without any other provider. Driven by the
- * scripted loopback model as the selected Bonsai backend's llama-server (design D7, D8).
+ * scripted loopback model as the selected Ollama (design D7, D8).
  */
 import { expect, test } from '@playwright/test';
 import { LAB_KEYWORD, LAB_NOTE, createAskLab, type AskLab } from './helpers/askLab';
@@ -22,7 +22,7 @@ test('streaming, typing while streaming, Stop, reload and provider failures', as
     const page = await lab.launch();
     await page.setViewportSize({ width: 1280, height: 860 });
     await lab.connect();
-    await lab.selectBackend('llamacpp');
+    await lab.selectBackend('ollama');
     const id = lab.idOf(LAB_NOTE)!;
     await expect
       .poll(

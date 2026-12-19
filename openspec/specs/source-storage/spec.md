@@ -1231,3 +1231,99 @@ Private copies of file attachments and attached emails SHALL follow the same rul
 #### Scenario: Two attachments with the same name
 - **WHEN** two messages received in the same minute each carry `report.pdf`
 - **THEN** each copy gets its own readable name in the account folder, and neither overwrites the other
+
+### Requirement: Outlook Mail distinguishes missing and complete content
+
+Brief SHALL reject truncated or ambiguous Outlook bodies as complete evidence. It SHALL use bounded read-only retrieval for the same item. It SHALL keep previews separate and preserve the existing handling of HTML, attachments, moves and confirmed deletions.
+
+#### Scenario: Conversation response omits or truncates the body
+
+- **WHEN** Outlook omits the body or marks it truncated and the matching full item returns complete content
+- **THEN** Brief imports the full item and retains the preview separately
+- **AND** no message is marked read
+
+#### Scenario: Full item is unavailable
+
+- **WHEN** the full read fails, returns another identity or cannot establish a current revision
+- **THEN** Brief leaves a reliable body intact, defers the affected item and commits valid siblings
+
+#### Scenario: Legitimately empty item
+
+- **WHEN** the current item confirms a bodyless meeting response or attachment-only email
+- **THEN** Brief preserves its legitimate empty state and metadata without creating text or retrying it indefinitely
+
+### Requirement: Slack preserves supported structured text
+
+Brief SHALL read supported message blocks and attachment text in source order when top-level text is absent or empty. It SHALL keep complete primary text once, preserve existing mention and thread behavior and exclude action controls and unrelated previews.
+
+#### Scenario: Structured reply
+
+- **WHEN** a reply contains a supported section, rich text or a message attachment fallback without top-level text
+- **THEN** Brief stores the message text once as inert content with its existing thread and files
+
+#### Scenario: Duplicate or unsafe content
+
+- **WHEN** a complete message also includes equivalent blocks, buttons or link previews
+- **THEN** Brief keeps the message once without executing actions or duplicating text
+
+#### Scenario: Unsupported content and true empties
+
+- **WHEN** a message contains malformed or unsupported-only body structures
+- **THEN** Brief defers uncertain content without erasing reliable text
+- **AND** verified empty, file-only and system messages retain their source meaning
+
+### Requirement: Protect and repair existing Outlook Mail, Teams and Slack records
+
+Brief SHALL recheck eligible records automatically in bounded background checks even when ordinary cursors, previews and revisions are unchanged. It SHALL apply corrections only with current evidence for the same authorized source identity. Brief SHALL preserve record identity, historical versions, local choices, files and source-owned metadata. It SHALL expose corrected content through the ordinary reader and retrieval paths.
+
+#### Scenario: Unchanged history includes damaged records
+
+- **WHEN** current evidence proves an earlier reader lost content in an empty, partial or apparently readable record
+- **THEN** Brief automatically corrects the same record and updates its normalized text and search results
+- **AND** the next identical observation adds no content version or duplicate record
+
+#### Scenario: Incomplete first read or overwrite attempt
+
+- **WHEN** a source cannot establish complete content for a new or existing item
+- **THEN** Brief keeps the item retryable without publishing a false empty body, replacing reliable text or restoring stale historical text
+
+#### Scenario: Confirmed edit or deletion
+
+- **WHEN** the source confirms a shorter edit, removal of text or deletion under its existing rules
+- **THEN** Brief accepts the change and rejects a stale attempt to restore the old content
+
+#### Scenario: Authorization or lifecycle changes
+
+- **WHEN** a repair result returns after disconnect, generation change, access loss, exclusion, purge or suppression
+- **THEN** Brief discards the stale result and preserves the current lifecycle decision
+
+#### Scenario: Interrupted or stalled work
+
+- **WHEN** a check yields, restarts, hits a provider limit or cannot reach an older record
+- **THEN** Brief resumes from committed progress, backs off stalled work and continues normal imports
+- **AND** it reports aggregate unresolved reasons without exposing private data or claiming complete recovery
+
+### Requirement: Teams records use the shared source model
+
+Brief SHALL hold each Microsoft work account that has Teams data as a source account of the Teams source kind, separate from the Outlook Mail account of the same Microsoft account. Brief SHALL hold each Teams message as a source record with a stable identity that survives an edit, a deletion and a later reappearance. Account modes, retention, disconnect, deletion, read choices, stars, favorites, drafts, discussion follows, done state and priority answers SHALL apply to Teams through the same owners as for each other source. Brief SHALL NOT keep a second owner for any of them.
+
+#### Scenario: Upgrade a profile that holds Teams data
+- **WHEN** a profile with saved Teams conversations, messages, favorites, stars, drafts, discussion follows, attention rules and pending send attempts is opened by a version with this change
+- **THEN** each of them is present afterwards with the same content and the same conversation, and no message is duplicated
+- **AND** a pending or uncertain send attempt stays pending or uncertain and is not sent again
+
+#### Scenario: A message is edited after the upgrade
+- **WHEN** Teams reports a new revision of a saved message
+- **THEN** the same record holds the new revision, and a star or read choice on that message stays
+
+#### Scenario: Disconnect Teams and keep Outlook Mail
+- **WHEN** the user disconnects Teams with Delete for a Microsoft account whose Outlook Mail stays connected
+- **THEN** the Teams source account and its records are removed and the Outlook Mail account and its records are unchanged
+
+#### Scenario: Account mode
+- **WHEN** the account mode is Personal and the only Microsoft account is a work account
+- **THEN** no Teams conversation is listed in Inbox, People or Search
+
+#### Scenario: A newer profile
+- **WHEN** a profile that a later version migrated is opened by a version before this change
+- **THEN** that version refuses the profile as it refuses every newer profile

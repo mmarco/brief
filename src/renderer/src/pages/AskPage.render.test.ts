@@ -18,8 +18,9 @@ import type {
   ContextItem,
 } from '../../../shared/web/types.js';
 import { ASK_COPY, AskPage, copyText } from './AskPage.js';
-import { resetAskReadinessForTests } from '../lib/useAskReadiness.js';
+import { refreshOllamaCatalog, resetAskReadinessForTests } from '../lib/useAskReadiness.js';
 import { ASK_KEY_MISSING_TEXT } from '../../../shared/web/askBackends.js';
+import { OLLAMA_ASK_BLOCKED_TEXT, type OllamaCatalog } from '../../../shared/web/ollama.js';
 import { setBriefForTests } from '../lib/brief.js';
 import {
   NavigationHistoryProvider,
@@ -608,7 +609,7 @@ it('names the model under the question box, with About this model on focus', asy
     getLlmSettings: async () => ({
       ask: {
         backend: 'llmapi',
-        models: { anthropic: null, llmapi: null, llamacpp: null },
+        models: { openrouter: null, anthropic: null, openai: null, ollama: null, llmapi: null },
         efforts: { llmapi: null },
         systemPrompt: '',
       },
@@ -652,10 +653,10 @@ it('shows no model notice when the settings read fails, and Send still sends', a
 });
 
 // Value: protects=REV-24 in the question box, a selected cloud backend without its key offers guidance and no Send while typing, Stop and reading stay; fails_when=Enter or the button reaches askSend, Stop disappears, or a backend change needs a reload; why_new=GAP-11; seam=composerCaption + useAskReadiness
-const settingsFor = (backend: 'anthropic' | 'llmapi' | 'llamacpp') => ({
+const settingsFor = (backend: 'anthropic' | 'llmapi' | 'ollama') => ({
   ask: {
     backend,
-    models: { anthropic: null, llmapi: null, llamacpp: null },
+    models: { openrouter: null, anthropic: null, openai: null, ollama: null, llmapi: null },
     efforts: { llmapi: null },
     systemPrompt: '',
   },
@@ -665,6 +666,123 @@ const settle = () =>
     await Promise.resolve();
     await Promise.resolve();
   });
+const ollamaCatalog = (state: OllamaCatalog['state'], ask: readonly string[] = []): OllamaCatalog => ({
+  state,
+  version: state === 'not-running' ? null : '0.13.0',
+  installed: ask.length,
+  ask: ask.map((name, i) => ({
+    name,
+    digest: `d${i}`,
+    modifiedAt: `2026-12-0${i + 1}T00:00:00Z`,
+    tools: true,
+    completion: true,
+  })),
+  matching: [],
+});
+const OLLAMA_RUNNING = ollamaCatalog('running', ['gemma3:4b', 'qwen3:14b']);
+
+// Value: protects=ask-backends "Ollama not running" and D10: an Ollama that cannot answer blocks Send before the
+// question with the Settings link, and the window never sends while it says so; fails_when=the box offers Send for a
+// stopped Ollama, the link is missing, or the state only shows at answer time; seam=AskComposer over getOllamaCatalog
+it('ollama not running blocks send with settings link', async () => {
+  const api = install(async () => null, {
+    getLlmSettings: async () => settingsFor('ollama'),
+    getAskBackendReadiness: async () => ({ anthropic: false, llmapi: false, openrouter: false, openai: false }),
+    getOllamaCatalog: vi.fn(async () => ollamaCatalog('not-running')),
+  });
+  await render('/ask');
+  await settle();
+  await settle();
+  expect(byId('ask-caption')?.textContent).toBe(`${OLLAMA_ASK_BLOCKED_TEXT['not-running']} Settings`);
+  expect(byId('ask-caption')?.getAttribute('data-blocked')).toBe('true');
+  expect(byId('ask-settings-link')?.getAttribute('href')).toBe('/settings/search-and-assistant?tab=ai-provider');
+  expect(byId('ask-model-info')).toBeNull();
+  await typeQuestion('What changed?');
+  expect((byId('ask-send') as HTMLButtonElement).disabled).toBe(true);
+  await act(async () => {
+    (byId('ask-question') as HTMLTextAreaElement).dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+    );
+  });
+  expect(api.askSend).not.toHaveBeenCalled();
+});
+
+// Value: protects=ask-backends "Choosing another backend" and the Ollama tooltip (D10): a running Ollama names the
+// model that will answer (the newest tool model when none is saved) and says records stay on this Mac; fails_when=the
+// box shows a vendor name, a cloud destination, or blocks a ready Ollama; seam=AskComposer over getOllamaCatalog
+it('ollama ready names the model and tooltip says records stay on this Mac', async () => {
+  const getOllamaCatalog = vi.fn(async (_refresh: boolean) => OLLAMA_RUNNING);
+  const api = install(async () => null, {
+    getLlmSettings: async () => settingsFor('ollama'),
+    getAskBackendReadiness: async () => ({ anthropic: false, llmapi: false, openrouter: false, openai: false }),
+    getOllamaCatalog,
+  });
+  await render('/ask');
+  await settle();
+  await settle();
+  expect(byId('ask-model')?.textContent).toBe('qwen3:14b');
+  expect(byId('ask-caption')?.getAttribute('data-blocked')).toBeNull();
+  const info = byId('ask-model-info') as HTMLButtonElement;
+  act(() => info.focus());
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  });
+  const tooltip = document.querySelector('[role="tooltip"]')?.textContent ?? '';
+  expect(tooltip).toBe('Records the model reads stay on this Mac. Change the model in Settings.');
+  expect(tooltip).not.toMatch(/Anthropic|OpenRouter|OpenAI|llmapi|sent to/);
+  await typeQuestion('What changed?');
+  await act(async () => (byId('ask-send') as HTMLButtonElement).click());
+  expect(api.askSend).toHaveBeenCalledTimes(1);
+  // The composer reads main's cached catalog; it does not force a fresh read of its own.
+  expect(getOllamaCatalog).toHaveBeenCalledWith(false);
+});
+
+// Value: protects=ask-backends "Ollama too old" and "No usable model" before Send: the box says the update or model
+// guidance with the Settings link instead of failing at answer time; fails_when=a too-old or model-less Ollama offers
+// Send, or the too-old state shows the no-model text; seam=AskComposer over getOllamaCatalog
+it('too old shows update text', async () => {
+  let catalog = ollamaCatalog('too-old');
+  install(async () => null, {
+    getLlmSettings: async () => settingsFor('ollama'),
+    getAskBackendReadiness: async () => ({ anthropic: false, llmapi: false, openrouter: false, openai: false }),
+    getOllamaCatalog: async () => catalog,
+  });
+  await render('/ask');
+  await settle();
+  await settle();
+  expect(byId('ask-caption')?.textContent).toBe(`${OLLAMA_ASK_BLOCKED_TEXT['too-old']} Settings`);
+  expect(byId('ask-caption')?.textContent).toContain('update');
+  expect((byId('ask-send') as HTMLButtonElement).disabled).toBe(true);
+  catalog = ollamaCatalog('no-model');
+  await act(async () => {
+    await refreshOllamaCatalog();
+  });
+  expect(byId('ask-caption')?.textContent).toBe(`${OLLAMA_ASK_BLOCKED_TEXT['no-model']} Settings`);
+});
+
+// Value: protects=the carried finding that "Check again" in Settings updates Ask without a restart: the question box
+// and Settings share one catalog, so a refresh reaches every mounted box; fails_when=Ask keeps the old state until it
+// remounts or Brief restarts; seam=refreshOllamaCatalog (what Check again calls)
+it('a catalog refresh after Check again unblocks the question box without a restart', async () => {
+  let catalog = ollamaCatalog('not-running');
+  const read = vi.fn(async (_refresh: boolean) => catalog);
+  install(async () => null, {
+    getLlmSettings: async () => settingsFor('ollama'),
+    getAskBackendReadiness: async () => ({ anthropic: false, llmapi: false, openrouter: false, openai: false }),
+    getOllamaCatalog: read,
+  });
+  await render('/ask');
+  await settle();
+  await settle();
+  expect(byId('ask-caption')?.getAttribute('data-blocked')).toBe('true');
+  catalog = OLLAMA_RUNNING;
+  await act(async () => {
+    await refreshOllamaCatalog();
+  });
+  expect(read).toHaveBeenLastCalledWith(true);
+  expect(byId('ask-caption')?.getAttribute('data-blocked')).toBeNull();
+  expect(byId('ask-model')?.textContent).toBe('qwen3:14b');
+});
 
 it('Send is unavailable and Enter or ⌘↵ calls no askSend when blocked', async () => {
   const api = install(async () => null, {
@@ -705,8 +823,9 @@ it('Stop stays available for a running answer when blocked', async () => {
 
 it('the scope line shows on new and saved sessions whatever the Chat selection', async () => {
   install(async () => view([msg('u1', 'user', 'Q'), msg('a1', 'assistant', 'A')]), {
-    getLlmSettings: async () => settingsFor('llamacpp'),
+    getLlmSettings: async () => settingsFor('ollama'),
     getAskBackendReadiness: async () => ({ anthropic: true, llmapi: true }),
+    getOllamaCatalog: async () => OLLAMA_RUNNING,
   });
   await render('/ask');
   expect(byId('ask-scope')?.textContent).toBe(
@@ -719,12 +838,16 @@ it('the scope line shows on new and saved sessions whatever the Chat selection',
 it('backend change re-enables Send without a new readiness read', async () => {
   let settings = settingsFor('llmapi');
   const readiness = vi.fn(async () => ({ anthropic: true, llmapi: false }));
-  install(async () => null, { getLlmSettings: async () => settings, getAskBackendReadiness: readiness });
+  install(async () => null, {
+    getLlmSettings: async () => settings,
+    getAskBackendReadiness: readiness,
+    getOllamaCatalog: async () => OLLAMA_RUNNING,
+  });
   await render('/ask');
   await settle();
   expect(byId('ask-caption')?.getAttribute('data-blocked')).toBe('true');
   await go('/content/x');
-  settings = settingsFor('llamacpp');
+  settings = settingsFor('ollama');
   await go('/ask');
   await settle();
   await typeQuestion('Now?');
@@ -1193,8 +1316,9 @@ it('formats sequential Markdown/citation deltas, late maps and saved replay with
 // Value: protects=UAT-K03 IME variant, Enter that confirms an input-method composition never sends; fails_when=the composer drops its isComposing check; why_new=complete-uat-ws06-ask-sessions characterization (no test pinned it); seam=AskPage composer keydown
 it('Enter during IME composition sends nothing', async () => {
   const api = install(async () => null, {
-    getLlmSettings: async () => settingsFor('llamacpp'),
+    getLlmSettings: async () => settingsFor('ollama'),
     getAskBackendReadiness: async () => ({ anthropic: true, llmapi: true }),
+    getOllamaCatalog: async () => OLLAMA_RUNNING,
   });
   await render('/ask');
   await settle();

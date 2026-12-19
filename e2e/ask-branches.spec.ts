@@ -2,7 +2,7 @@
  * complete-uat-ws06-ask-sessions task 1.4, UAT-K04 characterization: a follow-up continues the displayed branch,
  * Regenerate adds a sibling branch and ‹ › switches between them, a record received only on another branch is not a
  * chip here, opening a citation and coming Back restores the branch and the unsent draft without a request, and the
- * chosen branch survives a relaunch. Driven by the scripted loopback model as the selected Bonsai backend (design D8).
+ * chosen branch survives a relaunch. Driven by the scripted loopback model as the selected Ollama (design D8).
  * The thread-pane variant (switching branch with a live message reader open) is pinned by e2e/ask-thread-reader.spec.ts
  * and the AskThreadPane tests, since the Obsidian lab's citations open saved copies.
  */
@@ -20,7 +20,7 @@ test('follow-ups, regenerated branches, citation navigation and relaunch keep th
     const page = await lab.launch();
     await page.setViewportSize({ width: 1280, height: 860 });
     await lab.connect();
-    await lab.selectBackend('llamacpp');
+    await lab.selectBackend('ollama');
     const id = lab.idOf(LAB_NOTE)!;
     await expect
       .poll(

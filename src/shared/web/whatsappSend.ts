@@ -107,6 +107,9 @@ export interface WhatsappOperation {
   nativeMessageId: string | null;
   errorCode: string | null;
   synchronizationPending: boolean;
+  /** What the part sends: its text, or its file's name. The conversation shows it until the import (D4). */
+  text?: string;
+  filename?: string;
   groupResult?: WhatsappGroupCreationResult | null;
   /** A user-selected held group after uncertain creation, never a provider receipt. */
   userSelectedGroupJid?: string | null;
@@ -120,6 +123,8 @@ export interface WhatsappBatch {
   revision: number;
   accountId: string;
   targetJid: string | null;
+  /** When Brief authorized the batch. Every main read sets it; the conversation orders its sends by it. */
+  createdAt?: number;
   operations: WhatsappOperation[];
 }
 
@@ -266,6 +271,10 @@ const operation = (value: unknown): value is WhatsappOperation => {
     (value.nativeMessageId === null || text(value.nativeMessageId)) &&
     (value.errorCode === null || text(value.errorCode)) &&
     typeof value.synchronizationPending === 'boolean' &&
+    (value.text === undefined ||
+      (value.kind === 'text' && typeof value.text === 'string' && value.text.length <= 64 * 1024)) &&
+    (value.filename === undefined ||
+      (value.kind === 'file' && typeof value.filename === 'string' && value.filename.length <= 1024)) &&
     (value.groupResult === undefined ||
       value.groupResult === null ||
       (value.kind === 'create-group' && groupResult(value.groupResult))) &&
@@ -284,6 +293,8 @@ const operation = (value: unknown): value is WhatsappOperation => {
       'nativeMessageId',
       'errorCode',
       'synchronizationPending',
+      'text',
+      'filename',
       'groupResult',
       'userSelectedGroupJid',
     ])
@@ -305,7 +316,8 @@ const batch = (value: unknown): value is WhatsappBatch => {
     Array.isArray(value.operations) &&
     value.operations.length <= 21 &&
     value.operations.every(operation) &&
-    exact(value, ['id', 'draftId', 'revision', 'accountId', 'targetJid', 'operations'])
+    (value.createdAt === undefined || revision(value.createdAt)) &&
+    exact(value, ['id', 'draftId', 'revision', 'accountId', 'targetJid', 'createdAt', 'operations'])
   );
 };
 

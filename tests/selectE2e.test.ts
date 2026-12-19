@@ -60,6 +60,15 @@ describe('targeted e2e selection', () => {
     expect(result.specs).toEqual(['e2e/qa-quick.spec.ts']);
   });
 
+  // add-personal-test-profiles task 1.3: a changed personal or live spec is never a gate selection.
+  it('excludes the opt-in personal and live specs, also when they change', () => {
+    const result = select(['e2e/personal-smoke.spec.ts', 'e2e/live-send.spec.ts'], {
+      'e2e/personal-smoke.spec.ts': '',
+      'e2e/live-send.spec.ts': '',
+    });
+    expect(result.specs).toEqual(['e2e/qa-quick.spec.ts']);
+  });
+
   it('selects a changed spec and specs importing a changed helper', () => {
     const result = select(['e2e/direct.spec.ts', 'e2e/helpers/launch.ts'], {
       'e2e/direct.spec.ts': '',

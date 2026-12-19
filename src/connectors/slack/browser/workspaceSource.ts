@@ -12,6 +12,7 @@
  *
  * Reads keep the provider's read state as untouched as Brief can: no mark-read method is on the list.
  */
+import { messageText } from './messageText';
 import { createHash } from 'node:crypto';
 import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -246,6 +247,7 @@ export function slackMessageRow(
   m: SlackMessageJson,
   selfId: string,
 ): SlackMessageRow {
+  const content = messageText(m);
   const parent = m.thread_ts !== undefined && m.thread_ts === m.ts;
   return {
     channel_id: conversationId,
@@ -255,7 +257,7 @@ export function slackMessageRow(
     bot_id: m.bot_id || null,
     subtype: m.subtype || null,
     thread_ts: m.thread_ts ?? null,
-    text: m.text,
+    ...content,
     reply_count: m.reply_count ?? 0,
     latest_reply: m.latest_reply ?? null,
     edited_ts: m.edited?.ts ?? null,
@@ -264,7 +266,7 @@ export function slackMessageRow(
       : null,
     thread_last_read: parent ? (m.last_read ?? null) : null,
     thread_subscribed: parent && m.subscribed !== undefined ? (m.subscribed ? 1 : 0) : null,
-    mentions_self: m.text.includes(`<@${selfId}>`) ? 1 : 0,
+    mentions_self: content.text.includes(`<@${selfId}>`) ? 1 : 0,
   };
 }
 
@@ -395,8 +397,6 @@ export function createSlackBrowserWorkspaceSource(
     const kept = page.items.filter((m) => inRange(m.ts));
     const bad = page.bad.filter((b) => inRange(b.key));
     at.tally.read('message', kept.length + bad.length);
-    for (let i = 0; i < bad.length; i++) at.tally.failed('message', 'slack-message-unreadable');
-    at.tally.check();
     // A message with no timestamp: its conversation and a digest of its raw form, the same at each read of it (a key
     // from the page's cursor and the message's place changes as new messages arrive; review S5).
     const noId = (index: number): string =>
@@ -404,6 +404,13 @@ export function createSlackBrowserWorkspaceSource(
         .update(canonical((page.frame.messages[index] ?? null) as JsonValue))
         .digest('hex')
         .slice(0, 16)}`;
+    for (const b of bad)
+      at.tally.failed(
+        'message',
+        'slack-message-unreadable',
+        b.key === null ? noId(b.index) : slackMessageKey(conversationId, b.key),
+      );
+    at.tally.check();
     for (const b of bad) {
       const reply = at.threadTs !== undefined && b.key !== at.threadTs;
       held.noteBadMessage(conversationId, {
@@ -802,7 +809,7 @@ export function createSlackBrowserWorkspaceSource(
         } catch (error) {
           // Slack still refuses the conversation, or gives no answer: the message waits longer, with its own reason.
           if (error instanceof SlackServerError) {
-            tally.failed('message', 'slack-conversation-unavailable');
+            tally.failed('message', 'slack-conversation-unavailable', t.key);
             tally.check();
           } else if (!(error instanceof SlackApiRefusedError)) throw error;
           again(t.code);
@@ -812,10 +819,11 @@ export function createSlackBrowserWorkspaceSource(
         const message = page.items.find((m) => m.ts === t.ts);
         if (message) keepMessage(t.conversationId, message);
         else if (page.bad.some((b) => b.key === t.ts)) {
-          tally.failed('message', 'slack-message-unreadable');
+          tally.failed('message', 'slack-message-unreadable', t.key);
           tally.check();
           again('slack-message-unreadable');
-        } else held.noteGoneMessage(t.conversationId, t.key);
+        } else if (t.repair) again('slack-message-unreadable');
+        else held.noteGoneMessage(t.conversationId, t.key);
       }
     },
   };
@@ -938,7 +946,7 @@ export function createSlackBrowserWorkspaceSource(
     } catch (error) {
       const failure = conversationFailure(error);
       if (failure !== null) {
-        tally.failed('conversation', failure);
+        tally.failed('conversation', failure, t.id);
         wo.onConversationError?.({ conversationId: t.id, code: failure });
         // An outage or a changed page ends the walk here.
         tally.check();

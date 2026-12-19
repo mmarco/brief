@@ -2,10 +2,23 @@ import type { Db } from '../index';
 import type {
   WhatsappCreateGroupSnapshot,
   WhatsappOperation,
+  WhatsappOperationState,
   WhatsappRecipientProof,
   WhatsappSendSnapshot,
 } from '../../shared/web/whatsappSend';
 import type { WhatsappSerializedPart } from '../../shared/web/whatsappCompose';
+
+/**
+ * The operation states after which Brief never dispatches the operation again: WhatsApp took it (`sent`), or it ended
+ * before any dispatch. A retry or a repeat makes a successor operation (`whatsapp_send_successors`), which replaces its
+ * parent. Recovery (`listWhatsappRecoveryOperationIds`) works on `uploading`, `sending` and `uncertain`; `prepared` and
+ * `waiting` still wait for their dispatch. The live profile step of the personal test profiles reads this set.
+ */
+export const WHATSAPP_OPERATION_FINAL_STATES: readonly WhatsappOperationState[] = [
+  'sent',
+  'failed-before-dispatch',
+  'cancelled',
+];
 import { getWhatsappOperation } from './whatsappSendReads';
 import { validateWhatsappAcceptedBinding } from './whatsappSendAttempts';
 import { validateWhatsappQuote } from './whatsappReplyTarget';

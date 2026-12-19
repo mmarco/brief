@@ -4,8 +4,6 @@
  */
 import { expect, type ElectronApplication, type Page } from '@playwright/test';
 import { realpathSync } from 'node:fs';
-import Database from 'better-sqlite3';
-import { join } from 'node:path';
 import { APPLE_FIXTURE_EMAIL } from './appleBrowserFixture';
 import { signInInWindow } from './browserSessionWindow';
 import { connectGoogleFixture } from './googleBrowserFixture';
@@ -85,8 +83,7 @@ export function annaQ3IcloudMail(nowMs: number, o: { flagged?: boolean } = {}): 
 
 /**
  * Connects Apple Mail as the fixture Apple Account, with `mails` added to the fixture iCloud Mail first (it holds 3
- * messages of its own), and holds the Apple Calendar check back so that the account stays connected (the fixture
- * iCloud has no calendar service, D10). One Apple sign-in also connects Apple Contacts and Apple Notes (D12).
+ * messages of its own). One Apple sign-in also connects Apple Contacts and Apple Notes (D12).
  */
 export async function connectAppleMailFixture(
   app: FixtureApp,
@@ -111,39 +108,13 @@ export async function connectAppleMailFixture(
   });
   const state = await connected;
   expect(state.status, state.error).toBe('connected');
-  // Apple Calendar has no fixture (D10): its run moves the Apple Account to needs-update. Each try holds the Calendar
-  // check back and, after such a run, does the user's Check again, until Apple Mail holds the messages. The hold is a
-  // block of its own cause: Check again runs the read of the source that stopped the account (D7), and Calendar has no
-  // fixture page, so Calendar must not be that source.
   await expect
     .poll(
-      async () => {
-        const db = new Database(join(profile, 'brief.db'));
-        let state: string | undefined;
-        let accountId: string | undefined;
-        try {
-          db.prepare(
-            "UPDATE source_sync_schedule SET blocked_reason='unavailable',error_code='held-by-test',next_eligible_at=? WHERE account_id IN (SELECT id FROM source_accounts WHERE source='apple-calendar')",
-          ).run(Date.now() + 86_400_000);
-          state = db
-            .prepare("SELECT state FROM browser_accounts WHERE provider='apple' AND account_key=?")
-            .pluck()
-            .get(APPLE_FIXTURE_EMAIL) as string | undefined;
-          accountId = db
-            .prepare("SELECT id FROM source_accounts WHERE source='apple-mail' AND account_key=?")
-            .pluck()
-            .get(APPLE_FIXTURE_EMAIL) as string | undefined;
-        } finally {
-          db.close();
-        }
-        if (state !== 'connected' && accountId)
-          await page.evaluate((id) => window.brief.checkBrowserAccount('apple-mail', id), accountId);
-        const count = await page.evaluate(
+      () =>
+        page.evaluate(
           async () => (await window.brief.inspectionSummaries()).find((s) => s.source === 'apple-mail')?.count ?? 0,
-        );
-        return state === 'connected' && count >= mails.length + 3;
-      },
-      { timeout: 180_000, intervals: [5_000] },
+        ),
+      { timeout: 180_000 },
     )
-    .toBe(true);
+    .toBeGreaterThanOrEqual(mails.length + 3);
 }

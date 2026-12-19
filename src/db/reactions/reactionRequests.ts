@@ -12,6 +12,11 @@ import { SLACK_CHAT, WHATSAPP_CHAT } from '../messageTables';
 import type { ReactionReason } from '../../shared/web/messageReactions';
 
 export type JournalState = 'accepted' | 'dispatching' | 'unconfirmed' | 'failed';
+/**
+ * The journal states that end a request. A confirmed request is deleted; every other state is unresolved (UNRESOLVED).
+ * The live profile step of the personal test profiles reads this set.
+ */
+export const REACTION_REQUEST_FINAL_STATES: readonly JournalState[] = ['failed'];
 export interface ReactionRequestRow {
   id: string;
   source: 'slack' | 'whatsapp';

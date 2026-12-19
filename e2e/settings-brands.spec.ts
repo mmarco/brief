@@ -81,14 +81,13 @@ test('Settings lists brands, their accounts and apps, and every action stays whe
     // The list: General opens first; a brand opens at its own address. The shared trail returns to General.
     await page.getByRole('link', { name: 'Settings', exact: true }).click();
     await expect(page.getByTestId('settings-brief-general')).toBeVisible();
-    for (const key of [ME, WORK]) {
-      await expect(page.getByTestId('settings-list').getByRole('link', { name: new RegExp(key) })).toBeVisible();
-    }
-    const indexToggle = page.getByTestId('settings-list-accounts-google-toggle');
-    await indexToggle.press('Enter');
-    await expect(indexToggle).toHaveAttribute('aria-expanded', 'false');
-    await expect(page.getByTestId('settings-list').getByRole('link', { name: new RegExp(WORK) })).toBeHidden();
-    await indexToggle.press('Space');
+    const sourceIndex = page.getByTestId('settings-list');
+    const googleIndex = page.getByTestId('settings-section-google');
+    await expect(sourceIndex.getByRole('link', { name: /Google: 2 accounts/ })).toHaveCount(1);
+    await expect(googleIndex).toContainText('2 accounts');
+    await expect(sourceIndex.getByRole('link', { name: new RegExp(ME) })).toHaveCount(0);
+    await expect(sourceIndex.getByRole('link', { name: new RegExp(WORK) })).toHaveCount(0);
+    await expect(sourceIndex.locator('.settings-list__row--account')).toHaveCount(0);
     const content = page.getByTestId('settings-section-content');
     await expect(content).toHaveAccessibleDescription('Browse imported records');
     await content.click();
@@ -98,10 +97,8 @@ test('Settings lists brands, their accounts and apps, and every action stays whe
     await page.getByTestId('settings-section-google').click();
     await expect(page).toHaveURL(/#\/settings\/google$/);
     await expect(page.getByTestId('settings-section-google')).toHaveAttribute('aria-current', 'page');
-    const pageToggle = page.getByTestId('settings-page-accounts-google-toggle');
-    await pageToggle.click();
-    await expect(page.getByTestId(`google-account-${WORK}`)).toBeHidden();
-    await pageToggle.click();
+    await expect(page.getByTestId('settings-page-accounts-google-toggle')).toHaveCount(0);
+    await expect(page.getByTestId(`google-account-${WORK}`)).toBeVisible();
     for (const key of [ME, WORK])
       await expect(page.getByTestId(`google-account-${key}`).locator('.settings-app')).toHaveCount(4);
     // The mailbox has four messages. Check the displayed total against the current account read
@@ -137,6 +134,7 @@ test('Settings lists brands, their accounts and apps, and every action stays whe
     await expect(page.getByTestId(`account-gmail-${WORK}`)).not.toContainText(/Importing|Preparing search/, {
       timeout: 60_000,
     });
+    await page.getByTestId(`google-account-${WORK}-menu`).click();
     await page.getByTestId(`disconnect-google-${WORK}`).click();
     await expect(
       page.getByRole('heading', {
@@ -155,7 +153,7 @@ test('Settings lists brands, their accounts and apps, and every action stays whe
     await expect(page.getByTestId(`account-gmail-${WORK}`)).not.toContainText('Disconnected');
     // The other account stays connected: its account status line says so, whatever its Gmail row shows
     // (clarify-source-connection-settings D4).
-    await expect(page.getByTestId(`google-account-${ME}-status`)).toContainText(/^Connected\./);
+    await expect(page.getByTestId(`google-account-${ME}-status`)).toHaveText('Connected');
     await expect(page.getByTestId(`disconnect-google-${WORK}`)).toHaveCount(0);
 
     // Obsidian: what a new vault holds is chosen before Add; the vault's context changes in place.
@@ -199,13 +197,11 @@ test('Settings lists brands, their accounts and apps, and every action stays whe
     await expect(page.getByTestId('settings-list')).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
     await page.setViewportSize({ width: 1100, height: 820 });
-    await page.getByTestId('settings-section-google').click();
-    await pageToggle.click();
-    await page
-      .getByTestId('settings-list')
-      .getByRole('link', { name: new RegExp(WORK) })
-      .click();
-    await expect(page.getByTestId(`google-account-${WORK}`)).toBeVisible();
+    await page.evaluate((key) => {
+      location.hash = `/settings/google?account=${encodeURIComponent(`key:${key}`)}`;
+    }, WORK);
+    await expect(page.getByTestId(`google-account-${WORK}`)).toHaveAttribute('data-review-target', 'true');
+    await expect(page.getByTestId(`google-account-${WORK}`)).toBeFocused();
   } finally {
     await app?.close();
     rmSync(dir, { recursive: true, force: true });

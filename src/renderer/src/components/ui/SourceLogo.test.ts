@@ -46,7 +46,7 @@ test('all supported sources have a local image and an accessible name', () => {
   }
 });
 
-test('missing and unknown artwork expose a visible, truthful fallback', () => {
+test('a known source without artwork keeps its accessible name in icon-only rows', () => {
   const missing = render(React.createElement(SourceLogo, { source: 'gmail' }));
   const image = missing.querySelector('img');
   expect(image).not.toBeNull();
@@ -54,8 +54,19 @@ test('missing and unknown artwork expose a visible, truthful fallback', () => {
     image?.dispatchEvent(new Event('error'));
   });
   expect(missing.querySelector('img')).toBeNull();
-  expect(missing.textContent).toContain('Gmail');
+  expect(missing.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('Gmail');
+  expect(missing.textContent).toBe('?');
+});
 
+test('a requested label remains visible when known artwork fails to load', () => {
+  const labeled = render(React.createElement(SourceLogo, { source: 'gmail', showLabel: true }));
+  act(() => {
+    labeled.querySelector('img')?.dispatchEvent(new Event('error'));
+  });
+  expect(labeled.textContent).toBe('?Gmail');
+});
+
+test('unknown artwork exposes a visible, truthful fallback', () => {
   const unknown = render(React.createElement(SourceLogo, { source: 'unconnected-provider' }));
   expect(unknown.querySelector('img')).toBeNull();
   expect(unknown.textContent).toContain('Unknown source: unconnected-provider');

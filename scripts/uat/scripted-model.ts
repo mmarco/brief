@@ -4,10 +4,11 @@
  * Ask's streaming, Stop and failure rows in an owned profile without any real model:
  *
  *   npx vite-node scripts/uat/scripted-model.ts -- --scenario slow-stream --port 8091
- *   BRIEF_LLM_LLAMACPP_URL=http://127.0.0.1:8091 npm run dev -- -- --user-data-dir=<owned profile>   (Bonsai selected)
+ *   BRIEF_OLLAMA_ORIGIN=http://127.0.0.1:8091 npm run dev -- -- --user-data-dir=<owned profile>   (Ollama · this Mac selected)
  *
  * It listens on loopback only and prints its URL and request counts, never what a request carried. Nothing ships in
- * the app (D57): Brief reaches it through the existing llama-server address setting.
+ * the app (D57): Brief reaches it as the user's Ollama through the test-only BRIEF_OLLAMA_ORIGIN, which only a build
+ * with development switches reads, and only for a 127.0.0.1 origin (use `--host 127.0.0.1`, the default).
  */
 import {
   ScriptedModel,

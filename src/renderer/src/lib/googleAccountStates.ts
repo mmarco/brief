@@ -60,25 +60,22 @@ export function googleAccountActions(account: Pick<GoogleAccount, 'id' | 'state'
 
 /**
  * The actions of one app's entry in an account block. Disconnect of a whole account is on the account block, so an
- * entry offers no Disconnect, except the Drive entry (add-browser-session-sources D13): Disconnect
- * Drive stops Drive alone.
+ * entry offers no Disconnect. The account menu owns the shared browser sign-in.
  */
 export function googleEntryActions(
   account: Pick<GoogleAccount, 'id' | 'state' | 'count'>,
-  source: GoogleRowSource,
-): GoogleAccountAction[] {
-  const keepDisconnect = source === 'google-drive';
-  return googleAccountActions(account).filter((action) => action !== 'disconnect' || keepDisconnect);
+): Exclude<GoogleAccountAction, 'disconnect'>[] {
+  return googleAccountActions(account).filter((action) => action !== 'disconnect');
 }
 
-export function googleActionLabel(action: GoogleAccountAction, source?: GoogleRowSource): string {
+export function googleActionLabel(action: GoogleAccountAction): string {
   switch (action) {
     case 'cancel':
       return 'Cancel';
     case 'reimport':
       return 'Reimport';
     case 'disconnect':
-      return source === 'google-drive' ? 'Disconnect Drive' : 'Disconnect';
+      return 'Disconnect';
     case 'connect':
       return 'Connect';
     case 'delete':

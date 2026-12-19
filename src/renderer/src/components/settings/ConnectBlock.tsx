@@ -36,6 +36,8 @@ import { SignedInChooser, type SignedInChooserProps } from './SignedInChooser.js
 import './connect-block.css';
 
 export interface ConnectBlockProps {
+  compact?: boolean;
+  extraFacts?: readonly string[];
   provider: BrowserProvider;
   /** The sign-in progress of this provider from main, or null when no sign-in ran. */
   progress: BrowserSignInProgress | null;
@@ -183,6 +185,8 @@ export function connectBlockChoosing(provider: BrowserProvider, progress: Browse
 }
 
 export function ConnectBlock({
+  compact = false,
+  extraFacts = [],
   provider,
   progress,
   onConnect,
@@ -203,22 +207,54 @@ export function ConnectBlock({
     choosing && !!chooser?.choice?.accounts.length,
     additionalAccount,
   );
+  const compactLimit = compact && limitReached && view.line === browserConnectLimitLine(provider, limitReached.label);
+  const checking = progress?.provider === provider && progress.phase === 'checking';
+  const stateLine = (
+    <p
+      className={
+        compact && (checking || (additionalAccount && !limitReached && view.steps === IDLE_STEPS))
+          ? 'brief-visually-hidden'
+          : 'settings-connect__state'
+      }
+      role="status"
+      data-testid="connect-block-state"
+    >
+      <StatusMark kind={view.mark}>{view.line}</StatusMark>
+    </p>
+  );
+  const driveDisclosure =
+    provider === 'google' ? (
+      <p className="settings-note" data-testid="connect-block-drive">
+        {BROWSER_DRIVE_DISCLOSURE}
+      </p>
+    ) : null;
   const labels = browserConnectSteps(provider);
   const run: Record<Action, () => void> = { connect: onConnect, 'try-again': onTryAgain, cancel: onCancel };
   return (
-    <div className="settings-connect-group" data-testid={`connect-block-${provider}`}>
+    <div
+      className="settings-connect-group"
+      data-compact={compact || undefined}
+      data-checking={checking || undefined}
+      data-testid={`connect-block-${provider}`}
+    >
       <section className="settings-connect" aria-label={BROWSER_CONNECT_TITLES[provider]}>
         <header className="settings-connect__head">
           <div className="settings-connect__who">
             <h3 className="settings-connect__title">{BROWSER_CONNECT_TITLES[provider]}</h3>
-            <p className="settings-connect__state" role="status" data-testid="connect-block-state">
-              <StatusMark kind={view.mark}>{view.line}</StatusMark>
-            </p>
+            {compactLimit ? (
+              <details className="settings-connect__limit">
+                <summary>Connection limit reached</summary>
+                {stateLine}
+              </details>
+            ) : (
+              stateLine
+            )}
           </div>
           {view.action ? (
             <Button
               type="button"
               // The page action of the block: the default size, as on the Subframe page.
+              size={compact ? 'compact' : 'default'}
               variant={view.action === 'cancel' ? 'secondary' : 'default'}
               // Cancel stays available: it only ends a sign-in.
               disabled={disabled && view.action !== 'cancel'}
@@ -229,22 +265,21 @@ export function ConnectBlock({
             </Button>
           ) : null}
         </header>
-        <ImportEntry
-          view={{ steps: labels.map((label, at) => ({ label, state: view.steps[at]! })), reach: null, facts: [] }}
-          testId="connect-block-steps"
-          stateNames={BROWSER_CONNECT_STEP_STATES}
-        />
-        {provider === 'google' ? (
-          <p className="settings-note" data-testid="connect-block-drive">
-            {BROWSER_DRIVE_DISCLOSURE}
-          </p>
-        ) : null}
+        {(!compact || view.steps !== IDLE_STEPS) && (
+          <ImportEntry
+            view={{ steps: labels.map((label, at) => ({ label, state: view.steps[at]! })), reach: null, facts: [] }}
+            testId="connect-block-steps"
+            stateNames={BROWSER_CONNECT_STEP_STATES}
+          />
+        )}
+        {!compact && driveDisclosure}
         {choosing && chooser ? <SignedInChooser {...chooser} /> : null}
       </section>
       <div className="settings-connect__rows">
         {importWindow ? <WindowRow choice={importWindow} disabled={disabled} /> : null}
-        <FactsRow provider={provider} />
+        <FactsRow provider={provider} extraFacts={extraFacts} />
       </div>
+      {compact && driveDisclosure}
     </div>
   );
 }
@@ -275,7 +310,15 @@ function WindowRow({ choice, disabled }: { choice: ConnectImportWindow; disabled
  * The row "Sign-in alerts, passkeys, terms and limits": "What to know" opens the facts in a Popover. `named`: the row
  * starts with the provider's name, for a place that lists several providers (Repair sign-ins).
  */
-export function FactsRow({ provider, named = false }: { provider: BrowserProvider; named?: boolean }): JSX.Element {
+export function FactsRow({
+  provider,
+  named = false,
+  extraFacts = [],
+}: {
+  provider: BrowserProvider;
+  named?: boolean;
+  extraFacts?: readonly string[];
+}): JSX.Element {
   return (
     <div className="settings-connect__row" data-testid="connect-block-facts">
       <span>
@@ -293,7 +336,7 @@ export function FactsRow({ provider, named = false }: { provider: BrowserProvide
         </PopoverTrigger>
         <PopoverContent aria-label={BROWSER_CONNECT_ROWS.facts}>
           <ul className="settings-connect__facts">
-            {browserConnectWhatToKnow(provider).map((fact) => (
+            {[...browserConnectWhatToKnow(provider), ...extraFacts].map((fact) => (
               <li key={fact}>{fact}</li>
             ))}
           </ul>

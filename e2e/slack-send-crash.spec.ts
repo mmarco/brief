@@ -109,9 +109,13 @@ function authorizations(profile: string, attemptId: string): Array<{ state: stri
   );
 }
 
-/** Clicks a delivery action and waits until the composer's delivery controls are enabled again. */
-async function deliveryAction(page: Page, name: string): Promise<void> {
-  const button = page.getByLabel('Slack delivery history').getByRole('button', { name, exact: true });
+/** The send in the conversation, shown at its place with its state under it until the import (messaging-polish D4). */
+const pendingSend = (page: Page, body: string) =>
+  page.getByTestId('chat-history').locator('[data-chat-send]').filter({ hasText: body });
+
+/** Clicks a delivery action under the send in the conversation and waits until its controls are enabled again. */
+async function deliveryAction(page: Page, body: string, name: string): Promise<void> {
+  const button = pendingSend(page, body).getByRole('button', { name, exact: true });
   await button.click();
   await expect
     .poll(async () => (await button.count()) === 0 || (await button.isEnabled()), { timeout: 60_000 })
@@ -200,29 +204,30 @@ test('a lost Slack acknowledgement survives process interruption and recovery ne
     const second = await launchSlackFixture(profile);
     app = second.app;
     await openDm(second.page, accountId);
-    const history = second.page.getByLabel('Slack delivery history');
-    await expect(history).toContainText('Delivery uncertain');
+    const history = pendingSend(second.page, 'E2E lost acknowledgement');
+    await expect(history).toContainText('Not confirmed by Slack');
     expect(await postCount(app)).toBe(0);
     expect(attempts(profile, 'E2E lost acknowledgement')[0]?.state).toBe('uncertain');
 
     // Sign in again; Check finds no such message: still uncertain, nothing posts.
     await connectSlackFixture(app, second.page, profile, SLACK_ACME, { accountKey: KEY });
     await openDm(second.page, accountId);
-    await deliveryAction(second.page, 'Check delivery');
-    await expect(history).toContainText('Delivery uncertain');
+    await deliveryAction(second.page, 'E2E lost acknowledgement', 'Check delivery');
+    await expect(history).toContainText('Not confirmed by Slack');
     expect(await postCount(app)).toBe(0);
     expect(attempts(profile, 'E2E lost acknowledgement')[0]?.state).toBe('uncertain');
 
     // Send again only after the user confirms the duplicate risk, once.
-    await history.getByRole('button', { name: 'Send again' }).click();
-    const risk = second.page.getByRole('group', { name: 'Confirm duplicate risk' });
-    await expect(risk).toContainText('Workspace T0001 · Conversation D1001');
+    await history.getByRole('button', { name: 'Send again…' }).click();
+    const risk = second.page.getByRole('alertdialog', { name: 'Confirm duplicate risk' });
+    // The confirmation shows the exact text that Send again sends: the conversation's saved draft.
     await expect(risk).toContainText('E2E lost acknowledgement');
-    await risk.getByRole('checkbox', { name: 'I understand this may send a duplicate.' }).check();
-    await risk.getByRole('button', { name: 'Confirm send again' }).evaluate((button: HTMLButtonElement) => {
-      button.click();
-      button.click();
-    });
+    await risk
+      .getByRole('button', { name: 'Send again despite duplicate risk' })
+      .evaluate((button: HTMLButtonElement) => {
+        button.click();
+        button.click();
+      });
     await expect.poll(() => postCount(app!), { timeout: 30_000 }).toBe(1);
     await expect.poll(() => attempts(profile, 'E2E lost acknowledgement').length, { timeout: 30_000 }).toBe(2);
     // The new attempt is confirmed from Slack; the first stays uncertain.
@@ -232,6 +237,7 @@ test('a lost Slack acknowledgement survives process interruption and recovery ne
 
     // Keep Disconnect keeps the uncertain attempt; Delete removes it.
     await openSettings(second.page, 'slack');
+    await second.page.getByTestId(`account-slack-${KEY}-menu`).click();
     await second.page.getByTestId(`disconnect-slack-${KEY}`).click();
     await second.page.getByTestId('disconnect-dialog-slack').getByTestId('confirm-disconnect').click();
     await expect(second.page.getByTestId(`account-slack-${KEY}-status`)).toContainText('Disconnected', {
@@ -240,6 +246,7 @@ test('a lost Slack acknowledgement survives process interruption and recovery ne
     expect(
       attempts(profile, 'E2E lost acknowledgement').filter((attempt) => attempt.state === 'uncertain'),
     ).toHaveLength(1);
+    await second.page.getByTestId(`account-slack-${KEY}-menu`).click();
     await second.page.getByTestId(`delete-slack-${KEY}`).click();
     await second.page.getByTestId('disconnect-dialog-slack').getByTestId('confirm-disconnect').click();
     await expect.poll(() => attempts(profile, 'E2E lost acknowledgement').length, { timeout: 60_000 }).toBe(0);
@@ -263,13 +270,13 @@ test('Check finds the exact client message and marks Sent without repost', async
     await send(first.page, 'E2E exact check');
     await expect.poll(() => postCount(app!), { timeout: 30_000 }).toBe(1);
     await expect.poll(() => attempts(profile, 'E2E exact check')[0]?.state, { timeout: CHECK_MS }).toBe('uncertain');
-    const history = first.page.getByLabel('Slack delivery history');
-    await expect(history).toContainText('Delivery uncertain');
+    const history = pendingSend(first.page, 'E2E exact check');
+    await expect(history).toContainText('Not confirmed by Slack');
 
     await history.getByRole('button', { name: 'Check delivery', exact: true }).click();
     await expect.poll(() => attempts(profile, 'E2E exact check')[0]?.state, { timeout: CHECK_MS }).toBe('acknowledged');
-    await expect(history.getByRole('status')).toHaveText('Sent', { timeout: 30_000 });
-    await expect(history.getByRole('button', { name: 'Send again' })).toHaveCount(0);
+    await expect(first.page.locator('.chat-composer__status')).toHaveText('Sent', { timeout: 30_000 });
+    await expect(history.getByRole('button', { name: 'Send again…' })).toHaveCount(0);
     const [attempt] = attempts(profile, 'E2E exact check');
     expect(attempts(profile, 'E2E exact check')).toHaveLength(1);
     expect(JSON.parse(attempt!.receipt_json!)).toMatchObject({
@@ -291,6 +298,8 @@ test('Check finds the exact client message and marks Sent without repost', async
         { timeout: 30_000 },
       )
       .toBe(1);
+    // The imported message replaces the send in the conversation.
+    await expect(history).toHaveCount(0, { timeout: 30_000 });
     expect(await postCount(app)).toBe(1);
   } finally {
     await app?.close();
@@ -314,13 +323,13 @@ test('an unconfirmed post stays uncertain', async () => {
     await expect
       .poll(() => attempts(profile, 'E2E ambiguous error')[0]?.state, { timeout: CHECK_MS })
       .toBe('uncertain');
-    const history = first.page.getByLabel('Slack delivery history');
-    await expect(history.getByRole('status')).toHaveText('Delivery uncertain');
+    const history = pendingSend(first.page, 'E2E ambiguous error');
+    await expect(history).toContainText('Not confirmed by Slack');
     // No automatic retry: the attempt and its one authorization stay as they were.
     await first.page.waitForTimeout(3_000);
     expect(await postCount(app)).toBe(1);
-    await deliveryAction(first.page, 'Check delivery');
-    await expect(history.getByRole('status')).toHaveText('Delivery uncertain');
+    await deliveryAction(first.page, 'E2E ambiguous error', 'Check delivery');
+    await expect(history).toContainText('Not confirmed by Slack');
     const checkedId = attempts(profile, 'E2E ambiguous error')[0]!.id;
     expect(await bridgeAction(first.page, { action: 'check', attemptId: checkedId })).toBe('uncertain');
     const held = attempts(profile, 'E2E ambiguous error');
@@ -328,7 +337,7 @@ test('an unconfirmed post stays uncertain', async () => {
     expect(held[0]?.state).toBe('uncertain');
     expect(authorizations(profile, held[0]!.id)).toHaveLength(1);
     // Recovery stays explicit: Send again is offered, never taken.
-    await expect(history.getByRole('button', { name: 'Send again', exact: true })).toBeVisible();
+    await expect(history.getByRole('button', { name: 'Send again…', exact: true })).toBeVisible();
     expect(await postCount(app)).toBe(1);
   } finally {
     await app?.close();
@@ -354,8 +363,8 @@ test('rejected send needs explicit Retry after retry-after', async () => {
     expect(rejected!.retry_after).not.toBeNull();
     // Slack posted nothing.
     expect(await postCount(app)).toBe(0);
-    const history = page.getByLabel('Slack delivery history');
-    await expect(history.getByRole('status')).toHaveText(/^Not sent/);
+    const history = pendingSend(page, 'E2E rejected send');
+    await expect(history).toContainText('Not sent');
 
     // Before retry-after, an explicit Retry is refused before dispatch.
     expect(Date.now()).toBeLessThan(rejected!.retry_after!);
@@ -370,7 +379,7 @@ test('rejected send needs explicit Retry after retry-after', async () => {
     await app.evaluate((_electron, now) => {
       Date.now = () => now;
     }, rejected!.retry_after!);
-    await history.getByRole('button', { name: 'Retry send', exact: true }).click();
+    await history.getByRole('button', { name: 'Retry', exact: true }).click();
     await expect
       .poll(() => attempts(profile, 'E2E rejected send')[0]?.state, { timeout: CHECK_MS })
       .toBe('acknowledged');
@@ -379,7 +388,9 @@ test('rejected send needs explicit Retry after retry-after', async () => {
     expect(retried).toHaveLength(1);
     expect(retried[0]?.client_message_id).toBe(rejected!.client_message_id);
     expect(authorizations(profile, rejected!.id).map((row) => row.state)).toEqual(['rejected', 'acknowledged']);
-    await expect(history.getByRole('status')).toHaveText(/^Sent/);
+    await expect(page.locator('.chat-composer__status')).toHaveText('Sent');
+    // The send shows Sent until the imported message replaces it; it never shows Not sent again.
+    await expect(history.filter({ hasText: 'Not sent' })).toHaveCount(0);
   } finally {
     await app?.close();
     owned.cleanup();
@@ -413,46 +424,49 @@ test('discard while uncertain keeps the attempt', async () => {
     await page.getByRole('button', { name: 'Discard draft', exact: true }).click();
     await expect(page.getByText('This local draft was discarded.')).toBeVisible();
     expect(query(profile, 'SELECT id FROM chat_drafts WHERE id=?', attempt!.draft_id)).toHaveLength(0);
-    const history = page.getByLabel('Slack delivery history');
-    await expect(history.getByRole('status')).toHaveText('Delivery uncertain');
-    // Right after the discard: Check delivery stays, Send again is not offered without a draft, and nothing posts.
+    // Right after the discard: the conversation keeps the send with Check delivery, Send again is not offered without
+    // a draft, and nothing posts.
+    await openDm(page, accountId);
+    const history = pendingSend(page, 'E2E discard uncertain');
+    await expect(history).toContainText('Not confirmed by Slack');
     await expect(history.getByRole('button', { name: 'Check delivery', exact: true })).toBeVisible();
-    await expect(history.getByRole('button', { name: 'Send again' })).toHaveCount(0);
+    await expect(history.getByRole('button', { name: 'Send again…' })).toHaveCount(0);
     expect(await postCount(app)).toBe(1);
     expect(attempts(profile, 'E2E discard uncertain')).toEqual([
       expect.objectContaining({ id: attempt!.id, draft_id: attempt!.draft_id, state: 'uncertain' }),
     ]);
-    await deliveryAction(page, 'Check delivery');
-    await expect(history.getByRole('status')).toHaveText('Delivery uncertain');
+    await deliveryAction(page, 'E2E discard uncertain', 'Check delivery');
+    await expect(history).toContainText('Not confirmed by Slack');
     expect(await bridgeAction(page, { action: 'check', attemptId: attempt!.id })).toBe('uncertain');
     expect(attempts(profile, 'E2E discard uncertain')[0]?.state).toBe('uncertain');
     expect(await postCount(app)).toBe(1);
 
     // The discarded draft does not come back with its attempt: the conversation's composer is empty.
     await openDm(page, accountId);
-    await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toHaveValue('');
-    await expect(page.getByLabel('Slack delivery history').getByRole('status')).toHaveText('Delivery uncertain');
-    await expect(page.getByLabel('Slack delivery history').getByRole('button', { name: 'Send again' })).toHaveCount(0);
+    await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toHaveText('');
+    await expect(history).toContainText('Not confirmed by Slack');
+    await expect(history.getByRole('button', { name: 'Send again…' })).toHaveCount(0);
     expect(query(profile, "SELECT id FROM chat_drafts WHERE source='slack'")).toHaveLength(0);
 
     // Send again is offered only after the user restores the local draft, and nothing posts until they confirm.
     await page.evaluate((id) => {
       location.hash = `/chat/draft/${encodeURIComponent(id)}`;
     }, attempt!.draft_id);
-    await expect(page.getByLabel('Slack delivery history').getByRole('button', { name: 'Send again' })).toHaveCount(0);
     await page.getByRole('button', { name: 'Restore local draft', exact: true }).click();
-    const restored = page.getByLabel('Slack delivery history');
-    await expect(restored.getByRole('button', { name: 'Send again', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Restore local draft', exact: true })).toHaveCount(0);
+    // The restored draft is the conversation's draft again: Send again shows under the send there.
+    await openDm(page, accountId);
+    const restored = pendingSend(page, 'E2E discard uncertain');
+    await expect(restored.getByRole('button', { name: 'Send again…', exact: true })).toBeVisible();
     expect(await postCount(app)).toBe(1);
-    await restored.getByRole('button', { name: 'Send again', exact: true }).click();
-    const risk = page.getByRole('group', { name: 'Confirm duplicate risk' });
+    await restored.getByRole('button', { name: 'Send again…', exact: true }).click();
+    const risk = page.getByRole('alertdialog', { name: 'Confirm duplicate risk' });
     await expect(risk).toContainText('E2E discard uncertain');
     await page.waitForTimeout(1_000);
     expect(attempts(profile, 'E2E discard uncertain')).toHaveLength(1);
     expect(authorizations(profile, attempt!.id)).toHaveLength(1);
     expect(await postCount(app)).toBe(1);
-    await risk.getByRole('checkbox', { name: 'I understand this may send a duplicate.' }).check();
-    await risk.getByRole('button', { name: 'Confirm send again' }).click();
+    await risk.getByRole('button', { name: 'Send again despite duplicate risk' }).click();
     await expect.poll(() => postCount(app!), { timeout: 30_000 }).toBe(2);
     await expect.poll(() => attempts(profile, 'E2E discard uncertain').length, { timeout: 30_000 }).toBe(2);
     expect(attempts(profile, 'E2E discard uncertain')[0]).toMatchObject({ id: attempt!.id, state: 'uncertain' });
@@ -492,6 +506,7 @@ test('Keep keeps the sent receipt readable', async () => {
     expect(query(profile, 'SELECT id FROM chat_drafts WHERE id=?', attempt!.draft_id)).toHaveLength(0);
 
     await openSettings(page, 'slack');
+    await page.getByTestId(`account-slack-${KEY}-menu`).click();
     await page.getByTestId(`disconnect-slack-${KEY}`).click();
     await page.getByTestId('disconnect-dialog-slack').getByTestId('confirm-disconnect').click();
     await expect(page.getByTestId(`account-slack-${KEY}-status`)).toContainText('Disconnected', {
@@ -525,6 +540,7 @@ test('Keep keeps the sent receipt readable', async () => {
     expect(query(profile, "SELECT id FROM chat_drafts WHERE source='slack'")).toHaveLength(0);
 
     // Delete later removes the kept attempt with the account's other local work.
+    await page.getByTestId(`account-slack-${KEY}-menu`).click();
     await page.getByTestId(`delete-slack-${KEY}`).click();
     await page.getByTestId('disconnect-dialog-slack').getByTestId('confirm-disconnect').click();
     await expect.poll(() => attempts(profile, 'E2E kept receipt').length, { timeout: 60_000 }).toBe(0);

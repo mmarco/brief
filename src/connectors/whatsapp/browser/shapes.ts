@@ -1,128 +1,18 @@
-/**
- * The forms of the rendered WhatsApp Web page that the browser client reads (add-browser-session-sources D5, D7).
- * WhatsApp Web keeps its local store encrypted, so Brief reads the rendered page. A chat list or message row without
- * these forms throws `BrowserNeedsUpdateError` through `parseShape`: nothing from it is stored, and a short or
- * malformed read never counts as evidence of deletion.
- *
- * The spike proved the chat list, the rendered messages, media bytes, a send and a reaction through the page. The
- * selectors marked "real" were confirmed on the real page on 2026-12-06 (read check, hidden, 1 account). The others
- * are still the fixture design of this change.
- *
- * The real page shows no chat JID and no message key in its markup: a chat list row has no `data-id`, and a message
- * row's `data-id` is the bare message id. WhatsApp Web's own React properties of these elements hold them: `chatId`
- * of a chat list row, and `msg` (its key, time and type) of a message row. The client reads only these properties of
- * the rendered elements, in the page; a page without them throws `BrowserNeedsUpdateError`.
- */
 import { z } from 'zod';
 
-/** Where the client finds each part of the page. One table, so a changed page changes one place. */
+// Pairing indicators plus the legacy diagnostic selectors used by the check runner.
+// Message and composer operations use only WA-JS.
 export const WHATSAPP_WEB = Object.freeze({
-  /** The chat list. Its presence means a paired session (real). */
   chatList: '#pane-side',
-  /**
-   * A loaded chat list with no row: its grid declares 0 rows. A list that shows no row without this marker is a page
-   * of another form, never an empty account (review 14.1, finding 9). Fixture design: an account with no chat was not
-   * seen on the real page.
-   */
-  chatListEmpty: '#pane-side [role="grid"][aria-rowcount="0"]',
-  /** One row of the chat list, a virtual list: only the rows near the scroll position exist (real). */
   chatRow: '#pane-side [role="row"]',
-  /** The part of a row that opens the chat on a click. Its React properties hold `chatId` (real). */
   chatRowCell: '[data-testid="cell-frame-container"], [data-testid="message-yourself-row"]',
-  chatRowName: '[data-testid="cell-frame-title"] span[title]',
-  /** The chat's last activity time label and preview: together they say whether the chat changed (real). */
-  chatRowTime: '[data-testid="cell-frame-primary-detail"]',
-  chatRowPreview: '[data-testid="last-msg-status"]',
-  /** The unread count badge of a row, and the row of the user's own "message yourself" chat (real). */
-  chatRowUnread: '[data-testid="icon-unread-count"]',
-  chatRowSelf: '[data-testid="message-yourself-row"], [data-testid="you-label"]',
-  /** The pairing code of a session that is not paired. */
   pairingCode: 'canvas[aria-label*="QR"], [data-ref]',
-  /** The open conversation, its header name and its message list. */
-  main: '#main',
-  /** The open chat's name, as text (real). */
-  mainTitle: '#main [data-testid="conversation-info-header-chat-title"]',
-  messageList: '#main [data-testid="conversation-panel-messages"]',
-  /**
-   * One message row (real). `data-id` is the bare message id; the row's React property `msg` holds the key
-   * (`fromMe`, `remote`, `id`, `participant`), the time `t` in seconds and the `type`.
-   */
   messageRow: '#main [data-testid="conversation-panel-messages"] [data-id]',
-  /**
-   * The text part of a message, with `data-pre-plain-text` = `[H:MM, <date>] Name: ` (real). Only messages with text
-   * have it; the date order follows the browser's language, so the time comes from the key, not from this text.
-   */
-  copyable: '.copyable-text[data-pre-plain-text]',
-  text: 'span.selectable-text',
-  /** WhatsApp's "This message was deleted" marker: the only deletion evidence Brief accepts. */
-  deletedMarker: '[data-icon="recalled"]',
-  edited: '[data-testid="msg-edited"]',
-  /** The clock of an own message that WhatsApp has not acknowledged yet. */
-  pending: '[data-icon="msg-time"]',
-  /**
-   * The composer (real, 2026-12-06): a Lexical text box in the footer. Its controls have no `data-testid` and no
-   * `data-icon`; each is a button whose SVG `<title>` names its icon. Brief finds a control by that icon name, not by
-   * its `aria-label`, which follows the browser's language.
-   */
-  composeBox: '#main footer [data-testid="conversation-compose-box-input"]',
-  /** The quoted-reply bar in the footer (real). Its React property `msg` is the quoted message. */
-  composeQuote: '#main footer [data-testid="quoted-message"]',
-  mentionItem: '#main [data-testid="mention-list"] [data-jid]',
-  /** The footer's buttons (real): Attach is `ic-add`, Send is `ic-send-filled` and shows only when the box has text. */
-  footerButton: '#main footer button',
-  attachIcon: 'ic-add',
-  sendIcon: 'ic-send-filled',
-  /** The attach menu (real): its Document item (`ic-description-filled`) opens the browser's file chooser. */
-  menuItem: '[role="menu"] button[role="menuitem"]',
-  documentIcon: 'ic-description-filled',
-  /** The file preview after a file choice (real): the caption box, 1 thumb for each file and its Send control. */
-  mediaCaption: '[data-testid="media-caption-input-container"]',
-  mediaThumb: '[data-testid="media-editor-attachment-thumb"]',
-  mediaSend: '[role="button"]',
-  /** The SVG title that names a control's icon (real). */
-  iconTitle: 'svg title',
-  /**
-   * A message's menu (real): a row shows its menu control only while the pointer is over it. The menu holds the
-   * quick reactions (buttons with `aria-pressed` and the emoji as an image's `alt`) and the items, Reply is `ic-reply`.
-   */
-  messageMenu: '[data-testid="icon-down-context"]',
-  replyIcon: 'ic-reply',
-  quickReaction: '[role="menu"] button[aria-pressed]',
-  /** The own "message yourself" chat's id in local storage: `<lid digits>[:<device>]@lid` (real). */
   ownLidKey: 'WALid',
-  forwarded: '[data-icon="forwarded"]',
-  quoted: '[data-testid="quoted-message"][data-quoted-id]',
-  /**
-   * The quoted block of a reply (real): it is inside the reply's text part and has its own text, so the reply's own
-   * text is the text outside it. The quoted id comes from the key's `quotedStanzaID`.
-   */
-  quotedBlock: '[data-testid="quoted-message"]',
-  /**
-   * The reaction bubble of a message row (real). Its React property `reactionArrayEmojis` lists each emoji with its
-   * senders (`senderUserJid`, `reactionText`) and the user's own reaction (`reactionByMe`).
-   */
-  reaction: '[data-testid="reaction-bubble"]',
-  /** Media markers of a message row (real: image and document; the type also comes from `msg.type`). */
-  image: '[data-testid="image-thumb"]',
-  document: '[data-testid="document-thumb"]',
-  audio: '[data-icon="audio-play"]',
-  video: '[data-icon="media-play"]',
-  /** The real page (2026-12-06): a video's player, whose `video` element has a blob address once it loaded. */
-  videoContent: '[data-testid="video-content"]',
-  /** The real page (2026-12-06): media that is not on this device shows this download state and no blob. */
-  mediaNotLoaded: '[data-testid="media-state-download"]',
-  /** Rows that are never imported: call events, polls, locations and system notices. */
-  skipped: '[data-testid="call-log"], [data-testid="poll"], [data-testid="location"], [data-testid="system-message"]',
-  /** WhatsApp's control that asks the phone to send expired media again. */
-  mediaRerequest: '#main [data-testid="media-rerequest"]',
-  /** The start of a chat's history, shown when no older message exists. */
-  historyStart: '#main [data-testid="chat-history-start"]',
-  /** The linked number in local storage: `<digits>:<device>@c.us` (real: `last-wid-md`). */
-  linkedNumberKeys: ['last-wid-md', 'last-wid'],
-  /** The prefix of the React property that links a rendered element to its React element (real). */
   reactFiberPrefix: '__reactFiber$',
 });
-
+/** A bare WhatsApp message id, the id part of `DATA_ID`. */
+const messageIdShape = z.string().regex(/^[A-Za-z0-9]{4,128}$/);
 /** A JID as WhatsApp Web shows it. */
 const pageJid = z.string().regex(/^[0-9A-Za-z.:-]{1,64}@(c\.us|g\.us|lid|s\.whatsapp\.net|newsletter|broadcast)$/);
 
@@ -132,6 +22,10 @@ export const chatRowShape = z.object({
   mark: z.string().max(2_000),
   /** The row shows an unread count. */
   unread: z.boolean(),
+  unreadCount: z.number().int().nullable(),
+  readBoundary: messageIdShape.nullable(),
+  readBoundaryAt: z.number().int().nullable(),
+  coveredIncomingIds: z.array(messageIdShape).max(200),
   /** The user's own "message yourself" chat. */
   self: z.boolean(),
   /**
@@ -145,7 +39,7 @@ export const chatRowShape = z.object({
    * from the message's own key, and its `star`. Null when the model holds no such list.
    */
   stars: z
-    .array(z.object({ id: z.string().regex(/^[A-Za-z0-9]{4,128}$/), star: z.boolean() }))
+    .array(z.object({ id: messageIdShape, star: z.boolean() }))
     .max(200)
     .nullable()
     .optional(),
@@ -172,9 +66,12 @@ export const messageRowShape = z.object({
   ts: z.number().int().positive().nullable(),
   pre: z.string().max(600).nullable(),
   text: z.string().max(200_000).nullable(),
+  evidence: z.enum(['field', 'rendered', 'empty-caption', 'absent', 'incomplete']),
   deleted: z.boolean(),
   edited: z.boolean(),
+  editTime: z.number().int().positive().nullable(),
   forwarded: z.boolean(),
+  historyNotice: z.boolean().optional(),
   skipped: z.boolean(),
   /** An own message that WhatsApp has not acknowledged yet (the clock icon). */
   pending: z.boolean(),
@@ -190,6 +87,10 @@ export const messageRowShape = z.object({
       size: z.number().int().nonnegative().nullable(),
     })
     .nullable(),
+  /** The album message's bare id, for a photo or video of a WhatsApp album (messaging-polish D2). */
+  album: messageIdShape.nullable().optional(),
+  /** The first copy's bare id, for the HD copy of a photo or video. */
+  hdOf: messageIdShape.nullable().optional(),
 });
 export type WhatsappMessageRaw = z.infer<typeof messageRowShape>;
 export const messageListShape = z.object({
@@ -202,6 +103,7 @@ export const messageListShape = z.object({
  * D2): a row of another form is 1 set-aside message, and a frame of another form is a changed page.
  */
 export const messageListFrame = z.object({
+  partial: z.boolean().optional(),
   title: z.string().max(500).nullable(),
   rows: z.array(z.unknown()).max(20_000),
   start: z.boolean(),
@@ -232,7 +134,9 @@ const DATA_ID =
 export function parseDataId(
   dataId: string,
 ): { fromMe: boolean; chat: string; id: string; participant: string | null } | null {
-  const m = DATA_ID.exec(dataId);
+  // A self-chat key carries a direction suffix. It is part of the provider
+  // key for lookups, but never part of Brief's existing native message ID.
+  const m = DATA_ID.exec(dataId.replace(dataId.startsWith('true_') ? /_out$/ : /_in$/, ''));
   if (!m) return null;
   return { fromMe: m[1] === 'true', chat: m[2]!, id: m[3]!, participant: m[4] ?? null };
 }

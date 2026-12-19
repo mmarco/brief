@@ -3,8 +3,8 @@ import { Button, IconButton } from '../ui/button';
  * Ask's question box, shared by Ask's page and the Contact pane (D145): Enter sends on the displayed branch,
  * Shift+Enter starts a new line, and while an answer streams the box keeps typing but offers Stop instead of Ask. Its
  * caption names the model, with "About this model" saying where its records go (refine-contact-ask-presentation D4); a
- * cloud backend without its key, or Brief's own local model that cannot answer yet, shows its guidance instead and
- * blocks only sending (REV-24, self-contained-mac-install D5).
+ * cloud backend without its key, or an Ollama that cannot answer, shows its guidance instead and blocks only sending
+ * (REV-24, simplify-ai-provider-settings D10).
  */
 
 import { brief } from '../../lib/brief.js';
@@ -21,12 +21,11 @@ import {
 import { ASK_SETTINGS_HREF, isAskRefusalText } from '../../lib/askRefusals.js';
 import { useInlineMention } from '../InlineMention.js';
 import type { DraftContact } from '../../lib/contactMention.js';
-import { useLocalAskStatus } from '../../lib/useAskReadiness.js';
-import { localAskBlockedText, type LocalAskModelStatus } from '../../../../shared/web/localAskModels.js';
+import { useOllamaCatalog } from '../../lib/useAskReadiness.js';
+import { newestOllamaModel, OLLAMA_ASK_BLOCKED_TEXT, type OllamaCatalog } from '../../../../shared/web/ollama.js';
 import {
   DEFAULT_ANTHROPIC_MODEL,
   DEFAULT_LLMAPI_MODEL,
-  DEFAULT_LOCAL_MODEL,
   DEFAULT_OPENAI_MODEL,
   DEFAULT_OPENROUTER_MODEL,
   type LlmSettings,
@@ -37,9 +36,10 @@ import {
  * model chosen in Settings (a null model is the backend's default) and, behind "About this model", where the records
  * the model reads are sent. A cloud backend without its key cannot answer (REV-24): the box then says to save the key
  * in Settings › AI provider and is blocked until it is (a save updates the readiness with no restart, self-contained-mac-install
- * D3). Bonsai with Brief's own model not downloaded, still downloading or verifying, failed verification, or its server
- * not running, is blocked the same way (D5); a server Brief does not manage never is. Unknown readiness never blocks;
- * main's refusal stays the authority. Unknown settings say nothing (null).
+ * D3). Ollama that is not running, too old, or has no model that can use tools is blocked the same way, with the same
+ * copy main's refusal uses (simplify-ai-provider-settings D10); running, it names the saved model or the newest one
+ * that can use tools. Unknown readiness or an unknown catalog never blocks; main's refusal stays the authority. Unknown
+ * settings, or Ollama with no saved model and an unknown catalog, say nothing (null).
  */
 export type ComposerCaption = { blocked: true; text: string } | { blocked: false; model: string; detail: string };
 
@@ -49,33 +49,35 @@ const MODEL_DESTINATION: Record<AskBackendId, string> = {
   llmapi: "Records the model reads are sent to llmapi.ai and the model's provider.",
   openrouter: "Records the model reads are sent to OpenRouter and the model's provider.",
   openai: 'Records the model reads are sent to OpenAI.',
-  llamacpp: 'Bonsai runs on this Mac: records the model reads stay on this Mac.',
+  ollama: 'Records the model reads stay on this Mac.',
 };
 
-const DEFAULT_MODEL: Record<AskBackendId, string> = {
+const DEFAULT_MODEL: Record<KeyedAskBackendId, string> = {
   anthropic: DEFAULT_ANTHROPIC_MODEL,
   llmapi: DEFAULT_LLMAPI_MODEL,
   openrouter: DEFAULT_OPENROUTER_MODEL,
   openai: DEFAULT_OPENAI_MODEL,
-  llamacpp: DEFAULT_LOCAL_MODEL,
 };
 
 export function composerCaption(
   settings: LlmSettings | null,
   readiness: Pick<AskBackendReadiness, KeyedAskBackendId> | null,
-  local: LocalAskModelStatus | null = null,
+  ollama: OllamaCatalog | null = null,
 ): ComposerCaption | null {
   if (!settings) return null;
   const { backend, models } = settings.ask;
-  if (backend !== 'llamacpp' && readiness !== null && !readiness[backend])
-    return { text: ASK_KEY_MISSING_TEXT[backend], blocked: true };
-  const localBlocked = backend === 'llamacpp' ? localAskBlockedText(local) : null;
-  if (localBlocked !== null) return { text: localBlocked, blocked: true };
-  return {
-    blocked: false,
-    model: models[backend] ?? DEFAULT_MODEL[backend],
-    detail: `${MODEL_DESTINATION[backend]} ${ASK_COPY.changeModel}`,
-  };
+  let model: string | null;
+  if (backend === 'ollama') {
+    if (ollama !== null && ollama.state !== 'running')
+      return { text: OLLAMA_ASK_BLOCKED_TEXT[ollama.state], blocked: true };
+    // The model main picks when none is saved (D4); unknown until the catalog is read.
+    model = models.ollama ?? (ollama === null ? null : newestOllamaModel(ollama.ask));
+    if (model === null) return null;
+  } else {
+    if (readiness !== null && !readiness[backend]) return { text: ASK_KEY_MISSING_TEXT[backend], blocked: true };
+    model = models[backend] ?? DEFAULT_MODEL[backend];
+  }
+  return { blocked: false, model, detail: `${MODEL_DESTINATION[backend]} ${ASK_COPY.changeModel}` };
 }
 
 export const ASK_COPY = {
@@ -152,11 +154,11 @@ export function AskComposer({
     };
   }, []);
 
-  // Read only while Bonsai is selected, so a cloud backend makes no local health check.
-  const local = useLocalAskStatus(settings?.ask.backend === 'llamacpp');
-  const caption = composerCaption(settings, readiness, local.status);
+  // Read only while Ollama is selected, so a cloud vendor makes no local check.
+  const ollama = useOllamaCatalog(settings?.ask.backend === 'ollama');
+  const caption = composerCaption(settings, readiness, ollama);
   const blocked = caption?.blocked === true;
-  // A blocked box keeps typing, Stop and reading; only sending waits for the key or the local model (REV-24).
+  // A blocked box keeps typing, Stop and reading; only sending waits for the key or for Ollama (REV-24).
   const sendIfReady = (): void => {
     if (blocked || busy || streaming) return;
     if (!value.trim()) {

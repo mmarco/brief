@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { LlmRoute } from '../llm/askRoute';
 import { createLlmapiLimiter, LLMAPI_MATCH_CEILING } from '../llm/llmapiLimiter';
 import { backgroundAskStep } from './askProviders';
+import { cachedOllamaCatalog, readOllamaCatalog, resetOllamaCatalogCache } from '../llm/ollamaModels';
+import { OLLAMA_NOT_RUNNING } from '../llm/providers/ollama';
 
 const route: LlmRoute = { backend: 'llmapi', tier: 1, modelId: 'm', downgradeReason: null, reasoningEffort: null };
 const collect = async <T>(it: AsyncIterable<T>) => {
@@ -42,11 +44,7 @@ describe('the background Ask step (Group suggestions) and the llmapi.ai limiter 
         return responses.shift()!();
       }),
     );
-    const step = backgroundAskStep(
-      () => ({ LLMAPI_API_KEY: 'test-key' }),
-      () => null,
-      limiter,
-    );
+    const step = backgroundAskStep(() => ({ LLMAPI_API_KEY: 'test-key' }), limiter);
     const run = () =>
       collect(step(route)('m', 'sys', [{ role: 'user', content: 'q' }], [], 'none', new AbortController().signal));
 
@@ -69,11 +67,7 @@ describe('the background Ask step (Group suggestions) and the llmapi.ai limiter 
       'fetch',
       vi.fn(async () => new Response('{}', { status: 429, headers: { 'retry-after': '27' } })),
     );
-    const step = backgroundAskStep(
-      () => ({ LLMAPI_API_KEY: 'test-key' }),
-      () => null,
-      limiter,
-    );
+    const step = backgroundAskStep(() => ({ LLMAPI_API_KEY: 'test-key' }), limiter);
     await collect(
       step(route)('m', 'sys', [{ role: 'user', content: 'q' }], [], 'none', new AbortController().signal),
     ).catch(() => null);
@@ -96,11 +90,7 @@ describe('the background Ask step (Group suggestions) and the llmapi.ai limiter 
         return new Response('{}', { status: 429, headers: { 'retry-after': '27' } });
       }),
     );
-    const step = backgroundAskStep(
-      () => ({ OPENROUTER_API_KEY: 'test-key' }),
-      () => null,
-      limiter,
-    );
+    const step = backgroundAskStep(() => ({ OPENROUTER_API_KEY: 'test-key' }), limiter);
     await collect(
       step({ ...route, backend: 'openrouter' })(
         'm',
@@ -115,5 +105,34 @@ describe('the background Ask step (Group suggestions) and the llmapi.ai limiter 
     expect(recordAsk).not.toHaveBeenCalled();
     expect(providerWait).not.toHaveBeenCalled();
     expect(limiter.tryStartMatch()).toEqual({ ok: true });
+  });
+});
+
+// Value: protects=ask-backends "Ollama not running" (D10) through main's wiring: the Ollama provider reads the cached
+// catalog state, so a stopped Ollama with no saved model says so, with Retry; fails_when=askProviders stops passing
+// the catalog state; seam=backgroundAskStep + cachedOllamaCatalog
+describe('the Ollama provider follows the cached catalog state', () => {
+  afterEach(() => resetOllamaCatalogCache());
+  it('not running and no saved model: Ollama is not running on this Mac, and nothing is sent', async () => {
+    const refused = vi.fn(async () => {
+      throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } });
+    });
+    await readOllamaCatalog({ refresh: true, transport: refused as unknown as typeof fetch });
+    expect(cachedOllamaCatalog()?.state).toBe('not-running');
+    const chat = vi.fn();
+    vi.stubGlobal('fetch', chat);
+    const step = backgroundAskStep(() => ({}));
+    const err = await collect(
+      step({ ...route, backend: 'ollama', tier: 0, modelId: '' })(
+        '',
+        'sys',
+        [{ role: 'user', content: 'q' }],
+        [],
+        'none',
+        new AbortController().signal,
+      ),
+    ).catch((e: unknown) => e);
+    expect(err).toMatchObject({ message: OLLAMA_NOT_RUNNING, retryable: true });
+    expect(chat).not.toHaveBeenCalled();
   });
 });

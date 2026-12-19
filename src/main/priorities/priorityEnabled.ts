@@ -1,7 +1,10 @@
 /**
+ * The legacy single-provider rule: priorityRuntime uses it only when no rankedRoutes are given (tests). Main's
+ * composition passes rankedRoutes, whose rule follows the saved vendor (simplify-ai-provider-settings D1).
+ *
  * Whether priority matching is on (add-inbox-priorities D2, unify-ai-provider D5), checked in this order:
  *
- *   1. the AI provider serves no decision models (Anthropic, Bonsai)   → unavailable, whatever the key and the switch
+ *   1. the AI provider serves no decision models (Anthropic, Ollama)   → unavailable, whatever the key and the switch
  *   2. no key for THAT provider is saved in Settings                    → no-key, whatever the switch
  *   3. the switch `llm.priorityMatching` is off                         → off
  *   4. otherwise                                                        → on

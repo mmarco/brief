@@ -5,7 +5,7 @@ import { createFileJobs, fileRetrySql } from '../source/sourceFileJobs';
 import { stmt } from '../statements';
 import { hasRetainedVersionStore } from '../source/sourceLifecycle';
 import { acquisitionRetiredSql } from '../source/sourceRecordFiles';
-import { MESSAGE_ATTACHMENT_AUTO_LIMIT } from '../../shared/web/messageAttachmentSize';
+import { automaticDownloadLimitBytesFor } from '../../shared/web/messageAttachmentSize';
 export interface OutlookMailFileJob extends OutlookAttachmentRow {
   account_id: string;
   message_id: string;
@@ -68,8 +68,8 @@ export function outlookMailRemainingFiles(db: Db, accountId: string, now: number
       db,
       `SELECT count(*) n FROM outlook_mail_attachment_downloads j JOIN outlook_mail_attachments a ON a.id=j.attachment_id
        WHERE j.account_id=? AND (j.state='pending' OR ${fileRetrySql('j').due}) AND
-       (j.requested_at IS NOT NULL OR ${outlookInlineImageSql} OR (a.declared_size IS NOT NULL AND a.declared_size>=0 AND a.declared_size<${MESSAGE_ATTACHMENT_AUTO_LIMIT}))${retired}`,
-    ).get(accountId, now) as { n: number }
+       (j.requested_at IS NOT NULL OR ${outlookInlineImageSql} OR (a.declared_size IS NOT NULL AND a.declared_size>=0 AND a.declared_size<?))${retired}`,
+    ).get(accountId, now, automaticDownloadLimitBytesFor('outlook-mail')) as { n: number }
   ).n;
   return n ? String(n) : '';
 }

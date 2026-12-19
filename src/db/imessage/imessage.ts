@@ -335,6 +335,17 @@ function requireTimestamp(value: number | null): number {
   requireSource(value !== null, 'imessage-missing-timestamp');
   return value;
 }
+import { inboxReadBounds } from '../../shared/web/inboxDateRange';
+export function imessageReadTop(db: Db, accountId: string, before: number, now = Date.now()): number | null {
+  const bounds = inboxReadBounds(now);
+  return stmt(
+    db,
+    "SELECT max(row_id) FROM imessage_messages WHERE account_id=? AND direction='incoming' AND row_id < ? AND timestamp>=? AND timestamp<?",
+  )
+    .pluck()
+    .get(accountId, before, bounds.from, bounds.before) as number | null;
+}
+
 /** Newest stored message time per chat, for catch-up. Read from committed rows. */
 export function imessageChatTips(db: Db, accountId: string, chatGuids: readonly string[]): Map<string, number> {
   const tips = new Map<string, number>();

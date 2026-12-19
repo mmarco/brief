@@ -1,7 +1,8 @@
+import { PaneMediaPreview } from '../content-detail/PaneMediaPreview';
 /**
  * Threads in the Inbox list pane (consolidate-inbox-filters, inbox-filters "Threads in Inbox follows the source
- * choice"): the chat-catch-up relevant-discussion feed for the Slack and Messages accounts within the Inbox source
- * choice. A choice holding neither (Email only, one mail source, WhatsApp alone) shows its empty state and reads
+ * choice"): the chat-catch-up relevant-discussion feed for the Slack, Messages and Teams accounts within the Inbox
+ * source choice. A choice holding none (Email only, one mail source, WhatsApp alone) shows its empty state and reads
  * nothing. A thread opens its root record in the Inbox reader (`onOpen`), never a Chat page.
  */
 import { useEffect, useRef } from 'react';
@@ -23,9 +24,9 @@ import { PageControls } from '../PageControls';
 import { Button } from '../ui/button';
 
 /** The sources whose conversations hold feed threads; WhatsApp replies are quotes and mail threads stay whole. */
-const THREAD_SOURCES = ['slack', 'imessage'] as const satisfies readonly ChatSource[];
+const THREAD_SOURCES = ['slack', 'imessage', 'teams'] as const satisfies readonly ChatSource[];
 
-/** The Chat scope Threads reads under an Inbox choice: its Slack and Messages sources and its account; null when none. */
+/** The Chat scope Threads reads under an Inbox choice: its Slack, Messages and Teams sources and its account; null when none. */
 export function chatScopeOfChoice(choice: InboxSourceChoice): ChatScope | null {
   const included = inboxChoiceSources(choice);
   const sources = THREAD_SOURCES.filter((source) => included.includes(source));
@@ -103,68 +104,70 @@ function ThreadsFeed({
   );
   return (
     <div className="brief-inbox__threads" data-testid="inbox-threads">
-      <div className="brief-inbox__threads-scroll">
-        {pages.stale ? (
-          <p role="status">
-            Source changed.{' '}
-            <Button variant="ghost" size="compact" onClick={() => pages.refresh({ fromStart: true })}>
-              Refresh
-            </Button>{' '}
-            to update this list.
-          </p>
-        ) : null}
-        {pages.error ? (
-          <p role="alert">
-            Threads are unavailable.{' '}
-            <Button variant="ghost" size="compact" onClick={pages.retry}>
-              Retry
-            </Button>
-          </p>
-        ) : null}
-        {!pages.loaded && !pages.error ? <p role="status">Loading Threads…</p> : null}
-        {page?.mentionCoverage
-          ?.filter((coverage) => coverage.unknown > 0)
-          .map((coverage) => (
-            <p className="chat-missing-context" key={coverage.accountId}>
-              {summaries.find((value) => value.accountId === coverage.accountId)?.label ?? 'Slack'}:{' '}
-              {coverage.pending
-                ? 'Checking older Slack mention evidence.'
-                : 'Some older Slack broadcast evidence is unavailable.'}{' '}
-              {coverage.unknown.toLocaleString()} held messages have unknown broadcast evidence.
+      <PaneMediaPreview readerKey={JSON.stringify([scope, pages.index])}>
+        <div className="brief-inbox__threads-scroll">
+          {pages.stale ? (
+            <p role="status">
+              Source changed.{' '}
+              <Button variant="ghost" size="compact" onClick={() => pages.refresh({ fromStart: true })}>
+                Refresh
+              </Button>{' '}
+              to update this list.
             </p>
-          ))}
-        {pages.loaded && !pages.error && pages.rows.length === 0 ? (
-          <p className="brief-inbox__empty">
-            {pages.index > 0
-              ? 'The threads on this page have moved or are no longer relevant.'
-              : 'No relevant held discussions for this selection.'}
-          </p>
-        ) : null}
+          ) : null}
+          {pages.error ? (
+            <p role="alert">
+              Threads are unavailable.{' '}
+              <Button variant="ghost" size="compact" onClick={pages.retry}>
+                Retry
+              </Button>
+            </p>
+          ) : null}
+          {!pages.loaded && !pages.error ? <p role="status">Loading Threads…</p> : null}
+          {page?.mentionCoverage
+            ?.filter((coverage) => coverage.unknown > 0)
+            .map((coverage) => (
+              <p className="chat-missing-context" key={coverage.accountId}>
+                {summaries.find((value) => value.accountId === coverage.accountId)?.label ?? 'Slack'}:{' '}
+                {coverage.pending
+                  ? 'Checking older Slack mention evidence.'
+                  : 'Some older Slack broadcast evidence is unavailable.'}{' '}
+                {coverage.unknown.toLocaleString()} held messages have unknown broadcast evidence.
+              </p>
+            ))}
+          {pages.loaded && !pages.error && pages.rows.length === 0 ? (
+            <p className="brief-inbox__empty">
+              {pages.index > 0
+                ? 'The threads on this page have moved or are no longer relevant.'
+                : 'No relevant held discussions for this selection.'}
+            </p>
+          ) : null}
+          {pages.loaded ? (
+            <ChatThreadFeed
+              key={JSON.stringify(scope)}
+              threads={threads}
+              scope={scope}
+              revision={revision}
+              onOpen={onOpen}
+            />
+          ) : null}
+        </div>
         {pages.loaded ? (
-          <ChatThreadFeed
-            key={JSON.stringify(scope)}
-            threads={threads}
-            scope={scope}
-            revision={revision}
-            onOpen={onOpen}
+          <PageControls
+            index={pages.index}
+            pageSize={CHAT_THREAD_PAGE_SIZE}
+            rowCount={pages.rows.length}
+            total={page?.total ?? null}
+            hasPrevious={pages.hasPrevious}
+            hasNext={pages.hasNext}
+            loading={pages.loading}
+            onPrevious={pages.previous}
+            onNext={pages.next}
+            label="Threads"
+            noun="threads"
           />
         ) : null}
-      </div>
-      {pages.loaded ? (
-        <PageControls
-          index={pages.index}
-          pageSize={CHAT_THREAD_PAGE_SIZE}
-          rowCount={pages.rows.length}
-          total={page?.total ?? null}
-          hasPrevious={pages.hasPrevious}
-          hasNext={pages.hasNext}
-          loading={pages.loading}
-          onPrevious={pages.previous}
-          onNext={pages.next}
-          label="Threads"
-          noun="threads"
-        />
-      ) : null}
+      </PaneMediaPreview>
     </div>
   );
 }

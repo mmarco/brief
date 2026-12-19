@@ -19,7 +19,23 @@ export interface PeopleReviewCounts {
   incomplete: boolean;
 }
 
+/** A group is one decision. Candidates are in merge survivor order. */
+export interface ContactNameMatch {
+  kind: 'name-match';
+  contactId: string;
+  revision: string;
+  candidates: Array<{
+    contactId: string;
+    displayName: string;
+    identifier: string;
+    source: string;
+    reason: string;
+    itemCount: number;
+  }>;
+}
+
 export type PeopleReviewItem =
+  | ContactNameMatch
   | {
       kind: 'new-sender';
       contactId: string;

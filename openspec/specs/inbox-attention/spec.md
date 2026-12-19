@@ -392,7 +392,7 @@ Opening and closing:
 - At most 1 card SHALL be open. The card SHALL stay inside the window, and its content SHALL scroll when the window is too small.
 
 Content:
-- The identity area SHALL lead with the displayed Contact. When its profile is available, the avatar, name and identity text SHALL form one profile link, without separate View profile text. Hovering or focusing that link SHALL underline only the name and SHALL show visible keyboard focus. When the profile is unavailable, the identity SHALL have no link. The muted source mark, source name and account, channel or conversation SHALL remain outside the link at the bottom right, with wrapped text. On Drafts & Sent the source details SHALL also name the place of the item. On Starred they SHALL also name where the star is set.
+- The card SHALL show the Contact identity as plain text. Show one muted source row with the logo, source and available account, channel or conversation. Preserve the item location for Drafts & Sent and the star location for Starred. Only View profile SHALL open an available profile. Keep Attention rules separate.
 - For exactly 1 resolved Contact with an editable setting, a divider SHALL separate the identity area from an Attention rules area. The heading SHALL say "Attention rules". Reset SHALL sit beside that heading only when this Contact has an explicit override. The area SHALL show Always, By priority and Never in the existing setting control. A choice SHALL create a personal override for that Contact on every source. Reset SHALL restore current inheritance.
 - What do these do? SHALL be closed by default. It SHALL open inside the card below the setting with one entry for each choice, its level mark, its name and its effect. Selecting it again SHALL close it.
 - The card SHALL NOT show a reason sentence, a provenance line or a group label for the setting.
@@ -403,7 +403,8 @@ After a save, the lists and the counts SHALL refresh. If the row stays in its se
 
 #### Scenario: Hover a mail sender
 - **WHEN** the pointer rests on "Anna Lindqvist" on a Gmail row from the Work account, and Anna is 1 resolved Contact on Always
-- **THEN** the name is underlined, a card opens under the row with a linked Anna Lindqvist identity row without View profile text, then muted "Gmail · Work" at the identity area's bottom right, a divider, Attention rules and the setting with Always selected, the help is closed, the row is not selected, and no message is marked read
+- **THEN** the card shows Anna Lindqvist, one muted Gmail account row, View profile, a divider and Attention rules with Always selected
+- **AND** help stays closed, the row stays unselected and the message stays unread
 
 #### Scenario: Keyboard and Escape
 - **WHEN** the user moves focus to the sender trigger, presses Enter, moves to Never with the keyboard and presses Escape before choosing
@@ -427,11 +428,11 @@ After a save, the lists and the counts SHALL refresh. If the row stays in its se
 
 #### Scenario: Shown name differs from the deciding sender
 - **WHEN** a row previews a message from Bea while the message that decides its section is from Carl
-- **THEN** the card opened from "Bea" shows the displayed Contact's identity row as a profile link before the source details, and offers no setting
+- **THEN** the card opened from "Bea" shows the displayed Contact's plain identity, source details and View profile link, and offers no setting
 
 #### Scenario: A shared sender
 - **WHEN** two Contacts hold the sender's address
-- **THEN** the card shows a separate linked identity row for each resolved holder above the source details, and offers no setting
+- **THEN** the card shows one source summary and a separate View profile link for each resolved holder, and offers no setting
 
 #### Scenario: An unknown sender
 - **WHEN** the user selects Always for an unknown Contact in the card
@@ -454,8 +455,8 @@ After a save, the lists and the counts SHALL refresh. If the row stays in its se
 - **THEN** the sender inherits its current default again, and the row is in the section that the inherited setting gives
 
 #### Scenario: Open the displayed person's profile
-- **WHEN** the user opens the sender card for a Contact with an available profile and activates the identity row
-- **THEN** the full avatar, name and identity row opens that Contact's profile, without separate View profile text
+- **WHEN** the user opens the sender card for a Contact with an available profile and activates View profile
+- **THEN** the link opens that Contact and the avatar and identity remain noninteractive
 - **AND** opening the card or its profile link neither selects the conversation nor marks it read
 
 #### Scenario: Reset appears only for an override
@@ -465,16 +466,16 @@ After a save, the lists and the counts SHALL refresh. If the row stays in its se
 
 #### Scenario: Narrow identity area
 - **WHEN** the account or conversation name is long at a compact window width
-- **THEN** the muted source details wrap at the bottom right of the identity area without clipping profile access or attention controls
+- **THEN** the muted source details wrap below the identity without clipping profile access or attention controls
 
 #### Scenario: Profile link hover and keyboard focus
 - **WHEN** the user hovers the avatar or name, or focuses the available profile link by keyboard
-- **THEN** only the Contact name gains an underline
+- **THEN** the name stays plain and only View profile becomes bold, blue and underlined on link hover or focus
 - **AND** the link shows visible keyboard focus without placing the source details or attention actions inside it
 
 #### Scenario: Shared holder profiles
 - **WHEN** two Contacts hold the displayed sender identity
-- **THEN** each resolved holder has a separate profile link for that holder's identity row
+- **THEN** each resolved holder has a separate View profile link beside plain identity text
 - **AND** no holder gets an editable attention control merely because its profile is linked
 
 #### Scenario: Unavailable profile

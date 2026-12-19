@@ -30,7 +30,7 @@ const UNREAD_COUNT_BATCH = 200;
  * in SQL without the parent preview, follow or subscription columns. A source without discussions (WhatsApp) issues
  * no statement.
  */
-export function countChatThreads(db: Db, request: ChatThreadCountRequest): number {
+export function countChatThreads(db: Db, request: ChatThreadCountRequest, now = Date.now()): number {
   let total = 0;
   for (const a of chatScopeAccounts(db, request.scope)) {
     const adapter = CHAT_ADAPTERS[a.source];
@@ -56,6 +56,7 @@ export function countChatThreads(db: Db, request: ChatThreadCountRequest): numbe
           ),
           members: r.members ?? [],
         })),
+        now,
       );
   }
   return total;
@@ -90,19 +91,19 @@ interface PageFacts {
  */
 type FactRoots = ReadonlyArray<{ native: string; parentId: string; root: string; members: string[] }>;
 /** The facts statements' bindings: each root is `j.value` = `[native, parentId, root, members]`. */
-const factParams = (source: ChatSource, accountId: string, roots: FactRoots) => ({
-  ...readStateParams(accountId),
+const factParams = (source: ChatSource, accountId: string, roots: FactRoots, now: number) => ({
+  ...readStateParams(accountId, now),
   source,
   roots: JSON.stringify(roots.map((r) => [r.native, r.parentId, r.root, r.members])),
 });
 /** How many of one account's roots the feed shows with `unread` above zero: the page's own detail SQL, counted. */
-function unreadRootCount(db: Db, source: ChatSource, accountId: string, roots: FactRoots): number {
+function unreadRootCount(db: Db, source: ChatSource, accountId: string, roots: FactRoots, now: number): number {
   const row = db
     .prepare(`SELECT count(*) n FROM json_each(@roots) j WHERE (${CHAT_ADAPTERS[source].threadPageDetailSql})->>1 > 0`)
-    .get(factParams(source, accountId, roots)) as { n: number };
+    .get(factParams(source, accountId, roots, now)) as { n: number };
   return row.n;
 }
-function pageFacts(db: Db, source: ChatSource, accountId: string, roots: FactRoots): PageFacts[] {
+function pageFacts(db: Db, source: ChatSource, accountId: string, roots: FactRoots, now: number): PageFacts[] {
   const adapter = CHAT_ADAPTERS[source];
   const table = adapter.table,
     native = adapter.conversation,
@@ -117,7 +118,7 @@ function pageFacts(db: Db, source: ChatSource, accountId: string, roots: FactRoo
   ${adapter.threadPageReasonsSql} reasons
   FROM json_each(@roots) j ORDER BY j.key`,
     )
-    .all(factParams(source, accountId, roots)) as PageFacts[];
+    .all(factParams(source, accountId, roots, now)) as PageFacts[];
 }
 
 /** A listed root's reasons, in display order (followed, mention, broadcasts, replied, authored). */
@@ -176,6 +177,7 @@ export function listChatThreads(db: Db, request: ChatPageRequest, now = Date.now
         root,
         members: r.members ?? [],
       })),
+      now,
     );
     own.forEach(({ r }, i) => facts.set(r, read[i]!));
   }

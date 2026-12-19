@@ -110,6 +110,7 @@ async function mount(
               { className: 'chat-action-message' },
               React.createElement(ChatMessageActions, {
                 recordId: id,
+                timestamp: Date.now(),
                 expected,
                 unavailable,
                 onReadChoice: chosen,
@@ -125,6 +126,12 @@ async function mount(
     ),
   );
 }
+it('matches the message star to every adjacent toolbar glyph', async () => {
+  await mount();
+  const icons = [...host.querySelectorAll<HTMLElement>('.chat-message-actions .brief-icon')];
+  expect(icons.length).toBeGreaterThan(1);
+  expect([...new Set(icons.map((icon) => icon.style.fontSize))]).toEqual(['16px']);
+});
 const button = (name: string) => host.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)!;
 async function key(node: Element, value: string): Promise<void> {
   await act(async () => node.dispatchEvent(new KeyboardEvent('keydown', { key: value, bubbles: true })));

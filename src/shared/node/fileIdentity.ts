@@ -1,7 +1,7 @@
 import { constants, type BigIntStats } from 'node:fs';
 import { lstat, open, type FileHandle } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { isAbsolute, join, parse, resolve, sep } from 'node:path';
+import { isAbsolute, join, parse, resolve, sep, toNamespacedPath } from 'node:path';
 
 /** Physical identifiers remain text through persistence and worker messages. */
 export interface FileIdentity {
@@ -41,7 +41,8 @@ function normalizedWindowsPath(path: string): string {
     .toLowerCase();
 }
 function checkedWindowsPath(path: string): WindowsFacts {
-  const facts = nativeFacts().inspectPath(path);
+  // The native Win32 open needs an extended-length path for nested private files.
+  const facts = nativeFacts().inspectPath(toNamespacedPath(path));
   requireFact(
     !(facts.attributes & 0x400) &&
       facts.requestedPath &&

@@ -113,12 +113,6 @@ export interface HandlerGuard {
 const defaultGuard: HandlerGuard = { now: () => performance.now(), log: (line) => console.warn(line) };
 
 /**
- * Requests that still run after the quit started: Undo of a send that the quit drains (REV-32, D4). The quit's compose
- * step drains that send before the database closes, and the composer shows Undo while the countdown runs.
- */
-const DURING_QUIT: ReadonlySet<RequestName> = new Set<RequestName>(['composeUndo']);
-
-/**
  * Register every declared request. Throws at startup when a request has no
  * handler or a handler answers no declared request.
  *
@@ -128,8 +122,8 @@ const DURING_QUIT: ReadonlySet<RequestName> = new Set<RequestName>(['composeUndo
  *
  * After the quit started (`quitting`), main stops the readers and closes the
  * database, so a request that arrives then is not run: its call stays open
- * and closes with the window. Main logs nothing for it. Only DURING_QUIT
- * requests still run.
+ * and closes with the window. The send coordinator alone must receive a late
+ * Send so it can record the quit refusal without dispatching.
  */
 export function registerAll(
   ipc: IpcLike,
@@ -152,7 +146,7 @@ export function registerAll(
     const impl = handlers[name] as (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown;
     ipc.handle(spec.channel, (event, ...args) => {
       if (!isTrustedSender(event, check)) throw new IpcSenderError(name);
-      if (quitting() && !DURING_QUIT.has(name)) return new Promise<never>(() => undefined);
+      if (quitting() && name !== 'composeSend') return new Promise<never>(() => undefined);
       let lane: 'foreground' | 'background' = 'foreground';
       if (args.length === 1 && typeof args[0] === 'object' && args[0] !== null && '__briefRead' in args[0]) {
         const envelope = backgroundReadEnvelope.safeParse(args[0]);

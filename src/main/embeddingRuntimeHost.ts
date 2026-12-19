@@ -1,6 +1,6 @@
 /**
  * Where the bundled Ollama lives and how main builds its embedding runtime (self-contained-mac-install D4).
- * Precedence for the binary, macOS only:
+ * Precedence for the binary on macOS and Windows ARM64:
  *
  *   1. BRIEF_OLLAMA_BINARY in a dev build (dev/test only). It also skips the user's Ollama at the standard address,
  *      so a fixture pointed at a missing file shows the unavailable state even while the owner's Ollama runs.
@@ -9,7 +9,7 @@
  *      the shared dev bundle (that would re-sign Brief-Dev.app), so the dev branch is chosen by isDevBuild, never
  *      app.isPackaged, which is TRUE for the dev bundle.
  *
- * Outside macOS nothing is bundled: Brief keeps using a user-run Ollama at the standard address, as before.
+ * Windows uses ollama.exe. Other targets require a user-run Ollama at the standard address.
  * The bundled runtime keeps its models in <userData>/models/ollama.
  */
 import { app } from 'electron';
@@ -22,6 +22,7 @@ import { createOwnedChildRecord } from './ownedChildRecord.js';
 
 export interface OllamaRuntimeFacts {
   platform?: NodeJS.Platform;
+  arch?: NodeJS.Architecture;
   env: NodeJS.ProcessEnv;
   devBuild: boolean;
   /** The checkout the dev launcher ran from (BRIEF_DEV_PROJECT_DIR) or app.getAppPath(). */
@@ -33,13 +34,16 @@ export type OllamaRuntimePlan =
   { kind: 'bundled'; binaryPath: string; modelsDir: string; probeExternal: boolean } | { kind: 'external' };
 
 export function ollamaRuntimePlan(facts: OllamaRuntimeFacts): OllamaRuntimePlan {
-  if ((facts.platform ?? process.platform) !== 'darwin') return { kind: 'external' };
+  const platform = facts.platform ?? process.platform;
+  const windows = platform === 'win32' && (facts.arch ?? process.arch) === 'arm64';
+  if (platform !== 'darwin' && !windows) return { kind: 'external' };
+  const executable = windows ? 'ollama.exe' : 'ollama';
   const modelsDir = join(facts.userData, 'models', 'ollama');
   const override = helperBinaryOverride('BRIEF_OLLAMA_BINARY', { env: facts.env, devBuild: facts.devBuild });
   if (override) return { kind: 'bundled', binaryPath: override, modelsDir, probeExternal: false };
   const binaryPath = facts.devBuild
-    ? resolve(facts.projectDir, 'resources', 'ollama', 'ollama')
-    : join(facts.resourcesPath, 'ollama', 'ollama');
+    ? resolve(facts.projectDir, 'resources', 'ollama', executable)
+    : join(facts.resourcesPath, 'ollama', executable);
   return { kind: 'bundled', binaryPath, modelsDir, probeExternal: true };
 }
 
@@ -75,9 +79,11 @@ export function createMainEmbeddingRuntime(
   userData?: string,
 ): EmbeddingRuntime {
   if (plan.kind === 'external') return externalOnly();
-  const record = userData
-    ? createOwnedChildRecord({ userData, name: 'ollama', binaryPath: plan.binaryPath, ...(log ? { log } : {}) })
-    : null;
+  // The Windows job owns the server and its inference runners. Its PID belongs to the host.
+  const record =
+    userData && process.platform !== 'win32'
+      ? createOwnedChildRecord({ userData, name: 'ollama', binaryPath: plan.binaryPath, ...(log ? { log } : {}) })
+      : null;
   return createEmbeddingRuntime({
     probe,
     spawn: record

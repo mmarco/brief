@@ -27,6 +27,15 @@ export function parseInboxCustomMonths(value: string): number | null {
   return /^\d+$/.test(value.trim()) && Number.isSafeInteger(months) && months > 0 ? months : null;
 }
 
+export function inboxReadBounds(now = Date.now()): InboxDateBounds {
+  return inboxDateBounds('30-days', now);
+}
+
+export function hasReadStatus(timestamp: number | null | undefined, now = Date.now()): boolean {
+  const { from, before } = inboxReadBounds(now);
+  return timestamp != null && timestamp >= from && timestamp < before;
+}
+
 export function inboxDateBounds(range: InboxDateRange, now = Date.now()): InboxDateBounds {
   const from = new Date(now);
   from.setHours(0, 0, 0, 0);

@@ -30,8 +30,8 @@ import { useWarmPages } from '../lib/warmPages';
 import { usePeopleReviewCount, usePeopleReviewCountOwner } from '../lib/usePeopleReviewCount.js';
 import { ComposeGuard } from './compose/ComposeGuard';
 import { SearchPickerProvider } from '../lib/searchPickerContext.js';
+import { isBrandId } from '../../../shared/web/sourceBrands.js';
 
-const COMPACT_NAV_QUERY = '(max-width: 1100px)';
 const PEOPLE_LIST_ID = 'brief-people-list';
 /** The People decisions that wait; none while the count is 0, pending or unavailable. */
 function PeopleReviewBadge(): JSX.Element | null {
@@ -48,14 +48,15 @@ function PeopleReviewBadge(): JSX.Element | null {
   );
 }
 
-function useCompactNavigation(routeKey: string): boolean {
+function useCompactNavigation(routeKey: string, sourceSettings: boolean): boolean {
+  const maxWidth = sourceSettings ? 1039 : 1100;
+  const mediaQuery = `(max-width: ${maxWidth}px)`;
   const isCompact = (): boolean =>
-    window.innerWidth <= 1100 ||
-    (typeof window.matchMedia === 'function' && window.matchMedia(COMPACT_NAV_QUERY).matches);
+    window.innerWidth <= maxWidth || (typeof window.matchMedia === 'function' && window.matchMedia(mediaQuery).matches);
   const [compact, setCompact] = useState(isCompact);
 
   useLayoutEffect(() => {
-    const query = typeof window.matchMedia === 'function' ? window.matchMedia(COMPACT_NAV_QUERY) : null;
+    const query = typeof window.matchMedia === 'function' ? window.matchMedia(mediaQuery) : null;
     const update = (): void => setCompact(isCompact());
     update();
     // Electron can apply native zoom after the media-query check. Recheck
@@ -78,7 +79,7 @@ function useCompactNavigation(routeKey: string): boolean {
       window.removeEventListener('resize', update);
       window.visualViewport?.removeEventListener('resize', update);
     };
-  }, [routeKey]);
+  }, [routeKey, maxWidth, mediaQuery]);
   return compact;
 }
 
@@ -171,22 +172,20 @@ function SidebarContents({
   // One control for both states. It moves between the rail and the footer row, so after the change focus goes to the
   // new instance, which names the opposite action (D8).
   const toggle = onToggleCollapsed && (
-    <RailTip label={collapsed ? 'Expand navigation' : 'Collapse navigation'} show>
-      <IconButton
-        type="button"
-        className="sidebar__collapse"
-        size="compact"
-        data-testid="navigation-collapse-toggle"
-        label={collapsed ? 'Expand navigation' : 'Collapse navigation'}
-        ref={toggleRef}
-        onClick={() => {
-          refocus.current = true;
-          onToggleCollapsed();
-        }}
-      >
-        <Icon name={collapsed ? 'left_panel_open' : 'left_panel_close'} size={18} />
-      </IconButton>
-    </RailTip>
+    <IconButton
+      type="button"
+      className="sidebar__collapse"
+      size="compact"
+      data-testid="navigation-collapse-toggle"
+      label={collapsed ? 'Expand navigation' : 'Collapse navigation'}
+      ref={toggleRef}
+      onClick={() => {
+        refocus.current = true;
+        onToggleCollapsed();
+      }}
+    >
+      <Icon name={collapsed ? 'left_panel_open' : 'left_panel_close'} size={18} />
+    </IconButton>
   );
   return (
     <TooltipProvider delayDuration={400}>
@@ -341,7 +340,8 @@ function ShellLayout({ children }: AppShellProps): JSX.Element {
     returnAssistantFocus.current = false;
     assistantRef.current?.focus();
   }, [dockOpen]);
-  const compact = useCompactNavigation(`${location.pathname}${location.search}`);
+  const section = matchPath('/settings/:section', location.pathname)?.params.section;
+  const compact = useCompactNavigation(location.key, section !== undefined && isBrandId(section));
   // The rail is a desktop-width layout only: the compact sheet is always wide (left-navigation-layout).
   const layout = useNavigationLayout();
   const collapsed = !compact && layout.collapsed;

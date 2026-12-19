@@ -4,6 +4,7 @@
  * the address's choice changes; an Inbox address with none takes the saved one (replace). Never in browser
  * storage.
  */
+import { useReadDay } from './useReadDay';
 import {
   createContext,
   useCallback,
@@ -112,24 +113,9 @@ export function InboxChoiceProvider({ children }: { children: ReactNode }): JSX.
     [sortRevision, setSortRevision] = useState(0),
     [loaded, setLoaded] = useState(false),
     [error, setError] = useState<string | null>(null);
-  const [dateNow, setDateNow] = useState(Date.now);
+  const dateNow = useReadDay();
   const standardDates = useSessionDateRange(DEFAULT_INBOX_DATE_RANGE, dateNow);
   const priorityDates = useSessionDateRange('14-days', dateNow);
-  useEffect(() => {
-    let timer: number;
-    const update = (): void => {
-      window.clearTimeout(timer);
-      const now = Date.now();
-      setDateNow(now);
-      timer = window.setTimeout(update, inboxDateBounds(DEFAULT_INBOX_DATE_RANGE, now).before - now);
-    };
-    update();
-    window.addEventListener('focus', update);
-    return () => {
-      window.clearTimeout(timer);
-      window.removeEventListener('focus', update);
-    };
-  }, []);
   const errorRef = useRef<string | null>(null);
   const showError = useCallback((value: string | null) => {
     errorRef.current = value;

@@ -10,7 +10,7 @@ test('Ask send keeps its square and saved-thread Delete keeps its fine target wh
   try {
     const page = await lab.launch();
     await page.setViewportSize({ width: 1440, height: 1000 });
-    await lab.selectBackend('llamacpp');
+    await lab.selectBackend('ollama');
     await page.evaluate(() => {
       location.hash = '/ask';
     });

@@ -4,6 +4,7 @@ import { seedRecord } from '../rag/testing';
 import { catalogEntry, slackHarness, slackMessage, party, type SlackHarness } from '../testing/slack';
 import { slackMessageKey } from '../../source/contract';
 import { readInboxChatHistory } from './inboxChatHistory';
+import { commitTeamsPage, teamsRecordId, teamsTestMessage } from '../testing/teams';
 let db: Db, h: SlackHarness;
 beforeEach(() => {
   db = open(':memory:');
@@ -94,4 +95,53 @@ it('keeps iMessage ancestry and WhatsApp quotes source-native and bounds request
   });
   expect(readInboxChatHistory(db, { scope: {}, recordId: wa.id, limit: 50 }).discussion).toBeNull();
   expect(() => readInboxChatHistory(db, { scope: {}, recordId: child.id, limit: 51 })).toThrow('invalid-inbox-history');
+});
+
+// unify-teams-shared-surfaces 5.9 (with 4.4): an Inbox target of a Teams conversation pages its held history through
+// the shared reads, and a reply opens with its channel post and the thread.
+it('pages a Teams conversation and a channel thread from an Inbox target', () => {
+  const key = 'tenant:alex@example.org';
+  const at = 1_800_000_000_000;
+  commitTeamsPage(db, key, {
+    conversations: [
+      { kind: 'direct', id: 'dm', name: 'Mina Torres' },
+      { kind: 'channel', id: 'general', teamId: 'team', name: 'General' },
+    ],
+    messages: [
+      ...Array.from({ length: 60 }, (_, i) => teamsTestMessage('dm', `m-${i}`, at + i)),
+      teamsTestMessage('general', 'post', at, { mentionsSelf: true }),
+      ...Array.from({ length: 3 }, (_, i) => teamsTestMessage('general', `reply-${i}`, at + 1 + i, { parent: 'post' })),
+    ],
+  });
+  const newest = teamsRecordId(db, key, 'dm', 'm-59');
+  const main = readInboxChatHistory(db, { scope: {}, recordId: newest, limit: 25 });
+  expect(main.history.conversation).toMatchObject({ source: 'teams', label: 'Mina Torres' });
+  expect(main.history.messages.length).toBeLessThanOrEqual(25);
+  expect(main.history.messages.at(-1)?.id).toBe(newest);
+  // Paging older reaches the first held message once each.
+  let window = main;
+  let held = main.history.messages;
+  while (window.history.olderCursor) {
+    window = readInboxChatHistory(db, {
+      scope: {},
+      recordId: newest,
+      limit: 25,
+      cursor: window.history.olderCursor,
+      direction: 'older',
+    });
+    held = [...window.history.messages, ...held];
+  }
+  expect(held.map((m) => m.id)).toEqual(Array.from({ length: 60 }, (_, i) => teamsRecordId(db, key, 'dm', `m-${i}`)));
+  // A reply: the channel shows its post, and the thread its replies.
+  const reply = teamsRecordId(db, key, 'general', 'reply-2');
+  const channel = readInboxChatHistory(db, { scope: {}, recordId: reply, limit: 25 });
+  const post = teamsRecordId(db, key, 'general', 'post');
+  expect(channel.history.messages.map((m) => m.id)).toEqual([post]);
+  expect(channel.discussion).toEqual({ parentId: 'post', originalId: post });
+  const thread = readInboxChatHistory(db, { scope: {}, recordId: reply, limit: 25, parentId: 'post' });
+  // The thread lists the replies; its original comes beside them, as for a Slack thread.
+  expect(thread.history.messages.map((m) => m.id)).toEqual(
+    [0, 1, 2].map((i) => teamsRecordId(db, key, 'general', `reply-${i}`)),
+  );
+  expect(thread.original).toMatchObject({ id: post });
 });

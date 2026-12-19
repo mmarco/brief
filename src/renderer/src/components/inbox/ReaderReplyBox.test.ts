@@ -9,6 +9,7 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { createMemoryRouter, RouterProvider, useSearchParams } from 'react-router-dom';
 import { ChatStateProvider } from '../../lib/chatState';
+import { ComposeGuard } from '../compose/ComposeGuard';
 import { setBriefForTests } from '../../lib/brief.js';
 import type { ChatDraft, SourceConversation, SourceConversationRef } from '../../../../shared/web/chat';
 import type { WhatsappQuoteRef } from '../../../../shared/web/whatsappSend';
@@ -27,9 +28,10 @@ import { InboxReplyLayout } from './InboxReplyLayout';
 import type { ReaderReply } from './readerReplyContext';
 
 // The mail box's editor: a plain field with one formatting control, so typing and formatting are exact in jsdom.
-vi.mock('../compose/EmailBodyEditor', async () => {
+vi.mock('../compose/EmailBodyEditor', async (importOriginal) => {
   const React = await import('react');
   return {
+    ...(await importOriginal<typeof import('../compose/EmailBodyEditor')>()),
     EmailBodyEditor: React.forwardRef(function EmailBodyEditor(
       p: { markdown: string; externalVersion?: number; onChange(markdown: string): void; readOnly: boolean },
       ref: React.Ref<unknown>,
@@ -170,6 +172,8 @@ beforeEach(() => {
     onChatCatalogChanged: () => () => {},
     onChatLocalChanged: () => () => {},
     onSourceDataChanged: () => () => {},
+    onComposeQuit: () => () => {},
+    onComposeStatus: () => () => {},
     onConnectorStatusChanged: () => () => {},
     chatReadJobs: async () => [],
     listConnectorStatus: async () => [],
@@ -216,6 +220,7 @@ async function mount(props: Partial<Parameters<typeof ReaderReplyBox>[0]> & { so
   await act(async () => root.render(React.createElement(RouterProvider, { router: router! })));
   await act(async () => vi.advanceTimersByTimeAsync(0));
 }
+const richField = () => host.querySelector('.chat-rich-editor[role="textbox"]');
 const textarea = () => host.querySelector<HTMLTextAreaElement>('textarea');
 const iconButton = (label: string) => host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
 async function type(body: string): Promise<void> {
@@ -292,8 +297,8 @@ it('Slack thread target shows Replying in thread and returns to the conversation
   expect(host.textContent).toContain('Replying in thread');
   expect(api.chatDraftForConversation).toHaveBeenLastCalledWith(refs.slack, '1700000000.000100');
   expect(textarea()!.value).toBe('');
-  expect(textarea()!.getAttribute('aria-label')).toBe('Reply message');
-  expect(document.activeElement).toBe(textarea());
+  expect(richField()!.getAttribute('aria-label')).toBe('Reply message');
+  expect(document.activeElement).toBe(richField());
   await type('Thread text');
   await settle();
   expect(api.saveChatDraft).toHaveBeenLastCalledWith(
@@ -307,7 +312,7 @@ it('Slack thread target shows Replying in thread and returns to the conversation
   expect(host.textContent).not.toContain('Replying in thread');
   expect(api.chatDraftForConversation).toHaveBeenLastCalledWith(refs.slack, null);
   expect(textarea()!.value).toBe('Channel text');
-  expect(textarea()!.getAttribute('aria-label')).toBe('Message');
+  expect(richField()!.getAttribute('aria-label')).toBe('Message');
 });
 
 // inbox-conversations: a reply summary and the Thread's Back switch the Inbox box between channel and thread without
@@ -400,7 +405,7 @@ it('WhatsApp quote target keeps saved text', async () => {
   expect(textarea()!.value).toBe('Saved text');
   expect(host.textContent).toContain('Replying to selected WhatsApp message');
   expect(iconButton('Remove quote')).not.toBeNull();
-  expect(document.activeElement).toBe(textarea());
+  expect(document.activeElement).toBe(richField());
   // The quote saves into the same conversation draft with its text, never a thread draft; nothing is sent.
   expect(api.saveChatDraft).toHaveBeenLastCalledWith(
     expect.objectContaining({
@@ -506,7 +511,17 @@ function Routed(): React.JSX.Element {
 }
 async function mountRouted(): Promise<void> {
   router = createMemoryRouter(
-    [{ path: '/inbox', element: React.createElement(ChatStateProvider, null, React.createElement(Routed)) }],
+    [
+      {
+        path: '/inbox',
+        element: React.createElement(
+          ChatStateProvider,
+          null,
+          React.createElement(ComposeGuard),
+          React.createElement(Routed),
+        ),
+      },
+    ],
     { initialEntries: ['/inbox?record=a'] },
   );
   await act(async () => root.render(React.createElement(RouterProvider, { router: router! })));
@@ -527,7 +542,7 @@ it('saves pending text before an unavailable conversation hides the box', async 
 });
 
 // Value: protects=choosing another Inbox row right after typing keeps the text ("Draft survives another row"): the
-// row choice changes the URL search, and ChatComposer's leave guard saves before it proceeds; fails_when=the 350 ms
+// row choice changes the URL search, and the shared leave guard saves before it proceeds; fails_when=the 350 ms
 // save is dropped on unmount; why_new=task 7 fix round 1; seam=memory data router and the saveChatDraft stub
 it('a draft typed just before choosing another row returns with its conversation', async () => {
   await mountRouted();
@@ -721,7 +736,7 @@ it('queues opener focus while the chat draft is still loading', async () => {
   await mount({ source: 'slack' });
   await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="reader-reply-opener"]')!.click());
   await act(async () => release(null));
-  expect(document.activeElement).toBe(host.querySelector('textarea'));
+  expect(document.activeElement).toBe(richField());
   expect(api.saveChatDraft).not.toHaveBeenCalled();
 });
 

@@ -8,9 +8,11 @@ import { listSourceSyncSnapshots } from '../../db/source/sourceSyncStatus';
  * indexing, embedding and search here, the only connection that loads
  * sqlite-vec. Foreground queries preempt background embedding.
  */
-import { open, type Db } from '../../db/index';
+import { open, setBusyTimeout, type Db } from '../../db/index';
 import { loadSqliteVec } from '../sqliteVecExtension';
 import { LocalEmbedding } from '../localEmbedding';
+import { config, discoverFiles, importBounds } from '../../db/fileIndex/queue';
+import { embedFileChunks } from '../../db/fileIndex/search';
 import { setOllamaOrigin } from '../localOllama';
 import { initializeVecTables } from '../../db/rag/schema';
 import { ragIndexing, rebuildRagIndex, stepRagIndex } from '../../db/rag/indexer';
@@ -29,6 +31,16 @@ import { describeSyncError } from '../sourceSyncErrors';
 
 type QueryMessage = Extract<RetrievalRequest, { type: 'query' }>;
 export const EMBED_RETRY_MS = 30_000;
+/**
+ * How long a background index or vector write waits for another writer. The wait is synchronous, so it holds this
+ * worker's one thread: with the connection default (5 s, src/db/index.ts) a heavy import made the Settings status reads
+ * pass their 5 s limit. A refused write stays queued, and the next tick tries it again.
+ */
+export const BACKGROUND_BUSY_MS = 100;
+/** A user's Rebuild waits for the other writer as every foreground write does. */
+const FOREGROUND_BUSY_MS = 5000;
+const isBusy = (error: unknown): boolean =>
+  error !== null && typeof error === 'object' && 'code' in error && String(error.code).startsWith('SQLITE_BUSY');
 
 export function createRetrievalWorker(
   db: Db,
@@ -43,6 +55,7 @@ export function createRetrievalWorker(
   } catch {
     /* Lexical search remains available without the extension. */
   }
+  setBusyTimeout(db, BACKGROUND_BUSY_MS);
   const embedding: ChunkEmbedder = embeddingOverride ?? new LocalEmbedding();
   const abort = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -51,6 +64,8 @@ export function createRetrievalWorker(
   const foreground = new Map<number, AbortController>();
   /** After a failed embedding batch (model offline), wait before calling the model again. */
   let embedRetryAt = 0;
+  let nextDiscovery = 0;
+  let lastConfig = '';
 
   /** Records still to index, or chunks still to embed with a servable model. */
   function busy(): boolean {
@@ -213,7 +228,14 @@ export function createRetrievalWorker(
         });
         return;
       }
-      if (msg.type === 'rebuild') rebuildRagIndex(db);
+      if (msg.type === 'rebuild') {
+        setBusyTimeout(db, FOREGROUND_BUSY_MS);
+        try {
+          rebuildRagIndex(db);
+        } finally {
+          setBusyTimeout(db, BACKGROUND_BUSY_MS);
+        }
+      }
       send({ id: msg.id, type: 'result', value: status() });
     } catch (error) {
       send({
@@ -228,6 +250,12 @@ export function createRetrievalWorker(
     if (abort.signal.aborted) return;
     try {
       await stepRagIndex(db, abort.signal);
+      const settings = config(db);
+      if (settings && (Date.now() >= nextDiscovery || JSON.stringify(settings) !== lastConfig)) {
+        discoverFiles(db, settings.policy.excluded, { ...importBounds(db), ...settings.windows });
+        lastConfig = JSON.stringify(settings);
+        nextDiscovery = Date.now() + 30000;
+      }
     } catch {
       /* Durable work stays queued for the next tick. */
     }
@@ -242,8 +270,10 @@ export function createRetrievalWorker(
         background = controller;
         try {
           await stepEmbed(db, embedding, controller.signal);
-        } catch {
-          if (!controller.signal.aborted)
+          if (!controller.signal.aborted) await embedFileChunks(db, embedding, controller.signal);
+        } catch (error) {
+          // Retry a busy database on the next tick for both message and file embeddings.
+          if (!controller.signal.aborted && !isBusy(error))
             embedRetryAt =
               Date.now() + EMBED_RETRY_MS; /* Model offline: chunks stay unembedded, search stays lexical. */
         } finally {

@@ -75,6 +75,7 @@ export interface RagHit extends RetrievalProvenance {
 }
 
 export interface RagResult {
+  files?: import('./fileIndex').FileMatch[];
   hits: RagHit[];
   modeRequested: RagMode;
   modeUsed: RagMode;

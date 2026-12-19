@@ -4,23 +4,24 @@
  * it (Google Calendar, Google Contacts, Google Drive). Each collector checks every request against its own call list
  * before the request starts, and maps the provider's answers to its own errors.
  *
- * - The app page must show the account's own address. A page for another address, or a visit that ends on another
- *   origin (the provider's sign-in page), throws `BrowserSignInNeededError`: Brief never reads one account's data
- *   under another account.
- * - A page without the observed call or without the address signal throws `BrowserNeedsUpdateError`.
+ * - The app page must show the account's own address. Another address prevents the read. Only a completed
+ *   redirect to the provider's sign-in origin or an authentication refusal establishes a lost session.
+ * - A missing startup call is transient. A loaded identity signal must still match the expected account.
  * - Each request waits for the pacer. A throttle answer slows the pacer and repeats within a fixed bound. A server
  *   failure or a lost response repeats within the same bound.
  *
  * Header values and cookies stay in the page (`observe.ts`). Errors hold code labels and statuses only.
  */
+import { downloadSessions } from './downloadSession';
 import type { Page } from 'playwright-core';
+import { providerStartup } from './providerStartup';
 import { BrowserNeedsUpdateError, BrowserSignInNeededError } from './errors';
 import {
   callInPage,
   fetchBytesInPage,
   InPageCallTimeoutError,
   observeRequest,
-  ObservedRequestGoneError,
+  RequestNotObservedError,
   type InPageBytes,
   type InPageCallOptions,
   type InPageResponse,
@@ -28,7 +29,7 @@ import {
   type RequestChange,
   type RequestMatch,
 } from './observe';
-import type { Pacer } from './pacing';
+import { pacedRequest, type Pacer } from './pacing';
 
 /** Where a Google web app shows the signed-in address: the account chip. */
 export const GOOGLE_ACCOUNT_CHIP = Object.freeze({
@@ -39,6 +40,7 @@ export const GOOGLE_ACCOUNT_CHIP = Object.freeze({
 export interface WebAppOptions {
   /** The app's origin, from the run spec. */
   origin: string | undefined;
+  signInOrigin?: string;
   /** The path and query of the app page that opens the account. */
   entry: string;
   /**
@@ -56,7 +58,7 @@ export interface WebAppOptions {
   account?: { address: string; selector: string; attribute?: string } | WebAppAccountRead;
   pacer: Pacer;
   signal: AbortSignal;
-  /** How long to wait for the app's first data call. Default 30 s. */
+  /** Optional shorter wait for the app's first data call, within the page startup window. */
   observeTimeoutMs?: number;
   /** Called before each request starts. It throws to stop before the request. */
   beforeRequest?: () => void;
@@ -87,7 +89,11 @@ export interface WebAppPage {
   observed: ObservedRequest;
 }
 
+const downloads = downloadSessions<WebAppPage>();
+
 export interface WebAppCall {
+  /** Only a read of an attachment can reuse an observed page across grants. */
+  download?: boolean;
   /** A path on the observed request's origin, or on `origin`. */
   path: string;
   /**
@@ -163,6 +169,12 @@ class OtherAccountShownError extends Error {
   }
 }
 
+/** The page could not load the app. The scheduler can try again. */
+export class AppPageUnavailableError extends Error {
+  override readonly name = 'AppPageUnavailableError';
+  readonly code = 'source-check-failed';
+}
+
 const retryable = (status: number): boolean => status === 0 || status === 408 || status >= 500;
 
 /** The address that a signal attribute shows, lower case, or null. */
@@ -181,15 +193,22 @@ export function createWebAppSession(page: Page, o: WebAppOptions): WebAppSession
 
   /**
    * Loads `entry`, and once more when that load did not finish (a failed navigation, the app's call not seen in time, no
-   * account shown yet). Only a second load of that kind is a changed app: 1 slow load must not stop every app of the
-   * account until the next check (real app re-run 2026-12-07).
+   * account shown yet). An observation timeout cannot establish a provider response change.
    */
   async function loadTwice(entry: string): Promise<WebAppPage> {
+    const startup = providerStartup(o.signal);
     try {
-      return await loadAt(entry);
+      return await loadAt(entry, startup);
     } catch (error) {
-      if (!(error instanceof BrowserNeedsUpdateError) || o.signal.aborted) throw error;
-      return loadAt(entry);
+      if (!(error instanceof BrowserNeedsUpdateError || error instanceof RequestNotObservedError) || o.signal.aborted)
+        throw error;
+      try {
+        if (Date.now() >= startup.until()) throw error;
+        return await loadAt(entry, startup);
+      } catch (retry) {
+        if (retry instanceof RequestNotObservedError) throw new AppPageUnavailableError('App request not observed');
+        throw retry;
+      }
     }
   }
 
@@ -198,21 +217,17 @@ export function createWebAppSession(page: Page, o: WebAppOptions): WebAppSession
       return await loadTwice(o.entry);
     } catch (error) {
       if (!(error instanceof OtherAccountShownError)) throw error;
-      if (o.switchEntry === undefined) throw new BrowserSignInNeededError();
-      try {
-        return await loadTwice(o.switchEntry);
-      } catch (again) {
-        throw again instanceof OtherAccountShownError ? new BrowserSignInNeededError() : again;
-      }
+      if (o.switchEntry === undefined) throw error;
+      return loadTwice(o.switchEntry);
     }
   }
 
-  async function loadAt(entry: string): Promise<WebAppPage> {
+  async function loadAt(entry: string, startup: ReturnType<typeof providerStartup>): Promise<WebAppPage> {
     const origin = o.origin;
     if (!origin) throw new BrowserNeedsUpdateError(o.where);
     o.assertCall('GET', entry);
     o.beforeRequest?.();
-    await o.pacer.beforeRequest(o.signal);
+    using _request = await pacedRequest(o.pacer, o.signal);
     let observed: ObservedRequest;
     try {
       observed = await observeRequest(
@@ -220,19 +235,32 @@ export function createWebAppSession(page: Page, o: WebAppOptions): WebAppSession
         { ...o.observe, ...(o.observeTimeoutMs ? { timeoutMs: o.observeTimeoutMs } : {}) },
         async () => {
           try {
-            await page.goto(`${origin}${entry}`, { waitUntil: 'domcontentloaded' });
+            await startup.navigate(page, `${origin}${entry}`, o.observeTimeoutMs === undefined ? undefined : 30_000);
           } catch (error) {
             if (isAbort(error, o.signal)) throw error;
-            throw new BrowserNeedsUpdateError(o.where);
+            throw new AppPageUnavailableError('Navigation failed');
           }
           // The provider sends a signed-out visitor to its sign-in page.
-          if (!onOrigin(page.url(), origin)) throw new BrowserSignInNeededError();
+          if (!onOrigin(page.url(), origin)) {
+            if (o.signInOrigin && onOrigin(page.url(), o.signInOrigin)) throw new BrowserSignInNeededError();
+            throw new AppPageUnavailableError('Unexpected page origin');
+          }
         },
         o.signal,
+        startup,
       );
     } catch (error) {
-      if (error instanceof BrowserSignInNeededError || isAbort(error, o.signal)) throw error;
-      if (!onOrigin(page.url(), origin)) throw new BrowserSignInNeededError();
+      if (
+        error instanceof BrowserSignInNeededError ||
+        error instanceof AppPageUnavailableError ||
+        isAbort(error, o.signal)
+      )
+        throw error;
+      // A signed-out app can send the visitor to the sign-in page from its own script, after the page loaded and before
+      // its call (Outlook on the web does): that is a sign-in, not a load that did not finish.
+      if (o.signInOrigin && onOrigin(page.url(), o.signInOrigin)) throw new BrowserSignInNeededError();
+      if (!onOrigin(page.url(), origin)) throw new AppPageUnavailableError('App did not load');
+      if (error instanceof RequestNotObservedError) throw error;
       throw new BrowserNeedsUpdateError(o.where);
     }
     if (o.account && 'read' in o.account) {
@@ -276,13 +304,23 @@ export function createWebAppSession(page: Page, o: WebAppOptions): WebAppSession
   }
 
   async function call(change: WebAppCall, errors: WebAppErrors): Promise<InPageResponse> {
+    const identity = change.download && o.account && 'read' in o.account ? o.account : undefined;
+    if (identity && !session) {
+      const previous = downloads.take(page, identity.address, o.origin);
+      if (
+        previous &&
+        addressIn(await identity.read(page).catch(() => null)) === identity.address.trim().toLowerCase()
+      ) {
+        session = Promise.resolve(previous);
+      }
+    }
     for (let attempt = 1; ; attempt++) {
       o.signal.throwIfAborted();
       const app = await open();
       const method = change.method ?? 'POST';
       o.assertCall(method, withQuery(change.path, change.query), change.origin);
       o.beforeRequest?.();
-      await o.pacer.beforeRequest(o.signal);
+      using _request = await pacedRequest(o.pacer, o.signal);
       let response: InPageResponse;
       try {
         response = await callInPage(
@@ -310,7 +348,6 @@ export function createWebAppSession(page: Page, o: WebAppOptions): WebAppSession
         if (error instanceof InPageCallTimeoutError) throw errors.unavailable(null);
         if (attempt < Math.min(2, maxAttempts) && !isAbort(error, o.signal)) continue;
         if (isAbort(error, o.signal)) throw error;
-        if (error instanceof ObservedRequestGoneError) throw new BrowserNeedsUpdateError(o.where);
         throw errors.unavailable(null);
       }
       if (response.status === 401) {
@@ -330,6 +367,7 @@ export function createWebAppSession(page: Page, o: WebAppOptions): WebAppSession
         throw errors.unavailable(response.status);
       }
       o.pacer.succeeded();
+      if (identity && response.status === 200) downloads.remember(page, identity.address, o.signal, app);
       return response;
     }
   }
@@ -340,7 +378,7 @@ export function createWebAppSession(page: Page, o: WebAppOptions): WebAppSession
       const app = await open();
       o.assertCall('GET', path);
       o.beforeRequest?.();
-      await o.pacer.beforeRequest(o.signal);
+      using _request = await pacedRequest(o.pacer, o.signal);
       let result: InPageBytes | null;
       try {
         result = await fetchBytesInPage(page, `${app.origin}${path}`, inPage);
@@ -355,7 +393,11 @@ export function createWebAppSession(page: Page, o: WebAppOptions): WebAppSession
         if (attempt < 2) continue;
         throw errors.unavailable(null);
       }
-      if (!onOrigin(result.url, app.origin) || result.status === 401) throw new BrowserSignInNeededError();
+      if (result.status === 401) throw new BrowserSignInNeededError();
+      if (!onOrigin(result.url, app.origin)) {
+        if (o.signInOrigin && onOrigin(result.url, o.signInOrigin)) throw new BrowserSignInNeededError();
+        throw errors.unavailable(null);
+      }
       if (result.status === 429) {
         o.pacer.throttled();
         if (attempt < maxAttempts) continue;

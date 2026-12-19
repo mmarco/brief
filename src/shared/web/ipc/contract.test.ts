@@ -41,7 +41,6 @@ const COMPOSE_REQUESTS = [
   'composeSave',
   'composeFlush',
   'composeSend',
-  'composeUndo',
   'composeCheckSent',
   'composeResolveConflict',
   'composeCloneFrom',
@@ -55,6 +54,15 @@ const COMPOSE_REQUESTS = [
 ] as const;
 
 describe('the IPC declaration', () => {
+  it('send list reads accept a conversation filter and refuse an empty one', () => {
+    expect(REQUESTS.whatsappBatches.args.safeParse([{ accountId: 'A', targetJid: 'x@s.whatsapp.net' }]).success).toBe(
+      true,
+    );
+    expect(REQUESTS.whatsappBatches.args.safeParse([{ accountId: 'A', targetJid: '' }]).success).toBe(false);
+    expect(REQUESTS.slackSendAttempts.args.safeParse([{ accountId: 'A', conversationId: 'C1' }]).success).toBe(true);
+    expect(REQUESTS.slackSendAttempts.args.safeParse([{ accountId: 'A', conversationId: '' }]).success).toBe(false);
+  });
+
   it('accepts only known or unknown Contact status page filters', () => {
     const args = REQUESTS.listContactsPage.args;
     expect(args.safeParse([{ limit: 50 }]).success).toBe(true);
@@ -204,7 +212,7 @@ describe('the IPC declaration', () => {
       .filter(([, spec]) => 'testHook' in spec && spec.testHook)
       .map(([name]) => name)
       .sort();
-    expect(hooks).toEqual(['chatRecentDirects', 'inboxAttentionCounts', 'listContacts', 'setPreferences']);
+    expect(hooks).toEqual(['chatRecentDirects', 'inboxAttentionCounts', 'listContacts', 'setPriorityContextSettings']);
     // Every other request is called by the renderer: a request declared ahead of its caller fails here.
     for (const name of Object.keys(REQUESTS)) {
       // The renderer reaches the bridge through brief() (lib/brief.ts), so a request is
@@ -288,7 +296,8 @@ it('accepts only bounded stored-ID media work, with no resolver or executable ar
 // source kind joins SOURCE_DESCRIPTORS but not CONTACT_INTERACTION_SOURCES, so IPC refuses its tab (as Outlook Mail
 // once was); why_new=final review 2 I1; seam=the hand-kept list against the descriptors
 it('names every source kind as a Contact history source except those that hold no people', () => {
-  const noPeople = new Set(['obsidian', 'google-drive']);
+  // A Teams record names no parties: Teams holds member ids, not verified addresses (unify-teams-shared-surfaces).
+  const noPeople = new Set(['obsidian', 'google-drive', 'teams']);
   expect([...CONTACT_INTERACTION_SOURCES].sort()).toEqual(
     Object.keys(SOURCE_DESCRIPTORS)
       .filter((kind) => !noPeople.has(kind))
@@ -566,13 +575,7 @@ describe('provider-neutral email compose', () => {
     expect(REQUESTS.composeClose.args.safeParse(['c1', fields]).success).toBe(false);
   });
   it('never accepts a provider id, path or HTML through a compose mutation', () => {
-    for (const name of [
-      'composeFlush',
-      'composeUndo',
-      'composeCheckSent',
-      'composeAbandon',
-      'composeDiscard',
-    ] as const) {
+    for (const name of ['composeFlush', 'composeCheckSent', 'composeAbandon', 'composeDiscard'] as const) {
       expect(REQUESTS[name].args.safeParse(['c1']).success, name).toBe(true);
       expect(REQUESTS[name].args.safeParse(['c1', 'extra']).success, name).toBe(false);
       expect(REQUESTS[name].args.safeParse([{ composeId: 'c1' }]).success, name).toBe(false);
@@ -661,7 +664,7 @@ describe('the Ask key channels', () => {
     expect(save.safeParse([{ backend: 'openrouter', key: 'key-fixture' }]).success).toBe(true);
     expect(save.safeParse([{ backend: 'llmapi', key: 'k'.repeat(512) }]).success).toBe(true);
     expect(save.safeParse([{ backend: 'llmapi', key: 'k'.repeat(513) }]).success).toBe(false);
-    expect(save.safeParse([{ backend: 'llamacpp', key: 'sk' }]).success).toBe(false);
+    expect(save.safeParse([{ backend: 'ollama', key: 'sk' }]).success).toBe(false);
     expect(save.safeParse([{ backend: 'anthropic', key: 'sk', echo: true }]).success).toBe(false);
     const remove = REQUESTS.removeAskKey.args;
     expect(remove.safeParse([{ backend: 'llmapi' }]).success).toBe(true);
@@ -669,6 +672,43 @@ describe('the Ask key channels', () => {
     expect(remove.safeParse([{ backend: 'llmapi', key: 'sk' }]).success).toBe(false);
     expect(REQUESTS.saveAskKey.execution).toBe('effect');
     expect(REQUESTS.removeAskKey.execution).toBe('effect');
+  });
+});
+
+// Value: protects=profile-compatibility "Preferences read forward to version 24" (simplify-ai-provider-settings D1):
+// Settings saves one Matching model per vendor and a Shortlist model, never a route of its own; fails_when=the patch
+// accepts a reranker or classifier route, a kind for a vendor other than OpenRouter, or the retired Bonsai id;
+// seam=the setLlmSettings argument schema
+describe('the AI settings patch', () => {
+  it('llm patch accepts matchingModels and shortlistModel and rejects priorityClassifier', () => {
+    const patch = REQUESTS.setLlmSettings.args;
+    const ok = (value: unknown) => patch.safeParse([value]).success;
+    expect(
+      ok({
+        ask: { backend: 'ollama', models: { ollama: 'qwen3:14b' } },
+        matchingModels: {
+          openrouter: { id: 'x/y', kind: 'chat' },
+          anthropic: 'claude-haiku-5-5',
+          openai: null,
+          ollama: 'gemma4:12b',
+          llmapi: 'jev-latest',
+        },
+        shortlistModel: 'mongodb/rerank-3',
+        priorityMatchingConsent: true,
+      }),
+    ).toBe(true);
+    expect(ok({ matchingModels: { openrouter: null }, shortlistModel: null })).toBe(true);
+    expect(
+      ok({ priorityClassifier: { provider: 'openrouter', kind: 'decision', model: '~typesafe/jev-latest' } }),
+    ).toBe(false);
+    expect(ok({ priorityReranker: { provider: 'openrouter', model: 'mongodb/rerank-2.5-lite' } })).toBe(false);
+    expect(ok({ matchingModels: { openrouter: { id: 'x/y', kind: 'rerank' } } })).toBe(false);
+    expect(ok({ matchingModels: { openrouter: 'x/y' } })).toBe(false);
+    expect(ok({ matchingModels: { anthropic: { id: 'claude-sonnet-5', kind: 'chat' } } })).toBe(false);
+    expect(ok({ matchingModels: { llamacpp: 'Ternary-Bonsai-2-27B' } })).toBe(false);
+    expect(ok({ shortlistModel: 'llmapi/a-reranker' })).toBe(false);
+    expect(ok({ ask: { backend: 'llamacpp' } })).toBe(false);
+    expect(ok({ ask: { models: { llamacpp: 'Ternary-Bonsai-2-27B' } } })).toBe(false);
   });
 });
 
@@ -692,4 +732,13 @@ describe('the browser session endpoint stays out of the renderer', () => {
       .map((path) => relative(ROOT, path).replaceAll('\\', '/'));
     expect(rendererFacing).toEqual([]);
   });
+});
+it('accepts inactive key-only saves and refuses invalid provider edits', () => {
+  const base = { vendor: 'openai', active: 'openrouter', expected: { key: 'missing:0' } };
+  const valid = { ...base, credential: { action: 'set', key: 'key' } };
+  const schema = REQUESTS.saveProviderSettings.args;
+  expect(schema.safeParse([valid]).success).toBe(true);
+  expect(schema.safeParse([{ ...valid, vision: { enabled: true, model: 'test' } }]).success).toBe(false);
+  expect(schema.safeParse([{ ...valid, credential: { action: 'set', key: '  ' } }]).success).toBe(false);
+  expect(schema.safeParse([{ ...valid, unexpected: true }]).success).toBe(false);
 });

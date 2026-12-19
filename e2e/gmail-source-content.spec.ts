@@ -64,7 +64,7 @@ for (const fallback of [false, true])
       if (!fallback) {
         await openSettings(page, 'google');
         await expect(page.getByTestId(`google-account-${EMAIL}`)).toContainText('Gmail');
-        await expect(page.getByTestId(`disconnect-google-${EMAIL}`)).toBeVisible();
+        await expect(page.getByTestId(`google-account-${EMAIL}-menu`)).toBeVisible();
       }
       await openContent(page);
       await expect(page.getByText('4 stored items')).toBeVisible();
@@ -75,6 +75,7 @@ for (const fallback of [false, true])
         .first()
         .click();
       await expect(page.getByRole('heading', { name: 'Quarterly report', exact: true })).toBeVisible();
+      await expect(page.getByTestId('import-issues')).toHaveCount(0);
       await expect(page.getByText('report.pdf', { exact: true }).first()).toBeVisible();
       // Each ready file is a chip whose menu holds Reveal and Save a copy (unify-inbox-reader-headers D4).
       await expect(page.getByRole('button', { name: 'File actions' }).first()).toBeVisible();

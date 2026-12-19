@@ -1,6 +1,14 @@
 # ARCHITECTURE
 
-Explicit Messages sending reuses the pinned imsg v0.8.1 helper through a separate
+## File search
+
+The retrieval worker discovers supported local Knowledge copies and checks for late arrivals and priority changes every 30 seconds. It applies source import bounds, exclusions and the effective Inbox Never rule before scheduling pages. Reads and writes recheck the rule. Removing the last Never rule schedules the eligible occurrence again. Managed additions have no Inbox owner. Migration 129 keeps a separate occurrence per attachment or added file. Replacements invalidate page links. The file index stores provider choices and monthly reservations together. Automatic analysis uses the selected vendor by default. A saved local choice, pause or exclusion persists.
+
+Main verifies the stored owner, generation and digest. The file media worker renders one bounded page, runs local English OCR and computes the optional Nomic Vision vector. Only an approved analysis route receives a raster. It receives no original container or message context. Main checks authority again before it accepts each result. A reservation survives a crash. The user must retry an uncertain send explicitly.
+
+The retrieval worker embeds extracted fields with the selected local text encoder. It combines literal, semantic and visual page ranks and groups hits by file. The read catalog resolves a revision and page to a Knowledge key within the current account mode. Ask retains sent evidence independently of the live file index. See [Search](search.md), [Ask](ask.md) and [reader media](designs/reader-media.md).
+
+Explicit Messages sending reuses the pinned imsg v0.22.0 helper through a separate
 send-only adapter, forced public AppleScript transport and the canonical live
 Messages store. Migration 077 keeps immutable revision-bound batches, text/file
 parts, one-use authorizations and file leases outside source records. Main owns
@@ -74,9 +82,9 @@ Earlier designs are kept verbatim (relative links rewritten), as history and not
 | Layer | Tech | Notes |
 |-------|------|-------|
 | Shell | Electron 44.3.0 (pinned), electron-vite 5, Vite 7, React 18, react-router-dom (HashRouter), react-virtuoso | TypeScript strict. One main window plus explicit isolated PDF windows; search in the top bar (`Cmd+K` in-app, no `globalShortcut`). Scoped design tokens, local Newsreader/Lato fonts, renderer-only Tailwind theme/utilities without preflight, and owned Radix controls. |
-| Storage | `better-sqlite3` 13 (Node-API, sync) | One `brief.db`. Five processes open it (both readers read-only); WAL gives one writer plus concurrent readers, `busy_timeout` makes a second writer wait. |
+| Storage | `better-sqlite3` 13 (Node-API, sync) | One `brief.db`. Five processes open it (both readers read-only); WAL gives one writer plus concurrent readers, `busy_timeout` makes a second writer wait. The retrieval worker waits only 100 ms for its background index writes, because the wait holds the thread that also answers the Settings status reads; a refused write stays queued for the next tick. |
 | Search | FTS5 + `sqlite-vec` 0.1.9 in the retrieval worker | A TypeScript port of sqlite-rag-mcp (`src/db/rag/`). Embeddings: Nomic Embed Text v1.5 (768) through loopback Ollama, downloaded only from Settings. |
-| Ask | `@modelcontextprotocol/sdk` 1.30.0 (exact pin), zod 4 | The Brief MCP server, reached in-process. Providers: Anthropic, the llmapi.ai gateway and a user-run llama-server (PrismML llama.cpp, Bonsai) over plain `fetch`, no vendor SDK. |
+| Ask | `@modelcontextprotocol/sdk` 1.30.0 (exact pin), zod 4 | The Brief MCP server, reached in-process. Vendors: OpenRouter, Anthropic, OpenAI, the user's own Ollama on loopback and the llmapi.ai gateway, over plain `fetch`, no vendor SDK. |
 | Native | No Brief-owned binding on macOS; Windows arm64 builds its own native pieces | `npm run rebuild:electron` (`scripts/rebuild-native.cjs`) runs `electron-builder install-app-deps`. |
 | Helpers | `imsg` (iMessage JSON-RPC) | Pinned by `imsg.lock.json`, installed by `scripts/install-helper.cjs`. |
 | Browser | The installed Google Chrome, driven through `playwright-core` | 1 Brief-owned profile at `<userData>/browser-profile/`; Brief bundles no browser. |
@@ -518,7 +526,7 @@ Full readers show a mail body stored as HTML as its sender designed it. The full
 
 The shared composer prepares Markdown locally and renders supported HTML/plain text in a bounded main-owned worker before a provider write. Main owns one neutral `EmailComposeService`, durable private draft/revision/file/attempt repositories (`src/db/email-compose/`, migration 078), typed IPC (`src/main/ipc/emailCompose.ts`) and account-specific Gmail, iCloud Mail and Outlook adapters. The renderer uses MDXEditor 4.3.3; unsupported Markdown is retained for correction rather than silently flattened. Imported HTML with unsupported features is disclosed before the user makes a separate copy. No HTML, provider draft ID, path or provider URL crosses renderer write IPC.
 
-Autosave first records local Markdown and then, when eligible, saves a provider draft under exact account/generation/native-binding and expected-revision checks. The app's private Drafts rows merge with imported provider drafts only by verified binding; Sent rows are acquired source records only. Main persists immutable, revision-bound send attempts. Explicit Send allows five seconds for Undo; an uncertain operation is rechecked read-only and never retried automatically. A provider acceptance is distinct from exact acquired Sent evidence and from recipient delivery. The final read before mutation leaves a narrow provider race, so conflict protection is not an atomic compare-and-swap. See [validation and pending release evidence](validation/email-compose.md).
+Autosave first records local Markdown and then, when eligible, saves a provider draft under exact account/generation/native-binding and expected-revision checks. The app's private Drafts rows merge with imported provider drafts only by verified binding; Sent rows are acquired source records only. Main persists immutable, revision-bound send attempts. Explicit Send allows three seconds for Undo; an uncertain operation is rechecked read-only and never retried automatically. A provider acceptance is distinct from exact acquired Sent evidence and from recipient delivery. The final read before mutation leaves a narrow provider race, so conflict protection is not an atomic compare-and-swap. See [validation and pending release evidence](validation/email-compose.md).
 
 Gmail's writer uses Gmail's own compose form in the account's page, with its separate list of allowed calls (`GMAIL_WRITE_CALLS`) and the D10 acquisition read hold ([Gmail](sources/gmail.md)). Apple Mail's compose writer uses the iCloud Mail web app in the Brief-owned Chrome, apart from its read-only acquisition ([Apple Mail](sources/apple-mail.md)); in fixture mode it writes to the fixture iCloud pages. Outlook's writer calls the Outlook web app's own service actions in the account's page (`OUTLOOK_WRITE_ACTIONS`) ([Outlook Mail](sources/outlook-mail.md), [Microsoft](sources/microsoft.md)). Acquisition remains read-only for all three. The model and Brief MCP server have no compose tool or provider write path; private preparation does not enter Content, Search or Ask.
 
@@ -648,8 +656,8 @@ review step and no source maximum.
   Ask search discards delayed worker hits that are no longer eligible or
   whose source revision has changed before saving their evidence.
 - **Backends** ([`src/ask/backends/`](../src/ask/backends/), ids in
-  [`src/shared/web/askBackends.ts`](../src/shared/web/askBackends.ts)): `anthropic`,
-  `llmapi` and `llamacpp`, all `kind: 'loop'`, so Brief runs the tool loop
+  [`src/shared/web/askBackends.ts`](../src/shared/web/askBackends.ts)): `openrouter`,
+  `anthropic`, `openai`, `ollama` and `llmapi`, all `kind: 'loop'`, so Brief runs the tool loop
   ([`src/ask/runner.ts`](../src/ask/runner.ts)): calls one at a time, at most
   `MAX_TOOL_CALLS` (100), then one final request without tools and a
   `tool-limit` notice; an identical repeat of a failed call is not run, and
@@ -657,8 +665,8 @@ review step and no source maximum.
   before the first output. All call tools
   natively. Providers are [`src/llm/providers/`](../src/llm/providers/); the
   OpenAI chat-completions wire format has one owner,
-  [`openaiChat.ts`](../src/llm/providers/openaiChat.ts), used by llama.cpp and
-  LLM API.
+  [`openaiChat.ts`](../src/llm/providers/openaiChat.ts), used by Ollama,
+  LLM API, OpenRouter and OpenAI.
 - **The gateway backend** ([`llmapi.ts`](../src/llm/providers/llmapi.ts)) is
   LLM API: `POST https://api.llmapi.ai/v1/chat/completions` with the
   `LLMAPI_API_KEY` from `.env`, a fixed origin and no redirects, no
@@ -668,11 +676,12 @@ review step and no source maximum.
   ([`src/llm/llmapiModels.ts`](../src/llm/llmapiModels.ts),
   `brief:getLlmapiModels`) and filtered to active text models with a
   tools+streaming upstream.
-- **The local backend** ([`llamacpp.ts`](../src/llm/providers/llamacpp.ts)) is
-  Ternary Bonsai 2 27B on a `llama-server` the user runs from PrismML's
-  llama.cpp fork (docs/BUILD.md): OpenAI chat-completions over SSE on a
-  loopback address only. Brief never starts it; Settings reads its `/health`.
-  Ollama is used only for Nomic embeddings.
+- **The local vendor** ([`ollama.ts`](../src/llm/providers/ollama.ts)) is the
+  user's own Ollama at `http://127.0.0.1:11434`: OpenAI chat-completions over SSE
+  on loopback only. Brief never installs, starts or stops it or its models.
+  [`ollamaModels.ts`](../src/llm/ollamaModels.ts) reads the installed models and
+  their capabilities for the Ask and Matching lists (simplify-ai-provider-settings D4). Brief's own
+  bundled Ollama serves only the Nomic embeddings, on a private port.
 - **Main owns the stream** ([`src/main/ipc/ask.ts`](../src/main/ipc/ask.ts)):
   a delta to every window every 50 ms, a row flush every 500 ms or 400
   characters, one `chat_tool_calls` row per call whose result is an ordered
@@ -730,11 +739,13 @@ review step and no source maximum.
 backend to `resolveAskRoute`:
 
 ```
-Settings backend + its saved model (null = default)
-  ├─ llamacpp                       → llama-server, the saved model, else BRIEF_LLM_MODEL_T0,
-  │                                    else DEFAULT_LOCAL_MODEL (Ternary-Bonsai-2-27B)
-  ├─ anthropic, no ANTHROPIC_API_KEY → refused: { ready: false, missingKey }; askSend/askRegenerate throw
-  ├─ llmapi, no LLMAPI_API_KEY       │ ask-key-missing-* before any row or request (one key never stands in for the other)
+Settings vendor + its saved model (null = default)
+  ├─ ollama                         → the user's Ollama, the saved model, else BRIEF_LLM_MODEL_T0,
+  │                                    else the newest installed model that can use tools
+  ├─ cloud vendor, no key            → refused: { ready: false, missingKey }; askSend/askRegenerate throw
+  │                                    ask-key-missing-* before any row or request (one key never stands in for another)
+  ├─ openrouter                     → OpenRouter, the saved model, else DEFAULT_OPENROUTER_MODEL
+  ├─ openai                         → OpenAI, the saved model, else DEFAULT_OPENAI_MODEL
   ├─ anthropic                      → Anthropic, the saved model, else BRIEF_LLM_MODEL_T1,
   │                                    else claude-sonnet-5
   └─ llmapi                         → llmapi.ai, the saved model, else BRIEF_LLM_MODEL_LLMAPI,
@@ -760,20 +771,23 @@ in between. The window learns key presence from `getAskBackendReadiness`
 (booleans only) and shows the guidance in the question box, Search and
 Settings. Every context goes to the chosen backend: there is no personal gate,
 no `ambiguous` lock (D42) and no environment ceiling (D67). Each answer stores
-its provider (`anthropic`, `llmapi` or `local`), its model and its route label
-(`tier` 0 for local, 1 for either cloud backend); answers an earlier version
+its provider (`anthropic`, `llmapi`, `openrouter`, `openai` or `local` for Ollama), its model and its route label
+(`tier` 0 for local, 1 for a cloud vendor); answers an earlier version
 downgraded for a missing key keep their stored reason and "no API key" label.
 
 ### Priority matching
 
-Priority matching has independent Reranker and Classifier routes in main, separate from Ask's selected provider
-([Priorities](priorities.md)). `PriorityMatcher` and `RankedSession` in `src/main/priorities/` own the generation,
+Priority matching uses the AI vendor selected for Ask ([Priorities](priorities.md), simplify-ai-provider-settings).
+[`matchingRoutes`](../src/shared/web/matchingRoutes.ts) derives the stages from the saved vendor: OpenRouter runs its
+Shortlist model and then its Matching model, and every other vendor runs its Matching model alone over the 80 most
+recent eligible targets. `PriorityMatcher` and `RankedSession` in `src/main/priorities/` own the generation,
 provider gates, in-memory ranks, wave dispatch and status. The background reader supplies eligible IDs and evidence.
-Main rechecks evidence and settings before provider sends and commits pair answers through its write path. Ranking asks
-OpenRouter to score every eligible document for each active priority. Conversation classification uses a supported
-decision route on LLM API, OpenRouter or OpenAI, or a structured chat route on OpenRouter or direct Anthropic. An
-incomplete ranking or classifier answer cannot remove a stored match. The matching switch, accepted two-stage
-disclosure and Settings-saved keys for both selected routes authorize background sends. Environment-only keys never
+Main rechecks evidence and settings before provider sends and commits pair answers through its write path. On
+OpenRouter, ranking asks the Shortlist model to score every eligible document for each active priority. Conversation
+classification uses the decision format on LLM API, OpenRouter or OpenAI, or structured chat on OpenRouter, Anthropic or
+Ollama. An incomplete ranking or classifier answer cannot remove a stored match. For a cloud vendor, the matching
+switch, "Allow background matching" and the vendor's Settings-saved key authorize background sends. Ollama needs only
+the switch and a Matching model. Environment-only keys never
 start matching. The shared LLM API limiter counts Ask and matching requests when their routes coincide. Main mirrors
 "matching is on" into `inbox_priority_state`, and the readers' attention SQL joins stored answers (see "Inbox
 attention policy").
@@ -869,14 +883,17 @@ shape `Preferences` in [`src/shared/web/types/settings.ts`](../src/shared/web/ty
   `full_disk_access`, `automation`), and the one-shot `fda_check_pending`;
 - `sourceEmbeddings`: the Nomic selection, enabled/active/pending, and
   `qwenRetired` for a profile that had the retired Qwen model selected;
-- `llm.ask`: `{backend, models: {anthropic, llmapi, llamacpp}, efforts: {llmapi}, systemPrompt}`; a null
-  model means that backend's default, an unknown saved backend reads as Claude,
-  a saved `ollama` backend (v14 and older) reads as `llamacpp` (v15), a
+- `llm.ask`: `{backend, models: {openrouter, anthropic, openai, ollama, llmapi}, efforts: {llmapi}, systemPrompt}`;
+  `backend` is the one AI vendor. A null model means that vendor's default, an unknown saved backend reads as
+  OpenRouter, a saved `llamacpp`, `ollama` or `local` backend reads as `ollama` with no model saved (v24), a
   file older than v16 reads with no LLM API model saved, and a file older than
   v17 reads with no LLM API reasoning effort saved (a model change clears it);
 - `llm.priorityMatching`: the Priority matching switch;
-- `llm.priorityReranker`, `llm.priorityClassifier` and `llm.priorityMatchingConsent`: the independent matching routes
-  and acceptance of their data flow. An upgraded profile must accept the new disclosure before background sends.
+- `llm.matchingModels` (one Matching model for each vendor; OpenRouter stores its kind), `llm.shortlistModel`
+  (OpenRouter only) and `llm.priorityMatchingConsent`. Consent starts on for a fresh profile, and a vendor change or
+  the v24 upgrade keeps it. v24 reads the older `llm.priorityReranker` and `llm.priorityClassifier` forward into the
+  vendor's models (simplify-ai-provider-settings D1, D8, D9);
+- `llm.decisionModels`: legacy, read only for migration.
 
 A file of any older version reads through `mergeDefaults`; keys of retired
 features (`llm.briefs` before v13, `features` before v12, `llm.queryFilters`
@@ -1168,7 +1185,7 @@ src/
 ├── index/                    # sourceIngestion, classify-context
 ├── mcp/                      # server.ts, inProcess.ts, sources.ts, tools/
 ├── ask/                      # runner.ts, prompt.ts, backends/
-├── llm/                      # askRoute.ts, llmapiLimiter.ts, providers/{anthropic,llamacpp,llmapi,types}.ts
+├── llm/                      # askRoute.ts, llmapiLimiter.ts, ollamaModels.ts, providers/{anthropic,ollama,openai,openrouter,llmapi,types}.ts
 ├── shared/web/               # renderer-safe: types, askBackends, askPrompt, citations, sourceInspection, …
 │   └── ipc/                  # the declaration: channels.ts (preload, no zod) + contract.ts (args, result, `read:`)
 ├── shared/node/              # Node-only: markdown, linkTrim, phone, time, identifiers, escapeSearch, …
